@@ -678,7 +678,7 @@ public sealed class CrewService(
             ? await catalog.EnsureBuiltins(cancellationToken)
             : await tools.ListBuiltinTools(cancellationToken);
         var connectionRows = await tools.ListConnectionTools(cancellationToken);
-        List<Tool> allTools = [.. builtinRows, .. connectionRows];
+        List<Tool> allTools = [.. builtinRows.Where(tool => !LocalScreenTools.IsPilot(tool)), .. connectionRows];
         var connectionsById = (await toolConnections.ListConnections(cancellationToken)).ToDictionary(connection => connection.Id);
         List<Guid> connectionIds = [.. connectionRows.Select(tool => tool.ToolConnectionId).OfType<Guid>().Distinct()];
         Dictionary<Guid, string> mcpModelNames = [];

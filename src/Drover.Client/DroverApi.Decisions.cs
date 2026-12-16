@@ -20,6 +20,12 @@ public sealed partial class DroverApi
     public Task<DecisionModelTestResponse> TestDecisionModel(Guid spaceId, CancellationToken cancellationToken = default) =>
         Post<DecisionModelTestResponse>($"{Space(spaceId)}/decision-model/test", null, cancellationToken);
 
+    public Task<FastComputerUseSetting> SetFastComputerUse(
+        Guid spaceId,
+        FastComputerUseSetting request,
+        CancellationToken cancellationToken = default) =>
+        Send<FastComputerUseSetting>(HttpMethod.Put, $"{Space(spaceId)}/decision-model/fast-computer-use", request, cancellationToken);
+
     public Task DisconnectDecisionModel(Guid spaceId, CancellationToken cancellationToken = default) =>
         SendForNothing(HttpMethod.Delete, $"{Space(spaceId)}/decision-model", cancellationToken);
 

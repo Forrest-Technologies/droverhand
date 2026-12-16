@@ -25,12 +25,30 @@ public sealed class LocalPilotTests(PostgresServer postgres)
     [InlineData("a decision model", false)]
     [InlineData("a decision model that passed its test", false)]
     [InlineData("the fast lane's rule", false)]
-    [InlineData("the grant", false)]
-    public async Task Offered_only_with_a_ready_decision_model_the_rule_and_the_grant(string missing, bool offered)
+    [InlineData("fast mode", false)]
+    [InlineData("the look grant", false)]
+    [InlineData("nothing, with an old pilot deny", true)]
+    public async Task Offered_only_with_fast_mode_a_ready_model_the_rule_and_the_screen_grant(string missing, bool offered)
     {
         var rules = DeploymentPolicy.SelfHosted with { AllowScreenPilot = missing != "the fast lane's rule" };
         await using var world = await World(new ScriptedModel([new TextOutput("Hi.")]), new ScriptedDecisionModel(), rules);
-        await Grant(world, GrantEffect.Allow, pilot: missing != "the grant");
+        await Grant(world, GrantEffect.Allow);
+
+        if (missing == "fast mode")
+        {
+            await world.SetSpaceSettings(new());
+        }
+
+        if (missing == "the look grant")
+        {
+            await world.Revoke(LocalScreenTools.LookName);
+            await world.Grant(LocalScreenTools.PilotName, GrantEffect.Allow);
+        }
+
+        if (missing == "nothing, with an old pilot deny")
+        {
+            await world.Grant(LocalScreenTools.PilotName, GrantEffect.Deny);
+        }
 
         if (missing != "a decision model")
         {
@@ -44,9 +62,12 @@ public sealed class LocalPilotTests(PostgresServer postgres)
         (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
 
         world.Model.ToolsOffered[0].Contains("local_pilot").Should().Be(offered, $"{missing} is missing");
-        world.Model.ToolsOffered[0].Should().Contain("local_look", "the ordinary screen tools do not depend on the fast lane");
+        world.Model.ToolsOffered[0].Contains("local_look").Should().Be(missing != "the look grant");
+        var tools = await world.Transact(services =>
+            services.GetRequiredService<GrantService>().ListTools(world.BotId, RunWorld.Token));
+        tools.Should().NotContain(tool => tool.Tool.Name == LocalScreenTools.PilotName);
         (world.Model.Requests[0].Options.Instructions ?? string.Empty).Contains(LocalScreenTools.PilotRunGuidance, StringComparison.Ordinal)
-            .Should().Be(offered, "a run that has the fast lane is told to use it for all work on the screen, and no other run hears of it");
+            .Should().Be(offered, "only runs with fast computer use are told to use it for routine screen work");
     }
 
     #endregion
@@ -166,7 +187,7 @@ public sealed class LocalPilotTests(PostgresServer postgres)
     private static ScriptedModel Script() =>
         new([new ToolCallOutput("c1", "local_pilot", Plan)], [new TextOutput("Saved.")]);
 
-    private static async Task Grant(RunWorld world, GrantEffect effect, bool pilot = true, GrantEffect? click = GrantEffect.Allow)
+    private static async Task Grant(RunWorld world, GrantEffect effect, GrantEffect? click = GrantEffect.Allow)
     {
         foreach (var tool in LocalScreenTools.Names.Where(name => name != LocalScreenTools.ClickName))
         {
@@ -178,10 +199,7 @@ public sealed class LocalPilotTests(PostgresServer postgres)
             await world.Grant(LocalScreenTools.ClickName, clicking);
         }
 
-        if (pilot)
-        {
-            await world.Grant(LocalScreenTools.PilotName, effect);
-        }
+        await world.SetSpaceSettings(new() { FastComputerUse = true });
     }
 
     private static Task<bool> Connect(RunWorld world, ConnectionStatus status) =>

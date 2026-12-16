@@ -357,7 +357,16 @@ public sealed partial class RunExecutor(
 
         var bots = services.GetRequiredService<BotRepository>();
         var sandbox = await WorkingSandbox(bots, bot, granted, cancellationToken);
+        granted = [.. granted.Where(tool => !LocalScreenTools.IsPilot(tool.Tool))];
         var localReach = await LocalReachOf(services, run, granted, cancellationToken);
+        var localScreenPlatforms = LocalScreenPlatformsOf(localReach);
+
+        if (localScreenPlatforms.Count > 0
+            && await FindPilotFor(services, run, granted, cancellationToken) is { } pilot)
+        {
+            granted.Add(pilot);
+        }
+
         var canMessage = deployment.Value.Rules.AllowBotMessaging && HasHandoffGrant(granted, DelegateTool.MessageBotName);
         var canDelegate = HasHandoffGrant(granted, DelegateTool.Name);
         var chain = run.ParentRunId is not null && (canMessage || canDelegate)
@@ -489,20 +498,33 @@ public sealed partial class RunExecutor(
             sandbox,
             localReach is { Usable.Count: > 0 },
             localReach?.Usable.Any(computer => computer.Connector.Agents.Count > 0) ?? false,
-            LocalScreenPlatformsOf(localReach),
+            localScreenPlatforms,
             deployment.Value.Rules.AllowLocalScreen && localReach is not null
                 ? [.. localReach.Browsers.Select(browser => browser.Name)]
-                : [],
-            await PilotReadyFor(services, granted, cancellationToken));
+                : []);
     }
 
-    /// <summary>The space's decision model is read only for a run whose bot holds the fast lane's grant.</summary>
-    private async Task<bool> PilotReadyFor(IServiceProvider services, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken) =>
-        deployment.Value.Rules.AllowScreenPilot
-        && granted.Any(tool => tool.Tool.SourceKind is ToolSourceKind.Builtin && tool.Tool.Name == LocalScreenTools.PilotName)
-        && LocalPilot.Ready(
-            deployment.Value.Rules,
-            await services.GetRequiredService<DecisionConnectionRepository>().FindConnection(cancellationToken));
+    private async Task<GrantedTool?> FindPilotFor(
+        IServiceProvider services, Run run, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken)
+    {
+        var rules = deployment.Value.Rules;
+        var look = granted.FirstOrDefault(tool => tool.Effect is not GrantEffect.Deny
+            && tool.Tool is { SourceKind: ToolSourceKind.Builtin, Name: LocalScreenTools.LookName }
+            && tool.Tool.State is AvailabilityState.Available);
+
+        if (!rules.AllowScreenPilot || look is null
+            || await services.GetRequiredService<AccountRepository>().GetSpace(run.SpaceId, cancellationToken)
+                is not { Settings.FastComputerUse: true }
+            || !LocalPilot.Ready(rules,
+                await services.GetRequiredService<DecisionConnectionRepository>().FindConnection(cancellationToken)))
+        {
+            return null;
+        }
+
+        var pilot = await services.GetRequiredService<ToolRepository>()
+            .FindBuiltinTool(LocalScreenTools.PilotName, cancellationToken);
+        return pilot is null ? null : new GrantedTool(pilot, look.Effect);
+    }
 
     /// <summary>In a shared sandbox the owner's desktop and network settings apply to everyone using it.</summary>
     private static async Task<SandboxSettings?> WorkingSandbox(
@@ -866,12 +888,6 @@ public sealed partial class RunExecutor(
             // listing windows, reading a tree and acting on its elements do not need it.
             if (LocalScreenTools.IsScreenTool(granted.Tool.Name)
                 && loaded.LocalScreenPlatforms.Count == 0)
-            {
-                return null;
-            }
-
-            // The fast lane also needs a server that allows it and a decision model the space has connected.
-            if (granted.Tool.Name == LocalScreenTools.PilotName && !loaded.PilotReady)
             {
                 return null;
             }
@@ -2216,8 +2232,7 @@ public sealed partial class RunExecutor(
         bool LocalUsable,
         bool LocalAgentUsable,
         IReadOnlyList<string> LocalScreenPlatforms,
-        IReadOnlyList<string> BrowserNames,
-        bool PilotReady);
+        IReadOnlyList<string> BrowserNames);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the

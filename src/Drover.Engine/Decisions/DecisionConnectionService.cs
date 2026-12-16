@@ -13,7 +13,12 @@ public sealed record DecisionModelView(
     DecisionConnection? Connection,
     int JudgedRules,
     IReadOnlyList<IDecisionModelProvider> Kinds,
-    bool JudgedRulesAllowed);
+    bool JudgedRulesAllowed,
+    bool FastComputerUse,
+    bool FastComputerUseAllowed);
+
+/// <summary>The result of changing the fast computer use opt-in.</summary>
+public sealed record FastComputerUseChange(bool? Enabled, string? Problem = null);
 
 /// <summary>What a test found, and the connection as it stands after it.</summary>
 public sealed record DecisionTest(ConnectionTestResult Result, DecisionConnection Connection);
@@ -27,6 +32,7 @@ public sealed record DecisionTest(ConnectionTestResult Result, DecisionConnectio
 /// </summary>
 public sealed class DecisionConnectionService(
     DecisionConnectionRepository connections,
+    AccountRepository accounts,
     ISecretVault vault,
     IEnumerable<IDecisionModelProvider> providers,
     PolicyService policy,
@@ -56,12 +62,51 @@ public sealed class DecisionConnectionService(
     public IReadOnlyList<IDecisionModelProvider> OfferedKinds() =>
         [.. providers.Where(provider => policy.Deployment.OffersDecisionModel(provider.Kind))];
 
-    public async Task<DecisionModelView> Read(CancellationToken cancellationToken) =>
-        new(
+    public async Task<DecisionModelView> Read(CancellationToken cancellationToken)
+    {
+        var spaceId = tenant.SpaceId ?? throw new InvalidOperationException("No space is set for this request.");
+        var space = await accounts.GetSpace(spaceId, cancellationToken);
+        return new(
             await connections.FindConnection(cancellationToken),
             await connections.CountJudgedRules(cancellationToken),
             OfferedKinds(),
-            policy.Deployment.AllowJudgedRules);
+            policy.Deployment.AllowJudgedRules,
+            space?.Settings.FastComputerUse ?? false,
+            policy.Deployment.AllowScreenPilot);
+    }
+
+
+    /// <summary>
+    /// Changes the space-wide fast computer use opt-in. The endpoint limits this to owners and admins.
+    /// </summary>
+    public async Task<FastComputerUseChange> SetFastComputerUse(
+        bool enabled,
+        Guid actorUserId,
+        CancellationToken cancellationToken)
+    {
+        if (enabled && !policy.Deployment.AllowScreenPilot)
+        {
+            return new(null, "Fast computer use is turned off on this server.");
+        }
+
+        var spaceId = tenant.SpaceId ?? throw new InvalidOperationException("No space is set for this request.");
+
+        if (await accounts.GetSpaceForUpdate(spaceId, cancellationToken) is not { } space)
+        {
+            return new(null);
+        }
+
+        var before = new JsonObject { ["fast_computer_use"] = space.Settings.FastComputerUse };
+        space.Settings = space.Settings with { FastComputerUse = enabled };
+        var after = new JsonObject { ["fast_computer_use"] = enabled };
+
+        if (audit.Record(actorUserId, "space.fast_computer_use_changed", AuditTargets.Space, space.Id, before, after))
+        {
+            logger.LogInformation("Fast computer use of space {SpaceId} changed to {Enabled}", space.Id, enabled);
+        }
+
+        return new(enabled);
+    }
 
     /// <summary>
     /// Connects the space's decision model, or replaces the one it has. The connection is pending until it is tested.

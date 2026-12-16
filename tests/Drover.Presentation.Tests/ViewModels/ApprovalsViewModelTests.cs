@@ -109,7 +109,8 @@ public sealed class ApprovalsViewModelTests : ViewModelTest
         var tools = Repository.NativeFiles(".cs").Single(file => file.Path == "Pages/Bots/Parts/ToolsSectionView.cs").Text;
 
         page.Should().Contain("ApprovalsViewModel.LevelLabel").And.Contain("ApprovalsViewModel.LockLabel").And.Contain("ApprovalsViewModel.SaveLabel");
-        tools.Should().Contain("BotEditorViewModel.ApprovalLevelLabel").And.Contain("Addresses.Approvals");
+        tools.Should().Contain("BotEditorViewModel.ApprovalLevelLabel").And.Contain("Addresses.Approvals")
+            .And.Contain("ToolsSectionViewModel.SearchLabel").And.Contain("PermissionSearch");
         ApprovalsViewModel.Unchanged.Should().Contain("no rule changes");
     }
 

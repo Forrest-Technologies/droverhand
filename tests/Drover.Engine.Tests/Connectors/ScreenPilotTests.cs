@@ -556,6 +556,105 @@ public sealed class ScreenPilotTests
     }
 
     [Fact]
+    public async Task A_stop_that_arrives_with_the_next_decision_prevents_its_action()
+    {
+        var answer = new TaskCompletionSource<PilotCorrection?>();
+        var rig = new Rig { Options = { WatchEvery = 1 }, WatchLater = _ => answer.Task };
+        var asked = 0;
+        rig.Judge = request =>
+        {
+            asked++;
+
+            if (asked == 2)
+            {
+                answer.SetResult(new PilotCorrection(PilotVerdict.Stop, "Use another account.", []));
+            }
+
+            return Answers(request, target: "c1", verb: "click");
+        };
+
+        var outcome = await rig.Fly(Plan(Step("Press Send", "Sent")));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        outcome.Note.Should().Be("Use another account.");
+        rig.Device.Acts.Should().ContainSingle("the completed stop is applied before the next chosen action is sent");
+    }
+
+    [Fact]
+    public async Task Guidance_that_arrives_with_a_decision_is_used_on_the_next_decision_without_delaying_the_action()
+    {
+        var answer = new TaskCompletionSource<PilotCorrection?>();
+        var rig = new Rig { Options = { WatchEvery = 1 }, WatchLater = _ => answer.Task };
+        var asked = 0;
+        rig.Judge = request =>
+        {
+            asked++;
+
+            if (asked == 2)
+            {
+                answer.SetResult(new PilotCorrection(PilotVerdict.Correct, "Use the secondary Send button.", []));
+                return Answers(request, target: "c1", verb: "click");
+            }
+
+            return asked == 3 ? Answers(request, done: 0.99) : Answers(request, target: "c1", verb: "click");
+        };
+
+        var outcome = await rig.Fly(Plan(Step("Press Send", "Sent")));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Model.Requests.Should().HaveCount(3);
+        rig.Model.Requests[1].State.Should().NotContainKey("guidance");
+        rig.Model.Requests[2].State["guidance"].Should().Be("Use the secondary Send button.");
+        rig.Device.Acts.Should().HaveCount(2, "guidance does not repeat or delay a choice already made");
+    }
+
+    [Fact]
+    public async Task A_pending_watcher_does_not_delay_the_end_of_the_plan()
+    {
+        var answer = new TaskCompletionSource<PilotCorrection?>();
+        var rig = new Rig { Options = { WatchEvery = 1 }, WatchLater = _ => answer.Task };
+        rig.Judge = request => rig.Device.Acts.Count == 0
+            ? Answers(request, target: "c1", verb: "click")
+            : Answers(request, done: 0.99);
+
+        var outcome = await rig.Fly(Plan(Step("Press Send", "Sent")));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        answer.Task.IsCompleted.Should().BeFalse("the watcher itself ignored cancellation, but the fast lane did not wait for it");
+    }
+
+    [Fact]
+    public async Task Replaced_exact_steps_are_not_sent_from_a_snapshot_made_before_the_correction()
+    {
+        var heldSecond = false;
+        var rig = new Rig { Options = { WatchEvery = 1 } };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+        rig.MayStep = step =>
+        {
+            if (step.On != "Second" || heldSecond)
+            {
+                return null;
+            }
+
+            heldSecond = true;
+            return "Wait before the second step.";
+        };
+        rig.Watch = _ => new PilotCorrection(
+            PilotVerdict.Correct,
+            "Use the safe route.",
+            [Step("Use the safe route", "The safe route is open") with { Id = "w1" }]);
+        rig.Judge = request => Answers(request, done: 0.99);
+
+        var outcome = await rig.Fly(Plan(
+            Exact("Press First", new("tap") { On = "First" }),
+            Exact("Press Second", new("tap") { On = "Second" })));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Batches.Should().ContainSingle().Which.Steps.Should().ContainSingle();
+        rig.Device.Batches.SelectMany(batch => batch.Steps).Should().NotContain(step => step.On == "Second");
+    }
+
+    [Fact]
     public async Task A_correction_cannot_bring_text_to_type_that_the_plan_did_not_carry()
     {
         var rig = new Rig { Options = { WatchEvery = 1 }, Judge = request => Answers(request, target: "c1", verb: "click") };

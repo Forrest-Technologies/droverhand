@@ -40,7 +40,12 @@ public sealed record DecisionModelState(
     DecisionModelResponse? Connection,
     int JudgedRules,
     IReadOnlyList<DecisionModelKindResponse> Kinds,
-    bool JudgedRulesAllowed);
+    bool JudgedRulesAllowed,
+    bool FastComputerUse = false,
+    bool FastComputerUseAllowed = false);
+
+/// <summary>The space-wide opt-in for using its decision model to control a computer quickly.</summary>
+public sealed record FastComputerUseSetting(bool Enabled);
 
 /// <summary>
 /// Input only: connects the space's decision model, or replaces the one it has. The key may be left out to keep the

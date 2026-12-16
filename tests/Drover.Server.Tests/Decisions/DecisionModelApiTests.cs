@@ -36,11 +36,15 @@ public sealed class DecisionModelApiTests(PostgresServer postgres) : ServerTestB
         var read = await Send<DecisionModelState>(memberClient.Get(Route(owner.SpaceId)), HttpStatusCode.OK);
         var set = await memberClient.Put(Route(owner.SpaceId), Connect());
         var key = await memberClient.Put($"{Route(owner.SpaceId)}/key", new ReplaceDecisionKeyRequest(Key()));
+        var fast = await memberClient.Put(
+            $"{Route(owner.SpaceId)}/fast-computer-use",
+            new FastComputerUseSetting(true));
         var test = await memberClient.Post($"{Route(owner.SpaceId)}/test", new { });
         var disconnect = await memberClient.Delete(Route(owner.SpaceId));
 
         read.Connection!.Model.Should().Be("judge-1");
-        new[] { set.StatusCode, key.StatusCode, test.StatusCode, disconnect.StatusCode }.Should().OnlyContain(status => status == HttpStatusCode.Forbidden);
+        new[] { set.StatusCode, key.StatusCode, fast.StatusCode, test.StatusCode, disconnect.StatusCode }
+            .Should().OnlyContain(status => status == HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -57,13 +61,40 @@ public sealed class DecisionModelApiTests(PostgresServer postgres) : ServerTestB
             await bobClient.Get(Route(alice.SpaceId)),
             await bobClient.Put(Route(alice.SpaceId), Connect()),
             await bobClient.Put($"{Route(alice.SpaceId)}/key", new ReplaceDecisionKeyRequest(Key())),
+            await bobClient.Put($"{Route(alice.SpaceId)}/fast-computer-use", new FastComputerUseSetting(true)),
             await bobClient.Post($"{Route(alice.SpaceId)}/test", new { }),
             await bobClient.Delete(Route(alice.SpaceId)),
         };
         var own = await Send<DecisionModelState>(bobClient.Get(Route(bob.SpaceId)), HttpStatusCode.OK);
 
-        responses.Select(response => response.StatusCode).Should().OnlyContain(status => status == HttpStatusCode.NotFound);
+        responses.Select(response => response.StatusCode).Should()
+            .OnlyContain(status => status == HttpStatusCode.NotFound);
         own.Connection.Should().BeNull("Bob's space has none, and Alice's is not visible from it");
+    }
+
+    #endregion
+
+    #region Fast Computer Use
+
+    [Fact]
+    public async Task Fast_computer_use_defaults_off_and_is_stored_once_for_the_space()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner.Email, owner.Password);
+
+        var before = await Send<DecisionModelState>(client.Get(Route(owner.SpaceId)), HttpStatusCode.OK);
+        var changed = await Send<FastComputerUseSetting>(
+            client.Put($"{Route(owner.SpaceId)}/fast-computer-use", new FastComputerUseSetting(true)),
+            HttpStatusCode.OK);
+        var after = await Send<DecisionModelState>(client.Get(Route(owner.SpaceId)), HttpStatusCode.OK);
+        var stored = await InSpace(owner.SpaceId, owner.UserId, async services =>
+            (await services.GetRequiredService<DroverDbContext>().Spaces
+                .SingleAsync(space => space.Id == owner.SpaceId, Token)).Settings.FastComputerUse);
+
+        before.FastComputerUse.Should().BeFalse();
+        changed.Enabled.Should().BeTrue();
+        after.FastComputerUse.Should().BeTrue();
+        stored.Should().BeTrue();
     }
 
     #endregion

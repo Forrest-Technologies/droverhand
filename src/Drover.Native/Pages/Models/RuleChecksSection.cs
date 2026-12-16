@@ -19,6 +19,14 @@ internal sealed class RuleChecksSection : Grid
 
     private readonly TextBlock busy = PageParts.Waiting(string.Empty);
 
+    private readonly Switch fastComputerUse = new() { Label = RuleChecksViewModel.FastComputerUseLabel };
+
+    private readonly TextBlock fastComputerUseAbout = Styles.Text(null, "DvTextSecondary");
+
+    private readonly StatusNote fastComputerUseProblem = new() { Kind = NoteKind.Danger };
+
+    private readonly TextBlock fastComputerUseBusy = PageParts.Waiting(string.Empty);
+
     private readonly Select provider = new() { Label = "Provider" };
 
     private readonly Select modelChoice = new() { Label = "Model" };
@@ -83,6 +91,8 @@ internal sealed class RuleChecksSection : Grid
 
     private bool refreshingConfiguration;
 
+    private bool refreshingFastComputerUse;
+
     #endregion
 
     #region Constructors
@@ -125,8 +135,21 @@ internal sealed class RuleChecksSection : Grid
         replace = PageParts.Action("Replace key", StartReplacement, Refresh);
         remove = PageParts.Action("Disconnect", model.OpenDisconnect, Refresh, kind: ButtonKind.Danger);
         actions = PageParts.Row(retry, connect, edit, test, replace, remove);
+        fastComputerUse.RegisterPropertyChangedCallback(Switch.ValueProperty, async (_, _) =>
+        {
+            if (!refreshingFastComputerUse && fastComputerUse.Value != model.FastComputerUse)
+            {
+                var pending = model.SetFastComputerUse(fastComputerUse.Value);
+                Refresh();
+                await pending;
+                Refresh();
+            }
+        });
         Children.Add(PageParts.Card(
-            PageParts.CardTitle("Rule checks"), details, summary, checkedAt, sectionProblem, testResult, busy,
+            PageParts.CardTitle("Computer use"), fastComputerUse, fastComputerUseAbout,
+            fastComputerUseProblem, fastComputerUseBusy));
+        Children.Add(PageParts.Card(
+            PageParts.CardTitle("Decision model"), details, summary, checkedAt, sectionProblem, testResult, busy,
             actions));
         Children.Add(configure);
         Children.Add(replacement);
@@ -273,7 +296,19 @@ internal sealed class RuleChecksSection : Grid
 
     private void Refresh()
     {
-        var connection = model.State is { JudgedRulesAllowed: true } ? model.Connection : null;
+        refreshingFastComputerUse = true;
+        fastComputerUse.Value = model.FastComputerUse;
+        fastComputerUse.IsEnabled = model.CanChangeFastComputerUse && !model.Busy;
+        SetText(fastComputerUseAbout, FastComputerUseWords());
+        fastComputerUseProblem.Text = model.FastComputerUseProblem;
+        SetText(fastComputerUseBusy, model.BusyWords?.Contains("fast computer use", StringComparison.Ordinal) == true
+            ? model.BusyWords
+            : null);
+        refreshingFastComputerUse = false;
+
+        var connection = model.State is { JudgedRulesAllowed: true } or { FastComputerUseAllowed: true }
+            ? model.Connection
+            : null;
         var dialogOpen = model.Editing || model.Replacing || model.ConfirmingDisconnect;
         SetText(details, StateWords());
         summary.Children.Clear();
@@ -303,10 +338,24 @@ internal sealed class RuleChecksSection : Grid
         RefreshDialogs();
     }
 
+
+    private string FastComputerUseWords() => model.State switch
+    {
+        null => "Loading computer use settings.",
+        _ when !model.CanManage => RuleChecksViewModel.FastComputerUseMember,
+        { FastComputerUseAllowed: false } => RuleChecksViewModel.FastComputerUseServerOff,
+        { Connection.Status: "ready" } => RuleChecksViewModel.FastComputerUseAbout,
+        { FastComputerUse: true } =>
+            $"{RuleChecksViewModel.FastComputerUseAbout} The decision model must be ready before bots can use it.",
+        _ => RuleChecksViewModel.FastComputerUseNeedsModel,
+    };
+
     private string? StateWords() => model.State switch
     {
         null when model.LoadProblem is not null => "DroverHand could not load rule checks.",
         null => null,
+        { JudgedRulesAllowed: false, FastComputerUseAllowed: true, Connection: null } =>
+            "Rule checks are turned off on this server. Connect a decision model here to use fast computer use.",
         { JudgedRulesAllowed: false } => "Rule checks are turned off on this server.",
         { Connection: not null } => null,
         { Kinds.Count: 0 } => "This server offers no decision model.",

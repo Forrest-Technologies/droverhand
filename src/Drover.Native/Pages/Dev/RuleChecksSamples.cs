@@ -36,16 +36,16 @@ internal static class RuleChecksSamples
         return
         [
             Sample("Sample: connect or see a failed test", new SampleServer()
-                .Answer("GET", path, new DecisionModelState(null, 0, kinds, true))
+                .Answer("GET", path, new DecisionModelState(null, 0, kinds, true, FastComputerUseAllowed: true))
                 .Answer("PUT", path, pending)
                 .Answer("POST", $"{path}/test", failure)),
             Sample("Sample: tested connection", new SampleServer()
-                .Answer("GET", path, new DecisionModelState(ready, 2, kinds, true))
+                .Answer("GET", path, new DecisionModelState(ready, 2, kinds, true, FastComputerUseAllowed: true))
                 .Answer("POST", $"{path}/test", new DecisionModelTestResponse(true, null, "Connected. Answered in 32 ms.", ready))
                 .Answer("PUT", $"{path}/key", pending)
                 .Answer("DELETE", path, new { })),
             Sample("Sample: read-only", new SampleServer()
-                .Answer("GET", path, new DecisionModelState(ready, 2, kinds, true)), "member"),
+                .Answer("GET", path, new DecisionModelState(ready, 2, kinds, true, FastComputerUseAllowed: true)), "member"),
             Sample("Sample: turned off by policy", new SampleServer()
                 .Answer("GET", path, new DecisionModelState(null, 0, [], false))),
             Sample("Sample: loading", new SampleServer().Hold("GET", path)),

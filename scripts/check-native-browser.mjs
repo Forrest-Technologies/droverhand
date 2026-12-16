@@ -969,6 +969,7 @@ try {
             const readyDecision = { kind: 'typesafe', displayName: 'TypeSafe', model: 'jev-latest', hasKey: true,
                 status: 'ready', testedAt: '2026-11-28T14:05:00Z' };
             let decisionConnection = null;
+            let fastComputerUse = false;
             let decisionTests = 0;
             let finishDecisionTest;
             const decisionTestGate = new Promise(resolve => { finishDecisionTest = resolve; });
@@ -1389,8 +1390,13 @@ try {
                         body = decisionConnection;
                     } else {
                         body = { connection: current === 'rule-checks-member' ? readyDecision : decisionConnection,
-                            judgedRules: 2, kinds: decisionKinds, judgedRulesAllowed: current !== 'rule-checks-off' };
+                            judgedRules: 2, kinds: decisionKinds, judgedRulesAllowed: current !== 'rule-checks-off',
+                            fastComputerUse, fastComputerUseAllowed: current !== 'rule-checks-off' };
                     }
+                }
+                else if (address === `${decisionPath}/fast-computer-use` && method === 'PUT') {
+                    fastComputerUse = route.request().postDataJSON().enabled;
+                    body = { enabled: fastComputerUse };
                 }
                 else if (address === `${decisionPath}/test`) {
                     if (++decisionTests === 1) {
@@ -2320,6 +2326,15 @@ try {
                 if (name === 'bot-editor-tools') {
                     await page.getByRole('button', { name: 'Tools, 1 allowed · 1 ask first', exact: true }).dispatchEvent('click');
                     await page.getByRole('group', { name: 'Every tool in Built in for Sample bot', exact: true }).waitFor({ state: 'attached' });
+                    const permissionSearch = page.getByRole('textbox', { name: 'Search permissions', exact: true });
+                    await permissionSearch.fill('file writer');
+                    await page.getByText('Sample file writer', { exact: true }).waitFor({ state: 'attached' });
+                    assert.equal(await page.getByText('Sample current time', { exact: true }).count(), 0);
+                    await permissionSearch.fill('not a permission');
+                    await page.getByText('No permissions match “not a permission”. Try another name or description.', { exact: true })
+                        .waitFor({ state: 'attached' });
+                    await permissionSearch.fill('');
+                    await page.getByText('Sample current time', { exact: true }).waitFor({ state: 'attached' });
                     await page.getByRole('button', { name: 'Sample tools, 1 of 2 on', exact: true }).dispatchEvent('click');
                     const serverTools = page.getByRole('group', { name: 'Every tool in Sample tools for Sample bot', exact: true });
                     await serverTools.waitFor({ state: 'attached' });
@@ -4907,7 +4922,7 @@ async function checkRuleChecks(page, width, theme, finishTest) {
     const decisionUpdate = () => page.waitForRequest(
         sent => sent.method() === 'PUT' && new URL(sent.url()).pathname.endsWith('/decision-model'));
 
-    await page.getByRole('heading', { name: 'Rule checks', exact: true }).waitFor({ state: 'attached' });
+    await page.getByRole('heading', { name: 'Decision model', exact: true }).waitFor({ state: 'attached' });
     await connect.waitFor({ state: 'attached' });
     await capture('empty');
     await connect.press('Enter');
@@ -4947,6 +4962,17 @@ async function checkRuleChecks(page, width, theme, finishTest) {
     assert((await retry).postDataJSON().apiKey === payload, 'Keyboard submit must send the retained key');
     await waitForShown(page, 'Connected. Answered in 37 ms.');
     await provider.waitFor({ state: 'detached' });
+    const fastMode = page.getByLabel('Fast computer use', { exact: true });
+    for (const enabled of [true, false]) {
+        const saved = page.waitForResponse(response => response.request().method() === 'PUT'
+            && new URL(response.url()).pathname.endsWith('/decision-model/fast-computer-use'));
+        await fastMode.press('Space');
+        const response = await saved;
+        assert(response.ok());
+        assert.deepEqual(response.request().postDataJSON(), { enabled });
+        await shown(page, enabled ? 'Turning on fast computer use.' : 'Turning off fast computer use.')
+            .waitFor({ state: 'detached' });
+    }
     await capture('connected');
     await button('Replace key').press('Enter');
     const newKey = page.getByLabel('New key', { exact: true });

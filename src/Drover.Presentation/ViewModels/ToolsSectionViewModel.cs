@@ -38,6 +38,8 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
 
     public static string NoReadingTools => "No tools in this group are marked read-only.";
 
+    public static string SearchLabel => "Search permissions";
+
     public bool ModelCallsTools => editor.ModelCallsTools;
 
     public bool Loading => editor.Tools is null;
@@ -45,6 +47,12 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
     public string? Problem { get; private set; }
 
     public string? Announcement { get; private set; }
+
+    public string SearchWords { get; private set; } = string.Empty;
+
+    public bool Searching => SearchWords.Length > 0;
+
+    public string NoMatches => $"No permissions match “{SearchWords}”. Try another name or description.";
 
     /// <summary>The tool a change is being asked for, whose controls wait meanwhile.</summary>
     public Guid? Busy { get; private set; }
@@ -59,16 +67,16 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
 
     // Built-in tools first, then the tools for the person's own computers and phones, so they can be found and set
     // together, then a group for each connection, in the order the server lists them.
-    public IReadOnlyList<ToolGroup> Groups =>
-    [
-        new("Built in", null, null, [.. editor.Tools!.Where(tool => tool.Source is "builtin" && !IsComputerTool(tool))]),
-        .. ComputerGroup(),
-        .. editor.ToolConnections.Select(connection => new ToolGroup(
-            connection.Name,
-            connection.Id,
-            connection.Status is ConnectionStatuses.Ready ? null : connection.LastError,
-            [.. editor.Tools!.Where(tool => tool.ConnectionId == connection.Id)])),
-    ];
+    public IReadOnlyList<ToolGroup> Groups
+    {
+        get
+        {
+            var groups = AllGroups();
+            return Searching
+                ? [.. groups.Select(Matching).Where(group => group.Tools.Count > 0)]
+                : groups;
+        }
+    }
 
     public bool NoConnectionsShown => editor.ToolConnections.Count == 0;
 
@@ -88,6 +96,10 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
     }
 
     public static string Empty(ToolGroup group) => $"{group.Name} lists no tools.{(group.Problem is null ? null : $" {group.Problem}")}";
+
+    public string GroupDetail(ToolGroup group) => Searching
+        ? group.Tools.Count == 1 ? "1 match" : $"{group.Tools.Count} matches"
+        : Count(group);
 
     public static string Facts(BotToolEntry tool) => $"{tool.Name} · {Sensitivity(tool)}";
 
@@ -113,6 +125,19 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
     public static string DecisionModelAddress => Addresses.Models;
 
     public static bool NeedsDecisionModel(BotToolEntry tool) => tool.Setup is ToolSetup.DecisionModel;
+
+    /// <summary>Shows only permissions whose displayed name, tool name, or description contains the typed words.</summary>
+    public void Search(string words)
+    {
+        var wanted = words.Trim();
+        if (SearchWords == wanted)
+        {
+            return;
+        }
+
+        SearchWords = wanted;
+        editor.Notify();
+    }
 
     /// <summary>Why no grant makes this tool usable here, when the answer is not something this screen can fix.</summary>
     public static string? NotOffered(BotToolEntry tool) =>
@@ -270,6 +295,25 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
             yield return new ToolGroup(ComputersGroup, null, null, tools);
         }
     }
+
+    private IReadOnlyList<ToolGroup> AllGroups() =>
+    [
+        new("Built in", null, null, [.. editor.Tools!.Where(tool => tool.Source is "builtin" && !IsComputerTool(tool))]),
+        .. ComputerGroup(),
+        .. editor.ToolConnections.Select(connection => new ToolGroup(
+            connection.Name,
+            connection.Id,
+            connection.Status is ConnectionStatuses.Ready ? null : connection.LastError,
+            [.. editor.Tools!.Where(tool => tool.ConnectionId == connection.Id)])),
+    ];
+
+    private ToolGroup Matching(ToolGroup group) => group with
+    {
+        Tools = [.. group.Tools.Where(tool =>
+            tool.Title.Contains(SearchWords, StringComparison.OrdinalIgnoreCase)
+            || tool.Name.Contains(SearchWords, StringComparison.OrdinalIgnoreCase)
+            || tool.Description.Contains(SearchWords, StringComparison.OrdinalIgnoreCase))],
+    };
 
     private static IEnumerable<BotToolEntry> Settable(ToolGroup group) => group.Tools.Where(tool => tool.State is not "missing");
 

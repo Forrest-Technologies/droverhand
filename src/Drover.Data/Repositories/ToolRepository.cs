@@ -87,6 +87,10 @@ public sealed class ToolRepository(DroverDbContext db)
     public Task<List<Tool>> ListBuiltinTools(CancellationToken cancellationToken) =>
         db.Tools.Where(tool => tool.SourceKind == ToolSourceKind.Builtin).ToListAsync(cancellationToken);
 
+    public Task<Tool?> FindBuiltinTool(string name, CancellationToken cancellationToken) =>
+        db.Tools.AsNoTracking().SingleOrDefaultAsync(
+            tool => tool.SourceKind == ToolSourceKind.Builtin && tool.Name == name, cancellationToken);
+
     /// <summary>Every tool the bot has an effective grant for, whatever the effect.</summary>
     /// <summary>The tools that tool connections of this space have listed, by connection and name.</summary>
     public Task<List<Tool>> ListConnectionTools(CancellationToken cancellationToken) =>
