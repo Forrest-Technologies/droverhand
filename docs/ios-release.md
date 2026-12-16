@@ -18,8 +18,23 @@ Run **Actions → release → Run workflow** on a branch to build the Apple Sili
 | `IOS_ASC_KEY_ID` | API key ID |
 | `IOS_ASC_ISSUER_ID` | App Store Connect issuer ID |
 
-Push a version tag such as `v1.2.3-preview.1` at a commit on `main`. A reviewer approves the protected `release` environment. The workflow uses `1.2.3` as the marketing version and the Actions run number as the build number. It verifies the signed IPA and embedded profile, attests the IPA, and uploads it to App Store Connect. Once processing succeeds, select the build in TestFlight and add it to the internal testing group. Apple may require beta review for external testers.
+## Send a develop build to TestFlight
 
-With all six secrets absent, the workflow skips signing and TestFlight while the desktop release can proceed. A partial set fails the iOS signing job. If Apple has already accepted a build number, use a new preview tag for another upload. Re-run a failed job on the same tag only if Apple has yet to accept the build.
+After the change has merged and checks pass, choose a reviewed commit on `develop`. Confirm that the `v*` tag ruleset restricts creation to maintainers and that the `release` environment requires approval. Use a new tag of the form `vMAJOR.MINOR.PATCH-ios-preview.N`. This example tags the latest fetched commit after you review its hash.
+
+```bash
+git fetch origin develop
+git log -1 --oneline origin/develop
+git tag -a v0.1.0-ios-preview.1 origin/develop -m "iOS TestFlight preview 1"
+git push origin refs/tags/v0.1.0-ios-preview.1
+```
+
+Open **Actions → release** for the tag. The workflow checks tag protection and ancestry, then builds the simulator app. Review the tagged commit before approving each `release` deployment for signing and upload. The workflow verifies the signed IPA and embedded profile, attests the IPA and uploads it to App Store Connect. Missing or partial signing credentials fail an iOS preview. This path skips desktop, Android, connector, source packaging and the full solution test suite. It publishes no GitHub release or update feed.
+
+The example sets the marketing version to `0.1.0`. The Actions run number supplies the build number. After processing, verify the build in the internal TestFlight group and assign it manually if automatic distribution is off. Install it on an iPhone and check that the Connect screen opens. If Apple has accepted a build number, push a fresh preview tag for the next upload. Retry a failed job on the same tag only before acceptance.
+
+## Full releases
+
+Tags such as `v1.2.3` and `v1.2.3-preview.1` require a commit on `main`. They also run the desktop release process. With all six iOS secrets absent, a full release skips TestFlight. A partial set fails the iOS signing job.
 
 Replace the certificate and profile together before either expires. Rotate an API key by adding the new key and ID before revoking the old key. The only application-specific entitlement is access to DroverHand's own keychain group for storing sign-in across launches. The signing check allows Apple's required App Store signing entitlements and rejects unexpected app entitlements.

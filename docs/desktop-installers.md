@@ -67,7 +67,7 @@ gh attestation verify drover-connector-v1.2.3-linux-x64.tar.gz \
 
 ## Maintainer release setup
 
-The `release` workflow builds on GitHub-hosted runners. Run **Actions → release → Run workflow** on a branch to build the Windows MSIX, macOS DMG, Linux DEB and AppImage, Android APK, and iOS Simulator app for testing. The workflow attests the unsigned desktop packages. It cannot publish a GitHub release. Version tags at commits on `main` may publish releases after the signing jobs pass through the protected `release` environment.
+The `release` workflow builds on GitHub-hosted runners. Run **Actions → release → Run workflow** on a branch to build the Windows MSIX, macOS DMG, Linux DEB and AppImage, Android APK, and iOS Simulator app for testing. The workflow attests the unsigned desktop packages. It cannot publish a GitHub release. Version tags at commits on `main` may publish releases after the signing jobs pass through the protected `release` environment. A protected `vX.Y.Z-ios-preview.N` tag on `develop` runs only the [iOS TestFlight path](ios-release.md) and publishes no desktop package.
 
 Add these environment secrets when signing material exists.
 

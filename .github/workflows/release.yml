@@ -1,5 +1,6 @@
 # Manual runs produce unsigned desktop and iOS simulator artifacts. Protected version tags enter the release environment, where
 # complete secret sets enable signing. Missing secret sets keep the package and its filename explicitly unsigned.
+# Protected vX.Y.Z-ios-preview.N tags on develop run only the iOS jobs. Full releases require main.
 name: release
 
 on:
@@ -33,6 +34,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       channel: ${{ steps.version.outputs.channel }}
+      scope: ${{ steps.version.outputs.scope }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,14 +49,28 @@ jobs:
             echo "::error::Choose a branch or commit for a manual dry run."
             exit 1
           fi
+          scope=full
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?)$ ]]; then
-              echo "::error::Use a tag like v1.2.3 or v1.2.3-preview.1."
+            if [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+-ios-preview\.[0-9]+)$ ]]; then
+              version=${BASH_REMATCH[1]}
+              if [[ "$GITHUB_REF_PROTECTED" != true ]]; then
+                echo "::error::An iOS preview requires a protected version tag."
+                exit 1
+              fi
+              scope=ios
+              branch=develop
+            elif [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?)$ ]]; then
+              version=${BASH_REMATCH[1]}
+              branch=main
+            else
+              echo "::error::Use v1.2.3, v1.2.3-preview.1 or v1.2.3-ios-preview.1."
               exit 1
             fi
-            version=${BASH_REMATCH[1]}
-            git fetch origin main --depth=200
-            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+            # The full checkout includes both remote branches and their history.
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$branch"; then
+              echo "::error::The tagged commit must be on $branch."
+              exit 1
+            fi
           else
             version=$REQUESTED_VERSION
             if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]; then
@@ -62,12 +78,14 @@ jobs:
               exit 1
             fi
           fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           [[ "$version" == *-* ]] && channel=preview || channel=stable
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
   source:
     name: Source, SBOM and tests
+    if: needs.metadata.outputs.scope == 'full'
     needs: metadata
     runs-on: ubuntu-24.04
     # The release runs the full suite on one runner. PR CI shards the server tests.
@@ -131,6 +149,7 @@ jobs:
 
   linux-build:
     name: Build unsigned Linux package
+    if: needs.metadata.outputs.scope == 'full'
     needs: metadata
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -196,6 +215,7 @@ jobs:
 
   windows-build:
     name: Build unsigned Windows package
+    if: needs.metadata.outputs.scope == 'full'
     needs: metadata
     runs-on: windows-2025
     timeout-minutes: 35
@@ -254,6 +274,7 @@ jobs:
 
   macos-build:
     name: Build unsigned macOS package
+    if: needs.metadata.outputs.scope == 'full'
     needs: metadata
     runs-on: macos-15
     timeout-minutes: 35
@@ -319,6 +340,7 @@ jobs:
 
   connector-build:
     name: Build drover-connector (${{ matrix.rid }})
+    if: needs.metadata.outputs.scope == 'full'
     needs: metadata
     strategy:
       matrix:
@@ -395,8 +417,9 @@ jobs:
 
   linux-finalize:
     name: Sign or label Linux package
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: linux-build
+    # A custom if replaces success(), so an iOS preview must name the full scope or this job still starts.
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.metadata.outputs.scope == 'full'
+    needs: [metadata, linux-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
@@ -460,8 +483,8 @@ jobs:
 
   windows-finalize:
     name: Sign or label Windows package
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: windows-build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.metadata.outputs.scope == 'full'
+    needs: [metadata, windows-build]
     runs-on: windows-2025
     timeout-minutes: 15
     environment: release
@@ -543,7 +566,7 @@ jobs:
 
   macos-finalize:
     name: Sign, notarize or label macOS package
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.metadata.outputs.scope == 'full'
     needs: [metadata, macos-build]
     runs-on: macos-15
     timeout-minutes: 30
@@ -642,7 +665,7 @@ jobs:
 
   update-feed:
     name: Sign desktop update feed
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.metadata.outputs.scope == 'full'
     needs: [metadata, linux-finalize, windows-finalize, macos-finalize]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -788,6 +811,7 @@ jobs:
       - name: Check iOS signing setup
         id: signing
         env:
+          SCOPE: ${{ needs.metadata.outputs.scope }}
           IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
@@ -803,7 +827,13 @@ jobs:
             fi
           done
           case "$count" in
-            0) echo "::notice::iOS signing secrets are absent. TestFlight upload is disabled." ;;
+            0)
+              if [[ "$SCOPE" == ios ]]; then
+                echo "::error::An iOS preview requires signing secrets. See docs/ios-release.md."
+                exit 1
+              fi
+              echo "::notice::iOS signing secrets are absent. TestFlight upload is disabled."
+              ;;
             6) echo 'enabled=true' >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::iOS signing secrets are incomplete. See docs/ios-release.md."; exit 1 ;;
           esac
@@ -888,7 +918,7 @@ jobs:
 
   publish:
     name: Publish release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.metadata.outputs.scope == 'full'
     needs: [metadata, source-attest, connector-attest, linux-finalize, windows-finalize, macos-finalize, update-feed]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
