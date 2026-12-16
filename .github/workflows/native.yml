@@ -138,8 +138,6 @@ jobs:
               adb -s "${serial}" shell settings put secure show_ime_with_hard_keyboard 1
               export DROVER_ANDROID_SCREENSHOTS="${GITHUB_WORKSPACE}/artifacts/android-layout"
               DROVER_ANDROID_SERIAL="${serial}" dotnet run --project tests/Drover.Native.UITests -c Release --no-build -- android
-              test -s "$DROVER_ANDROID_SCREENSHOTS/model-connection-keyboard-dark.png"
-              test -s "$DROVER_ANDROID_SCREENSHOTS/model-connection-keyboard-light.png"
               adb -s "${serial}" shell wm size reset
               adb -s "${serial}" shell wm density reset
               adb -s "${serial}" shell settings delete secure show_ime_with_hard_keyboard

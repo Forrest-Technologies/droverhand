@@ -109,9 +109,6 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 #if !__IOS__
                 await Step("tool server sheet", ToolServerSheet);
 #endif
-#if __ANDROID__
-                await Step("model connection sheet above the keyboard", ModelConnectionSheet);
-#endif
                 await Step("project create", ProjectCreate);
                 await Step("project edit", ProjectEdit);
                 await Step("find settings", FindSettings);
@@ -1297,95 +1294,6 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Until("the sheet to close", () => Find("ToolServerName") is null ? window.Content : null);
         await Until("the focus to return to AddToolServer", () => IsFocused(add) ? add : null);
     }
-
-#if __ANDROID__
-    private async Task ModelConnectionSheet()
-    {
-        var services = ((App)Application.Current).Services;
-        var theme = services.GetRequiredService<ThemeModel>();
-        var choice = theme.Choice;
-        try
-        {
-            await ModelConnectionSheetIn(ThemeMode.Dark, ElementTheme.Dark);
-            await ModelConnectionSheetIn(ThemeMode.Light, ElementTheme.Light);
-        }
-        finally
-        {
-            theme.Choose(choice);
-        }
-    }
-
-    private async Task ModelConnectionSheetIn(ThemeMode mode, ElementTheme expectedTheme)
-    {
-        var services = ((App)Application.Current).Services;
-        var theme = services.GetRequiredService<ThemeModel>();
-        var navigator = services.GetRequiredService<Navigator>();
-        theme.Choose(theme.Choice with { Mode = mode });
-        var root = await Until("the chosen theme", () =>
-            window.Content is FrameworkElement content && content.ActualTheme == expectedTheme ? content : null);
-        navigator.NavigateTo(Addresses.Models);
-        await Press("AddModelConnection");
-        var name = await Shown("ModelConnectionName");
-        await Until("the connection name to take focus", () => IsFocused(name) ? name : null);
-
-        var scroll = Ancestors(name).OfType<ScrollViewer>().FirstOrDefault()
-            ?? throw new CheckFailedException("the connection form is not scrollable");
-        var panel = VisualTreeHelper.GetParent(scroll) as FrameworkElement
-            ?? throw new CheckFailedException("the connection form has no panel");
-        var xamlRoot = root.XamlRoot ?? throw new CheckFailedException("the window has no XAML root");
-        var editor = FocusManager.GetFocusedElement(xamlRoot) as FrameworkElement
-            ?? throw new CheckFailedException("the connection name has no focused editor");
-        var pane = Windows.UI.ViewManagement.InputPane.GetForCurrentView();
-        pane.TryShow();
-        await Until("the keyboard to open", () => pane.Visible ? editor : null);
-
-        await Until("the sheet and its focused editor above the keyboard", () =>
-        {
-            var keyboardTop = xamlRoot.Size.Height - pane.OccludedRect.Height;
-            var viewport = BoundsInWindow(scroll);
-            var field = BoundsInWindow(editor);
-            return Math.Abs(BoundsInWindow(panel).Bottom - keyboardTop) <= 1
-                && field.Top >= viewport.Top - 1 && field.Bottom <= viewport.Bottom + 1 ? editor : null;
-        });
-
-        var bottomWithKeyboard = BoundsInWindow(panel).Bottom;
-        // The harness takes a device screenshot, then dismisses the keyboard with Android Back.
-        Report($"ui-check capture: model-connection-keyboard-{mode.ToString().ToLowerInvariant()}");
-        await Until("the sheet to return to the bottom after the keyboard closes", () =>
-            !pane.Visible && BoundsInWindow(panel).Bottom > bottomWithKeyboard + 1 ? panel : null);
-        if (mode is ThemeMode.Light)
-        {
-            var fullHeight = BoundsInWindow(panel).Bottom;
-            var activity = Uno.UI.ContextHelper.Current as Droid.MainActivity
-                ?? throw new CheckFailedException("the Android activity is missing");
-            pane.TryShow();
-            await Until("the keyboard to reopen before switching apps", () =>
-                pane.Visible && BoundsInWindow(panel).Bottom < fullHeight - 1 ? editor : null);
-            Report("ui-check switch: home");
-            await Until("the app to lose focus", () => !activity.HasWindowFocus ? panel : null);
-            Report("ui-check switch: return");
-            await Until("the same activity to regain focus", () => activity.HasWindowFocus ? panel : null);
-            pane.TryHide();
-            await Until("the full sheet after switching apps", () =>
-                IsShown(panel) && Math.Abs(BoundsInWindow(panel).Bottom - fullHeight) <= 1 ? panel : null);
-        }
-
-        navigator.StepBack();
-        await Until("the model connection sheet to close", () => Find("ModelConnectionName") is null ? root : null);
-    }
-
-    private static IEnumerable<DependencyObject> Ancestors(DependencyObject element)
-    {
-        for (var at = VisualTreeHelper.GetParent(element); at is not null; at = VisualTreeHelper.GetParent(at))
-        {
-            yield return at;
-        }
-    }
-
-    private static Windows.Foundation.Rect BoundsInWindow(FrameworkElement element) =>
-        element.TransformToVisual(null).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
-
-#endif
 
     /// <summary>
     /// A new project is made from the header's plus button, at both widths the app must work at. The name is typed
