@@ -42,6 +42,21 @@ public static class LocalScreenTools
     /// </summary>
     public const string PilotName = "local.pilot";
 
+    /// <summary>
+    /// What a run is told when the fast lane is offered: work on the person's screen goes through it, and the bot's
+    /// model drives one call at a time only where the fast lane handed a step back.
+    /// </summary>
+    public const string PilotRunGuidance = """
+        This space has a fast decision model, so work on the person's own screen goes through local_pilot, always.
+        Do not click, type, press keys, scroll or read screen after screen one call at a time: that is slow, and the
+        person is waiting. Open the app or link, read the window once to learn it, then hand everything that follows
+        to one local_pilot call: exact steps where you know the control, steps in words where you do not, and a
+        collect step for anything to find or compare in a list, a feed or search results. When several computers
+        are connected, name the one you mean in computer on the first call. Use the single screen tools only for
+        the one step local_pilot handed back (a commit step, needs_planner, needs_person), then go back to
+        local_pilot for the rest.
+        """;
+
     public const string NeverAPassword =
         "Never type a password. Ask the person in the conversation to type it on their own screen, then continue.";
 
