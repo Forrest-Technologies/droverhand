@@ -296,7 +296,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
     public string? Problem => problem;
 
-    public string? Notice => reconnecting ?? notice ?? (ContextCleared ? ChatRows.ContextClearedNotice : null);
+    public string? Notice => reconnecting ?? notice;
 
     /// <summary>True while the bot is given only what came after the person cleared this conversation's context.</summary>
     public bool ContextCleared => thread?.ContextFromPosition is not null;
