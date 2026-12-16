@@ -74,7 +74,29 @@ public sealed record PilotAnswer(bool Done, string? Refusal = null, string? Code
 public sealed record PilotDevice(
     Func<string, CancellationToken, Task<PilotAnswer>> ReadTree,
     Func<string, CancellationToken, Task<PilotAnswer>> Look,
-    Func<PilotAction, CancellationToken, Task<PilotAnswer>> Act);
+    Func<PilotAction, CancellationToken, Task<PilotAnswer>> Act)
+{
+    #region Properties
+
+    /// <summary>
+    /// Sends several actions as one job the computer carries out by itself, and brings back the screen as it is after
+    /// them. Null where there is no such job. An older computer answers that it does not know it.
+    /// </summary>
+    public Func<PilotBatch, CancellationToken, Task<PilotBatchAnswer>>? Queue { get; init; }
+
+    #endregion
+}
+
+
+/// <summary>Actions for the computer to carry out in order without asking between them, and whether a picture is wanted after.</summary>
+public sealed record PilotBatch(string Window, IReadOnlyList<LocalScreenQueueStep> Steps, bool Picture);
+
+
+/// <summary>
+/// What a batch came to: how many of its steps were done, why it ended in a word of <see cref="ScreenQueueStops"/>,
+/// and the screen after it. <see cref="Known"/> is false for a computer too old to know the job, which did nothing.
+/// </summary>
+public sealed record PilotBatchAnswer(bool Known, int Ran, string Stop, PilotAnswer Screen);
 
 
 /// <summary>What the watcher is shown: where the fast lane is, what it did since the last look, and the screen now.</summary>
@@ -125,6 +147,12 @@ public sealed record PilotContext
     /// why not. It is the same gate, with the same arguments, as a single call of the screen tool the action stands for.
     /// </summary>
     public Func<PilotAction, CancellationToken, Task<string?>> MayAct { get; init; } = (_, _) => Task.FromResult<string?>(null);
+
+    /// <summary>
+    /// Asks the tool gate about one step of a batch, as the call of the screen tool it stands for. Null when it would
+    /// run. Asked for every step before the batch is sent, since the computer does not ask between them.
+    /// </summary>
+    public Func<string, LocalScreenQueueStep, CancellationToken, Task<string?>> MayStep { get; init; } = (_, _, _) => Task.FromResult<string?>(null);
 
     /// <summary>Counts a step against the run's own limits: null to go on, or the sentence that says which is spent.</summary>
     public Func<Task<string?>> Spend { get; init; } = () => Task.FromResult<string?>(null);
@@ -238,6 +266,15 @@ public sealed class PilotOptions
 
     /// <summary>Columns and rows of the grid a picture is read through when the provider cannot give a box.</summary>
     public int GridSide { get; set; } = 6;
+
+    /// <summary>
+    /// How many steps after the current one the decision model is asked about in the same request, to send with it
+    /// when their controls are already on the screen. Zero asks about one step at a time.
+    /// </summary>
+    public int Ahead { get; set; } = 3;
+
+    /// <summary>How sure the decision model must be of a later step's control for the step to be sent ahead.</summary>
+    public double AheadTarget { get; set; } = 0.8;
 
     #endregion
 }

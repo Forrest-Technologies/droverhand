@@ -115,7 +115,7 @@ public sealed class ScreenDescriber(
     /// <summary>The request the reader is sent: the fixed instruction, and one user message with the screen's size, the question as data, and the picture.</summary>
     public static ModelChatRequest Request(SandboxScreenshot shot, string? question) =>
         new(
-            [new ModelChatMessage("user", [new ModelText(Framing(shot, question)), new ModelData(shot.Png, "image/png")])],
+            [new ModelChatMessage("user", [new ModelText(Framing(shot, question)), new ModelData(shot.Png, PictureFormat.MediaType(shot.Png) ?? PictureFormat.Png)])],
             new ModelChatOptions { Instructions = Instruction, MaxOutputTokens = MaxAnswerTokens });
 
     /// <summary>

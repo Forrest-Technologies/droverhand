@@ -124,6 +124,10 @@ public sealed class ScreenJobs(
 
     public const string FailedSentence = "The screen could not do that.";
 
+    public const string QueueTimeSentence = "The steps took too long together, so the rest were not done.";
+
+    public const string LockedQueueSentence = "The computer was locked, so the rest of the steps were not done.";
+
     /// <summary>What a bot is called when a screen job carries no name for it, as from an older server.</summary>
     public const string UnnamedBot = "A bot";
 
@@ -149,6 +153,12 @@ public sealed class ScreenJobs(
 
     public const string DirectionSentence = "The direction is up, down, left or right.";
 
+    public const string QueueMixSentence =
+        "A queue acts by points in a picture or by the window's tree, not both. Send them as two queues.";
+
+    public const string TouchSentence =
+        $"A touch is 1 to 5 fingers, each through 1 to 16 places, and lasts at most 30 seconds. Only a touch of one finger holds still first.";
+
     public const string OpenWhatSentence = "Give app, the name of an app as the computer shows it, or link, a web link. Not both.";
 
     public const string WebLinkSentence = "The link is a web link that starts with https:// or http://.";
@@ -170,6 +180,14 @@ public sealed class ScreenJobs(
 
     /// <summary>The most characters of a window's tree that are sent, so a result stays within what the server takes.</summary>
     public const int MaxTreeCharacters = 200_000;
+
+    /// <summary>The longest a queue lets the screen settle before it reads it for the result, in milliseconds.</summary>
+    public const int MaxSettleMs = 2000;
+
+    /// <summary>How often a queue step that watches reads the window's tree again.</summary>
+    public static readonly TimeSpan WatchEvery = TimeSpan.FromMilliseconds(80);
+
+    public static readonly TimeSpan MaxQueueTime = TimeSpan.FromMilliseconds(ConnectorLimits.MaxQueueMs);
 
     /// <summary>How long after its last screen job a session ends.</summary>
     public static readonly TimeSpan SessionIdle = TimeSpan.FromSeconds(120);
@@ -243,7 +261,7 @@ public sealed class ScreenJobs(
 
     public static bool IsScreenJob(string kind) =>
         kind is ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenTree
-            or ConnectorJobKinds.ScreenClick or ConnectorJobKinds.ScreenRepeat
+            or ConnectorJobKinds.ScreenClick or ConnectorJobKinds.ScreenRepeat or ConnectorJobKinds.ScreenQueue
             or ConnectorJobKinds.ScreenType or ConnectorJobKinds.ScreenKey or ConnectorJobKinds.ScreenScroll
             or ConnectorJobKinds.ScreenOpen or ConnectorJobKinds.ScreenClipboardRead or ConnectorJobKinds.ScreenClipboardWrite
             or ConnectorJobKinds.ScreenNotifications;
@@ -667,12 +685,15 @@ public sealed class ScreenJobs(
         bool action,
         CancellationToken cancellationToken)
     {
+        var queued = kind is ConnectorJobKinds.ScreenQueue;
+        LocalJobOutcome Answer(string sentence, string? code = null) => queued ? Unqueued(sentence, code) : Refused(action, sentence, code);
+
         try
         {
             // The person may have paused the screen while this job waited its turn.
             if (WhilePaused(asking, caller, action) is { } stopped)
             {
-                return Refused(action, stopped, ConnectorRefusalCodes.Paused);
+                return Answer(stopped, ConnectorRefusalCodes.Paused);
             }
 
             var job = kind switch
@@ -685,6 +706,7 @@ public sealed class ScreenJobs(
                 ConnectorJobKinds.ScreenKey => Key(Read<LocalScreenKeyJob>(request), false),
                 ConnectorJobKinds.ScreenRepeat => Key(Read<LocalScreenKeyJob>(request), true),
                 ConnectorJobKinds.ScreenScroll => Scroll(Read<LocalScreenScrollJob>(request)),
+                ConnectorJobKinds.ScreenQueue => Queue(Read<LocalScreenQueueJob>(request)),
                 ConnectorJobKinds.ScreenOpen => Open(Read<LocalScreenOpenJob>(request), asking, bot, caller),
                 ConnectorJobKinds.ScreenNotifications => new Checked(null, Notifications),
                 ConnectorJobKinds.ScreenClipboardRead => ClipboardRead(),
@@ -695,17 +717,17 @@ public sealed class ScreenJobs(
             // Everything above read the job only. The screen is first touched below, by a job that passed.
             if (job.Refusal is not null || job.Work is null)
             {
-                return Refused(action, job.Refusal ?? IncompleteSentence);
+                return Answer(job.Refusal ?? IncompleteSentence);
             }
 
             if (await screen.Locked(cancellationToken))
             {
-                return Refused(action, LockedSentence(caller.Computer), ConnectorRefusalCodes.NeedsPerson);
+                return Answer(LockedSentence(caller.Computer), ConnectorRefusalCodes.NeedsPerson);
             }
 
             if (job.App is { } app && await Unanswered(asking, bot, caller, app, cancellationToken) is { } unanswered)
             {
-                return Refused(action, unanswered.Sentence, unanswered.Code);
+                return Answer(unanswered.Sentence, unanswered.Code);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -713,13 +735,13 @@ public sealed class ScreenJobs(
         }
         catch (ConnectorRefusedException refusal)
         {
-            return Refused(action, refusal.Message);
+            return Answer(refusal.Message);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // The message may quote what was typed or what the screen showed, so only the kind of failure is kept.
             logger.LogWarning("A screen job failed: {Failure}", exception.GetType().Name);
-            return Error(FailedSentence);
+            return queued ? Unqueued(FailedSentence) : Error(FailedSentence);
         }
     }
 
@@ -1218,6 +1240,373 @@ public sealed class ScreenJobs(
     /// <summary>The text cut to at most <paramref name="length"/> characters, never between the halves of a surrogate pair.</summary>
     private static string CutAtCharacter(string text, int length) =>
         char.IsHighSurrogate(text[length - 1]) ? text[..(length - 1)] : text[..length];
+
+    #endregion
+
+    #region A Queue
+
+    /// <summary>
+    /// Several actions in one job, so nothing waits on the server between them. Each is checked and done exactly as
+    /// its own job would be: the same refusals, the same pause, the same yes for the app. What the server chose is the
+    /// order and what to watch for; where a step names its element by text, this computer finds it when the step
+    /// fires.
+    /// </summary>
+    private Checked Queue(LocalScreenQueueJob? job)
+    {
+        if (job?.Steps is not { Count: > 0 and <= ConnectorLimits.MaxQueueSteps } steps
+            || steps.Any(step => step is null || !WellFormed(step)))
+        {
+            return new(IncompleteSentence, null);
+        }
+
+        if (WindowRefusal(job.Window) is { } refusal)
+        {
+            return new(refusal, null);
+        }
+
+        // A tree read drops the geometry a point is checked against, so the two cannot share a queue.
+        return steps.Any(UsesAPoint) && steps.Any(Watches)
+            ? new(QueueMixSentence, null)
+            : new(null, stopping => RunQueue(job, stopping), Listed(job.Window));
+    }
+
+    private async Task<LocalJobOutcome> RunQueue(LocalScreenQueueJob job, CancellationToken cancellationToken)
+    {
+        var started = time.GetTimestamp();
+        var ran = 0;
+
+        foreach (var step in job.Steps)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (time.GetElapsedTime(started) >= MaxQueueTime)
+            {
+                return await Ended(job, ran, new(ScreenQueueStops.Timeout, QueueTimeSentence), cancellationToken);
+            }
+
+            if (ran > 0 && await Locked(cancellationToken))
+            {
+                return await Ended(job, ran, new(ScreenQueueStops.Refused, LockedQueueSentence, ConnectorRefusalCodes.NeedsPerson), cancellationToken);
+            }
+
+            if (await Step(job, step, ran + 1, started, cancellationToken) is { } ended)
+            {
+                return await Ended(job, ran, ended, cancellationToken);
+            }
+
+            ran++;
+        }
+
+        return await Ended(job, ran, new(ScreenQueueStops.Done, null), cancellationToken);
+    }
+
+    /// <summary>Carries out one step. Null when it was done. Otherwise why the queue ends at it.</summary>
+    private async Task<QueueEnd?> Step(LocalScreenQueueJob job, LocalScreenQueueStep step, int number, long started, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var found = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            if (Watches(step) && await Watch(job.Window, step, number, started, found, cancellationToken) is { } watched)
+            {
+                return watched;
+            }
+
+            var inner = Inner(job, step, found);
+
+            return inner.Refusal is not null || inner.Work is null
+                ? new(ScreenQueueStops.Refused, inner.Refusal ?? IncompleteSentence)
+                : Failure(await inner.Work(cancellationToken));
+        }
+        catch (ConnectorRefusedException refusal)
+        {
+            // The steps before this one stay done, so the refusal ends the queue here and does not replace its result.
+            return new(ScreenQueueStops.Refused, refusal.Message);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // A failure here must not hide the steps already done: the server would do them again. The message may
+            // quote what was typed or shown, so only the kind of failure is kept.
+            logger.LogWarning("A step of a screen queue failed: {Failure}", exception.GetType().Name);
+            return new(ScreenQueueStops.Refused, FailedSentence);
+        }
+    }
+
+    /// <summary>The lock is read again between steps, as it is before every single job. A screen that cannot say is not locked.</summary>
+    private async Task<bool> Locked(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await screen.Locked(cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("The lock could not be read between steps: {Failure}", exception.GetType().Name);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Reads the window's tree until it shows what the step watches for and every element the step names by text is
+    /// found, once. Null then, with the elements in <paramref name="found"/>. Otherwise why the queue ends here.
+    /// </summary>
+    private async Task<QueueEnd?> Watch(
+        string window,
+        LocalScreenQueueStep step,
+        int number,
+        long started,
+        Dictionary<string, string> found,
+        CancellationToken cancellationToken)
+    {
+        var wait = TimeSpan.FromMilliseconds(Math.Clamp(step.WaitMs ?? 0, 0, ConnectorLimits.MaxQueueWaitMs));
+        var began = time.GetTimestamp();
+        List<string> names = [.. NamedByText(step)];
+
+        while (true)
+        {
+            if (await TakenBack(window, cancellationToken))
+            {
+                return new(ScreenQueueStops.Refused, TakenBackSentence, ConnectorRefusalCodes.Paused);
+            }
+
+            lock (gate)
+            {
+                pictures.Remove(window);
+            }
+
+            var tree = ScreenTreeText.Read(await screen.ReadTree(window, cancellationToken));
+            var shown = (step.See is null || tree.Shows(step.See)) && (step.Gone is null || !tree.Shows(step.Gone));
+            found.Clear();
+
+            foreach (var name in shown ? names : [])
+            {
+                var (element, many) = tree.Element(name);
+
+                if (many)
+                {
+                    return new(ScreenQueueStops.Ambiguous, $"Step {number}: more than one element of the window fits \"{name}\".");
+                }
+
+                if (element is null)
+                {
+                    shown = false;
+                    break;
+                }
+
+                found[name] = element;
+            }
+
+            if (shown)
+            {
+                return null;
+            }
+
+            if (time.GetElapsedTime(began) >= wait || time.GetElapsedTime(started) >= MaxQueueTime)
+            {
+                return new(ScreenQueueStops.Timeout, $"Step {number} waited {wait.TotalMilliseconds:0} ms and the window did not show what it watches for.");
+            }
+
+            await Task.Delay(WatchEvery, time, cancellationToken);
+        }
+    }
+
+    /// <summary>The step as the job it stands for, checked as that job is.</summary>
+    private Checked Inner(LocalScreenQueueJob job, LocalScreenQueueStep step, Dictionary<string, string> found)
+    {
+        var element = step.On is null ? step.Element : found.GetValueOrDefault(step.On);
+        var window = job.Window;
+
+        return step.Do switch
+        {
+            ScreenQueueActions.Click => Click(new LocalScreenClickJob(
+                job.Run, job.Conversation, window, element, step.X, step.Y, step.Button ?? "left", step.Twice, job.Bot)),
+            ScreenQueueActions.Type => Type(new LocalScreenTypeJob(job.Run, job.Conversation, window, step.Text ?? string.Empty, element, job.Bot)),
+            ScreenQueueActions.Key => Key(new LocalScreenKeyJob(job.Run, job.Conversation, window, step.Keys ?? [], job.Bot), false),
+            ScreenQueueActions.Scroll => Scroll(new LocalScreenScrollJob(
+                job.Run, job.Conversation, window, step.Direction ?? string.Empty, step.Amount ?? 0, element, step.X, step.Y, job.Bot)),
+            ScreenQueueActions.Touch => Touch(window, step.Strokes ?? [], found),
+            _ => Idle(window, step.Ms ?? 0),
+        };
+    }
+
+    private Checked Idle(string window, int milliseconds) =>
+        milliseconds is < 1 or > ConnectorLimits.MaxQueueWaitMs
+            ? new($"A wait is 1 to {ConnectorLimits.MaxQueueWaitMs} milliseconds.", null)
+            : new(
+                null,
+                cancellationToken => Act(
+                    window,
+                    [async (_, stopping) =>
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), time, stopping);
+                        return ScreenAct.Done;
+                    }],
+                    cancellationToken));
+
+    private Checked Touch(string window, IReadOnlyList<LocalScreenStroke> strokes, Dictionary<string, string> found)
+    {
+        if (strokes.Count is < 1 or > ConnectorLimits.MaxStrokes)
+        {
+            return new(TouchSentence, null);
+        }
+
+        List<ScreenStroke> fingers = [];
+
+        foreach (var stroke in strokes)
+        {
+            if (stroke?.Points is not { Count: >= 1 and <= ConnectorLimits.MaxStrokePoints } points
+                || stroke.Ms < 1 || stroke.StartMs < 0 || stroke.HoldMs < 0
+                || (long)stroke.Ms + stroke.StartMs + stroke.HoldMs > ConnectorLimits.MaxTouchMs
+                || stroke.HoldMs > 0 && strokes.Count > 1)
+            {
+                return new(TouchSentence, null);
+            }
+
+            List<ScreenTouchPoint> places = [];
+
+            foreach (var point in points)
+            {
+                if (point is null || !Share(point.Dx) || !Share(point.Dy))
+                {
+                    return new(TouchSentence, null);
+                }
+
+                var element = point.On is null ? point.Element : found.GetValueOrDefault(point.On);
+
+                if (TargetRefusal(window, element, point.X, point.Y, required: false) is { } refusal)
+                {
+                    return new(refusal, null);
+                }
+
+                places.Add(new(new ScreenTarget(element, point.X, point.Y), point.Dx, point.Dy));
+            }
+
+            fingers.Add(new(places, stroke.Ms, stroke.StartMs, stroke.HoldMs));
+        }
+
+        return new(
+            null,
+            cancellationToken => Act(
+                window,
+                [(foreground, stopping) => screen.Touch(window, fingers, foreground, stopping)],
+                cancellationToken),
+            Listed(window));
+    }
+
+    /// <summary>
+    /// The queue's result: how far it got and the screen as it is now, read after the last action has had
+    /// <see cref="LocalScreenQueueJob.SettleMs"/> to show. A queue the person stopped reads nothing more.
+    /// </summary>
+    private async Task<LocalJobOutcome> Ended(LocalScreenQueueJob job, int ran, QueueEnd end, CancellationToken cancellationToken)
+    {
+        if (end.Reason is ConnectorRefusalCodes.Paused or ConnectorRefusalCodes.NeedsPerson)
+        {
+            return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note, end.Reason));
+        }
+
+        if (end.Reason is null && ran > 0 && await Locked(cancellationToken))
+        {
+            return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note, end.Reason));
+        }
+
+        if (ran > 0 && job.SettleMs is > 0 and var settle)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(settle, MaxSettleMs)), time, cancellationToken);
+        }
+
+        try
+        {
+            if (job.Picture)
+            {
+                var ask = new ScreenPictureAsk(
+                    Math.Clamp(job.Side ?? ConnectorLimits.MaxPictureSide, ConnectorLimits.MinPictureSide, ConnectorLimits.MaxPictureSide),
+                    job.Quality is >= 1 and <= 100 ? job.Quality : null);
+                var capture = await screen.Capture(job.Window, ask, cancellationToken);
+
+                if (CanBeSent(capture, ask))
+                {
+                    lock (gate)
+                    {
+                        pictures[job.Window] = new ScreenSize(capture.Width, capture.Height);
+                    }
+
+                    return new LocalJobOutcome(
+                        Json(new LocalScreenQueueResult(ran, end.Stop, end.Note, end.Reason, Cut(capture.Tree), false, capture.Width, capture.Height)),
+                        false,
+                        capture.Picture);
+                }
+
+                return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note ?? BadPictureSentence, end.Reason));
+            }
+
+            lock (gate)
+            {
+                pictures.Remove(job.Window);
+            }
+
+            var tree = await screen.ReadTree(job.Window, cancellationToken);
+            return Ok(new LocalScreenQueueResult(
+                ran,
+                end.Stop,
+                end.Note,
+                end.Reason,
+                string.IsNullOrWhiteSpace(tree) ? null : Cut(tree),
+                tree is { Length: > MaxTreeCharacters }));
+        }
+        catch (ConnectorRefusedException unread)
+        {
+            // What was done stays done: the result says how far the queue got, and why the screen could not be read.
+            return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note ?? unread.Message, end.Reason));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("The screen could not be read after a queue: {Failure}", exception.GetType().Name);
+            return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note ?? FailedSentence, end.Reason));
+        }
+    }
+
+    /// <summary>Null for an action that was done. Otherwise the computer's sentence and its word for why not.</summary>
+    private static QueueEnd? Failure(LocalJobOutcome outcome)
+    {
+        if (outcome.IsError)
+        {
+            var error = outcome.Result.Deserialize<LocalJobError>();
+            return new(ScreenQueueStops.Refused, error?.Error ?? FailedSentence, error?.Reason);
+        }
+
+        var result = outcome.Result.Deserialize<LocalScreenActionResult>();
+        return result is { Done: true } ? null : new(ScreenQueueStops.Refused, result?.Note ?? FailedSentence, result?.Reason);
+    }
+
+    private static bool WellFormed(LocalScreenQueueStep step) =>
+        step.Do is ScreenQueueActions.Click or ScreenQueueActions.Touch or ScreenQueueActions.Type
+            or ScreenQueueActions.Key or ScreenQueueActions.Scroll or ScreenQueueActions.Wait
+        && step.WaitMs is null or (>= 0 and <= ConnectorLimits.MaxQueueWaitMs)
+        && Watchable(step.See) && Watchable(step.Gone) && Watchable(step.On)
+        && (step.On is null || step.Element is null && step.X is null && step.Y is null)
+        && (step.Strokes ?? []).All(stroke => stroke?.Points is not null
+            && stroke.Points.All(point => point is not null && Watchable(point.On) && (point.On is null || point.Element is null && point.X is null)));
+
+    private static bool Watchable(string? text) =>
+        text is null
+        || text.Length <= ConnectorLimits.MaxWatchCharacters && !string.IsNullOrWhiteSpace(text) && !text.Any(char.IsControl);
+
+    private static bool Watches(LocalScreenQueueStep step) =>
+        step.See is not null || step.Gone is not null || NamedByText(step).Any();
+
+    private static IEnumerable<string> NamedByText(LocalScreenQueueStep step) =>
+        (step.Strokes ?? [])
+            .SelectMany(stroke => stroke.Points)
+            .Select(point => point.On)
+            .Prepend(step.On)
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal);
+
+    private static bool UsesAPoint(LocalScreenQueueStep step) =>
+        step.X is not null || step.Y is not null
+        || (step.Strokes ?? []).Any(stroke => stroke.Points.Any(point => point.X is not null || point.Y is not null));
+
+    private static bool Share(double part) => double.IsFinite(part) && part is >= -1 and <= 1;
 
     #endregion
 
@@ -1803,6 +2192,13 @@ public sealed class ScreenJobs(
     private static LocalJobOutcome Refused(bool action, string sentence, string? code = null) =>
         action ? NotDone(sentence, code) : Error(sentence, code);
 
+    /// <summary>
+    /// A queue that ran nothing answers in a queue's own shape, so the server can tell this computer, which knows the
+    /// job and did nothing, from an older one that does not know it.
+    /// </summary>
+    private static LocalJobOutcome Unqueued(string sentence, string? code = null) =>
+        Ok(new LocalScreenQueueResult(0, ScreenQueueStops.Refused, sentence, code));
+
     #endregion
 
     #region Nested Types
@@ -1816,6 +2212,9 @@ public sealed class ScreenJobs(
 
     /// <summary>An app in a conversation of one space's connector: what the person is asked about once.</summary>
     private readonly record struct Asked(Guid Connector, string Conversation, string App);
+
+    /// <summary>Why a queue ended: a word of <see cref="ScreenQueueStops"/>, the sentence, and the refusal's word.</summary>
+    private sealed record QueueEnd(string Stop, string? Note, string? Reason = null);
 
     /// <summary>A sentence a job is refused with, and the word of <see cref="ConnectorRefusalCodes"/> for it, if any.</summary>
     private sealed record Refusal(string Sentence, string? Code = null);

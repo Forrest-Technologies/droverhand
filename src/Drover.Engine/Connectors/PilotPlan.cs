@@ -14,7 +14,68 @@ public sealed record PilotStep(
     string? Find,
     IReadOnlyDictionary<string, string> Inputs,
     bool Commit,
-    string? Hint);
+    string? Hint)
+{
+    #region Properties
+
+    /// <summary>
+    /// False when the bot's model gave no expectation, which only a step with an exact action may leave out. Nothing
+    /// on the screen then says the step is done, so it is done when its action was taken.
+    /// </summary>
+    public bool Stated { get; init; } = true;
+
+    /// <summary>
+    /// The exact action the bot's model wrote for the step, when it wrote one. The computer carries it out by itself,
+    /// as soon as it sees what the action watches for, and the decision model is asked only when it cannot.
+    /// </summary>
+    public PilotMove? Move { get; init; }
+
+    #endregion
+}
+
+
+/// <summary>
+/// An exact action of a step: what to do (<see cref="Do"/>, a word of <see cref="PilotMoves"/>), on which control by
+/// its text (<see cref="On"/>) or at which point of the last picture, what the screen must show first
+/// (<see cref="See"/>) or no longer show (<see cref="Gone"/>), and how long to wait for that
+/// (<see cref="WaitMs"/>) before the computer stops and the decision model is asked.
+/// </summary>
+public sealed record PilotMove(string Do)
+{
+    #region Properties
+
+    public string? On { get; init; }
+
+    public int? X { get; init; }
+
+    public int? Y { get; init; }
+
+    public string? ToOn { get; init; }
+
+    public int? ToX { get; init; }
+
+    public int? ToY { get; init; }
+
+    public string? Direction { get; init; }
+
+    public int? Ms { get; init; }
+
+    public string? See { get; init; }
+
+    public string? Gone { get; init; }
+
+    public int? WaitMs { get; init; }
+
+    public IReadOnlyList<string>? Keys { get; init; }
+
+    public string? Text { get; init; }
+
+    public int? Amount { get; init; }
+
+    public IReadOnlyList<LocalScreenStroke>? Fingers { get; init; }
+
+    #endregion
+}
 
 
 /// <summary>
@@ -104,17 +165,26 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
 
         var intent = Line(item, "intent", MaxStepCharacters)
             ?? throw new BuiltinToolException($"Step {number} needs intent: what to do, in one sentence.");
-        var expect = Line(item, "expect", MaxStepCharacters)
-            ?? throw new BuiltinToolException($"Step {number} needs expect: what the screen shows once it is done.");
+        var inputs = ReadInputs(item, number);
+        var move = PilotMoves.Read(item, number, inputs);
+        var stated = Line(item, "expect", MaxStepCharacters);
+        var expect = stated
+            ?? (move is null
+                ? throw new BuiltinToolException($"Step {number} needs expect: what the screen shows once it is done.")
+                : $"This has been done: {intent}");
         var commit = item.TryGetProperty("commit", out var marked) && marked.ValueKind is JsonValueKind.True;
         return new(
             Line(item, "id", MaxInputNameCharacters) ?? $"s{number}",
             intent,
             expect,
             Line(item, "find", MaxStepCharacters),
-            ReadInputs(item, number),
+            inputs,
             commit,
-            Line(item, "hint", MaxStepCharacters));
+            Line(item, "hint", MaxStepCharacters))
+        {
+            Move = move,
+            Stated = stated is not null,
+        };
     }
 
     private static Dictionary<string, string> ReadInputs(JsonElement step, int number)
@@ -166,7 +236,7 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
     #region Reading A Value
 
     /// <summary>A text on one line, trimmed, or null when it is left out. One that is too long is refused.</summary>
-    private static string? Line(JsonElement holder, string name, int limit)
+    internal static string? Line(JsonElement holder, string name, int limit)
     {
         if (!holder.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null)
         {

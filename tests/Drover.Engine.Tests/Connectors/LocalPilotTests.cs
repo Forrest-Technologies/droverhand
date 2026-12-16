@@ -80,6 +80,32 @@ public sealed class LocalPilotTests(PostgresServer postgres)
         usage.Should().Contain(record => record.Model == "scripted-judge" && record.InputTokens > 0, "each decision is recorded on the run");
     }
 
+    [Fact]
+    public async Task A_computer_that_knows_batches_gets_the_action_and_sends_the_screen_back_in_one_job()
+    {
+        var judge = Judge();
+        await using var world = await World(Script(), judge);
+        await Grant(world, GrantEffect.Allow);
+        await Connect(world, ConnectionStatus.Ready);
+        var connector = await LocalScreenToolsTests.SeedConnector(world);
+        var host = world.StartHost();
+        await using var computer = Computer(host, world, connector, batches: true);
+
+        var runId = await world.Post(await LocalScreenToolsTests.NewAllowedThread(world, connector), "Save the note");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var batch = computer.Jobs.Should().ContainSingle(job => job.Kind == ConnectorJobKinds.ScreenQueue).Subject.Request.Deserialize<LocalScreenQueueJob>()!;
+        batch.Steps.Single().Should().BeEquivalentTo(new LocalScreenQueueStep(ScreenQueueActions.Click) { Element = "3", Button = "left" });
+        batch.Window.Should().Be("w1");
+        computer.Jobs.Should().NotContain(job => job.Kind == ConnectorJobKinds.ScreenClick);
+        computer.Jobs.Count(job => job.Kind == ConnectorJobKinds.ScreenTree).Should().Be(1, "the screen after the action came back with the batch");
+        var result = Result(await world.ReadToolCalls(runId));
+        result.GetProperty("reason").GetString().Should().Be("done");
+        result.GetProperty("actions").GetInt32().Should().Be(1);
+        result.GetProperty("screen").GetString().Should().Contain("Saved", "the bot goes on from the screen without another look");
+    }
+
     [Theory]
     [InlineData(GrantEffect.Ask, "needs_planner")]
     [InlineData(null, "stuck")]
@@ -199,7 +225,7 @@ public sealed class LocalPilotTests(PostgresServer postgres)
         new() { Choices = question.Choices.ToDictionary(name => name, name => name == choice ? 0.94 : 0.06 / question.Choices.Count) };
 
     /// <summary>A computer whose window says Saved once Save was pressed.</summary>
-    private static ScriptedComputer Computer(EngineHost host, RunWorld world, Connector connector)
+    private static ScriptedComputer Computer(EngineHost host, RunWorld world, Connector connector, bool batches = false)
     {
         var pressed = false;
         return new(host, world.SpaceId, world.UserId, connector)
@@ -209,6 +235,12 @@ public sealed class LocalPilotTests(PostgresServer postgres)
                 if (job.Kind == ConnectorJobKinds.ScreenClick)
                 {
                     pressed = true;
+                }
+
+                if (job.Kind == ConnectorJobKinds.ScreenQueue && batches)
+                {
+                    pressed = true;
+                    return (JsonSerializer.SerializeToElement(new LocalScreenQueueResult(1, ScreenQueueStops.Done, Tree: After)), false);
                 }
 
                 return job.Kind == ConnectorJobKinds.ScreenTree

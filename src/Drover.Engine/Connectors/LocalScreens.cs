@@ -17,6 +17,9 @@ public sealed class LocalScreens(
 {
     #region Constants
 
+    /// <summary>The JPEG quality a look asks for: text on a screen stays sharp at it.</summary>
+    public const int LookQuality = 85;
+
     public const string TurnedOff =
         "Bots using the screen of a person's own computer is turned off on this server (deployment rule AllowLocalScreen).";
 
@@ -163,7 +166,11 @@ public sealed class LocalScreens(
         }
 
         var (computer, reach, bot) = await Choose(call, cancellationToken);
-        var request = new LocalScreenLookJob(RunOf(reach), ConversationOf(reach), window, bot, treeOnly, find);
+        // A JPEG is a tenth of a PNG to send from a phone and reads the same. An older computer sends its PNG.
+        var request = new LocalScreenLookJob(RunOf(reach), ConversationOf(reach), window, bot, treeOnly, find)
+        {
+            Quality = treeOnly ? null : LookQuality,
+        };
         var payload = JsonSerializer.SerializeToElement(request);
 
         if (treeOnly)
@@ -189,7 +196,9 @@ public sealed class LocalScreens(
             return Failed(computer, outcome);
         }
 
-        if (outcome.Picture is not { Length: > 0 } picture || DesktopCommands.ReadPngSize(picture) is not { } size)
+        if (outcome.Picture is not { Length: > 0 } picture
+            || PictureFormat.MediaType(picture) is not { } mediaType
+            || PictureFormat.Size(picture) is not { } size)
         {
             throw new BuiltinToolException(NoPictureSentence);
         }
@@ -199,7 +208,7 @@ public sealed class LocalScreens(
 
         if (reader is null)
         {
-            call.Attach(new ToolImage(picture, "image/png"));
+            call.Attach(new ToolImage(picture, mediaType));
             call.PreviewScreen(picture);
             return LocalTools.Result(new { computer = computer.Name, platform, picture = "attached", width = size.Width, height = size.Height, tree });
         }

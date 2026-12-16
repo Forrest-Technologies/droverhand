@@ -724,7 +724,309 @@ public sealed class ScreenPilotTests
 
     #endregion
 
+    #region Batches
+
+    [Fact]
+    public async Task Exact_steps_go_to_the_computer_together_and_no_model_is_asked()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+
+        var outcome = await rig.Fly(Plan(
+            Exact("Open the game", new("tap") { On = "Play" }),
+            Exact("Hold the gas", new("hold") { On = "Gas", Ms = 1500, See = "Fuel", WaitMs = 4000 }),
+            Exact("Stop", new("tap") { On = "Brake" })));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        outcome.StepsDone.Should().Be(3);
+        outcome.Actions.Should().Be(3);
+        outcome.Screen.Should().Contain("Play", "the bot's model goes on from the screen the batch brought back");
+        rig.Model.Requests.Should().BeEmpty();
+        rig.Device.Reads.Should().Be(0);
+        var sent = rig.Device.Batches.Should().ContainSingle().Which.Steps;
+        sent.Select(step => step.Do).Should().Equal("click", "touch", "click");
+        sent[1].Should().BeEquivalentTo(new LocalScreenQueueStep("touch") { See = "Fuel", WaitMs = 4000, Strokes = [new([new(On: "Gas")], 1500)] });
+        sent[0].WaitMs.Should().Be(PilotMoves.DefaultWaitMs, "a step that names its control by text waits for it");
+        rig.Said.Should().Equal("s1: tap \"Play\"", "s2: hold \"Gas\"", "s3: tap \"Brake\"");
+    }
+
+    [Fact]
+    public async Task A_step_the_computer_could_not_do_alone_goes_to_the_decision_model_with_the_screen_it_brought_back()
+    {
+        var rig = new Rig { Tree = PhoneTree };
+        rig.Device.OnQueue = batch => rig.Device.Batches.Count == 1
+            ? new(true, 1, ScreenQueueStops.Timeout, new PilotAnswer(false, "Step 2 waited 2000 ms and the window did not show what it watches for.") { Tree = PhoneTree })
+            : Ran(batch, batch.Steps.Count);
+        rig.Judge = request => rig.Device.Batches.Count == 1
+            ? Answers(request, target: "c2", verb: "click")
+            : Answers(request, done: 0.97);
+
+        var outcome = await rig.Fly(Plan(
+            Exact("Start", new("tap") { On = "Play" }),
+            Exact("Leave the game", new("tap") { On = "Exit" })));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Reads.Should().Be(0, "every screen came back with a batch");
+        rig.Device.Batches.Should().HaveCount(2);
+        rig.Device.Batches[1].Steps.Single().Should().BeEquivalentTo(new LocalScreenQueueStep("click") { Element = "e5", Button = "left" });
+        rig.Model.Requests[0].State["step"].Should().Be("Leave the game");
+        rig.Said.Should().Contain(line => line.StartsWith("s2: Step 2 waited", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_exact_step_with_no_expectation_is_not_called_done_before_it_was_acted_on()
+    {
+        var rig = new Rig { Tree = PhoneTree };
+        rig.Device.OnQueue = batch => rig.Device.Batches.Count == 1
+            ? new(true, 0, ScreenQueueStops.Timeout, new PilotAnswer(false, "Step 1 waited.") { Tree = PhoneTree })
+            : Ran(batch, batch.Steps.Count);
+
+        // The decision model says "done" from the start, which nothing on the screen can show for such a step.
+        rig.Judge = request => Answers(request, done: 0.97, target: "c2", verb: "click");
+
+        var outcome = await rig.Fly(Plan(Exact("Leave the game", new("tap") { On = "Exit" }) with { Stated = false }));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Batches.Should().HaveCount(2, "the step was acted on before it was counted done");
+        outcome.Actions.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task One_picked_action_is_one_trip_that_brings_the_screen_back()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = batch => Ran(batch, 1);
+        rig.Judge = request => rig.Device.Batches.Count == 0
+            ? Answers(request, target: "c1", verb: "click")
+            : Answers(request, done: 0.97);
+
+        var outcome = await rig.Fly(Plan(Step("Press Send", "The message is sent")));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Reads.Should().Be(1, "only the first screen is read by itself");
+        rig.Device.Acts.Should().BeEmpty();
+        rig.Device.Batches.Single().Steps.Single().Should().BeEquivalentTo(new LocalScreenQueueStep("click") { Element = "3", Button = "left" });
+    }
+
+    [Fact]
+    public async Task Later_steps_whose_controls_are_on_the_screen_are_sent_with_the_first()
+    {
+        var rig = new Rig { Tree = "textfield \"Name\" [e1]\ntextfield \"City\" [e2]\nbutton \"Next\" [e3]" };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+        rig.Judge = request => rig.Device.Batches.Count > 0
+            ? Answers(request, done: 0.97)
+            : With(
+                With(
+                    With(
+                        With(
+                            With(Answers(request, target: "c1", verb: "type_text", input: "name"), "target2", Pick(request.Questions.Single(question => question.Name == "target2"), "c2")),
+                            "verb2",
+                            Pick(request.Questions.Single(question => question.Name == "verb2"), "type_text")),
+                        "input2",
+                        Pick(request.Questions.Single(question => question.Name == "input2"), "city")),
+                    "target3",
+                    Pick(request.Questions.Single(question => question.Name == "target3"), "c3")),
+                "verb3",
+                Pick(request.Questions.Single(question => question.Name == "verb3"), "click"));
+
+        var outcome = await rig.Fly(Plan(
+            Step("Fill in the name", "The name is filled in") with { Inputs = new Dictionary<string, string> { ["name"] = "Ada" } },
+            Step("Fill in the city", "The city is filled in") with { Inputs = new Dictionary<string, string> { ["city"] = "Paris" } },
+            Step("Go on", "The next page shows")));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        outcome.Actions.Should().Be(3);
+        var sent = rig.Device.Batches.Should().ContainSingle().Which.Steps;
+        sent[0].Should().BeEquivalentTo(new LocalScreenQueueStep("type") { Element = "e1", Text = "Ada" });
+        sent[1].Should().BeEquivalentTo(new LocalScreenQueueStep("type") { On = "\"City\"", Text = "Paris", WaitMs = 800 });
+        sent[2].Should().BeEquivalentTo(new LocalScreenQueueStep("click") { On = "\"Next\"", Button = "left", WaitMs = 800 });
+        rig.Device.Reads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_later_step_that_looks_like_it_cannot_be_undone_is_not_sent_ahead()
+    {
+        var rig = new Rig { Tree = "button \"Next\" [e1]\nbutton \"Pay\" [e2]" };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+        rig.Judge = request => rig.Device.Batches.Count > 0
+            ? Answers(request, done: 0.97)
+            : With(
+                With(
+                    With(Answers(request, target: "c1", verb: "click"), "target2", Pick(request.Questions.Single(question => question.Name == "target2"), "c2")),
+                    "verb2",
+                    Pick(request.Questions.Single(question => question.Name == "verb2"), "click")),
+                "risky2",
+                new DecisionResult { Yes = 0.9 });
+
+        await rig.Fly(Plan(Step("Go on", "The pay page shows"), Step("Pay", "Paid")));
+
+        rig.Device.Batches[0].Steps.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task The_gate_answers_for_every_step_before_a_batch_is_sent()
+    {
+        var rig = new Rig { MayStep = step => step.On == "Brake" ? "A rule keeps this bot off the brake." : null };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+
+        var outcome = await rig.Fly(Plan(
+            Exact("Start", new("tap") { On = "Play" }),
+            Exact("Stop", new("tap") { On = "Brake" })));
+
+        rig.Device.Batches[0].Steps.Should().ContainSingle("the step the gate held is not sent");
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        outcome.Note.Should().Be("A rule keeps this bot off the brake.");
+        outcome.StepId.Should().Be("s2");
+        rig.Device.Batches.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_step_marked_commit_is_never_in_a_batch()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+
+        var outcome = await rig.Fly(Plan(
+            Exact("Fill it in", new("tap") { On = "Name" }),
+            Exact("Send it", new("tap") { On = "Send" }) with { Commit = true }));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        outcome.StepId.Should().Be("s2");
+        rig.Device.Batches.Single().Steps.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_batch_is_no_longer_than_the_actions_the_plan_has_left()
+    {
+        var rig = new Rig { MaxActions = 2 };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+
+        var outcome = await rig.Fly(Plan(
+            Exact("One", new("tap") { On = "A" }),
+            Exact("Two", new("tap") { On = "B" }),
+            Exact("Three", new("tap") { On = "C" })));
+
+        outcome.Reason.Should().Be(PilotEnd.Budget);
+        outcome.Actions.Should().Be(2);
+        rig.Device.Batches.Single().Steps.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_person_who_takes_the_screen_back_mid_batch_ends_the_plan()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = _ => new(true, 1, ScreenQueueStops.Refused, new PilotAnswer(false, "Sam took the screen back.", ConnectorRefusalCodes.Paused));
+
+        var outcome = await rig.Fly(Plan(Exact("One", new("tap") { On = "A" }), Exact("Two", new("tap") { On = "B" })));
+
+        outcome.Reason.Should().Be(PilotEnd.PersonTookOver);
+        outcome.StepsDone.Should().Be(1);
+        rig.Model.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_computer_too_old_for_batches_is_asked_one_action_at_a_time()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = _ => new(false, 0, ScreenQueueStops.Refused, new PilotAnswer(false, "This connector does not do screen_queue jobs."));
+        rig.Judge = request => rig.Device.Acts.Count == 0
+            ? Answers(request, target: "c1", verb: "click")
+            : Answers(request, done: 0.97);
+
+        var outcome = await rig.Fly(Plan(Exact("Press Send", new("tap") { On = "Send" })));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Batches.Should().ContainSingle("it is not asked for a batch twice");
+        rig.Device.Acts.Single().Should().Be(new PilotAction(PilotVerb.Click, Window, "3", null, null, null));
+    }
+
+    [Fact]
+    public async Task Steps_by_a_point_and_steps_by_text_go_as_separate_batches_and_a_point_batch_asks_for_a_picture()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+
+        var outcome = await rig.Fly(Plan(
+            Exact("Gas", new("hold") { X = 900, Y = 500, Ms = 2000 }),
+            Exact("Brake", new("hold") { X = 100, Y = 500, Ms = 300 }),
+            Exact("Leave", new("tap") { On = "Exit" })));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Batches.Select(batch => (batch.Steps.Count, batch.Picture)).Should().Equal((2, true), (1, false));
+    }
+
+    #endregion
+
+    #region Exact Moves
+
+    [Fact]
+    public void A_plan_reads_exact_moves_and_needs_no_expectation_for_them()
+    {
+        var plan = PilotPlan.Read(JsonElement.Parse("""
+            {
+              "window": "w1", "goal": "Drive a little",
+              "steps": [
+                { "intent": "Type the name", "do": "type", "on": "Name", "inputs": { "name": "Ada" } },
+                { "intent": "Drag the card", "do": "drag", "x": 10, "y": 20, "toX": 300, "toY": 20 },
+                { "intent": "Scroll down", "do": "swipe", "direction": "up", "ms": 200 },
+                { "intent": "Zoom in", "do": "pinch_out" },
+                { "intent": "Both pedals", "do": "touch", "fingers": [ { "points": [ { "x": 5, "y": 5 } ], "ms": 800 }, { "points": [ { "x": 90, "y": 5 } ], "ms": 800 } ] }
+              ]
+            }
+            """));
+
+        plan.Steps[0].Expect.Should().Be("This has been done: Type the name");
+        PilotMoves.Wire(plan.Steps[0].Move!).Should().BeEquivalentTo(new LocalScreenQueueStep("type") { On = "Name", Text = "Ada", WaitMs = PilotMoves.DefaultWaitMs });
+        PilotMoves.Wire(plan.Steps[1].Move!).Strokes.Should().BeEquivalentTo([new LocalScreenStroke([new(X: 10, Y: 20), new(X: 300, Y: 20)], 500, 0, 650)]);
+        PilotMoves.Wire(plan.Steps[2].Move!).Strokes.Should().BeEquivalentTo([new LocalScreenStroke([new(Dy: 0.3), new(Dy: -0.3)], 200)]);
+        PilotMoves.Wire(plan.Steps[3].Move!).Strokes.Should().HaveCount(2);
+        PilotMoves.Wire(plan.Steps[4].Move!).Strokes.Should().HaveCount(2);
+        PilotMoves.Wire(plan.Steps[1].Move!).WaitMs.Should().BeNull("a step by a point watches nothing");
+    }
+
+    [Theory]
+    [InlineData("""{ "intent": "x", "do": "fly" }""", "do is one of")]
+    [InlineData("""{ "intent": "x", "do": "tap" }""", "say where")]
+    [InlineData("""{ "intent": "x", "do": "tap", "on": "A", "x": 1, "y": 1 }""", "not both")]
+    [InlineData("""{ "intent": "x", "do": "tap", "x": 1 }""", "both x and y")]
+    [InlineData("""{ "intent": "x", "do": "hold", "on": "Gas" }""", "a hold needs")]
+    [InlineData("""{ "intent": "x", "do": "drag", "on": "Card" }""", "a drag needs")]
+    [InlineData("""{ "intent": "x", "do": "swipe" }""", "a swipe needs")]
+    [InlineData("""{ "intent": "x", "do": "type", "on": "Name" }""", "input names one of the step's inputs")]
+    [InlineData("""{ "intent": "x", "do": "key", "keys": ["nonsense"] }""", "key names")]
+    [InlineData("""{ "intent": "x", "do": "wait" }""", "a wait needs ms")]
+    [InlineData("""{ "intent": "x", "do": "hold", "on": "Gas", "ms": 999999 }""", "ms is a whole number")]
+    [InlineData("""{ "intent": "x", "do": "touch", "fingers": [ { "points": [], "ms": 5 } ] }""", "fingers is 1 to")]
+    [InlineData("""{ "intent": "x", "do": "tap", "x": 1, "y": 1, "see": "Go" }""", "cannot also wait for words")]
+    [InlineData("""{ "intent": "x", "do": "drag", "x": 1, "y": 1, "toOn": "Bin" }""", "cannot also wait for words")]
+    [InlineData("""{ "intent": "x" }""", "needs expect")]
+    public void A_move_that_cannot_be_carried_out_is_refused_in_words(string step, string says)
+    {
+        var read = () => PilotPlan.Read(JsonElement.Parse($$"""{ "window": "w1", "goal": "g", "steps": [ {{step}} ] }"""));
+
+        read.Should().Throw<BuiltinToolException>().Which.Message.Should().Contain(says);
+    }
+
+    [Fact]
+    public void Typing_takes_its_text_only_from_the_steps_inputs()
+    {
+        var plan = PilotPlan.Read(JsonElement.Parse("""
+            { "window": "w1", "goal": "g", "steps": [ { "intent": "x", "do": "type", "on": "City", "input": "city", "text": "ignored", "inputs": { "name": "Ada", "city": "Paris" } } ] }
+            """));
+
+        PilotMoves.Wire(plan.Steps[0].Move!).Text.Should().Be("Paris");
+    }
+
+    #endregion
+
     #region Private Methods
+
+    private static PilotStep Exact(string intent, PilotMove move) =>
+        Step(intent, $"This has been done: {intent}") with { Move = move };
+
+    /// <summary>A batch whose first <paramref name="ran"/> steps were done, with the desktop tree brought back.</summary>
+    private static PilotBatchAnswer Ran(PilotBatch batch, int ran) =>
+        new(true, ran, ran == batch.Steps.Count ? ScreenQueueStops.Done : ScreenQueueStops.Timeout, new PilotAnswer(true) { Tree = "button \"Play\" [e4]\nbutton \"Quit\" [e5]" });
 
     private static PilotPlan Plan(params PilotStep[] steps) =>
         new(Window, "Get it done", [.. steps.Select((step, index) => step.Id.Length == 0 ? step with { Id = $"s{index + 1}" } : step)], null, null);
@@ -794,6 +1096,11 @@ public sealed class ScreenPilotTests
 
         public Func<PilotAction, PilotAnswer>? OnAct { get; set; }
 
+        /// <summary>The batches sent, for a computer that knows the job. With no answer set there is no such job.</summary>
+        public List<PilotBatch> Batches { get; } = [];
+
+        public Func<PilotBatch, PilotBatchAnswer>? OnQueue { get; set; }
+
         #endregion
 
         #region Public Methods
@@ -814,7 +1121,16 @@ public sealed class ScreenPilotTests
                 {
                     Acts.Add(action);
                     return Task.FromResult(OnAct?.Invoke(action) ?? new PilotAnswer(true));
-                });
+                })
+            {
+                Queue = OnQueue is null
+                    ? null
+                    : (batch, _) =>
+                    {
+                        Batches.Add(batch);
+                        return Task.FromResult(OnQueue(batch));
+                    },
+            };
 
         #endregion
     }
@@ -850,6 +1166,8 @@ public sealed class ScreenPilotTests
 
         public Func<string, string?> MayLook { get; set; } = _ => null;
 
+        public Func<LocalScreenQueueStep, string?> MayStep { get; set; } = _ => null;
+
         public Func<PilotWatchState, Task<PilotCorrection?>>? WatchLater { get; set; }
 
         public Func<string?> Spend { get; set; } = () => null;
@@ -881,6 +1199,7 @@ public sealed class ScreenPilotTests
                 MayAct = (action, _) => Task.FromResult(MayAct(action)),
                 MayRead = (window, _) => Task.FromResult(MayRead(window)),
                 MayLook = (window, _) => Task.FromResult(MayLook(window)),
+                MayStep = (_, step, _) => Task.FromResult(MayStep(step)),
                 Spend = () => Task.FromResult(Spend()),
                 Steered = _ => Task.FromResult(Steered()),
                 Say = line =>

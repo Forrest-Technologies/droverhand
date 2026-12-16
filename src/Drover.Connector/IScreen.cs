@@ -12,6 +12,8 @@ public interface IScreen
     /// <summary>What a screen with no clipboard says.</summary>
     const string NoClipboardSentence = "This computer's screen has no clipboard a bot may use.";
 
+    const string NoTouchSentence = "This computer's screen takes no touches. Use a click, a key or a scroll.";
+
     /// <summary>The primary display in pixels.</summary>
     Task<ScreenSize> Size(CancellationToken cancellationToken);
 
@@ -69,6 +71,15 @@ public interface IScreen
 
     /// <summary>Scrolls by wheel clicks at the target, or where the window last scrolled when it has none.</summary>
     Task<ScreenAct> Scroll(string window, ScreenTarget target, ScreenDirection direction, int clicks, bool foreground, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sends one touch: every finger of <paramref name="strokes"/> down together, each along its own places. A
+    /// computer without a touch screen a bot may use refuses in a sentence, which is what an implementation that does
+    /// not override it does. <see cref="ScreenJobs"/> has checked the counts, the times and each point given in a
+    /// picture's pixels.
+    /// </summary>
+    Task<ScreenAct> Touch(string window, IReadOnlyList<ScreenStroke> strokes, bool foreground, CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(NoTouchSentence);
 
     /// <summary>
     /// The app that opening would show, read from the system and before anything opens: the app whose name the
@@ -184,6 +195,20 @@ public readonly record struct ScreenSize(int Width, int Height);
 
 /// <summary>Where an action lands: an element of the window's tree, a point in its last picture, or neither.</summary>
 public readonly record struct ScreenTarget(string? Element, int? X, int? Y);
+
+
+/// <summary>
+/// A place a finger passes: the target, or with none the middle of the window, moved by <see cref="Dx"/> and
+/// <see cref="Dy"/>, each a share of the window's shorter side from -1 to 1.
+/// </summary>
+public readonly record struct ScreenTouchPoint(ScreenTarget Target, double Dx, double Dy);
+
+
+/// <summary>
+/// One finger of a touch: down at the first point <see cref="StartMs"/> after the touch begins, still for
+/// <see cref="HoldMs"/>, through the other points over <see cref="Ms"/>, then up.
+/// </summary>
+public sealed record ScreenStroke(IReadOnlyList<ScreenTouchPoint> Points, int Ms, int StartMs, int HoldMs);
 
 
 /// <summary>

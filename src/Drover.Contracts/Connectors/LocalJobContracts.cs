@@ -66,6 +66,27 @@ public static class ConnectorLimits
     /// <summary>The most characters of a notification's title or of its text <c>local.notifications</c> returns.</summary>
     public const int MaxNotificationCharacters = 500;
 
+    /// <summary>The most steps one <c>screen_queue</c> job carries.</summary>
+    public const int MaxQueueSteps = 24;
+
+    /// <summary>The longest one step of a queue waits for what it watches for, in milliseconds.</summary>
+    public const int MaxQueueWaitMs = 30_000;
+
+    /// <summary>The longest a whole queue may wait and touch, in milliseconds, whatever its steps add up to.</summary>
+    public const int MaxQueueMs = 90_000;
+
+    /// <summary>The most fingers one touch holds down together.</summary>
+    public const int MaxStrokes = 5;
+
+    /// <summary>The most places one finger passes through.</summary>
+    public const int MaxStrokePoints = 16;
+
+    /// <summary>The longest one touch lasts, in milliseconds. Android sends no gesture longer than a minute.</summary>
+    public const int MaxTouchMs = 30_000;
+
+    /// <summary>The most characters of the text a queue step watches for or names an element by.</summary>
+    public const int MaxWatchCharacters = 120;
+
     #endregion
 }
 
@@ -133,6 +154,9 @@ public static class ConnectorJobKinds
     public const string ScreenRepeat = "screen_repeat";
 
     public const string ScreenScroll = "screen_scroll";
+
+    /// <summary>Several actions in one job, each fired by the computer as soon as what it watches for shows.</summary>
+    public const string ScreenQueue = "screen_queue";
 
     public const string ScreenOpen = "screen_open";
 
@@ -390,6 +414,176 @@ public sealed record LocalScreenWindow(
 /// <summary>The result of a <c>screen_windows</c> job.</summary>
 public sealed record LocalScreenWindowsResult(
     [property: JsonPropertyName("windows")] IReadOnlyList<LocalScreenWindow> Windows);
+
+
+/// <summary>
+/// The request of a <c>screen_queue</c> job: actions the computer carries out in order without asking the server
+/// between them. Before a step that watches (<see cref="LocalScreenQueueStep.See"/>,
+/// <see cref="LocalScreenQueueStep.Gone"/> or <see cref="LocalScreenQueueStep.On"/>) the computer reads the window's
+/// tree again and again until it shows what the step watches for, and acts at once when it does. A step whose wait
+/// runs out, or whose action is refused or fails, ends the queue there: the steps after it are not done.
+/// <see cref="SettleMs"/> is how long the computer lets the screen settle after the last action before it reads the
+/// screen for the result. With <see cref="Picture"/> the result brings a picture at <see cref="Side"/> and
+/// <see cref="Quality"/>, as a look does, and points in later jobs are in its pixels.
+/// </summary>
+public sealed record LocalScreenQueueJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("window")] string Window,
+    [property: JsonPropertyName("steps")] IReadOnlyList<LocalScreenQueueStep> Steps,
+    [property: JsonPropertyName("bot")] string? Bot = null,
+    [property: JsonPropertyName("settleMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? SettleMs = null,
+    [property: JsonPropertyName("picture"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool Picture = false,
+    [property: JsonPropertyName("side"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Side = null,
+    [property: JsonPropertyName("quality"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Quality = null);
+
+
+/// <summary>
+/// One step of a queue. <see cref="Do"/> is a word of <see cref="ScreenQueueActions"/>. <see cref="See"/> is text the
+/// window's tree must show before the step acts and <see cref="Gone"/> text it must no longer show;
+/// <see cref="WaitMs"/> is how long the computer waits for that before it ends the queue. <see cref="On"/> names the
+/// element to act on by text of its line in the tree, found by the computer when the step fires; it stands in for
+/// <see cref="Element"/>. A click takes an element or a point, <see cref="Button"/> and <see cref="Twice"/>; typing
+/// takes <see cref="Text"/>; a key press takes <see cref="Keys"/>; a scroll takes <see cref="Direction"/> and
+/// <see cref="Amount"/>; a touch takes <see cref="Strokes"/>; a wait takes <see cref="Ms"/>.
+/// </summary>
+public sealed record LocalScreenQueueStep(
+    [property: JsonPropertyName("do")] string Do,
+    [property: JsonPropertyName("see"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? See = null,
+    [property: JsonPropertyName("gone"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Gone = null,
+    [property: JsonPropertyName("waitMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? WaitMs = null,
+    [property: JsonPropertyName("on"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? On = null,
+    [property: JsonPropertyName("element"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Element = null,
+    [property: JsonPropertyName("x"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? X = null,
+    [property: JsonPropertyName("y"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Y = null,
+    [property: JsonPropertyName("button"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Button = null,
+    [property: JsonPropertyName("twice"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool Twice = false,
+    [property: JsonPropertyName("text"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Text = null,
+    [property: JsonPropertyName("keys"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? Keys = null,
+    [property: JsonPropertyName("direction"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Direction = null,
+    [property: JsonPropertyName("amount"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Amount = null,
+    [property: JsonPropertyName("ms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Ms = null,
+    [property: JsonPropertyName("strokes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<LocalScreenStroke>? Strokes = null);
+
+
+/// <summary>
+/// One finger of a touch: it goes down at the first of <see cref="Points"/> <see cref="StartMs"/> after the touch
+/// begins, stays there <see cref="HoldMs"/>, passes through the rest over <see cref="Ms"/> and lifts. One point is a
+/// press held for <see cref="Ms"/>. Fingers of one touch are down together, so two of them pinch or press two places
+/// at once. A touch with more than one finger holds none of them still first.
+/// </summary>
+public sealed record LocalScreenStroke(
+    [property: JsonPropertyName("points")] IReadOnlyList<LocalScreenPoint> Points,
+    [property: JsonPropertyName("ms")] int Ms,
+    [property: JsonPropertyName("startMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    int StartMs = 0,
+    [property: JsonPropertyName("holdMs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    int HoldMs = 0);
+
+
+/// <summary>
+/// A place a finger passes: the middle of an element (<see cref="Element"/>, or <see cref="On"/> by its text), a
+/// point in the pixels of the window's last picture, or with neither the middle of the window. <see cref="Dx"/> and
+/// <see cref="Dy"/> move it from there by that share of the window's shorter side, from -1 to 1, so a swipe or a
+/// pinch needs no picture.
+/// </summary>
+public sealed record LocalScreenPoint(
+    [property: JsonPropertyName("element"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Element = null,
+    [property: JsonPropertyName("on"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? On = null,
+    [property: JsonPropertyName("x"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? X = null,
+    [property: JsonPropertyName("y"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Y = null,
+    [property: JsonPropertyName("dx"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    double Dx = 0,
+    [property: JsonPropertyName("dy"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    double Dy = 0);
+
+
+/// <summary>
+/// The result of a <c>screen_queue</c> job: how many steps were carried out, why the queue ended in a word of
+/// <see cref="ScreenQueueStops"/>, the computer's sentence when it did not finish, <see cref="Reason"/> in a word of
+/// <see cref="ConnectorRefusalCodes"/> where the refusal has one, and the window's tree read after the last action.
+/// With a picture asked for, its size; the picture travels beside the result as a look's does.
+/// </summary>
+public sealed record LocalScreenQueueResult(
+    [property: JsonPropertyName("ran")] int Ran,
+    [property: JsonPropertyName("stop")] string Stop,
+    [property: JsonPropertyName("note"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Note = null,
+    [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Reason = null,
+    [property: JsonPropertyName("tree"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Tree = null,
+    [property: JsonPropertyName("truncated"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool Truncated = false,
+    [property: JsonPropertyName("width"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Width = null,
+    [property: JsonPropertyName("height"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Height = null);
+
+
+/// <summary>What one step of a queue does.</summary>
+public static class ScreenQueueActions
+{
+    #region Constants
+
+    public const string Click = "click";
+
+    public const string Touch = "touch";
+
+    public const string Type = "type";
+
+    public const string Key = "key";
+
+    public const string Scroll = "scroll";
+
+    public const string Wait = "wait";
+
+    #endregion
+}
+
+
+/// <summary>Why a queue ended.</summary>
+public static class ScreenQueueStops
+{
+    #region Constants
+
+    /// <summary>Every step was carried out.</summary>
+    public const string Done = "done";
+
+    /// <summary>What a step watched for did not show within its wait.</summary>
+    public const string Timeout = "timeout";
+
+    /// <summary>More than one element fits the text a step named its element by.</summary>
+    public const string Ambiguous = "ambiguous";
+
+    /// <summary>The computer would not do a step, or the step failed.</summary>
+    public const string Refused = "refused";
+
+    #endregion
+}
 
 
 /// <summary>
