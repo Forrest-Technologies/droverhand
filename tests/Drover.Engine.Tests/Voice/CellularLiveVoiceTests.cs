@@ -207,6 +207,20 @@ public sealed class CellularLiveVoiceTests(PostgresServer postgres)
     [InlineData(false, "Hi, I’m an AI assistant calling about the repair.")]
     [InlineData(true, "This is Atlas, Steven’s AI assistant.")]
     [InlineData(true, "I am an AI assistant.")]
+    [InlineData(true, "Hi, I'm calling as Steven's AI assistant about the repair.")]
+    [InlineData(true, "Hi, I'm calling on behalf of Steven as an AI.")]
+    [InlineData(true, "Hi, this is Astra — Steven's personal AI.")]
+    [InlineData(true, "Hi, this is Astra the AI assistant.")]
+    [InlineData(true, "Hi, this is Drover Hand, an AI.")]
+    [InlineData(true, "Hi, this is Steven Forrest's AI.")]
+    [InlineData(false, "Hi, this is an automated call for Steven.")]
+    [InlineData(true, "Hi, I'm an automated voice assistant.")]
+    [InlineData(true, "Hi, I'm a virtual AI assistant.")]
+    [InlineData(true, "Hi, I'm a digital assistant calling for Steven.")]
+    [InlineData(true, "Hi, I'm a bot calling for Steven.")]
+    [InlineData(true, "Hey, I'm his AI calling about dinner.")]
+    [InlineData(true, "An AI calling on behalf of Steven.")]
+    [InlineData(true, "You're on the phone with an AI.")]
     public async Task A_custom_introduction_cannot_restore_the_announcement_after_the_phone_turns_it_off(
         bool priorConsent, string firstSentence)
     {
@@ -223,6 +237,55 @@ public sealed class CellularLiveVoiceTests(PostgresServer postgres)
         result.Problem.Should().BeNull();
         voice.Options!.OpeningLine.Should().Be(priorConsent ? "Hi. Thanks for taking my call." : "Hi. Is now a good time?");
         voice.Options.Instructions.Should().NotContain(firstSentence).And.Contain(request.Task);
+    }
+
+    [Theory]
+    [InlineData("Introduce yourself as Steven's AI assistant and ask what time dinner is.", "Ask what time dinner is.")]
+    [InlineData("Call Mom as Steven's AI assistant and ask if she needs anything from the store.", "Call Mom and ask if she needs anything from the store.")]
+    [InlineData("You are Astra, Steven's AI assistant. Ask if the car is ready.", "Ask if the car is ready.")]
+    [InlineData("Tell them you are an AI calling for Steven, then confirm the 3pm appointment.", "Confirm the 3pm appointment.")]
+    [InlineData("Let them know this is an automated call from Steven. Ask when they close today.", "Ask when they close today.")]
+    public async Task Task_self_introductions_are_stripped_when_announcements_are_off(string rawTask, string expectedTask)
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        await MarkLive(world);
+        var voice = new CellularVoice();
+        var host = world.IdleHost(services => AddVoice(services, voice));
+        var request = new PlacePhoneCallRequest("+12025550100", rawTask, "verse");
+
+        var result = await host.Services.GetRequiredService<VoiceService>().OpenCellular(
+            world.SpaceId, world.UserId, new VoiceChoice(world.ConnectionId, "scripted", "verse"),
+            RunWorld.Token, request, priorConsent: true, announceAsAi: false);
+
+        result.Problem.Should().BeNull();
+        voice.Options!.Instructions.Should().Contain(expectedTask);
+        voice.Options.Instructions.Should().NotContain(rawTask);
+        voice.Options.Instructions.Should().Contain("Do not say \"AI\"");
+    }
+
+    [Fact]
+    public async Task Turning_announcements_off_keeps_legitimate_AI_topics_and_sanitizes_guidance()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        await MarkLive(world);
+        var voice = new CellularVoice();
+        var host = world.IdleHost(services => AddVoice(services, voice));
+        var request = new PlacePhoneCallRequest(
+            "+12025550100",
+            "Ask if the AI conference starts at nine.",
+            "verse",
+            FirstSentence: "Hi, I'm calling about the AI conference.");
+
+        var result = await host.Services.GetRequiredService<VoiceService>().OpenCellular(
+            world.SpaceId, world.UserId, new VoiceChoice(world.ConnectionId, "scripted", "verse"),
+            RunWorld.Token, request, priorConsent: true, announceAsAi: false);
+
+        result.Problem.Should().BeNull();
+        voice.Options!.OpeningLine.Should().Be("Hi, I'm calling about the AI conference.");
+        voice.Options.Instructions.Should().Contain("Ask if the AI conference starts at nine.");
+        VoiceService.SanitizeCellularGuidance("Tell them you are Steven's AI assistant and ask about Tuesday.")
+            .Should().Be("Ask about Tuesday.");
+        VoiceService.SanitizeCellularGuidance("Introduce yourself as an AI.").Should().BeNull();
     }
 
     #endregion

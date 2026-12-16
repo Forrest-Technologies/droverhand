@@ -498,7 +498,7 @@ public static class PhoneTools
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 2000,
-                  "description": "Everything the caller should accomplish. This is the full task the caller receives."
+                  "description": "Everything the caller should accomplish. On cellular calls leave out greetings, AI announcements, self-introductions, and consent questions; the phone controls those."
                 },
                 "voice": { "type": "string", "description": "Optional provider voice name. A saved SIM voice takes priority on cellular calls." },
                 "max_duration_minutes": {

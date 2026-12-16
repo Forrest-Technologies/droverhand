@@ -12,7 +12,7 @@ public sealed class CellularCalls(
     private const int MaxGuidanceCharacters = 1_000;
     private ITimer? cleanup;
     private readonly Lock gate = new();
-    private readonly Dictionary<Guid, (Handset Phone, DateTimeOffset Seen)> phones = [];
+    private readonly Dictionary<Guid, (Handset Phone, DateTimeOffset Seen, CellularPreferences Preferences)> phones = [];
     private readonly Dictionary<string, Session> calls = [];
     private readonly Dictionary<Guid, TaskCompletionSource> waiting = [];
 
@@ -40,6 +40,15 @@ public sealed class CellularCalls(
         }
     }
 
+    public CellularPreferences Preferences(Guid connectorId)
+    {
+        lock (gate)
+        {
+            Prune();
+            return phones.TryGetValue(connectorId, out var seen) ? seen.Preferences : default;
+        }
+    }
+
     public async Task<CellularOffer?> WaitForOffer(
         Guid spaceId,
         Guid userId,
@@ -48,7 +57,8 @@ public sealed class CellularCalls(
         string build,
         Guid session,
         bool wait,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CellularPreferences preferences = default)
     {
         var phone = new Handset(spaceId, userId, connectorId, stamp, build, session);
         var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -70,7 +80,7 @@ public sealed class CellularCalls(
                 }
             }
 
-            phones[connectorId] = (phone, time.GetUtcNow());
+            phones[connectorId] = (phone, time.GetUtcNow(), preferences);
 
             if (waiting.Remove(connectorId, out var previous))
             {
@@ -485,3 +495,6 @@ public sealed class CellularCalls(
 
     #endregion
 }
+
+/// <summary>The paired phone's SIM call switches as last reported during polling. Null preserves the safe default.</summary>
+public readonly record struct CellularPreferences(bool? AnnounceAsAi = null, bool? AskBeforeContinuing = null);

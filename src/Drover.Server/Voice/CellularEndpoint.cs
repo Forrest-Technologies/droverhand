@@ -1,6 +1,11 @@
 namespace Drover.Server.Voice;
 
-internal sealed record CellularPoll(string Build, Guid Session, bool Wait = false);
+internal sealed record CellularPoll(
+    string Build,
+    Guid Session,
+    bool Wait = false,
+    bool? AnnounceAsAi = null,
+    bool? AskBeforeContinuing = null);
 
 /// <summary>The server supplies each bot or diagnostic offer. The phone can only echo its own pending offer.</summary>
 internal sealed class CellularEndpoint(
@@ -43,7 +48,8 @@ internal sealed class CellularEndpoint(
             }
 
             var offer = await queue.WaitForOffer(identity.SpaceId, identity.UserId, identity.ConnectorId,
-                identity.CredentialStamp, body.Build, body.Session, body.Wait, context.RequestAborted);
+                identity.CredentialStamp, body.Build, body.Session, body.Wait, context.RequestAborted,
+                new CellularPreferences(body.AnnounceAsAi, body.AskBeforeContinuing));
             if (offer is not null && !await ConnectorBearer.IsCurrent(context.User, context))
             {
                 return Results.Unauthorized();
@@ -222,11 +228,12 @@ internal sealed class CellularEndpoint(
         CancellationToken token)
     {
         var choice = new VoiceChoice(offer.ConnectionId, offer.Model, offer.Voice);
-        var announceAsAi = context.Request.Headers["Drover-Announce-As-Ai"] is not ["off"];
+        var preferences = calls?.Preferences(identity.ConnectorId) ?? default;
+        var announceAsAi = ResolveAnnounceAsAi(context.Request.Headers["Drover-Announce-As-Ai"], preferences.AnnounceAsAi);
         if (request is not null)
         {
             // Set up the Live connection before dialing, but hold the greeting until Telecom confirms answer.
-            var priorConsent = context.Request.Headers["Drover-Prior-Consent"] is ["confirmed"];
+            var priorConsent = ResolvePriorConsent(context.Request.Headers["Drover-Prior-Consent"], preferences.AskBeforeContinuing);
             var prepared = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token,
                 request, priorConsent, announceAsAi);
             await using var live = prepared.Value;
@@ -251,7 +258,11 @@ internal sealed class CellularEndpoint(
                 firstFrame.CancelAfter(Timeout.InfiniteTimeSpan);
                 logger.LogInformation("Cellular first audio sent {ElapsedMs} ms after active confirmation",
                     (long)time.GetElapsedTime(answered).TotalMilliseconds);
-            }, () => calls.TakeGuidance(offer), allowDisconnect: true);
+            }, () =>
+            {
+                var guidance = calls.TakeGuidance(offer);
+                return guidance is null || announceAsAi ? guidance : VoiceService.SanitizeCellularGuidance(guidance);
+            }, allowDisconnect: true);
             if (!speaking)
             {
                 throw new IOException("The Live session ended before sending audio.");
@@ -272,6 +283,45 @@ internal sealed class CellularEndpoint(
             }
         }
     }
+
+    private static bool ResolveAnnounceAsAi(StringValues header, bool? polled)
+    {
+        if (SingleHeader(header) is { } value)
+        {
+            if (string.Equals(value, "off", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.Equals(value, "on", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return polled ?? true;
+    }
+
+    private static bool ResolvePriorConsent(StringValues header, bool? polledAskBeforeContinuing)
+    {
+        if (SingleHeader(header) is { } value)
+        {
+            if (string.Equals(value, "confirmed", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (string.Equals(value, "ask", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return polledAskBeforeContinuing is false;
+    }
+
+    private static string? SingleHeader(StringValues header) =>
+        header is [var raw] && raw?.Trim() is { Length: > 0 } trimmed ? trimmed : null;
 
     private async Task<bool> Dial(HttpContext context, CellularOffer offer, WebSocket socket, CancellationTokenSource setup)
     {

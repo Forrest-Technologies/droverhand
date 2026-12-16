@@ -147,7 +147,8 @@ internal static class CellularSession
             {
                 using var polling = CancellationTokenSource.CreateLinkedTokenSource(stopping);
                 polling.CancelAfter(TimeSpan.FromSeconds(15));
-                offer = await api.PollCellular(build, session, polling.Token);
+                offer = await api.PollCellular(build, session, polling.Token,
+                    AskBeforeContinuing(context), AnnounceAsAi(context));
             }
             catch (ConnectorRemovedException)
             {
