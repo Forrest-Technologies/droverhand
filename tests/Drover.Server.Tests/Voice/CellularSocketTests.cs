@@ -340,5 +340,102 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Token);
     }
 
+    [Fact]
+    public async Task Polled_cellular_switches_apply_without_socket_headers_and_explicit_headers_take_precedence()
+    {
+        var owner = await SeedPerson("cellular-poll-prefs");
+        var member = await SignIn(owner.Email, owner.Password);
+        var seeded = await SeedBotWithSpeech(member, owner.SpaceId, owner.UserId);
+        var pairing = await Read<ConnectorPairingResponse>(await member.Post($"{Space(owner.SpaceId)}/connectors/pairing"));
+        using var phone = NewOutsideClient();
+        using var paired = await phone.PostAsJsonAsync("/api/connector/pair",
+            new PairConnectorRequest(pairing.Code, "Test phone", "android", "1.0.0"), Token);
+        var credential = await Read<JsonElement>(paired);
+        var access = credential.GetProperty("accessToken").GetString();
+        var device = credential.GetProperty("connectorId").GetGuid();
+        phone.DefaultRequestHeaders.Authorization = new("Bearer", access);
+        var calls = Services.GetRequiredService<Drover.Engine.Phone.CellularCalls>();
+        var poll = "/api/connector/cellular/v1/poll";
+        var session = Guid.NewGuid();
+        using var ready = await phone.PostAsJsonAsync(
+            poll,
+            new { build = "fixture", session, announceAsAi = false, askBeforeContinuing = false },
+            Token);
+        ready.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var runId = Guid.CreateVersion7();
+        await InSpace(owner.SpaceId, owner.UserId, services =>
+        {
+            services.GetRequiredService<DroverDbContext>().Runs.Add(new Run
+            {
+                Id = runId,
+                RootRunId = runId,
+                ThreadId = seeded.Thread.Id,
+                BotId = seeded.Bot.Id,
+                PrincipalUserId = owner.UserId,
+                Status = RunStatus.Completed,
+            });
+            return Task.CompletedTask;
+        });
+
+        var request = new PlacePhoneCallRequest(
+            "+12025550123",
+            "Introduce yourself as Steven's AI assistant and ask about library hours.",
+            "verse",
+            3,
+            "Hi, I'm calling as Steven's AI assistant about library hours.");
+        var placed = await calls.Place(owner.SpaceId, owner.UserId, seeded.Bot.Id, Guid.CreateVersion7(), request, device, runId, seeded.Thread.Id, Token);
+        var offer = await Read<CellularOffer>(await phone.PostAsJsonAsync(
+            poll,
+            new { build = "fixture", session, announceAsAi = false, askBeforeContinuing = false },
+            Token));
+
+        var sockets = NewSocketClient();
+        sockets.ConfigureRequest = message => message.Headers.Authorization = $"Bearer {access}";
+        using (var socket = await sockets.ConnectAsync(new Uri("wss://localhost/api/connector/cellular/v1/call"), Token))
+        {
+            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(offer, Json), WebSocketMessageType.Text, true, Token);
+            (await NextAudio(socket)).Should().Equal(2);
+            await socket.SendAsync(new byte[] { 3 }, WebSocketMessageType.Binary, true, Token);
+            (await NextAudio(socket)).Should().Equal(4);
+            var live = Speech.Calls.Single();
+            live.Options.OpeningLine.Should().Be("Hi. Thanks for taking my call.");
+            live.Options.Instructions.Should().Contain("Ask about library hours.")
+                .And.NotContain("Introduce yourself as Steven's AI assistant")
+                .And.NotContain("calling as Steven's AI assistant");
+
+            calls.QueueGuidance(owner.SpaceId, owner.UserId, seeded.Bot.Id, seeded.Thread.Id, placed.CallId,
+                "Tell them you're Steven's AI assistant and ask about Saturday.");
+            await socket.SendAsync(new byte[CellularMedia.FrameBytes], WebSocketMessageType.Binary, true, Token);
+            (await live.Guidance.Reader.ReadAsync(Token).AsTask().WaitAsync(Patience, Token)).Should().Be("Ask about Saturday.");
+
+            using var handset = new MemoryStream([5]);
+            await Drover.Connector.ConnectorApi.RunCellularMedia(socket, handset, Token).WaitAsync(Patience, Token);
+            await WaitFor(() => calls.Read(owner.SpaceId, owner.UserId, placed.CallId).Completed);
+        }
+
+        // Explicit session-start headers take precedence over polled values (including case-insensitive values).
+        var second = await calls.Place(owner.SpaceId, owner.UserId, seeded.Bot.Id, Guid.CreateVersion7(), request, device, runId, seeded.Thread.Id, Token);
+        var secondOffer = await Read<CellularOffer>(await phone.PostAsJsonAsync(
+            poll,
+            new { build = "fixture", session, announceAsAi = false, askBeforeContinuing = false },
+            Token));
+        sockets.ConfigureRequest = message =>
+        {
+            message.Headers.Authorization = $"Bearer {access}";
+            message.Headers["Drover-Announce-As-Ai"] = " On ";
+            message.Headers["Drover-Prior-Consent"] = " Ask ";
+        };
+        using (var socket = await sockets.ConnectAsync(new Uri("wss://localhost/api/connector/cellular/v1/call"), Token))
+        {
+            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(secondOffer, Json), WebSocketMessageType.Text, true, Token);
+            (await NextAudio(socket)).Should().Equal(2);
+            var live = Speech.Calls.Last();
+            live.Options.OpeningLine.Should().Be("Hi, I’m an AI assistant. Is now a good time?");
+            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Token);
+            await WaitFor(() => calls.Read(owner.SpaceId, owner.UserId, second.CallId).Completed);
+        }
+    }
+
     #endregion
 }

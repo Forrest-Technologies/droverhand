@@ -168,8 +168,16 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
     public Task<CellularOffer?> GetCellularOffer(CancellationToken cancellationToken) =>
         FetchCellular(() => new HttpRequestMessage(HttpMethod.Get, "/api/connector/cellular/v1/offer"), cancellationToken);
 
-    public Task<CellularOffer?> PollCellular(string build, string session, CancellationToken cancellationToken) =>
-        FetchCellular(() => Json(HttpMethod.Post, "/api/connector/cellular/v1/poll", new { build, session, wait = true }), cancellationToken);
+    public Task<CellularOffer?> PollCellular(
+        string build,
+        string session,
+        CancellationToken cancellationToken,
+        bool? askBeforeContinuing = null,
+        bool? announceAsAi = null) =>
+        FetchCellular(
+            () => Json(HttpMethod.Post, "/api/connector/cellular/v1/poll",
+                new { build, session, wait = true, announceAsAi, askBeforeContinuing }),
+            cancellationToken);
 
     private async Task<CellularOffer?> FetchCellular(Func<HttpRequestMessage> request, CancellationToken cancellationToken)
     {
@@ -209,15 +217,12 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(2);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(4);
         using var transport = new HttpMessageInvoker(ConnectorHttp.Handler());
-        if (offer.FromBot && !askBeforeContinuing)
+        if (offer.FromBot)
         {
-            socket.Options.SetRequestHeader("Drover-Prior-Consent", "confirmed");
+            socket.Options.SetRequestHeader("Drover-Prior-Consent", askBeforeContinuing ? "ask" : "confirmed");
         }
 
-        if (!announceAsAi)
-        {
-            socket.Options.SetRequestHeader("Drover-Announce-As-Ai", "off");
-        }
+        socket.Options.SetRequestHeader("Drover-Announce-As-Ai", announceAsAi ? "on" : "off");
 
         var route = offer.FromBot ? "/api/connector/cellular/v1/call" : "/api/connector/cellular/v1/media";
         var uri = new UriBuilder(origin) { Scheme = "wss", Path = route }.Uri;
