@@ -1319,8 +1319,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         field.Text = Draft;
         field.Focus(FocusState.Programmatic);
         pane.TryShow();
-        await Until("the composer above the visible keyboard", () =>
-            MeetsBottomInset(activity, status, keyboardVisible: true) ? field : null);
+        await Until("the composer above the visible keyboard in a full-size window", () =>
+            HasFullWindow(activity) && MeetsBottomInset(activity, status, keyboardVisible: true) ? field : null);
 
         Report("ui-check switch: recents");
         await Until("Recents to take focus", () => !activity.HasWindowFocus ? field : null);
@@ -1336,7 +1336,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 
         FrameworkElement? RestoredComposer()
         {
-            if (!activity.HasWindowFocus || !MeetsBottomInset(activity, status, keyboardVisible: true))
+            if (!activity.HasWindowFocus || !HasFullWindow(activity)
+                || !MeetsBottomInset(activity, status, keyboardVisible: true))
             {
                 settledAt = null;
                 return null;
@@ -1347,6 +1348,21 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 ? field
                 : null;
         }
+    }
+
+    private static bool HasFullWindow(Droid.MainActivity activity)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30)
+            || activity.Window?.DecorView is not { IsAttachedToWindow: true } decor
+            || activity.WindowManager?.CurrentWindowMetrics.Bounds is not { } bounds)
+        {
+            return false;
+        }
+
+        var location = new int[2];
+        decor.GetLocationOnScreen(location);
+        return location[0] == bounds.Left && location[1] == bounds.Top
+            && decor.Width == bounds.Width() && decor.Height == bounds.Height();
     }
 
     private async Task ModelConnectionSheet()
