@@ -129,7 +129,7 @@ Notes:
 | Situation | Runner | How |
 | --- | --- | --- |
 | Repository is public, job runs pull request code | GitHub-hosted | Free, and a stranger's code never touches the owner's machines |
-| Repository is public, trusted job (release from a protected tag) | GitHub-hosted | Never executes pull request code. The tag ruleset limits tag creation. Full releases also require a reviewer. The `apple-preview` environment accepts only `v*-ios-preview.*` tags on the iOS path |
+| Repository is public, trusted job (release from a protected tag) | GitHub-hosted | Never executes pull request code. The tag ruleset limits tag creation. Full releases also require a reviewer. The `apple-preview` environment accepts only `v*-ios-preview.*` tags for TestFlight and notarized macOS prereleases |
 
 The workflows use GitHub-hosted Linux, Windows and macOS runners. The repository has no self-hosted runner. The release job needs Docker and the `gh` CLI, both present on the hosted runner. See [maintainers](../maintainers.md#what-the-release-job-needs).
 

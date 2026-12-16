@@ -21,6 +21,8 @@ Run **Actions → release → Run workflow** on a branch to build the Apple Sili
 
 ## Send a develop build to TestFlight
 
+The same tag publishes a [notarized Mac download](desktop-installers.md#macos-signing) as a GitHub prerelease. Configure both sets of credentials in `apple-preview` before tagging.
+
 After the change has merged and checks pass, choose a reviewed commit on `develop`. Confirm that the `v*` tag ruleset restricts creation to maintainers and that `apple-preview` allows only iOS preview tags. Use a new tag of the form `vMAJOR.MINOR.PATCH-ios-preview.N`. This example tags the latest fetched commit after you review its hash.
 
 ```bash
@@ -30,7 +32,7 @@ git tag -a v0.1.0-ios-preview.2 origin/develop -m "iOS TestFlight preview 2"
 git push origin refs/tags/v0.1.0-ios-preview.2
 ```
 
-Open **Actions → release** for the tag. The workflow checks tag protection and ancestry, then builds the simulator app. Signing and upload use `apple-preview` automatically, with no approval prompt. The workflow verifies the signed IPA and embedded profile, attests the IPA and uploads it to App Store Connect. Missing or partial signing credentials fail an iOS preview. This path skips desktop, Android, connector, source packaging and the full solution test suite. It publishes no GitHub release or update feed.
+Open **Actions → release** for the tag. The workflow checks tag protection and ancestry, then builds the simulator app. Signing and upload use `apple-preview` automatically, with no approval prompt. The workflow verifies the signed IPA and embedded profile, attests the IPA and uploads it to App Store Connect. Missing or partial signing credentials fail an iOS preview. The Mac job runs independently. A failure there does not prevent the TestFlight upload. This path skips Windows, Linux, Android, connector, source packaging, the update feed and the full solution test suite.
 
 The example sets the marketing version to `0.1.0`. The Actions run number supplies the build number. After processing, verify the build in the internal TestFlight group and assign it manually if automatic distribution is off. Install it on an iPhone and check that the Connect screen opens. If Apple has accepted a build number, push a fresh preview tag for the next upload. Retry a failed job on the same tag only before acceptance.
 

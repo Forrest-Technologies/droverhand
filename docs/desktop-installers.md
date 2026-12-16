@@ -25,6 +25,8 @@ The installed `.deb` is available as `drover` and in the desktop application men
 
 ## Preview builds
 
+A protected [Apple preview tag](ios-release.md#send-a-develop-build-to-testflight) publishes a signed and notarized Apple silicon DMG with a SHA-256 checksum and a GitHub attestation. For `v1.2.3-ios-preview.4`, download `drover-macos-arm64-1.2.3-preview.4-signed-notarized.dmg` from the matching prerelease. Use the original tag in the attestation command below.
+
 Every merge to `develop` attaches unsigned desktop builds to the Android preview release, next to the signed APK. Each file has a matching `.sha256`.
 
 * `drover-windows-x64-<version>-unsigned.exe`
@@ -67,7 +69,7 @@ gh attestation verify drover-connector-v1.2.3-linux-x64.tar.gz \
 
 ## Maintainer release setup
 
-The `release` workflow builds on GitHub-hosted runners. Run **Actions → release → Run workflow** on a branch to build the Windows MSIX, macOS DMG, Linux DEB and AppImage, Android APK, and iOS Simulator app for testing. The workflow attests the unsigned desktop packages. It cannot publish a GitHub release. Version tags at commits on `main` may publish releases after the signing jobs pass through the protected `release` environment. A protected `vX.Y.Z-ios-preview.N` tag on `develop` runs only the [iOS TestFlight path](ios-release.md) and publishes no desktop package.
+The `release` workflow builds on GitHub-hosted runners. Run **Actions → release → Run workflow** on a branch to build the Windows MSIX, macOS DMG, Linux DEB and AppImage, Android APK, and iOS Simulator app for testing. The workflow attests the unsigned desktop packages. It cannot publish a GitHub release. Version tags at commits on `main` may publish releases after the signing jobs pass through the protected `release` environment. A protected `vX.Y.Z-ios-preview.N` tag on `develop` runs [TestFlight](ios-release.md) and the Mac prerelease jobs independently.
 
 Add these environment secrets when signing material exists.
 
@@ -86,7 +88,21 @@ Add the matching Ed25519 public value as the repository variable `UPDATE_SIGNING
 design and is embedded in packaged desktop builds. The private update key stays in the protected environment and
 signs the automatic update feed. See [desktop update verification](desktop-updates.md).
 
-The Windows certificate subject must be `CN=Forrest Technologies`, which matches the MSIX identity. The macOS certificate must contain a Developer ID Application identity. The Apple notary secrets belong to a dedicated App Store Connect API key. Encode each binary certificate or key file as one base64 string. For macOS, export the Developer ID Application certificate with its private key as a password-protected `.p12`. Use its password for `MACOS_CERTIFICATE_PASSWORD` and the App Store Connect key ID and issuer ID for the notary secrets. On the next approved version tag, the workflow signs the app and DMG, notarizes and staples the DMG, and checks Gatekeeper. [iOS and TestFlight setup](ios-release.md) uses separate credentials.
+The Windows certificate subject must be `CN=Forrest Technologies`, which matches the MSIX identity.
+
+### macOS signing
+
+The Apple Developer account holder manages the signing identity and the dedicated App Store Connect team key. Keep the original files and export password in the maintainer vault. Set these five secrets in both `release` and `apple-preview`. Keep the [iOS credentials](ios-release.md) separate.
+
+1. In Keychain Access, use Certificate Assistant to request a certificate from a certificate authority and save the request to disk. In Apple Developer, create a Developer ID Application certificate with that request. Install the certificate on the same Mac and export the identity with its private key as a password-protected `.p12`. Set `MACOS_CERTIFICATE_BASE64` to the base64 file and `MACOS_CERTIFICATE_PASSWORD` to its export password. The current certificate expires on 15 January 2028.
+2. In App Store Connect, open Users and Access → Integrations and create a dedicated team API key for notarization with Developer access. Download the `.p8` once. Set `APPLE_NOTARY_KEY_BASE64` to the base64 file, `APPLE_NOTARY_KEY_ID` to the key ID and `APPLE_NOTARY_ISSUER_ID` to the team issuer ID.
+3. Encode either file with `base64 -i /path/to/file | tr -d '\n' | pbcopy`. Replace the certificate before expiry. The API key remains active until revoked. For routine rotation, create replacements, update both environments between releases, verify a fresh Apple preview and retire the old credentials.
+
+The app uses the hardened runtime. `com.apple.security.cs.allow-jit` lets .NET compile managed code at runtime. `com.apple.security.device.audio-input` permits microphone input for recorded messages and calls. The build launches the ad-hoc signed app from the mounted image to check the bundled runtime. The signing job signs native dependencies, the app and the DMG with secure timestamps. It requires Apple to accept the DMG, staples and validates the ticket, then checks Gatekeeper and the mounted app signature before computing the checksum and attesting the DMG.
+
+Apple previews require all five secrets. A missing set fails the Mac job. After publication, download through a browser on a Mac without a development build, drag the app to Applications and open it. Expect only the normal first-open confirmation. Sign in to a server, quit, reopen and confirm the account is still signed in. Record the macOS version and result in the pull request.
+
+### Full release protection
 
 The `release` environment allows deployment only from version tags, and a required reviewer must approve access. Pull request jobs and manual dry runs do not enter it. If a platform's complete secret set is missing on a protected tag, that platform publishes an artifact whose filename says `unsigned`. A partial secret set fails the job.
 

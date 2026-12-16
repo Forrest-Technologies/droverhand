@@ -36,17 +36,30 @@ esac
 temp=$(mktemp -d "${TMPDIR:-/tmp}/drover-macos-package.XXXXXX")
 trap 'rm -r "$temp"' EXIT
 app="$temp/DroverHand.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp -R "$publish_dir"/. "$app/Contents/MacOS/"
-chmod 0755 "$app/Contents/MacOS/Drover.Native"
+macos="$app/Contents/MacOS"
+resources="$app/Contents/Resources"
+mkdir -p "$macos" "$resources"
+cp -R "$publish_dir"/. "$resources/"
 
-# codesign reads a folder whose name has a dot (Uno.Fonts.OpenSans) as a nested bundle and refuses the app.
-# Keep such folders in Resources and leave a link, so the runtime still finds them next to the executable.
-for folder in "$app"/Contents/MacOS/*.*/; do
-  if [[ -d "$folder" && ! -L "${folder%/}" ]]; then
-    name=$(basename "$folder")
-    mv "${folder%/}" "$app/Contents/Resources/$name"
-    ln -s "../Resources/$name" "$app/Contents/MacOS/$name"
+# Strict verification treats files in MacOS as native code. The .NET host
+# resolves the entry assembly link and looks for its runtime beside the DLL.
+for item in "$resources"/*; do
+  if [[ -f "$item" && "$(file -b "$item")" == *Mach-O* ]]; then
+    name=${item##*/}
+    mv "$item" "$macos/$name"
+    ln -s "../MacOS/$name" "$item"
+  fi
+done
+chmod 0755 "$macos/Drover.Native"
+ln -s ../Resources/Drover.Native.dll "$macos/Drover.Native.dll"
+# CoreCLR probes beside its resolved native library.
+ln -s ../Resources/System.Private.CoreLib.dll "$macos/System.Private.CoreLib.dll"
+
+# Uno probes Resources relative to the resolved managed assembly directory.
+mkdir -p "$resources/Resources"
+for asset in "$resources"/Assets* "$resources"/Uno.Fonts.* "$resources"/*.png; do
+  if [[ -e "$asset" ]]; then
+    ln -s "../${asset##*/}" "$resources/Resources/"
   fi
 done
 install -m 0644 src/Shared/Web/icon-512.png "$app/Contents/Resources/drover.png"
@@ -72,6 +85,18 @@ cat > "$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# Sign native dependencies first. Unsigned downloads need an ad-hoc
+# signature for Apple silicon, even though it does not identify a publisher.
+sign=(--force --sign -)
+if [[ -n "$signing_identity" ]]; then
+  sign=(--force --options runtime --timestamp --sign "$signing_identity")
+fi
+while IFS= read -r -d '' file; do
+  if [[ "$file" != "$macos/Drover.Native" ]]; then
+    codesign "${sign[@]}" "$file"
+  fi
+done < <(find "$macos" -type f -print0)
+
 if [[ -n "$signing_identity" ]]; then
   entitlements="$temp/entitlements.plist"
   cat > "$entitlements" <<'EOF'
@@ -85,28 +110,14 @@ if [[ -n "$signing_identity" ]]; then
 </plist>
 EOF
 
-  while IFS= read -r -d '' file; do
-    if [[ "$file" != "$app/Contents/MacOS/Drover.Native" ]] && file -b "$file" | grep -q 'Mach-O'; then
-      codesign --force --options runtime --timestamp --sign "$signing_identity" "$file"
-    fi
-  done < <(find "$app/Contents/MacOS" -type f -print0)
-  codesign --force --options runtime --timestamp --entitlements "$entitlements" --sign "$signing_identity" "$app"
+  codesign "${sign[@]}" --entitlements "$entitlements" "$app"
   codesign --display --entitlements - "$app" > "$temp/signed-entitlements.plist"
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.allow-jit' "$temp/signed-entitlements.plist")" == true ]]
-  codesign --verify --deep --strict --verbose=2 "$app"
+  [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$temp/signed-entitlements.plist")" == true ]]
 else
-  # Apple silicon refuses an app whose signature is missing or no longer matches its files, and says it is
-  # damaged. An ad-hoc signature fixes that. It is not an identity, so the first open still asks for approval.
-  # Sign every file, then the app. --deep reads the folders inside Contents/MacOS as nested bundles and fails,
-  # and --strict wants each loose .dll signed as code.
-  while IFS= read -r -d '' file; do
-    if [[ "$file" != "$app/Contents/MacOS/Drover.Native" ]]; then
-      codesign --force --sign - "$file"
-    fi
-  done < <(find "$app/Contents/MacOS" -type f -print0)
-  codesign --force --sign - "$app"
-  codesign --verify --strict --verbose=2 "$app"
+  codesign "${sign[@]}" "$app"
 fi
+codesign --verify --deep --strict --verbose=2 "$app"
 
 mkdir -p "$output_dir"
 dmg="$output_dir/drover-macos-$architecture-$version-$status.dmg"
