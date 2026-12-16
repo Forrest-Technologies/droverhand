@@ -96,6 +96,8 @@ public sealed class LocalPilotTests(PostgresServer postgres)
         result.GetProperty("reason").GetString().Should().Be("done");
         result.GetProperty("stepsDone").GetInt32().Should().Be(1);
         result.GetProperty("actions").GetInt32().Should().Be(1);
+        result.GetProperty("decisionCalls").GetInt32().Should().BeGreaterThan(0);
+        result.GetProperty("decisionMs").GetInt64().Should().BeGreaterThanOrEqualTo(0);
         judge.Requests.Should().NotBeEmpty();
         judge.ScopeOpen.Should().OnlyContain(open => !open, "no tenant scope is held while the decision model is asked");
         judge.Requests.Should().OnlyContain(request => !request.State.Values.Any(value => value.Contains("[3]", StringComparison.Ordinal)), "the model sees labels, not the computer's ids");

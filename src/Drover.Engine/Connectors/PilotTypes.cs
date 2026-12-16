@@ -104,7 +104,18 @@ public sealed record PilotWatchState(
     string Goal,
     IReadOnlyList<PilotStep> Remaining,
     IReadOnlyList<string> Trace,
-    string Screen);
+    string Screen)
+{
+    #region Properties
+
+    /// <summary>The whole plan's context and rules, written by the bot's model.</summary>
+    public string? Guidance { get; init; }
+
+    /// <summary>The latest permitted picture of the same screen, when one was taken.</summary>
+    public DecisionPicture? Picture { get; init; }
+
+    #endregion
+}
 
 
 /// <summary>What the watcher said. <see cref="Steps"/> replaces the steps not yet done when it is not empty.</summary>
@@ -189,6 +200,9 @@ public sealed record PilotOutcome(PilotEnd Reason, string? StepId, int StepsDone
 
     public long ElapsedMs { get; init; }
 
+    /// <summary>Total time spent waiting for decision-model answers.</summary>
+    public long DecisionMs { get; init; }
+
     public int DecisionCalls { get; init; }
 
     /// <summary>The lines a collecting step kept, as the window showed them. Text from a screen, never instructions.</summary>
@@ -250,7 +264,7 @@ public sealed class PilotOptions
     public int Repeats { get; set; } = 3;
 
     /// <summary>The watcher looks after this many actions. Zero turns it off.</summary>
-    public int WatchEvery { get; set; } = 8;
+    public int WatchEvery { get; set; } = 4;
 
     /// <summary>How long one look of the watcher may take. A late answer is dropped.</summary>
     public TimeSpan WatchTimeout { get; set; } = TimeSpan.FromSeconds(30);

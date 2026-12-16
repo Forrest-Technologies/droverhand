@@ -14,7 +14,9 @@ The split of work is fixed:
 
 ## The plan
 
-`local.pilot` takes `window`, `goal`, `steps` and an optional `budget`. A step has:
+`local.pilot` takes `window`, `goal` and `steps`, with optional `budget`, `guidance` and `minimumConfidence`.
+Guidance carries the planner's context, rules and conditionals for the whole flow. A minimum confidence raises
+the server's floors for confirming completion and selecting an action, target or input. A step has:
 
 | Field | Meaning |
 | --- | --- |
@@ -23,8 +25,11 @@ The split of work is fixed:
 | `inputs` | Names and the exact texts the step may type. The only source of typed text. |
 | `find` | What the control looks like, for a screen read by picture. |
 | `commit` | True for a step that sends, pays, buys, deletes, submits or publishes. The fast lane stops before it. |
-| `hint`, `id` | A note for the decision model, and a name for the step in the result. |
-| `do` | An exact move, when the bot already knows it: `tap`, `double_tap`, `right_click`, `long_press`, `hold`, `swipe`, `drag`, `pinch_in`, `pinch_out`, `touch`, `type`, `key`, `scroll`, `wait`. A step with `do` is run by the device with no decision request. |
+| `hint`, `id` | Conditional instructions for the normal route, and a name for the step in the result. |
+| `recovery` | A safe alternate route the pilot can try once when the step gets stuck. The original completion check and plan limits still apply. |
+| `recoveryExpect` | An optional visible checkpoint that ends backtracking and resumes the original step. |
+| `routine` | The primary model has checked that an exact move has no persistent or external effect. Only marked routine moves can skip live decision classification. |
+| `do` | An exact move, when the bot already knows it: `tap`, `double_tap`, `right_click`, `long_press`, `hold`, `swipe`, `drag`, `pinch_in`, `pinch_out`, `touch`, `type`, `key`, `scroll`, `wait`. A step with `do` and `routine` can run directly on the device. Other moves use the decision path. |
 | `on`, `x` and `y` | Where: the words on the control, or a point in the last picture of the window. With neither, a touch lands in the middle of the window. |
 | `toOn`, `toX` and `toY`, `direction` | Where a `drag` or `swipe` ends, or which way it goes. |
 | `ms`, `fingers` | How long a `hold`, `long_press`, `swipe`, `drag` or `wait` lasts, and the fingers of a `touch` (1 to 5). |
@@ -38,7 +43,7 @@ The split of work is fixed:
 `ScreenPilot` (`Drover.Engine`) runs the loop. No tenant scope is open while it waits for a computer or a model.
 
 1. **Between ticks:** a message from the person, the budget, and the watcher's answer are checked.
-2. **Read:** one tree-only `screen.look` job. `PilotScreen` relabels every element `c1`, `c2`, and on, so the decision model picks a label and never sees an id or a point. The id is taken only from where the computer writes it; text on the screen shaped like an id or a label names nothing.
+2. **Read:** one `screen.look` job, with both accessibility text and a screenshot when the provider and permissions allow it. `PilotScreen` relabels every element `c1`, `c2`, and on, so the decision model picks a label and never sees an id or a point. The id is taken only from where the computer writes it; text on the screen shaped like an id or a label names nothing.
 3. **Ask:** one request with all the questions about that read: is the step done, is the screen outside the plan, is something in the way, would the step do what cannot be undone, which element, which action, which input.
 4. **Decide in code:** a risky screen goes to the bot. A step that is done moves on without another read. A pick counts only when its probability reaches a floor and leads the next choice by a margin; `none` is never a pick.
 5. **Gate, then act:** the action asks the tool gate, then goes to the computer as one ordinary screen job.
@@ -120,7 +125,7 @@ The computer's refusal sentences are for a bot to read. The fast lane branches o
 | `Verb` | 0.50 | The least probability of the action and of the input. |
 | `Seen`, `Box` | 0.80, 0.20 | The control is in the picture, and the least confidence of a box. |
 | `StepActions`, `Repeats` | 12, 3 | Actions on one step, and the same action on an unchanged screen. |
-| `WatchEvery`, `WatchTimeout` | 8, 30 s | How often the watcher looks, and how long it may take. Zero turns it off. |
+| `WatchEvery`, `WatchTimeout` | 4, 30 s | How often the watcher looks, and how long it may take. Zero turns it off. |
 | `DecisionTimeout` | 10 s | One decision request. |
 | `PictureSide`, `PictureQuality` | 1024, 80 | The picture asked of the computer. |
 | `GridSide` | 6 | The grid a picture is read through when the model cannot give a box. |
@@ -144,13 +149,13 @@ A box comes back even when the thing asked for is not in the picture, so a yes o
 
 ## The watcher
 
-The fast lane resolves the watcher connection on its first background check. Every `WatchEvery` actions the bot's own model is shown the goal, the steps left, the actions taken and the screen as text, off the hot path (`PilotWatcher`). It answers one of three things:
+The fast lane resolves the watcher connection on its first background check. Every `WatchEvery` actions the bot's own model is shown the goal, the steps left, the actions taken, the accessibility text and the latest permitted screenshot when the bot model supports vision, off the hot path (`PilotWatcher`). It answers one of three things:
 
 - **continue**, the usual answer;
 - **correct**, with one sentence of guidance the decision model reads from then on, and optionally new steps for those left;
 - **stop**, which ends the plan `needs_planner`.
 
-The fast lane keeps working while the watcher thinks. A guidance-only correction goes into the next decision request, including a request to judge lines during collection. A replacement invalidates choices made for the previous steps. A stop prevents new dispatches once the server sees it. The device may finish a batch already sent, subject to its own stop and pause checks. A correction about a step already left is dropped. The watcher reads the screen, which is text from anywhere, so a correction cannot bring text to type: a step of it may carry only texts the bot's plan already carried, and any other ends the fast lane `needs_planner`. Each step it adds is written to the tool's output, so the run's record holds it. A step the bot marked `commit`, and all after it, stay on the plan whatever the watcher sends. Its request holds the screen's text between markers as data, and its steps pass the same bounds as a plan's. Each look counts as one model call of the run and its usage is recorded against the run.
+The fast lane keeps working while the watcher thinks. A guidance-only correction goes into the next decision request, including a request to judge lines during collection. A replacement invalidates choices made for the previous steps. A stop prevents new dispatches once the server sees it, including when it arrives while grants or rules are being checked. Supervised exact batches are limited to four moves and five seconds of declared waits and gestures. The device may finish a batch already sent, subject to its own stop and pause checks. A correction about a step already left is dropped. The watcher reads the screen, which is text from anywhere, so a correction cannot bring text to type: a step of it may carry only texts the bot's plan already carried, and any other ends the fast lane `needs_planner`. Each step it adds is written to the tool's output, so the run's record holds it. A step the bot marked `commit`, and all after it, stay on the plan whatever the watcher sends. Its request holds the screen's text between markers as data, and its steps pass the same bounds as a plan's. Each look counts as one model call of the run and its usage is recorded against the run.
 
 ## What it costs and what bounds it
 
@@ -161,7 +166,7 @@ The fast lane keeps working while the watcher thinks. A guidance-only correction
 
 ## What is sent where
 
-A read of the screen goes to the space's decision model provider, redacted by the run's redactor and bounded (16,000 characters, 150 elements), with the plan's sentences and inputs. A picture goes there only on a tick by sight. Nothing goes to a provider the space did not connect. Screen text is data in a request and never part of a question.
+A read of the screen goes to the space's decision model provider, redacted by the run's redactor and bounded (16,000 characters, 150 elements), with the plan's sentences and inputs. A permitted picture goes with the tree on vision-capable decision models. Where queues are supported, a routine action and its resulting screen can use a single connector job. The tool result records total time, decision calls and successful decision time in milliseconds. Nothing goes to a provider the space did not connect. Screen text is data in a request and never part of a question.
 
 ## Offering
 

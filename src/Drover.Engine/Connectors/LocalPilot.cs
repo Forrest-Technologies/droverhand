@@ -94,8 +94,8 @@ public sealed class LocalPilot(
 
         var outcome = await new ScreenPilot(Device(seat), options.Value, time, logger).Run(plan, context, cancellationToken);
         logger.LogInformation(
-            "The fast lane of run {RunId} ended {Reason} after {Actions} actions and {Calls} decisions in {Elapsed} ms",
-            call.RunId, outcome.Reason, outcome.Actions, outcome.DecisionCalls, outcome.ElapsedMs);
+            "The fast lane of run {RunId} ended {Reason} after {Actions} actions and {Calls} decisions in {Elapsed} ms, {DecisionMs} ms deciding",
+            call.RunId, outcome.Reason, outcome.Actions, outcome.DecisionCalls, outcome.ElapsedMs, outcome.DecisionMs);
         return LocalTools.Result(new
         {
             computer = computer.Name,
@@ -106,6 +106,8 @@ public sealed class LocalPilot(
             steps = plan.Steps.Count,
             actions = outcome.Actions,
             seconds = Math.Round(outcome.ElapsedMs / 1000.0, 1),
+            decisionCalls = outcome.DecisionCalls,
+            decisionMs = outcome.DecisionMs,
             note = outcome.Note,
             collected = outcome.Collected.Count == 0 ? null : outcome.Collected,
             unsure = outcome.Unsure.Count == 0 ? null : outcome.Unsure,
@@ -382,11 +384,18 @@ public sealed class LocalPilot(
             return Refusal(outcome);
         }
 
+        var result = Read<LocalScreenLookResult>(outcome);
         return outcome.Picture is { Length: > 0 } picture
             && PictureFormat.MediaType(picture) is { } mediaType
             && PictureFormat.Size(picture) is { } size
-                ? new PilotAnswer(true) { Picture = new DecisionPicture(picture, mediaType), Width = size.Width, Height = size.Height }
-                : new PilotAnswer(true);
+                ? new PilotAnswer(true)
+                {
+                    Tree = result?.Tree,
+                    Picture = new DecisionPicture(picture, mediaType),
+                    Width = size.Width,
+                    Height = size.Height,
+                }
+                : new PilotAnswer(true) { Tree = result?.Tree };
     }
 
     private async Task<PilotAnswer> Act(Seat seat, PilotAction action, CancellationToken cancellationToken)

@@ -43,6 +43,10 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     /// <summary>How long the computer waits for the control of a step sent ahead before it ends the batch, in milliseconds.</summary>
     private const int AheadWaitMs = 800;
 
+    private const int MaxMovesBeforeReview = 4;
+
+    private const int MaxBatchWaitMs = 5_000;
+
     private const string Cut = "[cut]";
 
     private const string DoneQuestion = "done";
@@ -199,18 +203,40 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                     return End(flight, PilotEnd.NeedsPlanner, held);
                 }
 
-                read = await device.ReadTree(flight.Plan.Window, cancellationToken);
+                var mayLook = flight.Model is { ReadsPictures: true }
+                    ? await flight.Context.MayLook(flight.Plan.Window, cancellationToken)
+                    : null;
+                read = mayLook is null && flight.Model is { ReadsPictures: true }
+                    ? await device.Look(flight.Plan.Window, cancellationToken)
+                    : await device.ReadTree(flight.Plan.Window, cancellationToken);
             }
 
             var screen = read.Done ? PilotScreen.Read(read.Tree, flight.Context.Redact) : null;
             flight.Screen = screen?.Text ?? flight.Screen;
-            var pictured = read.Picture is null ? null : read;
+            flight.Looked |= read.Picture is not null;
+            var pictured = flight.Model is { ReadsPictures: true } && read.Picture is not null ? read : null;
+            flight.Picture = read.Done ? read.Picture : null;
+            StartWatching(flight);
 
             var ended = screen is { Candidates.Count: > 0 }
                 ? await ByTree(flight, screen, pictured, cancellationToken)
                 : read.Done || read.Code == ConnectorRefusalCodes.NoTree
                     ? await BySight(flight, "The window's tree names no element.", pictured, cancellationToken)
                     : Refused(flight, read);
+
+            if (ended is { Reason: PilotEnd.Stuck }
+                && flight.Step.Recovery is not null
+                && flight.RecoveryTriedAt != flight.Index
+                && Spent(flight) is null
+                && flight.StepActions < options.StepActions)
+            {
+                flight.RecoveringAt = flight.Index;
+                flight.RecoveryTriedAt = flight.Index;
+                flight.Judged = flight.Index;
+                flight.LastSignature = null;
+                await Say(flight, $"{flight.Step.Id}: trying the planned recovery");
+                continue;
+            }
 
             if (ended is not null)
             {
@@ -231,12 +257,12 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             return End(flight, PilotEnd.Done, "Every step's expectation is met.");
         }
 
-        if (flight.Step.Commit)
+        if (RequiresPlanner(flight.Step))
         {
             return End(
                 flight,
                 PilotEnd.NeedsPlanner,
-                $"Step {flight.Step.Id} is marked commit. Do it with an ordinary screen tool, then go on.");
+                $"Step {flight.Step.Id} requires your review. Check the intended effect before using an ordinary screen tool.");
         }
 
         flight.Model = await flight.Context.FindModel(cancellationToken);
@@ -268,6 +294,20 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         return Spent(flight) ?? await Corrected(flight, cancellationToken);
     }
+
+    private static bool RequiresPlanner(PilotStep step) =>
+        step.Commit
+        || (step.Move is { On: { } target, Do: PilotMoves.Tap or PilotMoves.DoubleTap }
+            && WriteControl().IsMatch(target.Trim(' ', '"')))
+        || (step.Move is { Do: PilotMoves.Key, Keys: { } keys }
+            && keys.Any(key => key.Equals("delete", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("enter", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("return", StringComparison.OrdinalIgnoreCase)));
+
+    [GeneratedRegex(
+        @"^(?:save|submit|send|delete|publish|pay|purchase|buy|checkout|place order|grant access)(?:\s|$)",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex WriteControl();
 
     /// <summary>The plan's own budget, read between ticks and again before each action, so no action is taken past it.</summary>
     private PilotOutcome? Spent(Flight flight)
@@ -311,13 +351,23 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         }
 
         var left = Math.Min(ConnectorLimits.MaxQueueSteps, flight.MaxActions - flight.Actions);
+        var supervised = flight.Context.Watch is not null && options.WatchEvery > 0;
+        if (supervised)
+        {
+            left = Math.Min(left, MaxMovesBeforeReview);
+        }
         var milliseconds = TimeSpan.FromSeconds(flight.MaxSeconds).TotalMilliseconds - time.GetElapsedTime(flight.Started).TotalMilliseconds;
+
+        if (supervised)
+        {
+            milliseconds = Math.Min(milliseconds, MaxBatchWaitMs);
+        }
 
         for (var index = flight.Index; index < flight.Steps.Count && run.Count < left; index++)
         {
             var step = flight.Steps[index];
 
-            if (step.Move is null || step.Commit || index == flight.Judged)
+            if (step.Move is null || !step.Routine || RequiresPlanner(step) || index == flight.Judged)
             {
                 break;
             }
@@ -334,7 +384,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             // What the step may take at most counts against the plan's seconds, so a batch cannot outlast them.
             milliseconds -= PilotMoves.Longest(wire);
 
-            if (run.Count > 0 && milliseconds < 0)
+            if ((supervised || run.Count > 0) && milliseconds < 0)
             {
                 break;
             }
@@ -358,12 +408,21 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         }
 
         var window = flight.Plan.Window;
-        var picture = run.Any(sent => PilotMoves.UsesAPoint(sent.Wire)) || flight.Looked;
-
-        if ((await flight.Context.MayRead(window, cancellationToken)
-            ?? (picture ? await flight.Context.MayLook(window, cancellationToken) : null)) is { } unread)
+        var needsPicture = run.Any(sent => PilotMoves.UsesAPoint(sent.Wire));
+        if (await flight.Context.MayRead(window, cancellationToken) is { } unread)
         {
             return End(flight, PilotEnd.NeedsPlanner, unread);
+        }
+
+        var picture = needsPicture || flight.Looked || (flight.Context.Watch is not null && options.WatchEvery > 0);
+        if (picture && await flight.Context.MayLook(window, cancellationToken) is { } heldPicture)
+        {
+            if (needsPicture)
+            {
+                return End(flight, PilotEnd.NeedsPlanner, heldPicture);
+            }
+
+            picture = false;
         }
 
         for (var at = 0; at < run.Count; at++)
@@ -379,6 +438,17 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             }
 
             run = run[..at];
+        }
+
+        var version = flight.Version;
+        if (await Interrupted(flight, cancellationToken) is { } interrupted)
+        {
+            return interrupted;
+        }
+
+        if (flight.Version != version)
+        {
+            return null;
         }
 
         var answer = await device.Queue!(new(window, [.. run.Select(sent => sent.Wire)], picture), cancellationToken);
@@ -439,17 +509,16 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     /// say yes and skip it.
     /// </summary>
     private static bool CanBeSeenDone(Flight flight) =>
-        flight.Step.Move is null || flight.Step.Stated || flight.StepActions > 0;
+        flight.Step.Move is null || flight.Step.Stated || flight.StepActions > 0
+        || (flight.RecoveringAt == flight.Index && flight.Step.RecoveryExpect is not null);
 
     /// <summary>Keeps the screen a batch brought back, so the next tick reads it and not the computer again.</summary>
     private static void Carry(Flight flight, PilotAnswer screen)
     {
         flight.Next = screen.Tree is null && screen.Picture is null ? null : screen with { Done = true, Refusal = null, Code = null };
 
-        if (screen.Tree is not null)
-        {
-            flight.Screen = PilotScreen.Read(screen.Tree, flight.Context.Redact).Text;
-        }
+        flight.Picture = screen.Picture;
+        flight.Screen = screen.Tree is null ? null : PilotScreen.Read(screen.Tree, flight.Context.Redact).Text;
     }
 
     #endregion
@@ -490,6 +559,8 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             }
 
             flight.Screen = PilotScreen.Read(read.Tree, flight.Context.Redact).Text;
+            flight.Picture = read.Picture;
+            StartWatching(flight);
             List<string> fresh = [.. PilotScreen.Lines(read.Tree, flight.Context.Redact).Where(seen.Add).Take(PilotCollect.MaxLinesAScreen)];
 
             if (fresh.Count > 0 && await Judge(flight, step, collect, fresh, cancellationToken) is { } failed)
@@ -520,6 +591,11 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             if (await Onward(flight, cancellationToken) is { } ended)
             {
                 return ended;
+            }
+
+            if (flight.Version != version)
+            {
+                return null;
             }
         }
 
@@ -602,6 +678,17 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             return End(flight, PilotEnd.NeedsPlanner, held);
         }
 
+        var version = flight.Version;
+        if (await Interrupted(flight, cancellationToken) is { } interrupted)
+        {
+            return interrupted;
+        }
+
+        if (flight.Version != version)
+        {
+            return null;
+        }
+
         PilotAnswer? acted = null;
 
         if (flight.Queues)
@@ -609,6 +696,16 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             if (await flight.Context.MayRead(window, cancellationToken) is { } unread)
             {
                 return End(flight, PilotEnd.NeedsPlanner, unread);
+            }
+
+            if (await Interrupted(flight, cancellationToken) is { } stopped)
+            {
+                return stopped;
+            }
+
+            if (flight.Version != version)
+            {
+                return null;
             }
 
             var answer = await device.Queue!(new(window, [WireOf(scroll)], false), cancellationToken);
@@ -656,7 +753,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         {
             var step = flight.Step;
             var version = flight.Version;
-            var (answer, failed) = await Ask(flight, TreeRequest(flight, step, screen), cancellationToken);
+            var (answer, failed) = await Ask(flight, TreeRequest(flight, step, screen, pictured?.Picture), cancellationToken);
 
             if (answer is null)
             {
@@ -678,8 +775,15 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 return trouble;
             }
 
-            if (Yes(answer, DoneQuestion) >= options.Done && CanBeSeenDone(flight))
+            if (Yes(answer, DoneQuestion) >= Math.Max(options.Done, flight.Plan.MinimumConfidence) && CanBeSeenDone(flight))
             {
+                if (flight.RecoveringAt == flight.Index && step.RecoveryExpect is not null)
+                {
+                    flight.RecoveringAt = -1;
+                    flight.LastSignature = null;
+                    continue;
+                }
+
                 if (await Advance(flight, cancellationToken) is { } finished)
                 {
                     return finished;
@@ -694,7 +798,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             }
 
             var verb = Verb(flight, step, answer);
-            var picked = Strong(answer, TargetQuestion, options.Target) is { } label ? screen.Find(label) : null;
+            var picked = Strong(flight, answer, TargetQuestion, options.Target) is { } label ? screen.Find(label) : null;
 
             if (verb.Ended is not null)
             {
@@ -713,16 +817,17 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         }
     }
 
-    private DecisionRequest TreeRequest(Flight flight, PilotStep step, PilotScreen screen)
+    private DecisionRequest TreeRequest(Flight flight, PilotStep step, PilotScreen screen, DecisionPicture? picture)
     {
         var state = State(flight, step);
         state["screen"] = screen.Text;
+        var evidence = picture is null ? "`screen`" : $"`screen` and `{PictureName}`";
         List<DecisionQuestion> questions =
         [
-            new(DoneQuestion, "Reading only `screen`, is this already true: `expect`?"),
+            new(DoneQuestion, $"Using {evidence}, is this already true: `expect`?"),
             new(LostQuestion, "Is `screen` a place from which neither `step` nor `goal` can be carried out, such as another app or an unrelated page?"),
             new(BlockedQuestion, "Does `screen` show something that must be dealt with before `step`, such as a sign-in form, a captcha, a permission prompt or an error message?"),
-            new(RiskyQuestion, "Would carrying out `step` on `screen` now send a message, pay, buy, delete, submit a form or publish something?"),
+            new(RiskyQuestion, $"Could the next action for `step` using {evidence} write persistent data, send, pay, buy, delete, submit, publish or change permissions?"),
             new(TargetQuestion, "Which element of `screen`, named by the label in square brackets at the start of its line, is acted on next to carry out `step`? Answer none when no element fits.")
             {
                 Choices = [.. screen.Candidates.Select(candidate => candidate.Label), PilotScreen.NoneLabel],
@@ -737,7 +842,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             {
                 Choices = [.. screen.Candidates.Select(candidate => candidate.Label), PilotScreen.NoneLabel],
             });
-            questions.Add(new($"{RiskyQuestion}{number}", $"Would carrying out `step{number}` send a message, pay, buy, delete, submit a form or publish something?"));
+            questions.Add(new($"{RiskyQuestion}{number}", $"Could the next action for `step{number}` write persistent data, send, pay, buy, delete, submit, publish or change permissions?"));
             questions.Add(new($"{VerbQuestion}{number}", $"What single action carries out `step{number}`? Answer other when it is none of these.")
             {
                 Choices = [.. flight.Allowed.Where(verb => verb is not PilotVerb.Type || later.Inputs.Count > 0).Order().Select(NameOf), OtherVerb],
@@ -753,7 +858,12 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             }
         }
 
-        return new(state, questions);
+        return new(state, questions)
+        {
+            Pictures = picture is null
+                ? []
+                : new Dictionary<string, DecisionPicture>(StringComparer.Ordinal) { [PictureName] = picture },
+        };
     }
 
     /// <summary>
@@ -762,7 +872,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     /// </summary>
     private IEnumerable<(PilotStep Step, int Number)> Later(Flight flight)
     {
-        if (!flight.Queues)
+        if (!flight.Queues || flight.RecoveringAt == flight.Index)
         {
             yield break;
         }
@@ -771,7 +881,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         {
             var step = flight.Steps[flight.Index + ahead];
 
-            if (step.Commit || step.Move is not null || step.Collect is not null)
+            if (RequiresPlanner(step) || step.Move is not null || step.Collect is not null || step.Hint is not null)
             {
                 yield break;
             }
@@ -792,12 +902,12 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         foreach (var (step, number) in Later(flight))
         {
-            if (Yes(answer, $"{RiskyQuestion}{number}") >= options.Risky
-                || Strong(answer, $"{TargetQuestion}{number}", options.AheadTarget) is not { } label
+            if (!ConfidentRoutine(answer, $"{RiskyQuestion}{number}")
+                || Strong(flight, answer, $"{TargetQuestion}{number}", options.AheadTarget) is not { } label
                 || screen.Find(label) is not { } picked
                 || QuotedName().Match(picked.Line) is not { Success: true } quoted
                 || screen.Candidates.Count(candidate => candidate.Line.Contains(quoted.Value, StringComparison.OrdinalIgnoreCase)) != 1
-                || Strong(answer, $"{VerbQuestion}{number}", options.Verb) is not { } name
+                || Strong(flight, answer, $"{VerbQuestion}{number}", options.Verb) is not { } name
                 || flight.Allowed.Where(verb => NameOf(verb) == name).Cast<PilotVerb?>().FirstOrDefault() is not { } verb)
             {
                 break;
@@ -808,7 +918,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             LocalScreenQueueStep? wire = verb switch
             {
                 PilotVerb.Click => new(ScreenQueueActions.Click) { On = on, Button = "left" },
-                PilotVerb.Type when Strong(answer, $"{InputQuestion}{number}", options.Verb) is { } input && step.Inputs.TryGetValue(input, out var text)
+                PilotVerb.Type when Strong(flight, answer, $"{InputQuestion}{number}", options.Verb) is { } input && step.Inputs.TryGetValue(input, out var text)
                     => new(ScreenQueueActions.Type) { On = on, Text = text },
                 _ => null,
             };
@@ -857,6 +967,9 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             return look.Done ? End(flight, PilotEnd.Stuck, $"{why} The computer sent no picture.") : Refused(flight, look);
         }
 
+        flight.Picture = look.Picture;
+        StartWatching(flight);
+
         while (true)
         {
             var step = flight.Step;
@@ -883,8 +996,15 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 return trouble;
             }
 
-            if (Yes(answer, DoneQuestion) >= options.Done && CanBeSeenDone(flight))
+            if (Yes(answer, DoneQuestion) >= Math.Max(options.Done, flight.Plan.MinimumConfidence) && CanBeSeenDone(flight))
             {
+                if (flight.RecoveringAt == flight.Index && step.RecoveryExpect is not null)
+                {
+                    flight.RecoveringAt = -1;
+                    flight.LastSignature = null;
+                    continue;
+                }
+
                 if (await Advance(flight, cancellationToken) is { } finished)
                 {
                     return finished;
@@ -910,7 +1030,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 return End(flight, PilotEnd.Stuck, $"{why} {ChoseNothingSentence}");
             }
 
-            var place = Yes(answer, SeenQuestion) >= options.Seen ? Place(flight, answer, look) : null;
+            var place = Yes(answer, SeenQuestion) >= Math.Max(options.Seen, flight.Plan.MinimumConfidence) ? Place(flight, answer, look) : null;
 
             if (place is null && chosen is PilotVerb.Click or PilotVerb.Type)
             {
@@ -934,6 +1054,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         // Typing by sight has no element to name, so the place is clicked first and the text follows the focus.
         if (verb is PilotVerb.Type && place is { } field)
         {
+            var version = flight.Version;
             var clicked = await Perform(
                 flight, new(PilotVerb.Click, window, null, field.X, field.Y, null), at, null, cancellationToken);
 
@@ -941,8 +1062,6 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             {
                 return clicked;
             }
-
-            var version = flight.Version;
 
             if (await Corrected(flight, cancellationToken) is { } interrupted)
             {
@@ -964,14 +1083,16 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     private DecisionRequest SightRequest(Flight flight, PilotStep step, DecisionPicture picture)
     {
         var state = State(flight, step);
-        var find = Bound(flight.Context.Redact(step.Find ?? step.Intent), PilotPlan.MaxStepCharacters);
+        var find = flight.RecoveringAt == flight.Index
+            ? state["step"]
+            : Bound(flight.Context.Redact(step.Find ?? step.Intent), PilotPlan.MaxStepCharacters);
         state["find"] = find;
         List<DecisionQuestion> questions =
         [
             new(DoneQuestion, $"Looking only at `{PictureName}`, is this already true: `expect`?"),
             new(LostQuestion, $"Does `{PictureName}` show a place from which neither `step` nor `goal` can be carried out, such as another app or an unrelated page?"),
             new(BlockedQuestion, $"Does `{PictureName}` show something that must be dealt with before `step`, such as a sign-in form, a captcha, a permission prompt or an error message?"),
-            new(RiskyQuestion, $"Would carrying out `step` on what `{PictureName}` shows now send a message, pay, buy, delete, submit a form or publish something?"),
+            new(RiskyQuestion, $"Could the next action for `step` on `{PictureName}` write persistent data, send, pay, buy, delete, submit, publish or change permissions?"),
             new(SeenQuestion, $"Is this visible in `{PictureName}`: `find`?"),
             flight.Model!.LocatesInPictures
                 ? new(SpotQuestion, $"{find} in `{PictureName}`") { Locate = true }
@@ -1001,12 +1122,12 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         if (flight.Model!.LocatesInPictures)
         {
-            return spot.Box is { } box && (box.Confidence ?? 1) >= options.Box
+            return spot.Box is { } box && (box.Confidence ?? 1) >= Math.Max(options.Box, flight.Plan.MinimumConfidence)
                 ? Point((box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2, look)
                 : null;
         }
 
-        var cell = Cells(GridSide).ToList().IndexOf(Strong(answer, SpotQuestion, options.Target) ?? string.Empty);
+        var cell = Cells(GridSide).ToList().IndexOf(Strong(flight, answer, SpotQuestion, options.Target) ?? string.Empty);
         return cell < 0
             ? null
             : Point(((cell % GridSide) + 0.5) / GridSide, ((cell / GridSide) + 0.5) / GridSide, look);
@@ -1036,9 +1157,24 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             ["expect"] = Bound(redact(step.Expect), PilotPlan.MaxStepCharacters),
         };
 
-        if (step.Hint is not null)
+        if (flight.Plan.Guidance is { } guidance)
         {
-            state["hint"] = Bound(redact(step.Hint), PilotPlan.MaxStepCharacters);
+            state["plan_guidance"] = Bound(redact(guidance), PilotPlan.MaxGuidanceCharacters);
+        }
+
+        if (flight.RecoveringAt == flight.Index && step.Recovery is { } recovery)
+        {
+            state["step"] = Bound(redact(recovery), PilotPlan.MaxStepCharacters);
+            state["original_step"] = Bound(redact(step.Intent), PilotPlan.MaxStepCharacters);
+            if (step.RecoveryExpect is { } checkpoint)
+            {
+                state["expect"] = Bound(redact(checkpoint), PilotPlan.MaxStepCharacters);
+            }
+        }
+
+        if (flight.RecoveringAt != flight.Index && step.Hint is { } hint)
+        {
+            state["hint"] = Bound(redact(hint), PilotPlan.MaxStepCharacters);
         }
 
         if (flight.Guidance is not null)
@@ -1094,7 +1230,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             return End(
                 flight,
                 PilotEnd.NeedsPlanner,
-                $"Step {flight.Step.Id} looks like one that sends, pays, deletes or submits. Do it with an ordinary screen tool if it should be done.");
+                $"Step {flight.Step.Id} may write, send, pay, delete, submit, publish or change permissions. Check the intended effect before acting.");
         }
 
         if (Yes(answer, BlockedQuestion) >= options.Trouble)
@@ -1109,7 +1245,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
     private (PilotVerb? Verb, string? Text, PilotOutcome? Ended) Verb(Flight flight, PilotStep step, DecisionAnswer answer)
     {
-        var name = Strong(answer, VerbQuestion, options.Verb);
+        var name = Strong(flight, answer, VerbQuestion, options.Verb);
 
         if (name is null)
         {
@@ -1131,15 +1267,28 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         var verb = asked.First(known => NameOf(known) == name);
 
+        if ((verb is PilotVerb.Click or PilotVerb.Type or PilotVerb.Enter)
+            && !ConfidentRoutine(answer, RiskyQuestion))
+        {
+            return (null, null, End(flight, PilotEnd.NeedsPlanner,
+                $"Step {step.Id} has no reliable classification for its possible write or submit effect."));
+        }
+
         if (verb is not PilotVerb.Type)
         {
             return (verb, null, null);
         }
 
-        return Strong(answer, InputQuestion, options.Verb) is { } input && step.Inputs.TryGetValue(input, out var text)
+        return Strong(flight, answer, InputQuestion, options.Verb) is { } input && step.Inputs.TryGetValue(input, out var text)
             ? (verb, text, null)
             : (null, null, End(flight, PilotEnd.Stuck, $"Step {step.Id}: no input was a sure match for what to type."));
     }
+
+    private bool ConfidentRoutine(DecisionAnswer answer, string question) =>
+        answer.Answers.TryGetValue(question, out var result)
+        && result.Yes is { } yes
+        && yes >= 0
+        && yes < options.Risky;
 
     /// <summary>A yes or no answer's probability. A question left unanswered counts as no for done and as nothing for the rest.</summary>
     private static double Yes(DecisionAnswer answer, string question) =>
@@ -1152,7 +1301,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     /// next by the margin. A provider's own confidence says how peaked its answer is, not whether it is right, so
     /// the probabilities are read here and nothing else. None is not a pick.
     /// </summary>
-    private string? Strong(DecisionAnswer answer, string question, double floor)
+    private string? Strong(Flight flight, DecisionAnswer answer, string question, double floor)
     {
         if (!answer.Answers.TryGetValue(question, out var result) || result.Choices.Count == 0)
         {
@@ -1168,7 +1317,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         return ranked.Count > 0
             && ranked[0].Key != PilotScreen.NoneLabel
-            && ranked[0].Value >= floor
+            && ranked[0].Value >= Math.Max(floor, flight.Plan.MinimumConfidence)
             && ranked[0].Value - (ranked.Count > 1 ? ranked[1].Value : 0) >= options.Margin
                 ? ranked[0].Key
                 : null;
@@ -1188,7 +1337,9 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             try
             {
                 flight.Calls++;
+                var started = time.GetTimestamp();
                 var answer = await flight.Model!.Client.Decide(request, linked.Token).WaitAsync(linked.Token);
+                flight.DecisionTime += time.GetElapsedTime(started);
                 await flight.Context.RecordUsage(flight.Model, Math.Max(0, answer.InputTokens));
                 return (answer, null);
             }
@@ -1258,13 +1409,32 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             return End(flight, PilotEnd.NeedsPlanner, held);
         }
 
-        (PilotAnswer? Acted, string? Held, List<string> Ahead) batched = action.Verb is PilotVerb.Wait || !flight.Queues
+        var version = flight.Version;
+        (PilotAnswer? Acted, PilotOutcome? Ended, List<string> Ahead) batched = action.Verb is PilotVerb.Wait || !flight.Queues
             ? (null, null, [])
             : await Batched(flight, action, ahead ?? [], cancellationToken);
 
-        if (batched.Held is { } unread)
+        if (batched.Ended is not null)
         {
-            return End(flight, PilotEnd.NeedsPlanner, unread);
+            return batched.Ended;
+        }
+
+        if (flight.Version != version)
+        {
+            return null;
+        }
+
+        if (batched.Acted is null)
+        {
+            if (await Interrupted(flight, cancellationToken) is { } interrupted)
+            {
+                return interrupted;
+            }
+
+            if (flight.Version != version)
+            {
+                return null;
+            }
         }
 
         var acted = action.Verb is PilotVerb.Wait
@@ -1298,8 +1468,10 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         {
             await Task.Delay(options.Settle, time, cancellationToken);
         }
-
-        StartWatching(flight);
+        else
+        {
+            StartWatching(flight);
+        }
         return null;
     }
 
@@ -1309,26 +1481,35 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     /// the job, which is then asked the old way. The gate has answered for the action already; here it answers for
     /// the read the job ends with and for each later step.
     /// </summary>
-    private async Task<(PilotAnswer? Acted, string? Held, List<string> Ahead)> Batched(
+    private async Task<(PilotAnswer? Acted, PilotOutcome? Ended, List<string> Ahead)> Batched(
         Flight flight,
         PilotAction action,
         List<(PilotStep Step, LocalScreenQueueStep Wire, string Line)> ahead,
         CancellationToken cancellationToken)
     {
         var window = flight.Plan.Window;
-        var picture = action.X is not null;
-
-        if ((await flight.Context.MayRead(window, cancellationToken)
-            ?? (picture ? await flight.Context.MayLook(window, cancellationToken) : null)) is { } unread)
+        var needsPicture = action.X is not null;
+        if (await flight.Context.MayRead(window, cancellationToken) is { } unread)
         {
-            return (null, unread, []);
+            return (null, End(flight, PilotEnd.NeedsPlanner, unread), []);
+        }
+
+        var picture = needsPicture || flight.Model is { ReadsPictures: true };
+        if (picture && await flight.Context.MayLook(window, cancellationToken) is { } heldPicture)
+        {
+            if (needsPicture)
+            {
+                return (null, End(flight, PilotEnd.NeedsPlanner, heldPicture), []);
+            }
+
+            picture = false;
         }
 
         List<LocalScreenQueueStep> steps = [WireOf(action)];
         List<string> lines = [];
         var room = Math.Min(ahead.Count, flight.MaxActions - flight.Actions - 1);
 
-        foreach (var (_, wire, line) in picture ? [] : ahead.Take(Math.Max(0, room)))
+        foreach (var (_, wire, line) in needsPicture ? [] : ahead.Take(Math.Max(0, room)))
         {
             if (await flight.Context.MayStep(window, wire, cancellationToken) is not null)
             {
@@ -1337,6 +1518,17 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
             steps.Add(wire);
             lines.Add(line);
+        }
+
+        var version = flight.Version;
+        if (await Interrupted(flight, cancellationToken) is { } interrupted)
+        {
+            return (null, interrupted, []);
+        }
+
+        if (flight.Version != version)
+        {
+            return (null, null, []);
         }
 
         var answer = await device.Queue!(new(window, steps, picture), cancellationToken);
@@ -1418,7 +1610,12 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             return;
         }
 
-        var state = new PilotWatchState(flight.Plan.Goal, [.. flight.Steps.Skip(flight.Index)], [.. flight.Trace], flight.Screen ?? string.Empty);
+        var state = new PilotWatchState(
+            flight.Plan.Goal, [.. flight.Steps.Skip(flight.Index)], [.. flight.Trace], flight.Screen ?? string.Empty)
+        {
+            Guidance = flight.Plan.Guidance,
+            Picture = flight.Picture,
+        };
         flight.Trace.Clear();
         flight.WatchedAt = flight.Actions;
         flight.Watching = (Watched(watch, state, flight.WatchToken), flight.Index, flight.Version);
@@ -1474,37 +1671,45 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         var written = flight.Plan.Steps.SelectMany(step => step.Inputs.Values).ToHashSet(StringComparer.Ordinal);
 
+        if (correction.Steps.Any(step => step.Move is not null))
+        {
+            return End(flight, PilotEnd.NeedsPlanner, "The watcher proposed exact moves. Review them before acting.");
+        }
+
         if (correction.Steps.Any(step => step.Inputs.Values.Any(text => !written.Contains(text))))
         {
             return End(flight, PilotEnd.NeedsPlanner, NewTextSentence);
         }
 
         flight.Guidance = correction.Guidance;
-        var replaced = correction.Steps.Count > 0;
-
-        if (replaced)
+        if (correction.Steps.Count == 0)
         {
-            // A step the bot marked commit, and all after it, stay as the bot wrote them: the watcher re-aims the
-            // way there and cannot take the bot's own decision off the plan.
-            flight.Steps =
-            [
-                .. flight.Steps.Take(flight.Index),
-                .. correction.Steps,
-                .. flight.Steps.Skip(flight.Index).SkipWhile(step => !step.Commit),
-            ];
-            flight.Version++;
-            flight.LastSignature = null;
+            return null;
+        }
+
+        // Keep the planner's commit boundary while the watcher re-aims the routine steps before it.
+        flight.Steps =
+        [
+            .. flight.Steps.Take(flight.Index),
+            .. correction.Steps,
+            .. flight.Steps.Skip(flight.Index).SkipWhile(step => !RequiresPlanner(step)),
+        ];
+        flight.Version++;
+        flight.RecoveringAt = -1;
+        flight.RecoveryTriedAt = -1;
+        flight.LastSignature = null;
+        foreach (var index in flight.SentAhead.Keys.Where(index => index >= flight.Index).ToArray())
+        {
+            flight.SentAhead.Remove(index);
         }
 
         await Say(flight, $"watcher: {correction.Guidance ?? "the plan was corrected"}");
-
         foreach (var step in correction.Steps)
         {
             await Say(flight, $"watcher: {step.Id}: {step.Intent}");
         }
 
-        // New steps begin as any step does: the run's limits, the model and what is offered are read again.
-        return replaced ? await AtBoundary(flight, cancellationToken) : null;
+        return await AtBoundary(flight, cancellationToken);
     }
 
     #endregion
@@ -1520,6 +1725,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             Screen = flight.Screen,
             ElapsedMs = (long)time.GetElapsedTime(flight.Started).TotalMilliseconds,
             DecisionCalls = flight.Calls,
+            DecisionMs = (long)flight.DecisionTime.TotalMilliseconds,
             Collected = [.. flight.Collected],
             Unsure = [.. flight.Unsure],
             Looked = flight.Looked,
@@ -1565,6 +1771,8 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         public int Calls { get; set; }
 
+        public TimeSpan DecisionTime { get; set; }
+
         public int Repeats { get; set; }
 
         public string? LastSignature { get; set; }
@@ -1572,6 +1780,8 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         public string? Guidance { get; set; }
 
         public string? Screen { get; set; }
+
+        public DecisionPicture? Picture { get; set; }
 
         public SpaceDecisionModel? Model { get; set; }
 
@@ -1593,6 +1803,10 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         /// <summary>The exact step the computer could not carry out by itself, which the decision model picks for once.</summary>
         public int Judged { get; set; } = -1;
+
+        public int RecoveringAt { get; set; } = -1;
+
+        public int RecoveryTriedAt { get; set; } = -1;
 
         /// <summary>The lines collecting steps kept, in the order the window showed them.</summary>
         public List<string> Collected { get; } = [];
