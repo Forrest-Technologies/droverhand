@@ -67,6 +67,35 @@ public sealed partial record PilotScreen(string Text, IReadOnlyList<PilotCandida
         return new(text.ToString().TrimEnd('\n'), candidates, truncated);
     }
 
+    /// <summary>
+    /// What each line of the tree says, with nothing of the computer's own in it: no element id, no point, no label.
+    /// A step that collects asks about these one by one, and the ones kept go to the bot's model as they are.
+    /// </summary>
+    public static IReadOnlyList<string> Lines(string? tree, Func<string, string> redact)
+    {
+        List<string> lines = [];
+
+        foreach (var raw in redact(tree ?? string.Empty).Split('\n'))
+        {
+            var line = raw.TrimEnd();
+
+            if (line.Length == 0 || IsNotOfTheScreen(line))
+            {
+                continue;
+            }
+
+            var id = DesktopId().Match(line) is { Success: true } desktop ? desktop : PhoneId().Match(line);
+            var words = Words(id.Success ? line.Remove(id.Groups[1].Index - 1, id.Groups[1].Length + 2) : line);
+
+            if (words.Length > 0)
+            {
+                lines.Add(words);
+            }
+        }
+
+        return lines;
+    }
+
     /// <summary>The candidate a decision model's label stands for, or null for none and for a label of another read.</summary>
     public PilotCandidate? Find(string? label) =>
         Candidates.FirstOrDefault(candidate => candidate.Label == label);

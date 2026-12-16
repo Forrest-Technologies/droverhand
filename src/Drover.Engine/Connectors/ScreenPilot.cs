@@ -46,6 +46,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     private const string Cut = "[cut]";
 
     private const string DoneQuestion = "done";
+    private const string KeepQuestion = "l";
 
     private const string LostQuestion = "lost";
 
@@ -165,6 +166,18 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             if (await Interrupted(flight, cancellationToken) is { } interrupted)
             {
                 return interrupted;
+            }
+
+            // A step that gathers reads, judges and scrolls by itself, and acts on nothing.
+            if (flight.Step.Collect is { } collect)
+            {
+                if (await Gather(flight, collect, cancellationToken) is { } gathered)
+                {
+                    return gathered;
+                }
+
+                bounded = false;
+                continue;
             }
 
             // The last batch brought the screen back with it, so it is not read again.
@@ -433,6 +446,183 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
     #endregion
 
+    #region A Step That Gathers
+
+    /// <summary>
+    /// Goes through the window screen by screen. The decision model answers one yes or no question about every line
+    /// not seen before: does it fit what the bot's model asked to keep. A line it is sure of is kept as the window
+    /// showed it, one it is sure is not is dropped, and one in between is left for the bot's model, which is the only
+    /// thing that model then has to judge. The window is scrolled down between screens, and the step ends at the
+    /// last screen asked for or when a scroll shows nothing new. Null when the step is over.
+    /// </summary>
+    private async Task<PilotOutcome?> Gather(Flight flight, PilotCollect collect, CancellationToken cancellationToken)
+    {
+        var step = flight.Step;
+        var window = flight.Plan.Window;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var screens = 1; ; screens++)
+        {
+            var read = flight.Next;
+            flight.Next = null;
+
+            if (read is null)
+            {
+                if (await flight.Context.MayRead(window, cancellationToken) is { } held)
+                {
+                    return End(flight, PilotEnd.NeedsPlanner, held);
+                }
+
+                read = await device.ReadTree(window, cancellationToken);
+            }
+
+            if (!read.Done)
+            {
+                return Refused(flight, read);
+            }
+
+            flight.Screen = PilotScreen.Read(read.Tree, flight.Context.Redact).Text;
+            List<string> fresh = [.. PilotScreen.Lines(read.Tree, flight.Context.Redact).Where(seen.Add).Take(PilotCollect.MaxLinesAScreen)];
+
+            if (fresh.Count > 0 && await Judge(flight, step, collect, fresh, cancellationToken) is { } failed)
+            {
+                return failed;
+            }
+
+            var full = flight.Collected.Count >= PilotCollect.MaxKept || flight.Unsure.Count >= PilotCollect.MaxKept;
+
+            // A scroll that showed nothing new reached the end of what the window lists.
+            if (screens >= collect.Screens || full || (fresh.Count == 0 && screens > 1))
+            {
+                break;
+            }
+
+            if (await Interrupted(flight, cancellationToken) is { } stopped)
+            {
+                return stopped;
+            }
+
+            if (await Onward(flight, cancellationToken) is { } ended)
+            {
+                return ended;
+            }
+        }
+
+        await Say(flight, $"{step.Id}: kept {flight.Collected.Count}, unsure of {flight.Unsure.Count}");
+        flight.Index++;
+        flight.StepsDone++;
+        flight.LastSignature = null;
+        flight.Judged = -1;
+        return null;
+    }
+
+    /// <summary>One request about every new line of a screen. The lines are data in its state and never part of a question.</summary>
+    private async Task<PilotOutcome?> Judge(Flight flight, PilotStep step, PilotCollect collect, List<string> lines, CancellationToken cancellationToken)
+    {
+        var state = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["goal"] = Bound(flight.Context.Redact(flight.Plan.Goal), PilotPlan.MaxGoalCharacters),
+            ["keep"] = Bound(flight.Context.Redact(collect.Keep), PilotPlan.MaxStepCharacters),
+            ["lines"] = string.Join('\n', lines.Select((line, index) => $"{KeepQuestion}{index + 1}: {line}")),
+        };
+        List<DecisionQuestion> questions =
+        [
+            .. lines.Select((_, index) => new DecisionQuestion(
+                $"{KeepQuestion}{index + 1}",
+                $"Reading only the line of `lines` that starts with {KeepQuestion}{index + 1}, does it describe something that fits `keep`?")),
+        ];
+        var (answer, failed) = await Ask(flight, new(state, questions), cancellationToken);
+
+        if (failed is not null || answer is null)
+        {
+            return failed ?? End(flight, PilotEnd.Stuck, NoModelSentence);
+        }
+
+        for (var index = 0; index < lines.Count; index++)
+        {
+            // A line the model left unanswered was not judged, so it is the bot's to judge and is not dropped.
+            var name = $"{KeepQuestion}{index + 1}";
+            var fits = answer.Answers.ContainsKey(name) ? Yes(answer, name) : (options.Keep + options.Drop) / 2;
+
+            if (fits >= options.Keep && flight.Collected.Count < PilotCollect.MaxKept)
+            {
+                flight.Collected.Add(lines[index]);
+            }
+            else if (fits > options.Drop && fits < options.Keep && flight.Unsure.Count < PilotCollect.MaxKept)
+            {
+                flight.Unsure.Add(lines[index]);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Scrolls the window down one screen, as the tool gate allows a scroll, and keeps the screen the scroll brought
+    /// back where the computer can send one. Null when the window was scrolled.
+    /// </summary>
+    private async Task<PilotOutcome?> Onward(Flight flight, CancellationToken cancellationToken)
+    {
+        if (Spent(flight) is { } spent)
+        {
+            return spent;
+        }
+
+        if (!flight.Allowed.Contains(PilotVerb.ScrollDown))
+        {
+            return End(flight, PilotEnd.NeedsPlanner, "This bot was not given the scroll a step that collects needs.");
+        }
+
+        var window = flight.Plan.Window;
+        var scroll = new PilotAction(PilotVerb.ScrollDown, window, null, null, null, null);
+
+        if (await flight.Context.MayAct(scroll, cancellationToken) is { } held)
+        {
+            return End(flight, PilotEnd.NeedsPlanner, held);
+        }
+
+        PilotAnswer? acted = null;
+
+        if (flight.Queues)
+        {
+            if (await flight.Context.MayRead(window, cancellationToken) is { } unread)
+            {
+                return End(flight, PilotEnd.NeedsPlanner, unread);
+            }
+
+            var answer = await device.Queue!(new(window, [WireOf(scroll)], false), cancellationToken);
+
+            if (!answer.Known)
+            {
+                flight.Queues = false;
+            }
+            else if (answer.Ran < 1)
+            {
+                acted = new(false, answer.Screen.Refusal, answer.Screen.Code);
+            }
+            else
+            {
+                acted = new(true);
+                Carry(flight, answer.Screen);
+            }
+        }
+
+        if (acted is null)
+        {
+            acted = await device.Act(scroll, cancellationToken);
+
+            if (acted.Done)
+            {
+                await Task.Delay(options.Settle, time, cancellationToken);
+            }
+        }
+
+        flight.Actions++;
+        return acted.Done ? null : Refused(flight, acted);
+    }
+
+    #endregion
+
     #region A Tick By The Tree
 
     /// <summary>
@@ -549,7 +739,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         {
             var step = flight.Steps[flight.Index + ahead];
 
-            if (step.Commit || step.Move is not null)
+            if (step.Commit || step.Move is not null || step.Collect is not null)
             {
                 yield break;
             }
@@ -1274,6 +1464,8 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             Screen = flight.Screen,
             ElapsedMs = (long)time.GetElapsedTime(flight.Started).TotalMilliseconds,
             DecisionCalls = flight.Calls,
+            Collected = [.. flight.Collected],
+            Unsure = [.. flight.Unsure],
             Looked = flight.Looked,
         };
 
@@ -1345,6 +1537,12 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         /// <summary>The exact step the computer could not carry out by itself, which the decision model picks for once.</summary>
         public int Judged { get; set; } = -1;
+
+        /// <summary>The lines collecting steps kept, in the order the window showed them.</summary>
+        public List<string> Collected { get; } = [];
+
+        /// <summary>The lines the decision model was not sure of.</summary>
+        public List<string> Unsure { get; } = [];
 
         /// <summary>The steps an action was already sent for, with the step before them, and how many.</summary>
         public Dictionary<int, int> SentAhead { get; } = [];

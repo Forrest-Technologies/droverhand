@@ -66,3 +66,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0049](0049-a-browser-pairs-as-a-connector.md) | A browser profile pairs as a connector | Proposed in its pull request, extends 0039 |
 | [0050](0050-a-decision-model-may-pick-screen-actions-from-a-plan.md) | A decision model may pick screen actions from a bot's plan, and every action still passes the tool gate | Proposed in its pull request; amends 0026 |
 | [0051](0051-a-batch-of-screen-actions-is-gated-before-it-is-sent.md) | A batch of screen actions is gated before it is sent, and the device runs it without asking again | Proposed in its pull request; amends 0050 |
+| [0052](0052-a-decision-model-may-choose-which-screen-lines-go-back-to-the-bot.md) | A decision model may choose which screen lines go back to the bot | Proposed in its pull request; amends 0050 |

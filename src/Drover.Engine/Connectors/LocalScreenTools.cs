@@ -357,6 +357,11 @@ public static class LocalScreenTools
             A step with no do says what to do in words (intent) and what the screen shows once it is done (expect):
             the decision model picks each click, key and scroll for it, and sends several at once when their
             controls are already on the screen.
+            To find things in a list, a feed, search results or a long page, write a step with collect instead of
+            reading screen after screen yourself: say in keep what a line must describe to be worth keeping, and
+            the decision model reads every line, scrolls, and reads on, for as many screens as you ask. The result
+            brings back the lines that fit (collected) and the ones it was not sure of (unsure), which are the only
+            ones left for you to judge.
             For a game or an app that draws its own controls, act by x and y, and use hold with ms to keep a finger
             down. Text to type comes only from a step's inputs. Mark commit true on a step that sends, pays, buys,
             deletes, submits or publishes: the plan stops before it and you do that step yourself. The result says
@@ -381,6 +386,15 @@ public static class LocalScreenTools
                         },
                         "commit": { "type": "boolean", "description": "True for a step that cannot be undone. The plan stops before it." },
                         "hint": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}} },
+                        "collect": {
+                            "type": "object",
+                            "description": "Makes the step gather lines from the window instead of acting. Not with do.",
+                            "properties": {
+                                "keep": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}}, "description": "What a line must describe to be kept, in one sentence: \"a laptop for sale under 500 dollars\"." },
+                                "screens": { "type": "integer", "minimum": 1, "maximum": {{PilotCollect.MaxScreens}}, "description": "How many screens to read, scrolling down between them. {{PilotCollect.DefaultScreens}} when left out. It stops sooner when a scroll shows nothing new." }
+                            },
+                            "required": ["keep"]
+                        },
                         "do": { "type": "string", "enum": [{{string.Join(", ", PilotMoves.All.Select(move => $"\"{move}\""))}}], "description": "The exact action. Leave it out to let the decision model pick." },
                         "on": { "type": "string", "maxLength": {{ConnectorLimits.MaxWatchCharacters}}, "description": "Text the control shows. The computer finds the control by it when the step fires." },
                         "x": { "type": "integer", "minimum": 0, "description": "A point in the last picture's pixels, with y, for a screen that has no tree." },
