@@ -86,6 +86,9 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 #endif
                 await Step("notification position and swipe", NotificationSwipe);
                 await Step("sentence rule", SentenceRule);
+#if __ANDROID__
+                await Step("composer keyboard after Recents", ComposerAfterRecents);
+#endif
                 await Step("composer bounds", ComposerBounds);
                 await Step("model picker", ModelPicker);
                 await Step("send a message", SendMessage);
@@ -1294,6 +1297,84 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Until("the sheet to close", () => Find("ToolServerName") is null ? window.Content : null);
         await Until("the focus to return to AddToolServer", () => IsFocused(add) ? add : null);
     }
+
+#if __ANDROID__
+    private async Task ComposerAfterRecents()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            return;
+        }
+
+        var field = await Shown("ComposerField") as TextBox
+            ?? throw new CheckFailedException("the composer field is missing");
+        var status = await Shown("ConversationStatus");
+        var activity = Uno.UI.ContextHelper.Current as Droid.MainActivity
+            ?? throw new CheckFailedException("the Android activity is missing");
+        var pane = Windows.UI.ViewManagement.InputPane.GetForCurrentView();
+        const string Draft = "Draft through Recents";
+        field.Text = Draft;
+        field.Focus(FocusState.Programmatic);
+        pane.TryShow();
+        await Until("the composer above the visible keyboard", () =>
+            ComposerMeetsBottomInset(activity, status, keyboardVisible: true) ? field : null);
+
+        Report("ui-check switch: recents");
+        await Until("Recents to take focus", () => !activity.HasWindowFocus ? field : null);
+        Report("ui-check switch: from recents");
+        var settledAt = (long?)null;
+        await Until("the composer to settle above the restored keyboard", RestoredComposer);
+        Require(ReferenceEquals(Find("ComposerField"), field) && field.Text == Draft,
+            "the same composer should keep its draft after Recents");
+        pane.TryHide();
+        field.Text = string.Empty;
+        await Until("the composer to return to the bottom after the keyboard closes", () =>
+            ComposerMeetsBottomInset(activity, status, keyboardVisible: false) ? field : null);
+
+        FrameworkElement? RestoredComposer()
+        {
+            if (!activity.HasWindowFocus || !ComposerMeetsBottomInset(activity, status, keyboardVisible: true))
+            {
+                settledAt = null;
+                return null;
+            }
+
+            settledAt ??= System.Diagnostics.Stopwatch.GetTimestamp();
+            return System.Diagnostics.Stopwatch.GetElapsedTime(settledAt.Value) >= TimeSpan.FromMilliseconds(400)
+                ? field
+                : null;
+        }
+    }
+
+    private static bool ComposerMeetsBottomInset(
+        Droid.MainActivity activity, FrameworkElement status, bool keyboardVisible)
+    {
+        var content = activity.FindViewById(Android.Resource.Id.Content);
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30)
+            || content?.RootWindowInsets is not { } insets
+            || activity.WindowManager?.CurrentWindowMetrics.Bounds is not { } windowBounds
+            || activity.Resources?.DisplayMetrics?.Density is not { } density)
+        {
+            return false;
+        }
+
+        var ime = Android.Views.WindowInsets.Type.Ime();
+        if (insets.IsVisible(ime) != keyboardVisible)
+        {
+            return false;
+        }
+
+        var types = ime | Android.Views.WindowInsets.Type.SystemBars() | Android.Views.WindowInsets.Type.DisplayCutout();
+        var location = new int[2];
+        content.GetLocationOnScreen(location);
+        var statusBounds = status.TransformToVisual(null)
+            .TransformBounds(new(0, 0, status.ActualWidth, status.ActualHeight));
+        var footerBottom = location[1] + statusBounds.Bottom * density;
+        var safeBottom = windowBounds.Bottom - insets.GetInsets(types).Bottom;
+        return Math.Abs(footerBottom - safeBottom) <= 2 * density;
+    }
+
+#endif
 
     /// <summary>
     /// A new project is made from the header's plus button, at both widths the app must work at. The name is typed

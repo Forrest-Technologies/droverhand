@@ -5,13 +5,13 @@ internal static class SafeArea
 {
     #region Private Fields
 
-    private static event Action? RefreshRequested;
+    private static event Action<Android.Views.WindowInsets?>? RefreshRequested;
 
     #endregion
 
     #region Public Methods
 
-    internal static void Refresh() => RefreshRequested?.Invoke();
+    internal static void Refresh() => RefreshRequested?.Invoke(null);
 
 
     public static void Attach(Grid grid, bool avoidKeyboard = false)
@@ -24,7 +24,9 @@ internal static class SafeArea
             }
 
             var view = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView();
-            var keyboard = avoidKeyboard ? Windows.UI.ViewManagement.InputPane.GetForCurrentView() : null;
+            var keyboard = avoidKeyboard && !OperatingSystem.IsAndroidVersionAtLeast(30)
+                ? Windows.UI.ViewManagement.InputPane.GetForCurrentView()
+                : null;
             if (keyboard is not null)
             {
                 keyboard.Showing += KeyboardChanged;
@@ -37,11 +39,14 @@ internal static class SafeArea
             grid.Unloaded += Detach;
             ApplyPadding();
 
-            void RefreshInsets()
+            void RefreshInsets(Android.Views.WindowInsets? insets)
             {
-                ApplyPadding();
-                grid.InvalidateMeasure();
-                grid.InvalidateArrange();
+                ApplyPadding(insets);
+                if (insets is null)
+                {
+                    grid.InvalidateMeasure();
+                    grid.InvalidateArrange();
+                }
             }
 
             void VisibleBoundsChanged(Windows.UI.ViewManagement.ApplicationView sender, object args) => ApplyPadding();
@@ -54,7 +59,7 @@ internal static class SafeArea
             {
                 ApplyPadding();
                 // Hiding can be raised before the window has committed its new insets.
-                grid.DispatcherQueue.TryEnqueue(ApplyPadding);
+                grid.DispatcherQueue.TryEnqueue(() => ApplyPadding());
             }
 
             void Detach(object sender, RoutedEventArgs args)
@@ -71,7 +76,7 @@ internal static class SafeArea
                 grid.Unloaded -= Detach;
             }
 
-            void ApplyPadding()
+            void ApplyPadding(Android.Views.WindowInsets? insets = null)
             {
                 var bounds = window.Bounds;
                 var visible = view.VisibleBounds;
@@ -79,7 +84,7 @@ internal static class SafeArea
                 {
                     var bottom = Math.Max(0, bounds.Bottom - visible.Bottom);
                     var keyboardHeight = keyboard?.OccludedRect.Height ?? 0;
-                    bottom = BottomInset(bottom, keyboardHeight, avoidKeyboard);
+                    bottom = BottomInset(bottom, keyboardHeight, avoidKeyboard, insets);
                     grid.Padding = new(
                         Math.Max(0, visible.Left - bounds.Left),
                         Math.Max(0, visible.Top - bounds.Top),
@@ -94,7 +99,8 @@ internal static class SafeArea
 
     #region Private Methods
 
-    private static double BottomInset(double system, double keyboard, bool avoidKeyboard)
+    private static double BottomInset(
+        double system, double keyboard, bool avoidKeyboard, Android.Views.WindowInsets? dispatchedInsets)
     {
         // Before Android 11 the visible-frame measurement ends above the navigation bar.
         if (!OperatingSystem.IsAndroidVersionAtLeast(30))
@@ -102,10 +108,9 @@ internal static class SafeArea
             return system + keyboard;
         }
 
-        // InputPane can retain the last occluded rectangle if the IME closed while another
-        // app held focus. The attached window reports the currently visible insets in pixels.
         if (Uno.UI.ContextHelper.Current is MainActivity activity
-            && activity.Window?.DecorView is { IsAttachedToWindow: true, RootWindowInsets: { } insets }
+            && activity.Window?.DecorView is { IsAttachedToWindow: true } decor
+            && (dispatchedInsets ?? decor.RootWindowInsets) is { } insets
             && activity.Resources?.DisplayMetrics?.Density is { } density && density > 0)
         {
             var types = Android.Views.WindowInsets.Type.SystemBars() | Android.Views.WindowInsets.Type.DisplayCutout();
@@ -120,7 +125,22 @@ internal static class SafeArea
             }
         }
 
-        return Math.Max(system, keyboard);
+        return system;
+    }
+
+    #endregion
+
+    #region Insets Dispatch
+
+    internal sealed class InsetsListener : Java.Lang.Object, Android.Views.View.IOnApplyWindowInsetsListener
+    {
+        public Android.Views.WindowInsets OnApplyWindowInsets(
+            Android.Views.View view, Android.Views.WindowInsets insets)
+        {
+            // Recents can restore the IME after the activity has resumed, without changing the window size.
+            RefreshRequested?.Invoke(insets);
+            return view.OnApplyWindowInsets(insets) ?? insets;
+        }
     }
 
     #endregion
