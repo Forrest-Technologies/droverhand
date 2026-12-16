@@ -46,17 +46,17 @@ if "gh release create" not in publish or tag_gate not in publish:
 if "GH_REPO: ${{ github.repository }}" not in publish:
     raise SystemExit("The release job must provide repository context without a checkout.")
 
-ios_jobs = ("ios-testflight", "ios-upload")
-ios_environment = "environment: ${{ needs.metadata.outputs.scope == 'ios' && 'apple-preview' || 'release' }}"
+apple_jobs = ("ios-testflight", "ios-upload", "macos-finalize")
+apple_environment = "environment: ${{ needs.metadata.outputs.scope == 'ios' && 'apple-preview' || 'release' }}"
 
 
 def reject_wide_secrets(parsed_jobs):
     secret_names = re.compile(r"secrets\.([A-Za-z0-9_]+)")
     for name, body in parsed_jobs.items():
-        environment = ios_environment if name in ios_jobs else "environment: release"
-        if name in ios_jobs and ("needs: [metadata," not in body or environment not in body):
+        environment = apple_environment if name in apple_jobs else "environment: release"
+        if name in apple_jobs and ("needs: [metadata," not in body or environment not in body):
             raise SystemExit(f"{name} must select its signing environment from validated metadata.")
-        if name not in ios_jobs and "apple-preview" in body:
+        if name not in apple_jobs and "apple-preview" in body:
             raise SystemExit(f"{name} must not use the Apple preview environment.")
         for secret in secret_names.findall(body):
             if secret == "GITHUB_TOKEN":
@@ -69,10 +69,10 @@ def reject_wide_secrets(parsed_jobs):
 
 reject_wide_secrets(parsed)
 
-for job in ios_jobs:
+for job in apple_jobs:
     for wrong in ("environment: release", "environment: apple-preview"):
         try:
-            reject_wide_secrets({job: parsed[job].replace(ios_environment, wrong)})
+            reject_wide_secrets({job: parsed[job].replace(apple_environment, wrong)})
         except SystemExit:
             continue
         raise SystemExit(f"{job} must reject a fixed signing environment.")
@@ -132,10 +132,17 @@ macos = parsed["macos-finalize"]
 if "trap cleanup EXIT" not in macos or "drover-signing.p12" not in macos or "AuthKey.p8" not in macos:
     raise SystemExit("macOS signing must delete the certificate, the notary key, and the keychain on exit.")
 
-if not macos.index("xcrun stapler validate") < macos.index("spctl --assess") < macos.index("uses: actions/upload-artifact"):
+if not (
+    macos.index("xcrun stapler validate")
+    < macos.index("spctl --assess --type open --context context:primary-signature")
+    < macos.index('codesign --verify --deep --strict "$mount/DroverHand.app"')
+    < macos.index("uses: actions/attest-build-provenance")
+    < macos.index("uses: actions/upload-artifact")
+):
     raise SystemExit("Gatekeeper must check the stapled DMG before it is uploaded.")
 
 for name, expected in (
+    ("macos-build", 'scripts/check-macos-app.sh "$mount/DroverHand.app"'),
     ("linux-build", "scripts/package-desktop-appimage.sh"),
     ("linux-attest", "package/*.AppImage"),
     ("linux-finalize", "release/*.AppImage"),
@@ -438,6 +445,7 @@ with TemporaryDirectory() as directory:
             if status == 0:
                 raise SystemExit(f"Unexpectedly accepted {tag} at {commit} ({protected}).")
         elif status or outputs != {
+            "macos_version": tag[1:].replace("-ios-preview.", "-preview."),
             "scope": expected, "version": tag[1:], "channel": "preview" if "-" in tag else "stable"
         }:
             raise SystemExit(f"Wrong release metadata for {tag}: {outputs}")
@@ -466,15 +474,45 @@ with TemporaryDirectory() as directory:
         if status != expected or (outputs.get("enabled") == "true") != (count == 6):
             raise SystemExit(f"Wrong signing decision for {scope} with {count} secrets.")
 
+    # Exercise the fallback without touching a keychain or contacting Apple.
+    package = Path(directory) / "scripts/package-desktop-macos.sh"
+    package.parent.mkdir()
+    package.write_text('#!/bin/sh\necho "package=unsigned" >> "$GITHUB_OUTPUT"\n')
+    package.chmod(0o755)
+    names = ("CERTIFICATE_BASE64", "CERTIFICATE_PASSWORD", "NOTARY_KEY_BASE64", "NOTARY_KEY_ID", "NOTARY_ISSUER_ID")
+    for scope in ("ios", "full"):
+        for count in range(len(names)):
+            status, outputs = run_step(
+                "macos-finalize", "signing", directory, SCOPE=scope, VERSION="1.2.3-preview.4",
+                **{name: "present" for name in names[:count]},
+            )
+            unsigned = scope == "full" and count == 0
+            if status != (0 if unsigned else 1) or outputs != ({"package": "unsigned"} if unsigned else {}):
+                raise SystemExit(f"Wrong macOS signing decision for {scope} with {count} secrets.")
+
+for name in ("macos-build", "macos-finalize"):
+    if "scope == 'full'" in parsed[name] or "needs.metadata.outputs.macos_version" not in parsed[name]:
+        raise SystemExit(f"{name} must also package the normalized Apple preview version.")
+
+mac_preview = parsed["macos-preview"]
+for required in (
+    tag_gate + " && needs.metadata.outputs.scope == 'ios'",
+    "needs: [metadata, macos-finalize]", "name: desktop-macos",
+    'gh release create "$GITHUB_REF_NAME" "$dmg" "$dmg.sha256" --verify-tag --prerelease',
+    'dmg="drover-macos-arm64-$VERSION-signed-notarized.dmg"',
+):
+    if required not in mac_preview:
+        raise SystemExit(f"Missing Mac prerelease guard or asset: {required}")
+if any(item in mac_preview for item in ("actions/checkout", "secrets.", "environment:")):
+    raise SystemExit("Mac publication must be isolated from signing and repository code.")
+
 for name in (
     "source",
     "linux-build",
     "windows-build",
-    "macos-build",
     "connector-build",
     "linux-finalize",
     "windows-finalize",
-    "macos-finalize",
     "update-feed",
     "publish",
 ):
