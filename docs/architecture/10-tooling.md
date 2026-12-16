@@ -9,7 +9,7 @@
 | [`/.editorconfig`](../../.editorconfig) | Written and tested, see below |
 | [`/BannedSymbols.txt`](../../BannedSymbols.txt) | Written and tested |
 | `.github/workflows/ci.yml`, `security.yml`, `.github/dependabot.yml` | Live since step 1. Linted clean with zizmor (pedantic) and actionlint before the first run. |
-| `.github/workflows/release.yml` | Manual branch builds are unsigned. Version tags use GitHub-hosted runners and require `release` environment approval for signing. |
+| `.github/workflows/release.yml` | Manual branch builds are unsigned. Full releases require `release` approval. Protected iOS preview tags sign and upload through `apple-preview` without manual approval. |
 | [`framework-canary.yml`](drafts/workflows/framework-canary.yml) | Draft. Goes live with the agent framework step. |
 
 ## Style enforcement
@@ -129,7 +129,7 @@ Notes:
 | Situation | Runner | How |
 | --- | --- | --- |
 | Repository is public, job runs pull request code | GitHub-hosted | Free, and a stranger's code never touches the owner's machines |
-| Repository is public, trusted job (release from a protected tag) | GitHub-hosted | Never executes pull request code. Trusted because of the tag ruleset and the `release` environment's required reviewer, not because of where it runs |
+| Repository is public, trusted job (release from a protected tag) | GitHub-hosted | Never executes pull request code. The tag ruleset limits tag creation. Full releases also require a reviewer. The `apple-preview` environment accepts only `v*-ios-preview.*` tags on the iOS path |
 
 The workflows use GitHub-hosted Linux, Windows and macOS runners. The repository has no self-hosted runner. The release job needs Docker and the `gh` CLI, both present on the hosted runner. See [maintainers](../maintainers.md#what-the-release-job-needs).
 
