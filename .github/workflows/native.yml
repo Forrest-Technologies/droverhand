@@ -99,8 +99,13 @@ jobs:
         timeout-minutes: 20
         run: |
           sudo chmod a+rw /dev/kvm
-          sdkmanager 'emulator' 'system-images;android-35;default;x86_64'
-          printf 'no\n' | avdmanager create avd -n drover-editing -k 'system-images;android-35;default;x86_64'
+          image='system-images;android-35;default;x86_64'
+          if [[ "$VARIANT" == screens ]]; then
+            # Cover the Uno root pan seen when Android 17 restores the keyboard from Recents.
+            image='system-images;android-37.0;default;x86_64'
+          fi
+          sdkmanager 'emulator' "$image"
+          printf 'no\n' | avdmanager create avd -n drover-editing -k "$image"
           "$ANDROID_HOME/emulator/emulator" -avd drover-editing -no-window -no-audio \
             -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/drover-emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT

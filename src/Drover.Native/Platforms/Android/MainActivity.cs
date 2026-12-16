@@ -132,13 +132,9 @@ public sealed class MainActivity : Uno.UI.Runtime.Android.ApplicationActivity
 
         AndroidX.Core.SplashScreen.SplashScreen.InstallSplashScreen(this);
         base.OnCreate(bundle);
-        if (OperatingSystem.IsAndroidVersionAtLeast(30) && Window is { } window)
+        if (OperatingSystem.IsAndroidVersionAtLeast(30) && Window?.DecorView is { } decor)
         {
-            // Keep the native root edge to edge while Android delivers IME insets on return from Recents.
-            // SafeArea places the content inside those insets, including when the keyboard stays open.
-            AndroidX.Core.View.WindowCompat.SetDecorFitsSystemWindows(window, false);
-            window.SetSoftInputMode(Android.Views.SoftInput.AdjustResize | Android.Views.SoftInput.StateHidden);
-            window.DecorView.SetOnApplyWindowInsetsListener(new SafeArea.InsetsListener());
+            decor.SetOnApplyWindowInsetsListener(new SafeArea.InsetsListener());
         }
 
         AndroidFileDelivery.RecoverFromInterruption();
