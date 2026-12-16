@@ -245,7 +245,6 @@ internal sealed partial class DialogSurface
     private void RevealFocusedEditor(ScrollViewer scroll)
     {
         if (popup.XamlRoot is not { } root
-            || !Windows.UI.ViewManagement.InputPane.GetForCurrentView().Visible
             || FocusManager.GetFocusedElement(root) is not FrameworkElement editor)
         {
             return;
@@ -255,7 +254,13 @@ internal sealed partial class DialogSurface
         {
             if (ReferenceEquals(at, scroll))
             {
-                editor.StartBringIntoView(new() { AnimationDesired = false });
+                var bounds = editor.TransformToVisual(scroll)
+                    .TransformBounds(new(0, 0, editor.ActualWidth, editor.ActualHeight));
+                if (bounds.Top < 0 || bounds.Bottom > scroll.ActualHeight)
+                {
+                    editor.StartBringIntoView(new() { AnimationDesired = false });
+                }
+
                 return;
             }
         }
