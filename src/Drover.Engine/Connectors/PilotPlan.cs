@@ -58,6 +58,12 @@ public sealed record PilotStep(
     /// </summary>
     public PilotMove? Move { get; init; }
 
+    public string? Recovery { get; init; }
+
+    public string? RecoveryExpect { get; init; }
+
+    public bool Routine { get; init; }
+
     #endregion
 }
 
@@ -121,12 +127,22 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
 
     public const int MaxStepCharacters = 300;
 
+    public const int MaxGuidanceCharacters = 2_000;
+
     public const int MaxInputs = 8;
 
     public const int MaxInputNameCharacters = 40;
 
     public const string SecretInputSentence =
         $"An input looks like a password or a key. {LocalScreenTools.NeverAPassword}";
+
+    #endregion
+
+    #region Properties
+
+    public string? Guidance { get; init; }
+
+    public double MinimumConfidence { get; init; }
 
     #endregion
 
@@ -154,7 +170,11 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
         var budget = arguments.TryGetProperty("budget", out var given) && given.ValueKind is JsonValueKind.Object
             ? given
             : default;
-        return new(window, goal, steps, Count(budget, "actions"), Count(budget, "seconds"));
+        return new(window, goal, steps, Count(budget, "actions"), Count(budget, "seconds"))
+        {
+            Guidance = Line(arguments, "guidance", MaxGuidanceCharacters),
+            MinimumConfidence = ReadConfidence(arguments),
+        };
     }
 
     /// <summary>
@@ -222,6 +242,9 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
             Move = move,
             Collect = collect,
             Stated = stated is not null,
+            Recovery = Line(item, "recovery", MaxStepCharacters),
+            RecoveryExpect = Line(item, "recoveryExpect", MaxStepCharacters),
+            Routine = item.TryGetProperty("routine", out var routine) && routine.ValueKind is JsonValueKind.True,
         };
     }
 
@@ -317,6 +340,20 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
         return text.Length > limit || text.Any(char.IsControl)
             ? throw new BuiltinToolException($"The argument {name} is at most {limit} characters on one line.")
             : text;
+    }
+
+    private static double ReadConfidence(JsonElement arguments)
+    {
+        if (!arguments.TryGetProperty("minimumConfidence", out var value))
+        {
+            return 0;
+        }
+
+        return value.ValueKind is JsonValueKind.Number
+            && value.TryGetDouble(out var confidence)
+            && confidence is >= 0 and <= 1
+            ? confidence
+            : throw new BuiltinToolException("The argument minimumConfidence is a number from 0 through 1.");
     }
 
     private static int? Count(JsonElement holder, string name) =>

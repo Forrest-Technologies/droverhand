@@ -435,6 +435,41 @@ public sealed class ScreenPilotTests
         rig.Model.ScopeOpen.Should().AllBeEquivalentTo(false);
     }
 
+    [Fact]
+    public async Task A_picture_model_gets_the_accessibility_tree_and_current_picture_together()
+    {
+        var rig = new Rig
+        {
+            ReadsPictures = true,
+            Judge = request => Answers(request, done: 0.99),
+        };
+
+        await rig.Fly(Plan(Step("Press Send", "Sent")));
+
+        rig.Device.Reads.Should().Be(0);
+        rig.Device.Looks.Should().Be(1);
+        var request = rig.Model.Requests.Should().ContainSingle().Subject;
+        request.State["screen"].Should().Contain("button Send");
+        request.Pictures.Keys.Should().Equal(ScreenPilot.PictureName);
+    }
+
+    [Fact]
+    public async Task A_picture_held_by_the_gate_falls_back_to_the_accessibility_tree()
+    {
+        var rig = new Rig
+        {
+            ReadsPictures = true,
+            MayLook = _ => "A rule lets this bot read a window as text only.",
+            Judge = request => Answers(request, done: 0.99),
+        };
+
+        await rig.Fly(Plan(Step("Press Send", "Sent")));
+
+        rig.Device.Reads.Should().Be(1);
+        rig.Device.Looks.Should().Be(0);
+        rig.Model.Requests.Should().ContainSingle().Which.Pictures.Should().BeEmpty();
+    }
+
     #endregion
 
     #region Sight
@@ -511,6 +546,147 @@ public sealed class ScreenPilotTests
         outcome.Note.Should().Contain(ScreenPilot.NoSightSentence);
         rig.Device.Looks.Should().Be(0);
         rig.Model.Requests.Should().BeEmpty();
+    }
+
+    #endregion
+
+    #region Plan Guidance and Recovery
+
+    [Fact]
+    public async Task A_plan_confidence_floor_also_applies_to_a_provider_box()
+    {
+        var rig = new Rig { Tree = null, ReadsPictures = true, LocatesInPictures = true };
+        rig.Judge = request => With(
+            Answers(request, verb: "click", seen: 0.99),
+            "spot",
+            new DecisionResult { Box = new DecisionBox(0.1, 0.1, 0.2, 0.2, 0.25) });
+
+        var outcome = await rig.Fly(Plan(Step("Open Details", "Details are open")) with { MinimumConfidence = 0.92 });
+
+        outcome.Reason.Should().Be(PilotEnd.Stuck);
+        rig.Device.Acts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_lost_step_uses_its_planned_backtrack_and_keeps_its_completion_check()
+    {
+        var rig = new Rig();
+        rig.Judge = request => rig.Model.Requests.Count switch
+        {
+            1 => Answers(request, lost: 0.95),
+            2 => Answers(request, target: "c1", verb: "click"),
+            _ => Answers(request, done: 0.99),
+        };
+        var step = Step("Open the correct record", "The correct record is open") with
+        {
+            Recovery = "Back out to the list and reopen the record.",
+        };
+        var outcome = await rig.Fly(Plan(step) with { Guidance = "Stay within the current account." });
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Acts.Should().ContainSingle();
+        var recovery = rig.Model.Requests[1].State;
+        recovery["step"].Should().Be(step.Recovery);
+        recovery["expect"].Should().Be(step.Expect);
+        recovery["plan_guidance"].Should().Be("Stay within the current account.");
+    }
+
+    [Fact]
+    public async Task A_recovery_checkpoint_resumes_the_original_step()
+    {
+        var rig = new Rig();
+        rig.Judge = request => rig.Model.Requests.Count switch
+        {
+            1 => Answers(request, lost: 0.95),
+            2 => Answers(request, target: "c1", verb: "click"),
+            _ => Answers(request, done: 0.99),
+        };
+        var step = Step("Open the correct record", "The correct record is open") with
+        {
+            Recovery = "Go back to the list.",
+            RecoveryExpect = "The records list is visible.",
+        };
+
+        var outcome = await rig.Fly(Plan(step));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Acts.Should().ContainSingle();
+        rig.Model.Requests.Select(request => request.State["expect"]).Should().Equal(
+            step.Expect, step.RecoveryExpect, step.RecoveryExpect, step.Expect);
+    }
+
+    [Fact]
+    public async Task A_plan_can_raise_the_confidence_needed_before_acting()
+    {
+        var rig = new Rig { Judge = request => Answers(request, target: "c1", verb: "click") };
+
+        var outcome = await rig.Fly(Plan(Step("Open Details", "Details are open")) with { MinimumConfidence = 0.98 });
+
+        outcome.Reason.Should().Be(PilotEnd.Stuck);
+        rig.Device.Acts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_exact_submit_is_held_before_it_enters_the_queue()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+
+        var outcome = await rig.Fly(Plan(Exact("Continue", new("tap") { On = "Submit application" })));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        rig.Device.Batches.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("tap")]
+    [InlineData("type")]
+    public async Task An_unclassified_exact_move_uses_live_risk_classification(string action)
+    {
+        var rig = new Rig
+        {
+            Judge = request => Answers(request, target: "c1", verb: "click", risky: 0.9),
+        };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+        var step = Exact("Change the record", new(action) { X = 10, Y = 10 }) with { Routine = false };
+
+        var outcome = await rig.Fly(Plan(step));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        rig.Device.Batches.Should().BeEmpty();
+        rig.Device.Acts.Should().BeEmpty();
+        rig.Model.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_supervised_exact_move_cannot_dispatch_a_long_device_wait()
+    {
+        var rig = new Rig
+        {
+            Options = { WatchEvery = 1 },
+            Watch = _ => null,
+            Judge = request => Answers(request, risky: 0.9),
+        };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+
+        var outcome = await rig.Fly(Plan(Exact("Open Details", new("tap") { On = "Details", WaitMs = 30_000 })));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        rig.Device.Batches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_missing_risk_classification_holds_a_model_picked_click()
+    {
+        var rig = new Rig
+        {
+            Judge = request => With(Answers(request, target: "c1", verb: "click"), "risky", new DecisionResult()),
+        };
+
+        var outcome = await rig.Fly(Plan(Step("Open Details", "Details are open")));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        rig.Device.Acts.Should().BeEmpty();
     }
 
     #endregion
@@ -605,7 +781,30 @@ public sealed class ScreenPilotTests
         rig.Model.Requests.Should().HaveCount(3);
         rig.Model.Requests[1].State.Should().NotContainKey("guidance");
         rig.Model.Requests[2].State["guidance"].Should().Be("Use the secondary Send button.");
+        rig.Said.Should().NotContain(line => line.Contains("Use the secondary Send button.", StringComparison.Ordinal));
         rig.Device.Acts.Should().HaveCount(2, "guidance does not repeat or delay a choice already made");
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_action_gate_holds_the_pending_dispatch()
+    {
+        var answer = new TaskCompletionSource<PilotCorrection?>();
+        var rig = new Rig { Options = { WatchEvery = 1 }, WatchLater = _ => answer.Task };
+        rig.Judge = request => Answers(request, target: "c1", verb: "click");
+        rig.MayAct = _ =>
+        {
+            if (rig.Device.Acts.Count > 0)
+            {
+                answer.SetResult(new PilotCorrection(PilotVerdict.Stop, "Check the account.", []));
+            }
+
+            return null;
+        };
+
+        var outcome = await rig.Fly(Plan(Step("Open Details", "Details are open")));
+
+        outcome.Note.Should().Be("Check the account.");
+        rig.Device.Acts.Should().ContainSingle();
     }
 
     [Fact]
@@ -826,6 +1025,34 @@ public sealed class ScreenPilotTests
     #region Batches
 
     [Fact]
+    public async Task A_picture_model_gets_its_next_screen_in_the_same_action_job()
+    {
+        var rig = new Rig { ReadsPictures = true };
+        rig.Device.OnQueue = batch => new(
+            true,
+            batch.Steps.Count,
+            ScreenQueueStops.Done,
+            new PilotAnswer(true)
+            {
+                Tree = DesktopTree,
+                Picture = new DecisionPicture([4, 5, 6], "image/jpeg"),
+                Width = 480,
+                Height = 320,
+            });
+        rig.Judge = request => rig.Device.Batches.Count == 0
+            ? Answers(request, target: "c1", verb: "click")
+            : Answers(request, done: 0.99);
+
+        var outcome = await rig.Fly(Plan(Step("Press Send", "Sent")));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Reads.Should().Be(0);
+        rig.Device.Looks.Should().Be(1);
+        rig.Device.Batches.Should().ContainSingle().Which.Picture.Should().BeTrue();
+        rig.Model.Requests.Should().AllSatisfy(request => request.Pictures.Keys.Should().Equal(ScreenPilot.PictureName));
+    }
+
+    [Fact]
     public async Task Exact_steps_go_to_the_computer_together_and_no_model_is_asked()
     {
         var rig = new Rig();
@@ -1032,7 +1259,7 @@ public sealed class ScreenPilotTests
             ? Answers(request, target: "c1", verb: "click")
             : Answers(request, done: 0.97);
 
-        var outcome = await rig.Fly(Plan(Exact("Press Send", new("tap") { On = "Send" })));
+        var outcome = await rig.Fly(Plan(Exact("Open Details", new("tap") { On = "Details" })));
 
         outcome.Reason.Should().Be(PilotEnd.Done);
         rig.Device.Batches.Should().ContainSingle("it is not asked for a batch twice");
@@ -1317,7 +1544,7 @@ public sealed class ScreenPilotTests
     }
 
     private static PilotStep Exact(string intent, PilotMove move) =>
-        Step(intent, $"This has been done: {intent}") with { Move = move };
+        Step(intent, $"This has been done: {intent}") with { Move = move, Routine = true };
 
     /// <summary>A batch whose first <paramref name="ran"/> steps were done, with the desktop tree brought back.</summary>
     private static PilotBatchAnswer Ran(PilotBatch batch, int ran) =>
@@ -1349,6 +1576,7 @@ public sealed class ScreenPilotTests
             {
                 "done" => new DecisionResult { Yes = done },
                 "risky" => new DecisionResult { Yes = risky },
+                "risky2" or "risky3" or "risky4" => new DecisionResult { Yes = 0.01 },
                 "lost" => new DecisionResult { Yes = lost },
                 "blocked" => new DecisionResult { Yes = blocked },
                 "seen" => new DecisionResult { Yes = seen },
@@ -1410,7 +1638,13 @@ public sealed class ScreenPilotTests
                 (_, _) =>
                 {
                     Looks++;
-                    return Task.FromResult(new PilotAnswer(true) { Picture = new DecisionPicture([1, 2, 3], "image/jpeg"), Width = 480, Height = 320 });
+                    return Task.FromResult(new PilotAnswer(true)
+                    {
+                        Tree = rig.Tree,
+                        Picture = new DecisionPicture([1, 2, 3], "image/jpeg"),
+                        Width = 480,
+                        Height = 320,
+                    });
                 },
                 (action, _) =>
                 {

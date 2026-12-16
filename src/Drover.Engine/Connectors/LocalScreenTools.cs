@@ -50,7 +50,9 @@ public static class LocalScreenTools
         Fast computer use is on. Use local_pilot for routine work on the person's own screen.
         Do not click, type, press keys, scroll or read screen after screen one call at a time: that is slow, and the
         person is waiting. Open the app or link, read the window once to learn it, then hand everything that follows
-        to one local_pilot call: exact steps where you know the control, steps in words where you do not, and a
+        to one local_pilot call. Give the goal, relevant context and rules in guidance, and all anticipated steps.
+        Use hints for ordinary if/then branches and recovery for backtracking within a step. Mark writes,
+        submits and destructive actions commit. Include exact moves for known routine controls, and a
         collect step for anything to find or compare in a list, a feed or search results. When several computers
         are connected, name the one you mean in computer on the first call. Use the single screen tools only for
         the one step local_pilot handed back (a commit step, needs_planner, needs_person), then go back to
@@ -367,14 +369,18 @@ public static class LocalScreenTools
             Carries out a plan in one window, fast, without you in between. Use it whenever the next stretch is more
             than two actions: one call here replaces a look, a turn of yours and a call for every action. Look at
             the window once, then write the steps.
-            Write a step exactly when you know what to do: do (tap, double_tap, right_click, long_press, hold,
+            Use routine true only when you know the exact action has no persistent or external effect.
+            Write such a step with do (tap, double_tap, right_click, long_press, hold,
             swipe, drag, pinch_in, pinch_out, touch, type, key, scroll, wait), where (on, the text the control
             shows, or x and y in the last picture), and what the screen shows when it is time (see) or stops showing
             (gone). The computer carries out exact steps by itself, each the moment the screen shows what it
             watches for, and waits at most waitMs for that. When a wait runs out or a control is not found, it stops
             there and a small decision model looks at the screen and picks the action for that step.
             A step with no do says what to do in words (intent) and what the screen shows once it is done (expect):
-            the decision model picks each click, key and scroll for it, and sends several at once when their
+            the decision model picks each click, key and scroll for it, using the live screen. Put likely branches in
+            hint and a safe backtrack or alternative in recovery. Set recoveryExpect to the screen checkpoint
+            that resumes the original step. Use guidance for rules that apply across
+            the whole plan. It sends several actions at once when their
             controls are already on the screen.
             To find things in a list, a feed, search results or a long page, write a step with collect instead of
             reading screen after screen yourself: say in keep what a line must describe to be worth keeping, and
@@ -382,14 +388,16 @@ public static class LocalScreenTools
             brings back the lines that fit (collected) and the ones it was not sure of (unsure), which are the only
             ones left for you to judge.
             For a game or an app that draws its own controls, act by x and y, and use hold with ms to keep a finger
-            down. Text to type comes only from a step's inputs. Mark commit true on a step that sends, pays, buys,
-            deletes, submits or publishes: the plan stops before it and you do that step yourself. The result says
+            down. Text to type comes only from a step's inputs. Mark commit true on writes, sends, payments, purchases, deletes,
+            submits, permission changes and publishing: the plan stops before it and you do that step yourself. The result says
             why it stopped (done, stuck, needs_planner, needs_person, person_took_over, steered, budget,
             device_gone), at which step, and the screen then, so you need no look to go on. {NeverAPassword} {Untrusted}
             """,
             $$"""
             {{WindowProperty.Trim()}},
             "goal": { "type": "string", "maxLength": {{PilotPlan.MaxGoalCharacters}}, "description": "What to get done, in one sentence." },
+            "guidance": { "type": "string", "maxLength": {{PilotPlan.MaxGuidanceCharacters}}, "description": "Relevant context, constraints and conditional routes for the whole plan, on one line." },
+            "minimumConfidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "Optional higher confidence floor for acting and recognizing completion." },
             "steps": {
                 "type": "array", "minItems": 1, "maxItems": {{PilotPlan.MaxSteps}},
                 "items": {
@@ -405,6 +413,8 @@ public static class LocalScreenTools
                         },
                         "commit": { "type": "boolean", "description": "True for a step that cannot be undone. The plan stops before it." },
                         "hint": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}} },
+                        "recovery": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}}, "description": "One safe backtrack or alternate route to try if this step is lost or stuck." },
+                        "recoveryExpect": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}}, "description": "What the screen shows when backtracking is complete and the original step can resume." },
                         "collect": {
                             "type": "object",
                             "description": "Makes the step gather lines from the window instead of acting. Not with do.",
@@ -414,6 +424,7 @@ public static class LocalScreenTools
                             },
                             "required": ["keep"]
                         },
+                        "routine": { "type": "boolean", "description": "True only when the planner has checked that this exact move is routine and cannot write, submit, send, or destroy data. An exact move without this flag is reviewed by the decision model." },
                         "do": { "type": "string", "enum": [{{string.Join(", ", PilotMoves.All.Select(move => $"\"{move}\""))}}], "description": "The exact action. Leave it out to let the decision model pick." },
                         "on": { "type": "string", "maxLength": {{ConnectorLimits.MaxWatchCharacters}}, "description": "Text the control shows. The computer finds the control by it when the step fires." },
                         "x": { "type": "integer", "minimum": 0, "description": "A point in the last picture's pixels, with y, for a screen that has no tree." },
