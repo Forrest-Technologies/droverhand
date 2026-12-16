@@ -1138,6 +1138,23 @@ public sealed class ScreenPilotTests
     }
 
     [Fact]
+    public async Task Watcher_guidance_is_given_to_the_next_collect_decision()
+    {
+        var rig = new Rig { Options = { WatchEvery = 1 } };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+        rig.Watch = _ => new PilotCorrection(PilotVerdict.Correct, "Prefer links with a visible price.", []);
+        rig.Judge = request => Fits(request, _ => 0.9);
+
+        var outcome = await rig.Fly(Plan(
+            Exact("Open Results", new("tap") { On = "Results" }),
+            Collecting("a Mac", 1)));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        var request = rig.Model.Requests.Single(request => request.State.ContainsKey("lines"));
+        request.State["guidance"].Should().Be("Prefer links with a visible price.");
+    }
+
+    [Fact]
     public async Task A_line_the_model_did_not_answer_for_is_left_to_the_bot_and_not_dropped()
     {
         var rig = new Rig { Tree = "- [1] link Mac one\n- [2] link Mac two", Judge = _ => new(new Dictionary<string, DecisionResult> { ["l1"] = new() { Yes = 0.9 } }, 100) };

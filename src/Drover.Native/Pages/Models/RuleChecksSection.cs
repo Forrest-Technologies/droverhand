@@ -145,12 +145,13 @@ internal sealed class RuleChecksSection : Grid
                 Refresh();
             }
         });
-        Children.Add(PageParts.Card(
-            PageParts.CardTitle("Computer use"), fastComputerUse, fastComputerUseAbout,
-            fastComputerUseProblem, fastComputerUseBusy));
-        Children.Add(PageParts.Card(
-            PageParts.CardTitle("Decision model"), details, summary, checkedAt, sectionProblem, testResult, busy,
-            actions));
+        Children.Add(PageParts.Column(
+            PageParts.Card(
+                PageParts.CardTitle("Computer use"), fastComputerUse, fastComputerUseAbout,
+                fastComputerUseProblem, fastComputerUseBusy),
+            PageParts.Card(
+                PageParts.CardTitle("Decision model"), details, summary, checkedAt, sectionProblem, testResult, busy,
+                actions)));
         Children.Add(configure);
         Children.Add(replacement);
         Children.Add(disconnect);

@@ -4966,7 +4966,11 @@ async function checkRuleChecks(page, width, theme, finishTest) {
     for (const enabled of [true, false]) {
         const saved = page.waitForResponse(response => response.request().method() === 'PUT'
             && new URL(response.url()).pathname.endsWith('/decision-model/fast-computer-use'));
-        await fastMode.press('Space');
+        if (enabled) {
+            await fastMode.click();
+        } else {
+            await fastMode.press('Space');
+        }
         const response = await saved;
         assert(response.ok());
         assert.deepEqual(response.request().postDataJSON(), { enabled });
