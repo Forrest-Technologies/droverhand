@@ -132,6 +132,11 @@ public sealed class MainActivity : Uno.UI.Runtime.Android.ApplicationActivity
 
         AndroidX.Core.SplashScreen.SplashScreen.InstallSplashScreen(this);
         base.OnCreate(bundle);
+        if (OperatingSystem.IsAndroidVersionAtLeast(30) && Window?.DecorView is { } decor)
+        {
+            decor.SetOnApplyWindowInsetsListener(new SafeArea.InsetsListener());
+        }
+
         AndroidFileDelivery.RecoverFromInterruption();
 
         // The launch intent is acted on once: not when Android rebuilds the activity, and not when the app is opened

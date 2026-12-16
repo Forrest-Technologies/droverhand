@@ -374,6 +374,21 @@ internal sealed class AndroidApp : IAppUnderCheck
                 return lines;
             }
 
+            if (lines.Contains("ui-check switch: recents") && captured.Add("recents"))
+            {
+                await Adb(serial, "shell", "input", "keyevent", "KEYCODE_APP_SWITCH");
+            }
+
+            if (lines.Contains("ui-check switch: from recents") && captured.Add("from recents"))
+            {
+                var size = (await Adb(serial, "shell", "wm", "size"))
+                    .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[^1];
+                var dimensions = size[(size.LastIndexOf(' ') + 1)..].Split('x');
+                var x = int.Parse(dimensions[0], CultureInfo.InvariantCulture) / 2;
+                var y = int.Parse(dimensions[1], CultureInfo.InvariantCulture) / 2;
+                await Adb(serial, "shell", "input", "tap", $"{x}", $"{y}");
+            }
+
             if (lines.Contains("ui-check switch: home") && captured.Add("home"))
             {
                 await Adb(serial, "shell", "input", "keyevent", "KEYCODE_HOME");

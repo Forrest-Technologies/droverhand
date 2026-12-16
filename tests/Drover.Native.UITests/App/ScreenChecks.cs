@@ -91,6 +91,9 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("send a message", SendMessage);
                 await Step("reply metrics", ReplyMetrics);
                 await Step("suggested rule card", SuggestedRuleCard);
+#if __ANDROID__
+                await Step("composer keyboard after Recents", ComposerAfterRecents);
+#endif
                 await Step("stop while working", StopWhileWorking);
                 await Step("file actions", FileActions);
                 await Step("cards a bot shows", AgentCards);
@@ -108,6 +111,9 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 #endif
 #if !__IOS__
                 await Step("tool server sheet", ToolServerSheet);
+#endif
+#if __ANDROID__
+                await Step("model connection sheet above the keyboard", ModelConnectionSheet);
 #endif
                 await Step("project create", ProjectCreate);
                 await Step("project edit", ProjectEdit);
@@ -1294,6 +1300,153 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Until("the sheet to close", () => Find("ToolServerName") is null ? window.Content : null);
         await Until("the focus to return to AddToolServer", () => IsFocused(add) ? add : null);
     }
+
+#if __ANDROID__
+    private async Task ComposerAfterRecents()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            return;
+        }
+
+        var field = await Shown("ComposerField") as TextBox
+            ?? throw new CheckFailedException("the composer field is missing");
+        var status = await Shown("ConversationStatus");
+        var activity = Uno.UI.ContextHelper.Current as Droid.MainActivity
+            ?? throw new CheckFailedException("the Android activity is missing");
+        var pane = Windows.UI.ViewManagement.InputPane.GetForCurrentView();
+        const string Draft = "Draft through Recents";
+        field.Text = Draft;
+        field.Focus(FocusState.Programmatic);
+        pane.TryShow();
+        await Until("the composer above the visible keyboard", () =>
+            MeetsBottomInset(activity, status, keyboardVisible: true) ? field : null);
+
+        Report("ui-check switch: recents");
+        await Until("Recents to take focus", () => !activity.HasWindowFocus ? field : null);
+        Report("ui-check switch: from recents");
+        var settledAt = (long?)null;
+        await Until("the composer to settle above the restored keyboard", RestoredComposer);
+        Require(ReferenceEquals(Find("ComposerField"), field) && field.Text == Draft,
+            "the same composer should keep its draft after Recents");
+        pane.TryHide();
+        field.Text = string.Empty;
+        await Until("the composer to return to the bottom after the keyboard closes", () =>
+            MeetsBottomInset(activity, status, keyboardVisible: false) ? field : null);
+
+        FrameworkElement? RestoredComposer()
+        {
+            if (!activity.HasWindowFocus || !MeetsBottomInset(activity, status, keyboardVisible: true))
+            {
+                settledAt = null;
+                return null;
+            }
+
+            settledAt ??= System.Diagnostics.Stopwatch.GetTimestamp();
+            return System.Diagnostics.Stopwatch.GetElapsedTime(settledAt.Value) >= TimeSpan.FromMilliseconds(400)
+                ? field
+                : null;
+        }
+    }
+
+    private async Task ModelConnectionSheet()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            return;
+        }
+
+        var theme = ((App)Application.Current).Services.GetRequiredService<ThemeModel>();
+        var choice = theme.Choice;
+        try
+        {
+            await ModelConnectionSheetIn(theme, ThemeMode.Dark);
+            await ModelConnectionSheetIn(theme, ThemeMode.Light);
+        }
+        finally
+        {
+            theme.Choose(choice);
+        }
+    }
+
+    private async Task ModelConnectionSheetIn(ThemeModel theme, ThemeMode mode)
+    {
+        theme.Choose(theme.Choice with { Mode = mode });
+        var expectedTheme = mode is ThemeMode.Dark ? ElementTheme.Dark : ElementTheme.Light;
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        var activity = Uno.UI.ContextHelper.Current as Droid.MainActivity
+            ?? throw new CheckFailedException("the Android activity is missing");
+        var root = await Until("the chosen theme", () =>
+            window.Content is FrameworkElement content && content.ActualTheme == expectedTheme ? content : null);
+        var xamlRoot = root.XamlRoot ?? throw new CheckFailedException("the window has no XAML root");
+        navigator.NavigateTo(Addresses.Models);
+        await Press("AddModelConnection");
+        var name = await Shown("ModelConnectionName");
+        var editor = await Until("the connection name to take focus", () =>
+            IsFocused(name) ? FocusManager.GetFocusedElement(xamlRoot) as FrameworkElement : null);
+
+        var scroll = VisualTreeHelper.GetParent(editor);
+        while (scroll is not null && scroll is not ScrollViewer)
+        {
+            scroll = VisualTreeHelper.GetParent(scroll);
+        }
+
+        if (scroll is not ScrollViewer viewport || VisualTreeHelper.GetParent(viewport) is not FrameworkElement panel)
+        {
+            throw new CheckFailedException("the connection form has no scrollable panel");
+        }
+
+        var pane = Windows.UI.ViewManagement.InputPane.GetForCurrentView();
+        pane.TryShow();
+        await Until("the sheet to sit directly above the visible keyboard", () =>
+            MeetsBottomInset(activity, panel, keyboardVisible: true) ? panel : null);
+        await Until("the focused connection name to stay inside the scroll viewport", () =>
+        {
+            var bounds = BoundsInWindow(viewport);
+            var field = BoundsInWindow(editor);
+            return IsFocused(name) && field.Top >= bounds.Top - 1 && field.Bottom <= bounds.Bottom + 1
+                ? editor
+                : null;
+        });
+
+        // The harness captures the painted sheet, then closes the keyboard with Android Back.
+        Report($"ui-check capture: model-connection-keyboard-{mode.ToString().ToLowerInvariant()}");
+        await Until("the sheet to return to the bottom after the keyboard closes", () =>
+            IsShown(panel) && MeetsBottomInset(activity, panel, keyboardVisible: false) ? panel : null);
+        navigator.StepBack();
+        await Until("the model connection sheet to close", () => Find("ModelConnectionName") is null ? root : null);
+    }
+
+    private static Windows.Foundation.Rect BoundsInWindow(FrameworkElement element) =>
+        element.TransformToVisual(null).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
+
+    private static bool MeetsBottomInset(
+        Droid.MainActivity activity, FrameworkElement element, bool keyboardVisible)
+    {
+        var content = activity.FindViewById(Android.Resource.Id.Content);
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30)
+            || content?.RootWindowInsets is not { } insets
+            || activity.WindowManager?.CurrentWindowMetrics.Bounds is not { } windowBounds
+            || activity.Resources?.DisplayMetrics?.Density is not { } density)
+        {
+            return false;
+        }
+
+        var ime = Android.Views.WindowInsets.Type.Ime();
+        if (insets.IsVisible(ime) != keyboardVisible)
+        {
+            return false;
+        }
+
+        var types = ime | Android.Views.WindowInsets.Type.SystemBars() | Android.Views.WindowInsets.Type.DisplayCutout();
+        var location = new int[2];
+        content.GetLocationOnScreen(location);
+        var elementBottom = location[1] + BoundsInWindow(element).Bottom * density;
+        var safeBottom = windowBounds.Bottom - insets.GetInsets(types).Bottom;
+        return Math.Abs(elementBottom - safeBottom) <= 2 * density;
+    }
+
+#endif
 
     /// <summary>
     /// A new project is made from the header's plus button, at both widths the app must work at. The name is typed
