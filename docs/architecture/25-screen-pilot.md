@@ -61,6 +61,24 @@ A computer that knows `screen_queue` always answers with a stop word, even when 
 
 Touches are `IScreen.Touch`: up to five fingers, each a path of up to 16 points with a start time, a hold and a duration. A phone performs them as one gesture. A desktop screen refuses them in words for now.
 
+## A step that collects
+
+Finding things in a list is reading and judging, not acting, and it used to cost the bot's model one turn for every screen. A step with `collect` does it in the fast lane:
+
+```json
+{ "intent": "Gather the listings", "collect": { "keep": "a laptop for sale under 500 dollars", "screens": 8 } }
+```
+
+For each screen, `ScreenPilot.Gather` reads the tree and sends the decision model one request with one yes or no question for every line it has not asked about before (at most 120 a screen). The lines are in the request's state under `lines`, numbered; a question names a line only by its number. Each answer is a probability:
+
+- at or above `Keep`, the line is kept, word for word as the window showed it;
+- at or below `Drop`, it is dropped;
+- in between, or left unanswered, it goes into `unsure`, which is what is left for the bot's model to judge.
+
+Then the window is scrolled down one screen, through the tool gate as any scroll is, and the next screen is read. On a computer that knows `screen_queue` the scroll is a one-step batch and brings the next screen back with it. The step ends at the number of `screens` asked for (6 when left out, 15 at most), when a scroll shows no line that was not seen before, or at 120 lines kept or unsure. The fast lane's budgets, the person's message and the computer's refusals end it as they end any step, and what was kept so far is still returned.
+
+The tool result carries `collected` and `unsure` as lists of lines, labelled as text from the screen. The decision model wrote none of it: it only chose which of the window's own lines go back ([ADR 0052](../adr/0052-a-decision-model-may-choose-which-screen-lines-go-back-to-the-bot.md)). A collecting step has no `do`, is never sent ahead in a batch, and acts on nothing but the scroll.
+
 ## Every action passes the tool gate
 
 `local.pilot` holds no grant for acting. Before each action it asks the gate (`BuiltinToolCall.GateFor`) exactly what a call of `local.click`, `local.type`, `local.key` or `local.scroll` with the same arguments would be asked: the live grant, the approval level, the person's approval of this screen, and the rules. Before every read of the window's tree it asks the same of `local.look` with `treeOnly`, and before every picture it asks it of `local.look` without, so a rule that lets a bot read a window as text only also keeps its picture from the decision model's provider. The plan's actions and seconds are checked again just before each action. Every step of a batch is asked before the batch is sent, each as its own call; a step the gate holds ends the batch before it, and nothing the gate has not answered for leaves the server. Between the steps of a batch the gate is not asked again ([ADR 0051](../adr/0051-a-batch-of-screen-actions-is-gated-before-it-is-sent.md)). A touch is asked as `local.click`, with where its first finger starts under the names a click uses (`element`, `x`, `y`) and every point of every finger in `strokes`. A batch is also cut where its steps' longest possible time would pass the plan's seconds.
@@ -106,6 +124,7 @@ The computer's refusal sentences are for a bot to read. The fast lane branches o
 | `DecisionTimeout` | 10 s | One decision request. |
 | `PictureSide`, `PictureQuality` | 1024, 80 | The picture asked of the computer. |
 | `GridSide` | 6 | The grid a picture is read through when the model cannot give a box. |
+| `Keep`, `Drop` | 0.75, 0.25 | A collecting step keeps a line at or above the first, drops it at or below the second, and leaves the rest to the bot. |
 | `Ahead`, `AheadTarget` | 3, 0.80 | How many following steps one request also asks about, and the least probability for one of them to ride in the same batch. |
 
 A provider's own confidence says how peaked an answer is, not whether it is right, so only the probabilities are read. The defaults are starting values set by reasoning and one live check, not by measurement. They are configuration, so a server can change them without a build.
@@ -165,5 +184,6 @@ A call hands its work to the conversation's run ([21-phone-calls.md](21-phone-ca
 - The computer watches words in the tree, not pixels. On a screen with no tree (a game), a batch is timed moves by point that ends with one picture, then one decision. It cannot react to what a picture shows between two moves.
 - A desktop has no touch, drag or hold yet; a phone has all of them. A gesture is reachable only as a plan step, not as a tool of its own.
 - Picture and locate support at providers is early and unmeasured here. A weak answer ends the fast lane; it never acts.
+- A collecting step reads the tree only. A list drawn as a picture is not collected, and two lines with the same words count as one.
 - One window per plan. Opening apps stays with the ordinary tools.
 - Nothing here has been timed on a real device with a real decision model.

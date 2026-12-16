@@ -1,6 +1,28 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
+/// What a step gathers: <see cref="Keep"/> says in one sentence which lines of the window to keep, and
+/// <see cref="Screens"/> how many screens of it to go through, scrolling down between them.
+/// </summary>
+public sealed record PilotCollect(string Keep, int Screens)
+{
+    #region Constants
+
+    public const int DefaultScreens = 6;
+
+    public const int MaxScreens = 15;
+
+    /// <summary>The most lines kept, and the most left for the bot's model to judge, in one plan.</summary>
+    public const int MaxKept = 120;
+
+    /// <summary>The most lines of one screen the decision model is asked about.</summary>
+    public const int MaxLinesAScreen = 120;
+
+    #endregion
+}
+
+
+/// <summary>
 /// One step of a plan a bot's model wrote for the fast lane. <see cref="Expect"/> is how code learns the step is
 /// done. <see cref="Inputs"/> are the only texts the step may type: a decision model selects, it never writes.
 /// <see cref="Commit"/> marks a step that sends, pays, deletes, submits or publishes; the fast lane stops before it,
@@ -17,6 +39,12 @@ public sealed record PilotStep(
     string? Hint)
 {
     #region Properties
+
+    /// <summary>
+    /// What the step gathers from the window instead of acting on it, when it gathers: the decision model says of
+    /// each line whether it fits, the window is scrolled, and the lines kept go back to the bot's model.
+    /// </summary>
+    public PilotCollect? Collect { get; init; }
 
     /// <summary>
     /// False when the bot's model gave no expectation, which only a step with an exact action may leave out. Nothing
@@ -167,9 +195,18 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
             ?? throw new BuiltinToolException($"Step {number} needs intent: what to do, in one sentence.");
         var inputs = ReadInputs(item, number);
         var move = PilotMoves.Read(item, number, inputs);
+        var collect = ReadCollect(item, number);
+
+        if (collect is not null && move is not null)
+        {
+            throw new BuiltinToolException($"Step {number} either collects or does an exact action, not both.");
+        }
+
         var stated = Line(item, "expect", MaxStepCharacters);
         var expect = stated
-            ?? (move is null
+            ?? (collect is not null
+                ? $"The lines that fit were collected: {collect.Keep}"
+                : move is null
                 ? throw new BuiltinToolException($"Step {number} needs expect: what the screen shows once it is done.")
                 : $"This has been done: {intent}");
         var commit = item.TryGetProperty("commit", out var marked) && marked.ValueKind is JsonValueKind.True;
@@ -183,8 +220,33 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
             Line(item, "hint", MaxStepCharacters))
         {
             Move = move,
+            Collect = collect,
             Stated = stated is not null,
         };
+    }
+
+    private static PilotCollect? ReadCollect(JsonElement step, int number)
+    {
+        if (!step.TryGetProperty("collect", out var given) || given.ValueKind is JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (given.ValueKind is not JsonValueKind.Object || Line(given, "keep", MaxStepCharacters) is not { } keep)
+        {
+            throw new BuiltinToolException($"Step {number}: collect needs keep, one sentence saying which lines of the screen to keep.");
+        }
+
+        var screens = PilotCollect.DefaultScreens;
+
+        if (given.TryGetProperty("screens", out var count) && count.ValueKind is not JsonValueKind.Null)
+        {
+            screens = count.ValueKind is JsonValueKind.Number && count.TryGetInt32(out var whole) && whole is >= 1 and <= PilotCollect.MaxScreens
+                ? whole
+                : throw new BuiltinToolException($"Step {number}: collect.screens is a whole number from 1 to {PilotCollect.MaxScreens}.");
+        }
+
+        return new(keep, screens);
     }
 
     private static Dictionary<string, string> ReadInputs(JsonElement step, int number)

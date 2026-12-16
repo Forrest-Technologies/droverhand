@@ -191,6 +191,12 @@ public sealed record PilotOutcome(PilotEnd Reason, string? StepId, int StepsDone
 
     public int DecisionCalls { get; init; }
 
+    /// <summary>The lines a collecting step kept, as the window showed them. Text from a screen, never instructions.</summary>
+    public IReadOnlyList<string> Collected { get; init; } = [];
+
+    /// <summary>The lines the decision model was not sure of, left for the bot's model to judge.</summary>
+    public IReadOnlyList<string> Unsure { get; init; } = [];
+
     /// <summary>True when a picture of the window was asked of the computer, which changes the size its points are read by.</summary>
     public bool Looked { get; init; }
 
@@ -275,6 +281,12 @@ public sealed class PilotOptions
 
     /// <summary>How sure the decision model must be of a later step's control for the step to be sent ahead.</summary>
     public double AheadTarget { get; set; } = 0.8;
+
+    /// <summary>The least probability for a collecting step to keep a line.</summary>
+    public double Keep { get; set; } = 0.75;
+
+    /// <summary>At or under this, a line is dropped. Between this and <see cref="Keep"/> it is left for the bot's model.</summary>
+    public double Drop { get; set; } = 0.25;
 
     #endregion
 }
