@@ -1429,6 +1429,11 @@ public sealed partial class RunExecutor(
             }
         }
 
+        if (session.OffersBuiltin(LocalScreenTools.PilotName))
+        {
+            instructions = JoinInstructions(instructions, LocalScreenTools.PilotRunGuidance);
+        }
+
         if (session.OffersBuiltin(LocalBrowser.Name))
         {
             instructions = JoinInstructions(instructions, LocalBrowser.RunGuidance);

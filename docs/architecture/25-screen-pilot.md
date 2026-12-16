@@ -167,6 +167,8 @@ A read of the screen goes to the space's decision model provider, redacted by th
 
 `RunExecutor` offers `local.pilot` when the screen tools are offered, the bot holds its grant, `AllowScreenPilot` is on, and the space's decision model connection passed its last test. It is a screen tool in every rule about who may use a screen (`LocalScreenTools.IsScreenTool`): the same approval, the same person. It is not one of the ten in `LocalScreenTools.Names`, which are always offered together.
 
+A run that is offered the tool is also told, in its instructions (`LocalScreenTools.PilotRunGuidance`), that work on the person's screen goes through it: open, read once, then one plan, with the single screen tools kept for a step the fast lane handed back. A run without the tool is told nothing of it.
+
 ## In the conversation
 
 The tool streams one line per action as standard tool output (`s2: click "button Send"`), so the closed card shows the latest line under it while the plan runs, the open card shows them all, and the run's stop control stops it like any tool. Nothing about it is a side channel.

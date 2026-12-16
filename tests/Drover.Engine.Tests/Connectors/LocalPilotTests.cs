@@ -45,6 +45,8 @@ public sealed class LocalPilotTests(PostgresServer postgres)
 
         world.Model.ToolsOffered[0].Contains("local_pilot").Should().Be(offered, $"{missing} is missing");
         world.Model.ToolsOffered[0].Should().Contain("local_look", "the ordinary screen tools do not depend on the fast lane");
+        (world.Model.Requests[0].Options.Instructions ?? string.Empty).Contains(LocalScreenTools.PilotRunGuidance, StringComparison.Ordinal)
+            .Should().Be(offered, "a run that has the fast lane is told to use it for all work on the screen, and no other run hears of it");
     }
 
     #endregion
