@@ -114,6 +114,10 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 #endif
 #if __ANDROID__
                 await Step("model connection sheet above the keyboard", ModelConnectionSheet);
+                if (OperatingSystem.IsAndroidVersionAtLeast(37))
+                {
+                    await Step("scroll a workspace editor above the keyboard", WorkspaceEditorAboveKeyboard);
+                }
 #endif
                 await Step("project create", ProjectCreate);
                 await Step("project edit", ProjectEdit);
@@ -1319,8 +1323,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         field.Text = Draft;
         field.Focus(FocusState.Programmatic);
         pane.TryShow();
-        await Until("the composer above the visible keyboard", () =>
-            MeetsBottomInset(activity, status, keyboardVisible: true) ? field : null);
+        await Until("the composer above the visible keyboard in a full-size window", () =>
+            HasFullWindow(activity) && MeetsBottomInset(activity, status, keyboardVisible: true) ? field : null);
 
         Report("ui-check switch: recents");
         await Until("Recents to take focus", () => !activity.HasWindowFocus ? field : null);
@@ -1336,7 +1340,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 
         FrameworkElement? RestoredComposer()
         {
-            if (!activity.HasWindowFocus || !MeetsBottomInset(activity, status, keyboardVisible: true))
+            if (!activity.HasWindowFocus || !HasFullWindow(activity)
+                || !MeetsBottomInset(activity, status, keyboardVisible: true))
             {
                 settledAt = null;
                 return null;
@@ -1347,6 +1352,21 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 ? field
                 : null;
         }
+    }
+
+    private static bool HasFullWindow(Droid.MainActivity activity)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30)
+            || activity.Window?.DecorView is not { IsAttachedToWindow: true } decor
+            || activity.WindowManager?.CurrentWindowMetrics.Bounds is not { } bounds)
+        {
+            return false;
+        }
+
+        var location = new int[2];
+        decor.GetLocationOnScreen(location);
+        return location[0] == bounds.Left && location[1] == bounds.Top
+            && decor.Width == bounds.Width() && decor.Height == bounds.Height();
     }
 
     private async Task ModelConnectionSheet()
@@ -1416,6 +1436,37 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         navigator.StepBack();
         await Until("the model connection sheet to close", () => Find("ModelConnectionName") is null ? root : null);
     }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("android37.0")]
+    private async Task WorkspaceEditorAboveKeyboard()
+
+    {
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        var activity = Uno.UI.ContextHelper.Current as Droid.MainActivity
+            ?? throw new CheckFailedException("the Android activity is missing");
+        navigator.NavigateTo(Addresses.Instructions);
+        var field = await Shown("DefaultStyleField");
+        var editor = await Until("the default style editor", () =>
+            Descendants(field).OfType<TextBox>().FirstOrDefault(IsShown));
+        var layout = Roots().SelectMany(Descendants).OfType<WorkLayout>().FirstOrDefault(IsShown)
+            ?? throw new CheckFailedException("the instructions page has no workspace layout");
+        var pane = Windows.UI.ViewManagement.InputPane.GetForCurrentView();
+        editor.Focus(FocusState.Programmatic);
+        pane.TryShow();
+        await Until("the focused editor to scroll into view above the visible keyboard", () =>
+        {
+            var bounds = BoundsInWindow(layout.Scroller);
+            var input = BoundsInWindow(editor);
+            return HasFullWindow(activity) && MeetsBottomInset(activity, layout, keyboardVisible: true)
+                && IsFocused(field) && input.Top >= bounds.Top - 1 && input.Bottom <= bounds.Bottom + 1
+                    ? editor
+                    : null;
+        });
+        pane.TryHide();
+        await Until("the workspace to return to the bottom after the keyboard closes", () =>
+            MeetsBottomInset(activity, layout, keyboardVisible: false) ? layout : null);
+    }
+
 
     private static Windows.Foundation.Rect BoundsInWindow(FrameworkElement element) =>
         element.TransformToVisual(null).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));

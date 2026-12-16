@@ -24,7 +24,8 @@ internal static class SafeArea
             }
 
             var view = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView();
-            var keyboard = avoidKeyboard && !OperatingSystem.IsAndroidVersionAtLeast(30)
+            var legacyKeyboardInsets = !OperatingSystem.IsAndroidVersionAtLeast(30);
+            var keyboard = avoidKeyboard && (legacyKeyboardInsets || OperatingSystem.IsAndroidVersionAtLeast(37))
                 ? Windows.UI.ViewManagement.InputPane.GetForCurrentView()
                 : null;
             if (keyboard is not null)
@@ -57,6 +58,19 @@ internal static class SafeArea
                 Windows.UI.ViewManagement.InputPane sender,
                 Windows.UI.ViewManagement.InputPaneVisibilityEventArgs args)
             {
+                if (!legacyKeyboardInsets)
+                {
+                    // SafeArea already avoids the IME. Uno's automatic viewport would move the root again.
+                    args.EnsuredFocusedElementInView = true;
+                    if (sender.Visible)
+                    {
+                        grid.DispatcherQueue.TryEnqueue(
+                            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => RevealFocusedEditor(grid));
+                    }
+
+                    return;
+                }
+
                 ApplyPadding();
                 // Hiding can be raised before the window has committed its new insets.
                 grid.DispatcherQueue.TryEnqueue(() => ApplyPadding());
@@ -83,7 +97,7 @@ internal static class SafeArea
                 if (visible.Width > 0 && visible.Height > 0)
                 {
                     var bottom = Math.Max(0, bounds.Bottom - visible.Bottom);
-                    var keyboardHeight = keyboard?.OccludedRect.Height ?? 0;
+                    var keyboardHeight = legacyKeyboardInsets ? keyboard?.OccludedRect.Height ?? 0 : 0;
                     bottom = BottomInset(bottom, keyboardHeight, avoidKeyboard, insets);
                     grid.Padding = new(
                         Math.Max(0, visible.Left - bounds.Left),
@@ -98,6 +112,26 @@ internal static class SafeArea
     #endregion
 
     #region Private Methods
+
+    private static void RevealFocusedEditor(Grid grid)
+    {
+        if (grid.XamlRoot is not { } root || FocusManager.GetFocusedElement(root) is not FrameworkElement editor)
+        {
+            return;
+        }
+
+        for (var parent = VisualTreeHelper.GetParent(editor);
+             parent is not null;
+             parent = VisualTreeHelper.GetParent(parent))
+        {
+            if (ReferenceEquals(parent, grid))
+            {
+                editor.StartBringIntoView(new() { AnimationDesired = false });
+                return;
+            }
+        }
+    }
+
 
     private static double BottomInset(
         double system, double keyboard, bool avoidKeyboard, Android.Views.WindowInsets? dispatchedInsets)

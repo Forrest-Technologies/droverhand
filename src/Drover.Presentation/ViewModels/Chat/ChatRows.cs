@@ -426,9 +426,6 @@ public static class ChatRows
     /// <summary>The same place in the menu once the context is cleared: it gives the bot the whole conversation again.</summary>
     public const string RestoreContextLabel = "Restore context";
 
-    /// <summary>Stays under the conversation while its context is cleared, so nobody wonders why the bot forgot.</summary>
-    public const string ContextClearedNotice = "Context cleared. The bot reads only what you send from here. Restore it from the menu.";
-
     public const string ContextCleared = "Context cleared";
 
     public const string ContextRestored = "Context restored";

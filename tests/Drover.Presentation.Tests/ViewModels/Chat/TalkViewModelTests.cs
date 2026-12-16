@@ -2972,7 +2972,7 @@ public sealed class TalkViewModelTests : WorkspaceTest
     }
 
     [Fact]
-    public async Task Clearing_the_context_asks_the_server_says_so_under_the_conversation_and_offers_the_way_back()
+    public async Task Clearing_the_context_asks_the_server_shows_transient_feedback_and_offers_the_way_back()
     {
         Server.Answer("GET", $"{Space}/threads/{threadId}/messages", new[] { Said("user", "Sample question"), Said("assistant", "Sample answer") });
         await Go($"/talk/{botId}");
@@ -2985,11 +2985,13 @@ public sealed class TalkViewModelTests : WorkspaceTest
 
         await Do(MainPane.ChangeContext);
         var cleared = (MainPane.ContextLabel, MainPane.Notice);
+        var clearedFeedback = Toasts.Toasts.Where(toast => toast.Message == ChatRows.ContextCleared).ToArray();
         await Do(MainPane.ChangeContext);
 
         open.Should().BeTrue();
         before.Should().Be((ChatRows.ClearContextLabel, (string?)null));
-        cleared.Should().Be((ChatRows.RestoreContextLabel, (string?)ChatRows.ContextClearedNotice));
+        cleared.Should().Be((ChatRows.RestoreContextLabel, (string?)null));
+        clearedFeedback.Should().ContainSingle().Which.Kind.Should().Be(ToastKind.Success);
         (MainPane.ContextLabel, MainPane.Notice).Should().Be((ChatRows.ClearContextLabel, (string?)null));
         MainPane.Messages.Should().HaveCount(2, "clearing the context removes nothing a person reads");
         Server.Sent("POST", $"{Space}/threads/{threadId}/context/clear").Should().ContainSingle();

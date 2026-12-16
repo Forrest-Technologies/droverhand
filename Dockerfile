@@ -79,9 +79,11 @@ WORKDIR /app
 
 # Take Ubuntu's security updates the published image does not carry yet, such as libc6 2.43-2ubuntu2.8 for
 # CVE-2026-136270. Versions are not pinned so a later fix is taken too.
+# Remove Ubuntu's unused Pebble supervisor, which is embedded in the base image outside apt.
 # hadolint ignore=DL3005
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
+    && rm -f /usr/bin/pebble \
     && rm -rf /var/lib/apt/lists/*
 
 # The volumes for the key ring and files are created here so they start out writable by the non-root user.
