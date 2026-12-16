@@ -46,19 +46,36 @@ if "gh release create" not in publish or tag_gate not in publish:
 if "GH_REPO: ${{ github.repository }}" not in publish:
     raise SystemExit("The release job must provide repository context without a checkout.")
 
+ios_jobs = ("ios-testflight", "ios-upload")
+ios_environment = "environment: ${{ needs.metadata.outputs.scope == 'ios' && 'apple-preview' || 'release' }}"
+
+
 def reject_wide_secrets(parsed_jobs):
     secret_names = re.compile(r"secrets\.([A-Za-z0-9_]+)")
     for name, body in parsed_jobs.items():
+        environment = ios_environment if name in ios_jobs else "environment: release"
+        if name in ios_jobs and ("needs: [metadata," not in body or environment not in body):
+            raise SystemExit(f"{name} must select its signing environment from validated metadata.")
+        if name not in ios_jobs and "apple-preview" in body:
+            raise SystemExit(f"{name} must not use the Apple preview environment.")
         for secret in secret_names.findall(body):
             if secret == "GITHUB_TOKEN":
                 continue
-            if "environment: release" not in body or tag_gate not in body:
+            if environment not in body or tag_gate not in body:
                 raise SystemExit(
                     f"{name} references secrets.{secret} outside a tag-gated release environment job."
                 )
 
 
 reject_wide_secrets(parsed)
+
+for job in ios_jobs:
+    for wrong in ("environment: release", "environment: apple-preview"):
+        try:
+            reject_wide_secrets({job: parsed[job].replace(ios_environment, wrong)})
+        except SystemExit:
+            continue
+        raise SystemExit(f"{job} must reject a fixed signing environment.")
 
 leaked = False
 try:
@@ -124,7 +141,7 @@ for name, expected in (
     ("linux-finalize", "release/*.AppImage"),
     ("ios-simulator", "-p:RuntimeIdentifier=iossimulator-arm64"),
     ("ios-testflight", "scripts/check-ios-ipa.sh"),
-    ("ios-upload", "needs: [ios-testflight, ios-ipa-attest]"),
+    ("ios-upload", "needs: [metadata, ios-testflight, ios-ipa-attest]"),
     ("android-dry-run", "if: github.event_name == 'workflow_dispatch'"),
 ):
     if expected not in parsed[name]:
@@ -141,6 +158,10 @@ if any("environment:" in parsed[name] for name in ("ios-simulator", "android-dry
     raise SystemExit("Dry-run mobile builds must stay outside protected environments.")
 if "ios-testflight" in publish or "ios-upload" in publish:
     raise SystemExit("The desktop release must work independently of Apple credentials.")
+
+ipa_check = Path("scripts/check-ios-ipa.sh").read_text(encoding="utf-8")
+if "codesign -d --entitlements - --xml" not in ipa_check:
+    raise SystemExit("Request XML entitlements so plistlib can read the signed IPA.")
 
 ios_packaging = Path("scripts/package-ios-testflight.sh").read_text(encoding="utf-8")
 if "trap cleanup EXIT" not in ios_packaging or "security delete-keychain" not in ios_packaging:

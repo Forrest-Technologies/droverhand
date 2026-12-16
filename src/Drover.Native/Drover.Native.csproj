@@ -108,6 +108,13 @@
     <Using Include="Tmds.DBus.Protocol" />
   </ItemGroup>
 
+  <!-- Uno 7.0.65 exports a scene shortcut callback without a block proxy. Resolve delegates at runtime
+       on device builds until the binding supports the managed registrar (MT4174 and MT4196). -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios' And '$(RuntimeIdentifier)' == 'ios-arm64' And '$(Configuration)' == 'Release'">
+    <Registrar>static</Registrar>
+    <MtouchExtraArgs>$(MtouchExtraArgs) --optimize=-static-block-to-delegate-lookup</MtouchExtraArgs>
+  </PropertyGroup>
+
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
     <!-- Keep cookies in the handler's own container. The secure session is restored through the device store. -->
     <UseNativeHttpHandler>false</UseNativeHttpHandler>

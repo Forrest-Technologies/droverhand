@@ -246,6 +246,13 @@ jobs:
             echo "Screen-check hooks must not be compiled into the shipping iOS binary"
             exit 1
           fi
+      # Simulator builds skip the device registrar. Compile without a profile or access to signing secrets.
+      - name: Compile the unsigned iOS device app
+        if: matrix.variant == 'shipping'
+        run: |
+          dotnet build src/Drover.Native -f net11.0-ios -c Release -warnaserror \
+            -p:DroverNativeTargetFrameworks=net11.0-ios -p:DroverEnableApple=true \
+            -p:RuntimeIdentifier=ios-arm64 -p:EnableCodeSigning=false -p:CodesignEntitlements=
       - name: Build the screen checks and an iOS build made for them
         if: matrix.variant == 'screens'
         run: |

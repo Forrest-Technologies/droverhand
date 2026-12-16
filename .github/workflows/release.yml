@@ -1,4 +1,4 @@
-# Manual runs produce unsigned desktop and iOS simulator artifacts. Protected version tags enter the release environment, where
+# Manual runs produce unsigned desktop and iOS simulator artifacts. Protected version tags enter the appropriate signing environment, where
 # complete secret sets enable signing. Missing secret sets keep the package and its filename explicitly unsigned.
 # Protected vX.Y.Z-ios-preview.N tags on develop run only the iOS jobs. Full releases require main.
 name: release
@@ -802,7 +802,7 @@ jobs:
       enabled: ${{ steps.signing.outputs.enabled }}
     runs-on: xcode-27
     timeout-minutes: 45
-    environment: release
+    environment: ${{ needs.metadata.outputs.scope == 'ios' && 'apple-preview' || 'release' }}
     permissions:
       contents: read
     env:
@@ -888,10 +888,10 @@ jobs:
   ios-upload:
     name: Upload to TestFlight
     if: github.event_name == 'push' && github.ref_type == 'tag' && needs.ios-testflight.outputs.enabled == 'true'
-    needs: [ios-testflight, ios-ipa-attest]
+    needs: [metadata, ios-testflight, ios-ipa-attest]
     runs-on: xcode-27
     timeout-minutes: 25
-    environment: release
+    environment: ${{ needs.metadata.outputs.scope == 'ios' && 'apple-preview' || 'release' }}
     permissions: {}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
