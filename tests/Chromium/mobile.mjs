@@ -98,6 +98,23 @@ try {
     assert(shadowField?.ref, "the open shadow-root field had no ref");
     assert.equal(link?.href, `${url}bot-detail/182562`);
     assert.doesNotMatch(JSON.stringify(link), /access_token|must-not-leak|private/u);
+    const pilotStarted = performance.now();
+    const pilot = await run({
+        action: "pilot",
+        steps: [
+            { do: "type", element: field.ref, text: "Pilot mobile work" },
+            { do: "key", keys: ["control", "a"] },
+            { do: "type", element: field.ref, text: "Queued mobile work" },
+        ],
+        picture: true,
+        settleMs: 0,
+    });
+    assert.equal(pilot.ran, 3);
+    assert.equal(pilot.stop, "done");
+    assert.match(pilot.tree, /^\[m\d+\] textbox "Sample message"/mu);
+    assert.equal("picture" in pilot, false);
+    assert.equal(await page.locator("#message").inputValue(), "Queued mobile work");
+    process.stdout.write(`Chromium touch pilot round trip: ${Math.round(performance.now() - pilotStarted)} ms\n`);
     await assert.rejects(run({ action: "click", element: link.ref }), /protected address/u);
     assert.equal(page.url(), url);
     const menu = read.elements.find(item => item.name === "More options");
