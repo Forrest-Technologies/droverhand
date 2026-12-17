@@ -26,7 +26,7 @@ install -d "$root/DEBIAN" "$root/opt/drover" "$root/usr/bin" "$root/usr/share/ap
 cp -R "$publish_dir"/. "$root/opt/drover/"
 chmod 0755 "$root/opt/drover/Drover.Native"
 ln -s /opt/drover/Drover.Native "$root/usr/bin/drover"
-install -m 0644 src/Shared/Web/icon-512.png "$root/usr/share/icons/hicolor/512x512/apps/drover.png"
+install -m 0644 assets/brandkit/03-platforms/web/icon-512.png "$root/usr/share/icons/hicolor/512x512/apps/drover.png"
 
 cat > "$root/DEBIAN/control" <<EOF
 Package: drover

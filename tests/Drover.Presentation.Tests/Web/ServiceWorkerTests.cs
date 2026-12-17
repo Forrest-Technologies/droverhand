@@ -369,7 +369,7 @@ public abstract class ServiceWorkerScenarios : IAsyncLifetime
             "text/javascript"));
         app.MapGet($"{home}push-worker.js", async () => Results.Content(await File.ReadAllTextAsync(WebFile("push-worker.js")), "text/javascript"));
         app.MapGet($"{home}service-worker-assets.js", () => Results.Content(AssetsManifest(shellPage), "text/javascript"));
-        app.MapGet($"{home}icon-192.png", () => Results.File(WebFile("icon-192.png"), "image/png"));
+        app.MapGet($"{home}icon-192.png", () => Results.File(Path.Combine(Repository.WebIcons, "icon-192.png"), "image/png"));
     }
 
     protected async Task<string> Fetch(string url, string method) =>

@@ -34,6 +34,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AndroidResource Include="../../assets/brandkit/03-platforms/android/res/**/*"
+                     Link="Resources/%(RecursiveDir)%(Filename)%(Extension)" />
     <AndroidAsset Include="../../LICENSE" Link="Assets/Licenses/Apache-2.0.txt" />
     <AndroidJavaSource Update="Cellular/*.java" Bind="false" />
     <ProguardConfiguration Include="Cellular/keep.pro" />

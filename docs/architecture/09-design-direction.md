@@ -13,6 +13,10 @@ The design starts with what the person needs to do on the screen. Use real Drove
 3. **One thing at a time.** A screen starts with what most people need. Controls appear when a choice makes them relevant.
 4. **Fast first.** Every effect has a job: showing state or confirming an action. If removing it loses no information, remove it.
 
+## App identity
+
+The DroverHand mark comes from `assets/brandkit/03-platforms`. Use the compact bot and D beside the product name and the full mark at startup. The mark keeps its own colors across themes. Bot characters and activity indicators still follow the theme.
+
 ## Tokens
 
 One file, `src/Drover.Native/Theme/tokens.css`, as CSS custom properties: the specification. The native client carries every token in `Theme/Tokens.xaml` under a predictable name, and a test fails when the two differ ([18-native-client.md](18-native-client.md), "Tokens"). Controls reference semantic tokens only, never raw values.

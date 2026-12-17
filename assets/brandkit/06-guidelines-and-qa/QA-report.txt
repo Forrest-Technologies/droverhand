@@ -1,0 +1,449 @@
+DroverHand brand asset validation
+================================
+PNG files: 178
+SVG files: 35
+Checks passed: 433
+Structured data and SVG/XML parsed: yes
+Android foreground max radius: 27.76 dp (limit 33 dp)
+PWA foreground max radius: 32.60% (limit 40%)
+iOS: opaque RGB 1024 px
+ICO: independent size frames decoded
+ICNS: 11 PNG chunk types (icp4, icp5, icp6, ic07, ic08, ic09, ic10, ic11, ic12, ic13, ic14); largest rep decoded
+Contrast: cyan on navy 12.28:1; deep cyan on white 4.81:1
+
+Visual inspection: 16px preserves the D and bot visor, but smile detail cannot be preserved. Compact removes antenna and headset and uses two larger eye dots. 24–32px distinguish the bot more clearly; 48px shows the full head silhouette but the expression is still small. At 64px and above the full detail is readily visible. Actual-size sheet includes light/dark surfaces and nearest-neighbor enlarged pixels. No OS installation or native build tests.
+
+All checks:
+PASS  01-logos/png/avatar-black-128.png decodes
+PASS  01-logos/png/avatar-black-128.png expected size
+PASS  01-logos/png/avatar-black-128.png transparent
+PASS  01-logos/png/avatar-black-256.png decodes
+PASS  01-logos/png/avatar-black-256.png expected size
+PASS  01-logos/png/avatar-black-256.png transparent
+PASS  01-logos/png/avatar-black-512.png decodes
+PASS  01-logos/png/avatar-black-512.png expected size
+PASS  01-logos/png/avatar-black-512.png transparent
+PASS  01-logos/png/avatar-dark-128.png decodes
+PASS  01-logos/png/avatar-dark-128.png expected size
+PASS  01-logos/png/avatar-dark-128.png transparent
+PASS  01-logos/png/avatar-dark-256.png decodes
+PASS  01-logos/png/avatar-dark-256.png expected size
+PASS  01-logos/png/avatar-dark-256.png transparent
+PASS  01-logos/png/avatar-dark-512.png decodes
+PASS  01-logos/png/avatar-dark-512.png expected size
+PASS  01-logos/png/avatar-dark-512.png transparent
+PASS  01-logos/png/avatar-light-128.png decodes
+PASS  01-logos/png/avatar-light-128.png expected size
+PASS  01-logos/png/avatar-light-128.png transparent
+PASS  01-logos/png/avatar-light-256.png decodes
+PASS  01-logos/png/avatar-light-256.png expected size
+PASS  01-logos/png/avatar-light-256.png transparent
+PASS  01-logos/png/avatar-light-512.png decodes
+PASS  01-logos/png/avatar-light-512.png expected size
+PASS  01-logos/png/avatar-light-512.png transparent
+PASS  01-logos/png/avatar-white-128.png decodes
+PASS  01-logos/png/avatar-white-128.png expected size
+PASS  01-logos/png/avatar-white-128.png transparent
+PASS  01-logos/png/avatar-white-256.png decodes
+PASS  01-logos/png/avatar-white-256.png expected size
+PASS  01-logos/png/avatar-white-256.png transparent
+PASS  01-logos/png/avatar-white-512.png decodes
+PASS  01-logos/png/avatar-white-512.png expected size
+PASS  01-logos/png/avatar-white-512.png transparent
+PASS  01-logos/png/compact-black-16.png decodes
+PASS  01-logos/png/compact-black-16.png expected size
+PASS  01-logos/png/compact-black-16.png transparent
+PASS  01-logos/png/compact-black-24.png decodes
+PASS  01-logos/png/compact-black-24.png expected size
+PASS  01-logos/png/compact-black-24.png transparent
+PASS  01-logos/png/compact-black-32.png decodes
+PASS  01-logos/png/compact-black-32.png expected size
+PASS  01-logos/png/compact-black-32.png transparent
+PASS  01-logos/png/compact-black-48.png decodes
+PASS  01-logos/png/compact-black-48.png expected size
+PASS  01-logos/png/compact-black-48.png transparent
+PASS  01-logos/png/compact-black-64.png decodes
+PASS  01-logos/png/compact-black-64.png expected size
+PASS  01-logos/png/compact-black-64.png transparent
+PASS  01-logos/png/compact-dark-16.png decodes
+PASS  01-logos/png/compact-dark-16.png expected size
+PASS  01-logos/png/compact-dark-16.png transparent
+PASS  01-logos/png/compact-dark-24.png decodes
+PASS  01-logos/png/compact-dark-24.png expected size
+PASS  01-logos/png/compact-dark-24.png transparent
+PASS  01-logos/png/compact-dark-32.png decodes
+PASS  01-logos/png/compact-dark-32.png expected size
+PASS  01-logos/png/compact-dark-32.png transparent
+PASS  01-logos/png/compact-dark-48.png decodes
+PASS  01-logos/png/compact-dark-48.png expected size
+PASS  01-logos/png/compact-dark-48.png transparent
+PASS  01-logos/png/compact-dark-64.png decodes
+PASS  01-logos/png/compact-dark-64.png expected size
+PASS  01-logos/png/compact-dark-64.png transparent
+PASS  01-logos/png/compact-light-16.png decodes
+PASS  01-logos/png/compact-light-16.png expected size
+PASS  01-logos/png/compact-light-16.png transparent
+PASS  01-logos/png/compact-light-24.png decodes
+PASS  01-logos/png/compact-light-24.png expected size
+PASS  01-logos/png/compact-light-24.png transparent
+PASS  01-logos/png/compact-light-32.png decodes
+PASS  01-logos/png/compact-light-32.png expected size
+PASS  01-logos/png/compact-light-32.png transparent
+PASS  01-logos/png/compact-light-48.png decodes
+PASS  01-logos/png/compact-light-48.png expected size
+PASS  01-logos/png/compact-light-48.png transparent
+PASS  01-logos/png/compact-light-64.png decodes
+PASS  01-logos/png/compact-light-64.png expected size
+PASS  01-logos/png/compact-light-64.png transparent
+PASS  01-logos/png/compact-white-16.png decodes
+PASS  01-logos/png/compact-white-16.png expected size
+PASS  01-logos/png/compact-white-16.png transparent
+PASS  01-logos/png/compact-white-24.png decodes
+PASS  01-logos/png/compact-white-24.png expected size
+PASS  01-logos/png/compact-white-24.png transparent
+PASS  01-logos/png/compact-white-32.png decodes
+PASS  01-logos/png/compact-white-32.png expected size
+PASS  01-logos/png/compact-white-32.png transparent
+PASS  01-logos/png/compact-white-48.png decodes
+PASS  01-logos/png/compact-white-48.png expected size
+PASS  01-logos/png/compact-white-48.png transparent
+PASS  01-logos/png/compact-white-64.png decodes
+PASS  01-logos/png/compact-white-64.png expected size
+PASS  01-logos/png/compact-white-64.png transparent
+PASS  01-logos/png/driver-bot-black-1024.png decodes
+PASS  01-logos/png/driver-bot-black-1024.png expected size
+PASS  01-logos/png/driver-bot-black-1024.png transparent
+PASS  01-logos/png/driver-bot-black-128.png decodes
+PASS  01-logos/png/driver-bot-black-128.png expected size
+PASS  01-logos/png/driver-bot-black-128.png transparent
+PASS  01-logos/png/driver-bot-black-256.png decodes
+PASS  01-logos/png/driver-bot-black-256.png expected size
+PASS  01-logos/png/driver-bot-black-256.png transparent
+PASS  01-logos/png/driver-bot-black-512.png decodes
+PASS  01-logos/png/driver-bot-black-512.png expected size
+PASS  01-logos/png/driver-bot-black-512.png transparent
+PASS  01-logos/png/driver-bot-black-64.png decodes
+PASS  01-logos/png/driver-bot-black-64.png expected size
+PASS  01-logos/png/driver-bot-black-64.png transparent
+PASS  01-logos/png/driver-bot-dark-1024.png decodes
+PASS  01-logos/png/driver-bot-dark-1024.png expected size
+PASS  01-logos/png/driver-bot-dark-1024.png transparent
+PASS  01-logos/png/driver-bot-dark-128.png decodes
+PASS  01-logos/png/driver-bot-dark-128.png expected size
+PASS  01-logos/png/driver-bot-dark-128.png transparent
+PASS  01-logos/png/driver-bot-dark-256.png decodes
+PASS  01-logos/png/driver-bot-dark-256.png expected size
+PASS  01-logos/png/driver-bot-dark-256.png transparent
+PASS  01-logos/png/driver-bot-dark-512.png decodes
+PASS  01-logos/png/driver-bot-dark-512.png expected size
+PASS  01-logos/png/driver-bot-dark-512.png transparent
+PASS  01-logos/png/driver-bot-dark-64.png decodes
+PASS  01-logos/png/driver-bot-dark-64.png expected size
+PASS  01-logos/png/driver-bot-dark-64.png transparent
+PASS  01-logos/png/driver-bot-light-1024.png decodes
+PASS  01-logos/png/driver-bot-light-1024.png expected size
+PASS  01-logos/png/driver-bot-light-1024.png transparent
+PASS  01-logos/png/driver-bot-light-128.png decodes
+PASS  01-logos/png/driver-bot-light-128.png expected size
+PASS  01-logos/png/driver-bot-light-128.png transparent
+PASS  01-logos/png/driver-bot-light-256.png decodes
+PASS  01-logos/png/driver-bot-light-256.png expected size
+PASS  01-logos/png/driver-bot-light-256.png transparent
+PASS  01-logos/png/driver-bot-light-512.png decodes
+PASS  01-logos/png/driver-bot-light-512.png expected size
+PASS  01-logos/png/driver-bot-light-512.png transparent
+PASS  01-logos/png/driver-bot-light-64.png decodes
+PASS  01-logos/png/driver-bot-light-64.png expected size
+PASS  01-logos/png/driver-bot-light-64.png transparent
+PASS  01-logos/png/driver-bot-white-1024.png decodes
+PASS  01-logos/png/driver-bot-white-1024.png expected size
+PASS  01-logos/png/driver-bot-white-1024.png transparent
+PASS  01-logos/png/driver-bot-white-128.png decodes
+PASS  01-logos/png/driver-bot-white-128.png expected size
+PASS  01-logos/png/driver-bot-white-128.png transparent
+PASS  01-logos/png/driver-bot-white-256.png decodes
+PASS  01-logos/png/driver-bot-white-256.png expected size
+PASS  01-logos/png/driver-bot-white-256.png transparent
+PASS  01-logos/png/driver-bot-white-512.png decodes
+PASS  01-logos/png/driver-bot-white-512.png expected size
+PASS  01-logos/png/driver-bot-white-512.png transparent
+PASS  01-logos/png/driver-bot-white-64.png decodes
+PASS  01-logos/png/driver-bot-white-64.png expected size
+PASS  01-logos/png/driver-bot-white-64.png transparent
+PASS  01-logos/png/horizontal-black-1920w.png decodes
+PASS  01-logos/png/horizontal-black-1920w.png expected size
+PASS  01-logos/png/horizontal-black-1920w.png transparent
+PASS  01-logos/png/horizontal-black-480w.png decodes
+PASS  01-logos/png/horizontal-black-480w.png expected size
+PASS  01-logos/png/horizontal-black-480w.png transparent
+PASS  01-logos/png/horizontal-black-960w.png decodes
+PASS  01-logos/png/horizontal-black-960w.png expected size
+PASS  01-logos/png/horizontal-black-960w.png transparent
+PASS  01-logos/png/horizontal-dark-1920w.png decodes
+PASS  01-logos/png/horizontal-dark-1920w.png expected size
+PASS  01-logos/png/horizontal-dark-1920w.png transparent
+PASS  01-logos/png/horizontal-dark-480w.png decodes
+PASS  01-logos/png/horizontal-dark-480w.png expected size
+PASS  01-logos/png/horizontal-dark-480w.png transparent
+PASS  01-logos/png/horizontal-dark-960w.png decodes
+PASS  01-logos/png/horizontal-dark-960w.png expected size
+PASS  01-logos/png/horizontal-dark-960w.png transparent
+PASS  01-logos/png/horizontal-light-1920w.png decodes
+PASS  01-logos/png/horizontal-light-1920w.png expected size
+PASS  01-logos/png/horizontal-light-1920w.png transparent
+PASS  01-logos/png/horizontal-light-480w.png decodes
+PASS  01-logos/png/horizontal-light-480w.png expected size
+PASS  01-logos/png/horizontal-light-480w.png transparent
+PASS  01-logos/png/horizontal-light-960w.png decodes
+PASS  01-logos/png/horizontal-light-960w.png expected size
+PASS  01-logos/png/horizontal-light-960w.png transparent
+PASS  01-logos/png/horizontal-white-1920w.png decodes
+PASS  01-logos/png/horizontal-white-1920w.png expected size
+PASS  01-logos/png/horizontal-white-1920w.png transparent
+PASS  01-logos/png/horizontal-white-480w.png decodes
+PASS  01-logos/png/horizontal-white-480w.png expected size
+PASS  01-logos/png/horizontal-white-480w.png transparent
+PASS  01-logos/png/horizontal-white-960w.png decodes
+PASS  01-logos/png/horizontal-white-960w.png expected size
+PASS  01-logos/png/horizontal-white-960w.png transparent
+PASS  01-logos/png/motion-only-black-128.png decodes
+PASS  01-logos/png/motion-only-black-128.png expected size
+PASS  01-logos/png/motion-only-black-128.png transparent
+PASS  01-logos/png/motion-only-black-256.png decodes
+PASS  01-logos/png/motion-only-black-256.png expected size
+PASS  01-logos/png/motion-only-black-256.png transparent
+PASS  01-logos/png/motion-only-black-512.png decodes
+PASS  01-logos/png/motion-only-black-512.png expected size
+PASS  01-logos/png/motion-only-black-512.png transparent
+PASS  01-logos/png/motion-only-dark-128.png decodes
+PASS  01-logos/png/motion-only-dark-128.png expected size
+PASS  01-logos/png/motion-only-dark-128.png transparent
+PASS  01-logos/png/motion-only-dark-256.png decodes
+PASS  01-logos/png/motion-only-dark-256.png expected size
+PASS  01-logos/png/motion-only-dark-256.png transparent
+PASS  01-logos/png/motion-only-dark-512.png decodes
+PASS  01-logos/png/motion-only-dark-512.png expected size
+PASS  01-logos/png/motion-only-dark-512.png transparent
+PASS  01-logos/png/motion-only-light-128.png decodes
+PASS  01-logos/png/motion-only-light-128.png expected size
+PASS  01-logos/png/motion-only-light-128.png transparent
+PASS  01-logos/png/motion-only-light-256.png decodes
+PASS  01-logos/png/motion-only-light-256.png expected size
+PASS  01-logos/png/motion-only-light-256.png transparent
+PASS  01-logos/png/motion-only-light-512.png decodes
+PASS  01-logos/png/motion-only-light-512.png expected size
+PASS  01-logos/png/motion-only-light-512.png transparent
+PASS  01-logos/png/motion-only-white-128.png decodes
+PASS  01-logos/png/motion-only-white-128.png expected size
+PASS  01-logos/png/motion-only-white-128.png transparent
+PASS  01-logos/png/motion-only-white-256.png decodes
+PASS  01-logos/png/motion-only-white-256.png expected size
+PASS  01-logos/png/motion-only-white-256.png transparent
+PASS  01-logos/png/motion-only-white-512.png decodes
+PASS  01-logos/png/motion-only-white-512.png expected size
+PASS  01-logos/png/motion-only-white-512.png transparent
+PASS  01-logos/png/stacked-black-480w.png decodes
+PASS  01-logos/png/stacked-black-480w.png expected size
+PASS  01-logos/png/stacked-black-480w.png transparent
+PASS  01-logos/png/stacked-black-960w.png decodes
+PASS  01-logos/png/stacked-black-960w.png expected size
+PASS  01-logos/png/stacked-black-960w.png transparent
+PASS  01-logos/png/stacked-dark-480w.png decodes
+PASS  01-logos/png/stacked-dark-480w.png expected size
+PASS  01-logos/png/stacked-dark-480w.png transparent
+PASS  01-logos/png/stacked-dark-960w.png decodes
+PASS  01-logos/png/stacked-dark-960w.png expected size
+PASS  01-logos/png/stacked-dark-960w.png transparent
+PASS  01-logos/png/stacked-light-480w.png decodes
+PASS  01-logos/png/stacked-light-480w.png expected size
+PASS  01-logos/png/stacked-light-480w.png transparent
+PASS  01-logos/png/stacked-light-960w.png decodes
+PASS  01-logos/png/stacked-light-960w.png expected size
+PASS  01-logos/png/stacked-light-960w.png transparent
+PASS  01-logos/png/stacked-white-480w.png decodes
+PASS  01-logos/png/stacked-white-480w.png expected size
+PASS  01-logos/png/stacked-white-480w.png transparent
+PASS  01-logos/png/stacked-white-960w.png decodes
+PASS  01-logos/png/stacked-white-960w.png expected size
+PASS  01-logos/png/stacked-white-960w.png transparent
+PASS  02-app-icons/rounded/app-1024.png decodes
+PASS  02-app-icons/rounded/app-1024.png expected size
+PASS  02-app-icons/rounded/app-128.png decodes
+PASS  02-app-icons/rounded/app-128.png expected size
+PASS  02-app-icons/rounded/app-144.png decodes
+PASS  02-app-icons/rounded/app-144.png expected size
+PASS  02-app-icons/rounded/app-152.png decodes
+PASS  02-app-icons/rounded/app-152.png expected size
+PASS  02-app-icons/rounded/app-16.png decodes
+PASS  02-app-icons/rounded/app-16.png expected size
+PASS  02-app-icons/rounded/app-167.png decodes
+PASS  02-app-icons/rounded/app-167.png expected size
+PASS  02-app-icons/rounded/app-180.png decodes
+PASS  02-app-icons/rounded/app-180.png expected size
+PASS  02-app-icons/rounded/app-192.png decodes
+PASS  02-app-icons/rounded/app-192.png expected size
+PASS  02-app-icons/rounded/app-20.png decodes
+PASS  02-app-icons/rounded/app-20.png expected size
+PASS  02-app-icons/rounded/app-24.png decodes
+PASS  02-app-icons/rounded/app-24.png expected size
+PASS  02-app-icons/rounded/app-256.png decodes
+PASS  02-app-icons/rounded/app-256.png expected size
+PASS  02-app-icons/rounded/app-32.png decodes
+PASS  02-app-icons/rounded/app-32.png expected size
+PASS  02-app-icons/rounded/app-384.png decodes
+PASS  02-app-icons/rounded/app-384.png expected size
+PASS  02-app-icons/rounded/app-40.png decodes
+PASS  02-app-icons/rounded/app-40.png expected size
+PASS  02-app-icons/rounded/app-48.png decodes
+PASS  02-app-icons/rounded/app-48.png expected size
+PASS  02-app-icons/rounded/app-512.png decodes
+PASS  02-app-icons/rounded/app-512.png expected size
+PASS  02-app-icons/rounded/app-64.png decodes
+PASS  02-app-icons/rounded/app-64.png expected size
+PASS  02-app-icons/rounded/app-72.png decodes
+PASS  02-app-icons/rounded/app-72.png expected size
+PASS  02-app-icons/rounded/app-96.png decodes
+PASS  02-app-icons/rounded/app-96.png expected size
+PASS  02-app-icons/rounded/compact-preview-512.png decodes
+PASS  02-app-icons/rounded/compact-preview-512.png expected size
+PASS  02-app-icons/square/app-1024.png decodes
+PASS  02-app-icons/square/app-1024.png expected size
+PASS  02-app-icons/square/app-128.png decodes
+PASS  02-app-icons/square/app-128.png expected size
+PASS  02-app-icons/square/app-144.png decodes
+PASS  02-app-icons/square/app-144.png expected size
+PASS  02-app-icons/square/app-152.png decodes
+PASS  02-app-icons/square/app-152.png expected size
+PASS  02-app-icons/square/app-16.png decodes
+PASS  02-app-icons/square/app-16.png expected size
+PASS  02-app-icons/square/app-167.png decodes
+PASS  02-app-icons/square/app-167.png expected size
+PASS  02-app-icons/square/app-180.png decodes
+PASS  02-app-icons/square/app-180.png expected size
+PASS  02-app-icons/square/app-192.png decodes
+PASS  02-app-icons/square/app-192.png expected size
+PASS  02-app-icons/square/app-20.png decodes
+PASS  02-app-icons/square/app-20.png expected size
+PASS  02-app-icons/square/app-24.png decodes
+PASS  02-app-icons/square/app-24.png expected size
+PASS  02-app-icons/square/app-256.png decodes
+PASS  02-app-icons/square/app-256.png expected size
+PASS  02-app-icons/square/app-32.png decodes
+PASS  02-app-icons/square/app-32.png expected size
+PASS  02-app-icons/square/app-384.png decodes
+PASS  02-app-icons/square/app-384.png expected size
+PASS  02-app-icons/square/app-40.png decodes
+PASS  02-app-icons/square/app-40.png expected size
+PASS  02-app-icons/square/app-48.png decodes
+PASS  02-app-icons/square/app-48.png expected size
+PASS  02-app-icons/square/app-512.png decodes
+PASS  02-app-icons/square/app-512.png expected size
+PASS  02-app-icons/square/app-64.png decodes
+PASS  02-app-icons/square/app-64.png expected size
+PASS  02-app-icons/square/app-72.png decodes
+PASS  02-app-icons/square/app-72.png expected size
+PASS  02-app-icons/square/app-96.png decodes
+PASS  02-app-icons/square/app-96.png expected size
+PASS  03-platforms/android/res/drawable-hdpi/droverhand_foreground.png decodes
+PASS  03-platforms/android/res/drawable-hdpi/droverhand_monochrome.png decodes
+PASS  03-platforms/android/res/drawable-mdpi/droverhand_foreground.png decodes
+PASS  03-platforms/android/res/drawable-mdpi/droverhand_monochrome.png decodes
+PASS  03-platforms/android/res/drawable-xhdpi/droverhand_foreground.png decodes
+PASS  03-platforms/android/res/drawable-xhdpi/droverhand_monochrome.png decodes
+PASS  03-platforms/android/res/drawable-xxhdpi/droverhand_foreground.png decodes
+PASS  03-platforms/android/res/drawable-xxhdpi/droverhand_monochrome.png decodes
+PASS  03-platforms/android/res/drawable-xxxhdpi/droverhand_foreground.png decodes
+PASS  03-platforms/android/res/drawable-xxxhdpi/droverhand_monochrome.png decodes
+PASS  03-platforms/android/res/mipmap-hdpi/ic_launcher.png decodes
+PASS  03-platforms/android/res/mipmap-hdpi/ic_launcher_round.png decodes
+PASS  03-platforms/android/res/mipmap-mdpi/ic_launcher.png decodes
+PASS  03-platforms/android/res/mipmap-mdpi/ic_launcher_round.png decodes
+PASS  03-platforms/android/res/mipmap-xhdpi/ic_launcher.png decodes
+PASS  03-platforms/android/res/mipmap-xhdpi/ic_launcher_round.png decodes
+PASS  03-platforms/android/res/mipmap-xxhdpi/ic_launcher.png decodes
+PASS  03-platforms/android/res/mipmap-xxhdpi/ic_launcher_round.png decodes
+PASS  03-platforms/android/res/mipmap-xxxhdpi/ic_launcher.png decodes
+PASS  03-platforms/android/res/mipmap-xxxhdpi/ic_launcher_round.png decodes
+PASS  03-platforms/ios/AppIcon.appiconset/AppIcon-1024.png decodes
+PASS  03-platforms/ios/AppIcon.appiconset/AppIcon-1024.png expected size
+PASS  03-platforms/macos/AppIcon.appiconset/icon_128x128.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_128x128@2x.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_16x16.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_16x16@2x.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_256x256.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_256x256@2x.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_32x32.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_32x32@2x.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_512x512.png decodes
+PASS  03-platforms/macos/AppIcon.appiconset/icon_512x512@2x.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_128x128.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_128x128@2x.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_16x16.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_16x16@2x.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_256x256.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_256x256@2x.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_32x32.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_32x32@2x.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_512x512.png decodes
+PASS  03-platforms/macos/DroverHand.iconset/icon_512x512@2x.png decodes
+PASS  03-platforms/web/apple-touch-icon.png decodes
+PASS  03-platforms/web/favicon-16.png decodes
+PASS  03-platforms/web/favicon-16.png expected size
+PASS  03-platforms/web/favicon-32.png decodes
+PASS  03-platforms/web/favicon-32.png expected size
+PASS  03-platforms/web/favicon-48.png decodes
+PASS  03-platforms/web/favicon-48.png expected size
+PASS  03-platforms/web/icon-192.png decodes
+PASS  03-platforms/web/icon-192.png expected size
+PASS  03-platforms/web/icon-512.png decodes
+PASS  03-platforms/web/icon-512.png expected size
+PASS  03-platforms/web/maskable-192.png decodes
+PASS  03-platforms/web/maskable-192.png expected size
+PASS  03-platforms/web/maskable-512.png decodes
+PASS  03-platforms/web/maskable-512.png expected size
+PASS  04-avatar/bot-avatar-1024.png decodes
+PASS  04-avatar/bot-avatar-1024.png expected size
+PASS  04-avatar/bot-avatar-128.png decodes
+PASS  04-avatar/bot-avatar-128.png expected size
+PASS  04-avatar/bot-avatar-256.png decodes
+PASS  04-avatar/bot-avatar-256.png expected size
+PASS  04-avatar/bot-avatar-512.png decodes
+PASS  04-avatar/bot-avatar-512.png expected size
+PASS  04-avatar/bot-avatar-64.png decodes
+PASS  04-avatar/bot-avatar-64.png expected size
+PASS  06-guidelines-and-qa/Small-size-legibility.png decodes
+PASS  iOS 1024 x 1024 RGB (no alpha)
+PASS  DroverHand.ico: all expected frames
+PASS  DroverHand.ico 16px frame decodes
+PASS  DroverHand.ico 20px frame decodes
+PASS  DroverHand.ico 24px frame decodes
+PASS  DroverHand.ico 32px frame decodes
+PASS  DroverHand.ico 40px frame decodes
+PASS  DroverHand.ico 48px frame decodes
+PASS  DroverHand.ico 64px frame decodes
+PASS  DroverHand.ico 128px frame decodes
+PASS  DroverHand.ico 256px frame decodes
+PASS  favicon.ico: all expected frames
+PASS  favicon.ico 16px frame decodes
+PASS  favicon.ico 32px frame decodes
+PASS  favicon.ico 48px frame decodes
+PASS  ICNS 1024px representation decodes
+PASS  ICNS header and length
+PASS  ICNS 11 PNG chunk representations
+PASS  icon_16x16.png catalog dimensions
+PASS  icon_16x16@2x.png catalog dimensions
+PASS  icon_32x32.png catalog dimensions
+PASS  icon_32x32@2x.png catalog dimensions
+PASS  icon_128x128.png catalog dimensions
+PASS  icon_128x128@2x.png catalog dimensions
+PASS  icon_256x256.png catalog dimensions
+PASS  icon_256x256@2x.png catalog dimensions
+PASS  icon_512x512.png catalog dimensions
+PASS  icon_512x512@2x.png catalog dimensions
+PASS  AppIcon-1024.png catalog dimensions
+PASS  icon-192.png web manifest dimensions
+PASS  icon-512.png web manifest dimensions
+PASS  maskable-192.png web manifest dimensions
+PASS  maskable-512.png web manifest dimensions
+PASS  Android adaptive foreground within 66dp central circular safe area
+PASS  PWA visible foreground within 40% radius

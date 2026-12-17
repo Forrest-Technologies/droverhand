@@ -3,7 +3,8 @@ namespace Drover.Native.Droid;
 /// <summary>The Android process's entry: it hosts the one app every platform shares.</summary>
 [Android.App.Application(
     Label = "@string/ApplicationName",
-    Icon = "@mipmap/icon",
+    Icon = "@mipmap/ic_launcher",
+    RoundIcon = "@mipmap/ic_launcher_round",
     LargeHeap = true,
     HardwareAccelerated = true,
     AllowBackup = false,

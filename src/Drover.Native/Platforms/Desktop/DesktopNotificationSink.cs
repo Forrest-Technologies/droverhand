@@ -179,6 +179,8 @@ internal sealed class WindowsSystemNotification : ISystemNotification
 
     private readonly ConcurrentDictionary<uint, WindowsDestination> destinations = [];
 
+    private readonly nint appIcon;
+
     private int nextIcon;
 
     private long sequence;
@@ -193,6 +195,13 @@ internal sealed class WindowsSystemNotification : ISystemNotification
     {
         this.open = open;
         var instance = GetModuleHandle(null);
+        // The .NET app host embeds ApplicationIcon under the standard application resource id.
+        appIcon = LoadIcon(instance, new(32512));
+        if (appIcon == nint.Zero)
+        {
+            appIcon = LoadIcon(nint.Zero, new(32512));
+        }
+
         var windowClass = new WindowClass
         {
             Procedure = windowProcedure,
@@ -235,7 +244,7 @@ internal sealed class WindowsSystemNotification : ISystemNotification
         var id = NextIconId();
         destinations[id] = new(id, address, version, Interlocked.Increment(ref sequence));
         var shown = Data(id, MessageFlag | IconFlag | TipFlag | InfoFlag);
-        shown.Icon = LoadIcon(nint.Zero, new(32512));
+        shown.Icon = appIcon;
         shown.Tip = "DroverHand";
         shown.InfoTitle = reply is null ? "DroverHand · Review request" : "DroverHand · Reply ready";
         shown.Info = NotificationText.Cut(body, NotificationText.MaxCodeUnits);
@@ -959,7 +968,7 @@ internal sealed class LinuxSystemNotification : ISystemNotification
         writer.WriteMethodCallHeader(Destination, Path, Interface, "Notify", "susssasa{sv}i");
         writer.WriteString("DroverHand");
         writer.WriteUInt32(0);
-        writer.WriteString(string.Empty);
+        writer.WriteString("drover");
         writer.WriteString("DroverHand");
         writer.WriteString(body);
         writer.WriteArray(approval ? review : actions);

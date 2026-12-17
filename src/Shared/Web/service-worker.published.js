@@ -10,7 +10,7 @@ self.importScripts("./service-worker-assets.js", "./push-worker.js");
 // one the client stored while it was served under /native/ (until 2026-11-20).
 const cacheNamePrefix = "drover-shell-";
 const cacheName = `${cacheNamePrefix}${self.assetsManifest.version}`;
-const shellFiles = [/\.dll$/, /\.pdb$/, /\.wasm$/, /\.html$/, /\.js$/, /\.json$/, /\.css$/, /\.woff2$/, /\.ttf$/, /\.manifest$/, /\.png$/, /\.svg$/, /\.webmanifest$/, /\.dat$/, /\.blat$/];
+const shellFiles = [/\.dll$/, /\.pdb$/, /\.wasm$/, /\.html$/, /\.js$/, /\.json$/, /\.css$/, /\.woff2$/, /\.ttf$/, /\.manifest$/, /\.ico$/, /\.png$/, /\.svg$/, /\.webmanifest$/, /\.dat$/, /\.blat$/];
 // The color emoji font is large and nothing draws it yet. It ships with the build but is fetched only when a glyph
 // needs it, so a first visit does not pay for it. The UI fonts stay in the shell.
 const neverCached = [/^service-worker\.js$/, /NotoColorEmoji-Regular\.ttf$/];

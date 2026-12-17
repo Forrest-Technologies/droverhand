@@ -109,7 +109,7 @@ Every bot is a head with a visor: one band of light where a face would be. The v
 - Below 24 px the top and the mark drop out; the head and visor remain.
 - In a conversation the bot speaks from its character. The reader can follow the theme or choose a document layout with unframed replies or bubbles in Appearance. By default in Front Office, both sides speak in bubbles: a person's on the right in a tint of their intent, a bot's on the left on the card surface, under its head at 24 px and its name, and the head in the conversation header scales with the available space. In Night Yard the bot’s 48 px head stands beside its document on a faceted plate. In a narrow pane the 32 px head moves beside the name above the document. The plate takes the live color while the bot is thinking or writing.
 - The crew is how a person gets around. The first column is the bot hierarchy, each bot under the one that manages it, and choosing a bot opens its one main conversation. A person talks to a bot, not to a thread. A side chat with the same bot is the exception: it opens beside the main conversation and never replaces it. The conversation's running summary opens in that same place.
-- The DroverHand mark is the lead of the crew: the wedge head, cocked, with the visor cut out so it holds in one color. While the app starts, the mark stands alone on the first surface: no word, no spinner.
+- The DroverHand mark is a bot inside a cyan, blue and purple D. The compact mark sits beside the name. During startup the full mark stands alone on the first surface. Both keep their own colors in every theme.
 - Nothing is a soft blob with eye marks, and nothing resembles another product's avatars.
 
 ## Motion

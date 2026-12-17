@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#16181C" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#0B1022" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#F6F6F7" media="(prefers-color-scheme: light)" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>DroverHand</title>
@@ -12,8 +12,9 @@
          files below are named relative to it, so a deep address still finds them. -->
     <base href="DROVER_BASE_PATH" />
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="icon.svg" />
-    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="icon" href="favicon.ico" sizes="any" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <!-- The shared start script: the stored theme before the first paint, and the service worker. -->
     <script src="boot.js"></script>
 
@@ -29,7 +30,7 @@
         <div class="uno-loader"
              loading-position="bottom"
              loading-alert="none">
-            <img class="logo" src="" alt="" />
+            <img class="logo" width="96" height="96" alt="DroverHand is starting" />
             <progress aria-label="Loading DroverHand"></progress>
             <span class="alert"></span>
         </div>

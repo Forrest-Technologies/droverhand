@@ -64,7 +64,7 @@ public sealed class ScreenNotices(Context context)
         Channel(manager, StatusChannel, "Screen in use", NotificationImportance.Low);
         using var builder = new Notification.Builder(context, StatusChannel);
         builder
-            .SetSmallIcon(Resource.Drawable.companion_notification)
+            .SetSmallIcon(Resource.Drawable.droverhand_monochrome)
             .SetContentTitle("DroverHand Companion")
             .SetContentText(PhoneGuide.StatusWords(status))
             .SetOngoing(true)
@@ -101,7 +101,7 @@ public sealed class ScreenNotices(Context context)
             Channel(manager, QuestionChannel, "Questions from bots", NotificationImportance.High);
             using var builder = new Notification.Builder(context, QuestionChannel);
             builder
-                .SetSmallIcon(Resource.Drawable.companion_notification)
+                .SetSmallIcon(Resource.Drawable.droverhand_monochrome)
                 .SetContentTitle(ScreenJobs.NeedsYesSentence(question.Bot, question.App))
                 .SetContentText(wholeScreen ? PhoneGuide.TakeOverQuestionWords : "Allow once lasts for this conversation. Always allow is kept on this phone.")
                 .SetAutoCancel(false)

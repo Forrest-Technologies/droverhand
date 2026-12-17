@@ -94,7 +94,7 @@ internal static class AndroidNotifications
         using var extras = new Bundle();
         extras.PutBoolean("android.requestPromotedOngoing", true);
         using var builder = new Notification.Builder(Context, ProgressChannel);
-        builder.SetSmallIcon(Resource.Drawable.drover_notification)!.SetContentTitle("DroverHand")!
+        builder.SetSmallIcon(Resource.Drawable.droverhand_monochrome)!.SetContentTitle("DroverHand")!
             .SetContentText(phase)!.SetContentIntent(open)!.SetOngoing(true)!.SetOnlyAlertOnce(true)!
             .SetTimeoutAfter(120_000)!.SetCategory(Notification.CategoryProgress)!
             .SetShortCriticalText(phase)!.AddExtras(extras);
@@ -508,7 +508,7 @@ internal static class AndroidNotifications
     }
 
     private static Notification.Builder NewNotice(Notification.Builder builder) =>
-        builder.SetSmallIcon(Resource.Drawable.drover_notification)!.SetCategory(Notification.CategoryMessage)!;
+        builder.SetSmallIcon(Resource.Drawable.droverhand_monochrome)!.SetCategory(Notification.CategoryMessage)!;
 
     private static Intent PutTarget(Intent intent, string action, string host, ConversationTarget target) =>
         intent.SetAction(action)!.SetData(AndroidUri.Parse($"drover://{host}/{target.Key}"))!
