@@ -640,6 +640,25 @@ public sealed class ScreenPilotTests
     }
 
     [Fact]
+    public async Task A_hold_that_no_longer_fits_after_the_gate_is_not_sent()
+    {
+        var rig = new Rig { Judge = request => Answers(request, target: "c1", verb: "hold") };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+        rig.MayStep = _ =>
+        {
+            rig.Time.Advance(TimeSpan.FromMilliseconds(400));
+            return null;
+        };
+        var step = Step("Hold the gas", "The hill is clear") with { HoldMs = 750 };
+
+        var outcome = await rig.Fly(Plan(step) with { Seconds = 1 });
+
+        outcome.Reason.Should().Be(PilotEnd.Budget);
+        rig.Device.Batches.Should().BeEmpty();
+        rig.Device.Acts.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_connector_refusal_of_a_sustained_press_cannot_fall_back_to_a_tap()
     {
         var rig = new Rig();

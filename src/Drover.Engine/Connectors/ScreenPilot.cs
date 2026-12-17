@@ -1445,13 +1445,6 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             return spent;
         }
 
-        if (action.Verb is PilotVerb.Hold
-            && time.GetElapsedTime(flight.Started) + TimeSpan.FromMilliseconds(action.HoldMs)
-                > TimeSpan.FromSeconds(flight.MaxSeconds))
-        {
-            return End(flight, PilotEnd.Budget, "The next hold would outlast the plan's time limit.");
-        }
-
         if (flight.StepActions >= options.StepActions)
         {
             return End(flight, PilotEnd.Stuck, $"Step {flight.Step.Id} took {options.StepActions} actions without its expectation coming true.");
@@ -1605,6 +1598,13 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         if (flight.Version != version)
         {
             return (null, null, []);
+        }
+
+        if (action.Verb is PilotVerb.Hold
+            && time.GetElapsedTime(flight.Started) + TimeSpan.FromMilliseconds(action.HoldMs)
+                > TimeSpan.FromSeconds(flight.MaxSeconds))
+        {
+            return (null, End(flight, PilotEnd.Budget, "The next hold would outlast the plan's time limit."), []);
         }
 
         var batch = new PilotBatch(window, steps, picture) { ReadImmediately = action.Verb is PilotVerb.Hold };
