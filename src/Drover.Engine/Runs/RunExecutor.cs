@@ -360,9 +360,11 @@ public sealed partial class RunExecutor(
         granted = [.. granted.Where(tool => !LocalScreenTools.IsPilot(tool.Tool))];
         var localReach = await LocalReachOf(services, run, granted, cancellationToken);
         var localScreenPlatforms = LocalScreenPlatformsOf(localReach);
+        var fastComputerUse = (localScreenPlatforms.Count > 0 || localReach?.Browsers.Count > 0)
+            && await LocalPilot.FastUseReady(services, run.SpaceId, deployment.Value.Rules, cancellationToken);
 
-        if (localScreenPlatforms.Count > 0
-            && await FindPilotFor(services, run, granted, cancellationToken) is { } pilot)
+        if (fastComputerUse && localScreenPlatforms.Count > 0
+            && await FindPilotFor(services, granted, cancellationToken) is { } pilot)
         {
             granted.Add(pilot);
         }
@@ -501,22 +503,20 @@ public sealed partial class RunExecutor(
             localScreenPlatforms,
             deployment.Value.Rules.AllowLocalScreen && localReach is not null
                 ? [.. localReach.Browsers.Select(browser => browser.Name)]
-                : []);
+                : [],
+            fastComputerUse && localReach?.Browsers.Count > 0
+                ? builtins.Single(builtin => builtin.Name == LocalScreenTools.PilotName).InputSchema
+                : null);
     }
 
-    private async Task<GrantedTool?> FindPilotFor(
-        IServiceProvider services, Run run, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken)
+    private static async Task<GrantedTool?> FindPilotFor(
+        IServiceProvider services, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken)
     {
-        var rules = deployment.Value.Rules;
         var look = granted.FirstOrDefault(tool => tool.Effect is not GrantEffect.Deny
             && tool.Tool is { SourceKind: ToolSourceKind.Builtin, Name: LocalScreenTools.LookName }
             && tool.Tool.State is AvailabilityState.Available);
 
-        if (!rules.AllowScreenPilot || look is null
-            || await services.GetRequiredService<AccountRepository>().GetSpace(run.SpaceId, cancellationToken)
-                is not { Settings.FastComputerUse: true }
-            || !LocalPilot.Ready(rules,
-                await services.GetRequiredService<DecisionConnectionRepository>().FindConnection(cancellationToken)))
+        if (look is null)
         {
             return null;
         }
@@ -1452,7 +1452,7 @@ public sealed partial class RunExecutor(
 
         if (session.OffersBuiltin(LocalBrowser.Name))
         {
-            instructions = JoinInstructions(instructions, LocalBrowser.RunGuidance);
+            instructions = JoinInstructions(instructions, LocalBrowser.Guidance(loaded.BrowserPilotSchema is not null));
         }
         else if (loaded.Run.Trigger is RunTrigger.Message
             && (ComputerTools.Names.Any(session.OffersBuiltin) || SandboxTools.Names.Any(session.OffersBuiltin)
@@ -1500,7 +1500,7 @@ public sealed partial class RunExecutor(
         IsDelegation = tool.IsDelegation,
         IsIdempotent = tool.Builtin is { IsIdempotent: true },
         InputSchema = tool.Builtin?.Name is LocalBrowser.Name
-            ? LocalBrowser.SchemaFor(loaded.BrowserNames)
+            ? LocalBrowser.SchemaFor(loaded.BrowserNames, loaded.BrowserPilotSchema)
             : tool.Builtin?.InputSchema ?? tool.Tool.InputSchema,
         DefinitionHash = tool.Tool.DefinitionHash,
         Sensitivity = tool.Sensitivity,
@@ -2232,7 +2232,8 @@ public sealed partial class RunExecutor(
         bool LocalUsable,
         bool LocalAgentUsable,
         IReadOnlyList<string> LocalScreenPlatforms,
-        IReadOnlyList<string> BrowserNames);
+        IReadOnlyList<string> BrowserNames,
+        JsonElement? BrowserPilotSchema);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the

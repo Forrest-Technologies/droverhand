@@ -39,6 +39,35 @@ the server's floors for confirming completion and selecting an action, target or
 
 `PilotPlan` bounds everything when the call arrives: 20 steps, 300 characters a sentence, 8 inputs a step. An input that looks like a password or a key is refused, as `local.type` refuses to be the way a password is typed: a plan is a tool argument, so it is in the run's events.
 
+## A paired Chromium tab
+
+With Fast computer use enabled and a ready decision model, the run can give `local_browser` a `pilot`
+action, a shared tab and a plan. The tab supplies the window. The server keeps the goal, guidance and future
+steps and sends the extension only the browser actions for this batch. For example, after opening a sample
+page in tab 42 the bot can ask for:
+
+```json
+{
+  "action": "pilot",
+  "tab": 42,
+  "plan": {
+    "goal": "Review the sample results",
+    "steps": [
+      { "intent": "Expand filters", "do": "tap", "on": "Filters", "routine": true },
+      { "intent": "Read the results", "collect": { "keep": "An available item", "screens": 3 } }
+    ]
+  }
+}
+```
+
+The same decision loop, watcher, budgets and handbacks apply. The gate checks each read, screenshot and
+input against `local.browser`. The broker checks fast mode and model readiness again at claim and heartbeat.
+The extension uses its existing tab access checks. Clicks, typing, keys, scrolling and waits can run together.
+Points use CSS pixels and each scroll increment is 100 CSS pixels. A batch returns the number performed,
+the new page text and controls, and a tab screenshot when requested and supported. The next decision reuses
+that response. An uncertain delivery stops the plan. Read the tab before deciding whether to repeat input.
+Older extensions can still run individual browser commands.
+
 ## One tick
 
 `ScreenPilot` (`Drover.Engine`) runs the loop. No tenant scope is open while it waits for a computer or a model.

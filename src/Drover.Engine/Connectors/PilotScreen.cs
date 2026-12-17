@@ -37,7 +37,7 @@ public sealed partial record PilotScreen(string Text, IReadOnlyList<PilotCandida
     /// The tree with its elements labeled. <paramref name="redact"/> takes out what the run knows to be secret before
     /// anything is kept. Lines past a bound are left out and <see cref="Truncated"/> says so.
     /// </summary>
-    public static PilotScreen Read(string? tree, Func<string, string> redact)
+    public static PilotScreen Read(string? tree, Func<string, string> redact, bool browser = false)
     {
         var text = new StringBuilder();
         List<PilotCandidate> candidates = [];
@@ -53,7 +53,7 @@ public sealed partial record PilotScreen(string Text, IReadOnlyList<PilotCandida
                 continue;
             }
 
-            var written = Label(line, candidates);
+            var written = Label(line, candidates, browser);
 
             if (written is null || text.Length + written.Length + 1 > MaxCharacters)
             {
@@ -71,7 +71,7 @@ public sealed partial record PilotScreen(string Text, IReadOnlyList<PilotCandida
     /// What each line of the tree says, with nothing of the computer's own in it: no element id, no point, no label.
     /// A step that collects asks about these one by one, and the ones kept go to the bot's model as they are.
     /// </summary>
-    public static IReadOnlyList<string> Lines(string? tree, Func<string, string> redact)
+    public static IReadOnlyList<string> Lines(string? tree, Func<string, string> redact, bool browser = false)
     {
         List<string> lines = [];
 
@@ -84,7 +84,7 @@ public sealed partial record PilotScreen(string Text, IReadOnlyList<PilotCandida
                 continue;
             }
 
-            var id = DesktopId().Match(line) is { Success: true } desktop ? desktop : PhoneId().Match(line);
+            var id = ElementId(line, browser);
             var words = Words(id.Success ? line.Remove(id.Groups[1].Index - 1, id.Groups[1].Length + 2) : line);
 
             if (words.Length > 0)
@@ -105,11 +105,11 @@ public sealed partial record PilotScreen(string Text, IReadOnlyList<PilotCandida
     #region Labeling
 
     /// <summary>The line with its element's id replaced by a label, or null when no more elements may be offered.</summary>
-    private static string? Label(string line, List<PilotCandidate> candidates)
+    private static string? Label(string line, List<PilotCandidate> candidates, bool browser)
     {
         // The id is where the computer writes it: at the start of a desktop line, at the end of a phone's. Brackets
         // anywhere else are the screen's own text and name nothing.
-        var id = DesktopId().Match(line) is { Success: true } desktop ? desktop : PhoneId().Match(line);
+        var id = ElementId(line, browser);
         var indent = new string(' ', Math.Min(line.Length - line.TrimStart().Length, 16));
 
         if (!id.Success)
@@ -141,6 +141,19 @@ public sealed partial record PilotScreen(string Text, IReadOnlyList<PilotCandida
     /// <summary>A line the computer adds about the tree, which is not part of the window.</summary>
     private static bool IsNotOfTheScreen(string line) =>
         line == TreeCutLine || line.StartsWith("Name an element by the number", StringComparison.Ordinal);
+
+    private static Match ElementId(string line, bool browser)
+    {
+        if (browser)
+        {
+            return BrowserId().Match(line);
+        }
+
+        return DesktopId().Match(line) is { Success: true } desktop ? desktop : PhoneId().Match(line);
+    }
+
+    [GeneratedRegex(@"^\[([em][0-9]{1,12})\]", RegexOptions.CultureInvariant)]
+    private static partial Regex BrowserId();
 
     [GeneratedRegex(@"^\s*(?:-\s*)?\[([0-9]{1,6})\]", RegexOptions.CultureInvariant)]
     private static partial Regex DesktopId();

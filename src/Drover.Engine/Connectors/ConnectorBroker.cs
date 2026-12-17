@@ -717,6 +717,12 @@ public sealed class ConnectorBroker(
             return false;
         }
 
+        if (job.Request.GetProperty("action").GetString() == "pilot"
+            && !await LocalPilot.FastUseReady(services, job.SpaceId, rules, token))
+        {
+            return false;
+        }
+
         var call = await services.GetRequiredService<ToolCallRepository>().GetToolCall(job.ToolCallId, token);
         if (call is not { Status: ToolCallStatus.Running } || !LocalBrowser.IsBrowserTool(call.ToolName))
         {

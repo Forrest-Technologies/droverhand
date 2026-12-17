@@ -42,6 +42,49 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
         ApprovalService.IsThePersonsOwn("local_browser").Should().BeTrue();
     }
 
+    [Fact]
+    public async Task A_browser_only_run_gets_the_shared_fast_plan_schema_when_fast_computer_use_is_ready()
+    {
+        var judge = new ScriptedDecisionModel();
+        await using var world = await LocalScreenToolsTests.ScreenWorld(
+            postgres,
+            new ScriptedModel([new TextOutput("Hello.")]),
+            vision: true,
+            rules: null,
+            everyHost: judge.InEverySpace());
+        await world.Grant(LocalBrowser.Name, GrantEffect.Allow);
+        await world.SetSpaceSettings(new() { FastComputerUse = true });
+        await world.Read(db =>
+        {
+            db.DecisionConnections.Add(new DecisionConnection
+            {
+                Kind = ScriptedDecisionProvider.ConnectionKind,
+                Address = "https://judge.example.test/api/systemone",
+                Model = "judge-1",
+                Status = ConnectionStatus.Ready,
+            });
+            return Task.FromResult(true);
+        });
+        await Browser(world);
+        world.StartHost();
+
+        var run = await world.Post(await world.NewThread(), "Hello");
+        (await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        var request = world.Model.Requests.Single();
+        request.Options.Instructions.Should().Contain("Fast computer use also applies to the connected browser");
+        var schema = request.Options.Tools!.Single(tool => tool.Name == "local_browser").Schema;
+        schema.GetProperty("properties").GetProperty("action").GetProperty("enum")
+            .EnumerateArray().Select(action => action.GetString()).Should().Contain("pilot");
+        var plan = schema.GetProperty("properties").GetProperty("plan");
+        plan.GetProperty("properties").TryGetProperty("window", out _).Should().BeFalse();
+        plan.GetProperty("properties").TryGetProperty("computer", out _).Should().BeFalse();
+        var step = plan.GetProperty("properties").GetProperty("steps").GetProperty("items").GetProperty("properties");
+        step.TryGetProperty("fingers", out _).Should().BeFalse();
+        step.GetProperty("do").GetProperty("enum").EnumerateArray().Select(action => action.GetString())
+            .Should().BeEquivalentTo("tap", "double_tap", "right_click", "type", "key", "scroll", "wait");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -328,6 +371,10 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
     [InlineData("""{"action":"type","tab":1,"text":"No target"}""")]
     [InlineData("""{"action":"click","tab":1,"x":20}""")]
     [InlineData("""{"action":"read","tab":1,"tab":2}""")]
+    [InlineData("""{"action":"pilot","tab":1}""")]
+    [InlineData("""{"action":"pilot","tab":1,"plan":{"window":"other","goal":"Go","steps":[{"intent":"Go","expect":"There"}]}}""")]
+    [InlineData("""{"action":"pilot","tab":1,"plan":{"goal":"Go","steps":[{"intent":"Touch","do":"touch","fingers":[]}]}}""")]
+    [InlineData("""{"action":"pilot","tab":1,"plan":{"goal":"Go","steps":[{"intent":"Tap","do":"tap","routine":true}]}}""")]
     public void Invalid_commands_cannot_reach_a_browser(string json)
     {
         var parse = () => BrowserCommand.Read(JsonElement.Parse(json));
@@ -338,7 +385,7 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
 
     #region Private Methods
 
-    private static Task<Connector> Browser(RunWorld world, string missing = "none", string name = "Sample browser") =>
+    internal static Task<Connector> Browser(RunWorld world, string missing = "none", string name = "Sample browser") =>
         world.Transact(services =>
         {
             var now = DateTimeOffset.UtcNow;

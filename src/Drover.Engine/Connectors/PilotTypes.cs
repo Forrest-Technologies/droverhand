@@ -63,6 +63,8 @@ public sealed record PilotAnswer(bool Done, string? Refusal = null, string? Code
 
     public string? Tree { get; init; }
 
+    public bool Browser { get; init; }
+
     public bool TreeTruncated { get; init; }
 
     public DecisionPicture? Picture { get; init; }

@@ -40,6 +40,10 @@ With the debugger API it can also inspect accessibility information, follow hist
 
 `type` replaces the contents of an editable text or number field using its reference from `read`. Use a decimal point for fractional numbers. Use `select` for a named option. The `key` action accepts Backspace, Ctrl+A as `["control", "a"]`, and arrow names such as `Down`, `ArrowDown` and `arrow_down`. Ctrl+digit sends a shortcut on browsers with debugger support. Enter numbers with `type`. Clipboard shortcuts remain blocked.
 
+Version 1.0.6 supports [fast plans for a shared tab](architecture/25-screen-pilot.md#a-paired-chromium-tab).
+When the space has Fast computer use enabled, the bot can queue routine actions and use the decision model
+to choose the next action from the page and a permitted tab screenshot. Reload the updated extension to use it.
+
 Version 1.0.5 looks for deeply nested controls, including menus and controls in open web components. A read waits briefly for late page content. Link destinations omit query strings and fragments. If a page changes, read again before using an old reference. If the browser reports an interrupted action, check what changed before repeating it. A page dialog may require your attention.
 
 Screenshots, clicks, typing and scrolling need a page the browser can draw. When the device screen is off or the browser window is hidden, the extension refuses them without sending input. Reading, console and network still work. Wake the device or show the browser to use them again.
