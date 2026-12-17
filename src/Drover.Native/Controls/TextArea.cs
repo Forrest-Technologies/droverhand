@@ -12,18 +12,17 @@ public sealed class TextArea : StackPanel
 
     private readonly Facet frame = new();
 
-    private readonly TextBox input = new()
-    {
-        Template = Styles.Template("DvTextBoxTemplate"),
-        AcceptsReturn = true,
-        TextWrapping = TextWrapping.Wrap,
-        VerticalContentAlignment = VerticalAlignment.Stretch,
-        UseSystemFocusVisuals = false,
-    };
+    private readonly Thickness inside = new(
+        Tokens.Number("DvSpace3"),
+        Tokens.Number("DvSpace2"),
+        Tokens.Number("DvSpace3"),
+        Tokens.Number("DvSpace2"));
 
     private readonly TextBlock placeholder = Styles.Text(null);
 
     private readonly TextBlock hint = Styles.Text(null, "DvTextCaption");
+
+    private TextBox input = new();
 
     private bool focused;
 
@@ -34,24 +33,16 @@ public sealed class TextArea : StackPanel
     public TextArea()
     {
         Spacing = Tokens.Number("DvSpace1");
-        var inside = new Thickness(Tokens.Number("DvSpace3"), Tokens.Number("DvSpace2"), Tokens.Number("DvSpace3"), Tokens.Number("DvSpace2"));
-        input.Padding = inside;
         placeholder.Margin = inside;
         placeholder.IsHitTestVisible = false;
         AutomationProperties.SetAccessibilityView(placeholder, AccessibilityView.Raw);
-        ScrollViewer.SetVerticalScrollBarVisibility(input, ScrollBarVisibility.Auto);
         frame.Role = FacetRole.Control;
-        frame.Children.Add(input);
-        frame.Children.Add(placeholder);
         Children.Add(label);
         Children.Add(frame);
         Children.Add(hint);
 
-        input.TextChanged += (_, _) => Take();
-        input.GotFocus += (_, _) => SetFocused(true);
-        input.StaysWherePressed();
-        input.LostFocus += (_, _) => SetFocused(false);
-        Describe();
+        BuildInput();
+        Unloaded += (_, _) => BuildInput();
         this.WhenShownOrRethemed(Paint);
     }
 
@@ -137,6 +128,55 @@ public sealed class TextArea : StackPanel
     #endregion
 
     #region Private Methods
+
+    // A managed TextBox unloaded after scrolling can leave Uno's ScrollContentPresenter stranded off-screen
+    // when cleared and reused inside a sheet or dialog. Replacing it on unload keeps every reopened editor on
+    // a fresh scroll viewer.
+    private void BuildInput()
+    {
+        focused = false;
+        frame.Children.Remove(input);
+        frame.Children.Remove(placeholder);
+
+        var current = new TextBox
+        {
+            Template = Styles.Template("DvTextBoxTemplate"),
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            UseSystemFocusVisuals = false,
+            Padding = inside,
+            Text = Value,
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(current, ScrollBarVisibility.Auto);
+        current.TextChanged += (_, _) =>
+        {
+            if (ReferenceEquals(input, current))
+            {
+                Take();
+            }
+        };
+        current.GotFocus += (_, _) =>
+        {
+            if (ReferenceEquals(input, current))
+            {
+                SetFocused(true);
+            }
+        };
+        current.StaysWherePressed();
+        current.LostFocus += (_, _) =>
+        {
+            if (ReferenceEquals(input, current))
+            {
+                SetFocused(false);
+            }
+        };
+
+        input = current;
+        frame.Children.Add(current);
+        frame.Children.Add(placeholder);
+        Describe();
+    }
 
     private void Take()
     {

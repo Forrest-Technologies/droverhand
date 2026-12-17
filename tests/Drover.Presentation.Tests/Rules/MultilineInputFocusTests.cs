@@ -61,6 +61,19 @@ public sealed class MultilineInputFocusTests
     }
 
     [Fact]
+    public void Reused_managed_text_inputs_rebuild_their_editor_on_unload()
+    {
+        var files = Repository.NativeFiles(".cs").ToDictionary(file => file.Path, file => file.Text);
+
+        files["Controls/Field.cs"].Should().Contain("ResetInput();");
+        files["Controls/Field.cs"].Should().Contain("if (input is TextBox or PasswordBox)");
+        files["Controls/TextArea.cs"].Should().Contain("Unloaded += (_, _) => BuildInput();");
+        files["Controls/SearchBox.cs"].Should().Contain("Unloaded += (_, _) => BuildInput();");
+        files["Controls/MultilineInputFocusCheck.cs"].Should().Contain(
+            "Reused_sheet_inputs_reset_viewport_when_cleared_across_close");
+    }
+
+    [Fact]
     public void Shipping_builds_omit_multiline_input_focus_check_and_launch_hooks()
     {
         var nativeRoot = Path.Combine(Repository.Root, "src", "Drover.Native");
