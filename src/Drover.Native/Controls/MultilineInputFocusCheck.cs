@@ -3,8 +3,9 @@ namespace Drover.Native.Controls;
 /// <summary>
 /// Proves that tapping any multiline input (project instructions, bot instructions, machine text area, short notes,
 /// and the chat composer) as well as single-line text and password fields moves focus into the input and accepts
-/// typed text into the bound value. Only compiled when <c>DroverMultilineFocusCheck=true</c> and started with
-/// <c>DROVER_MULTILINE_FOCUS_CHECK=1</c>.
+/// typed text into the bound value, and that reused inputs inside a sheet keep their caret and text inside the
+/// viewport after being scrolled, closed, cleared, and reopened. Only compiled when
+/// <c>DroverMultilineFocusCheck=true</c> and started with <c>DROVER_MULTILINE_FOCUS_CHECK=1</c>.
 /// </summary>
 internal static class MultilineInputFocusCheck
 {
@@ -13,6 +14,10 @@ internal static class MultilineInputFocusCheck
     private static readonly ILogger logger = Log.Factory.CreateLogger(nameof(MultilineInputFocusCheck));
 
     private static string stage = "startup";
+
+    private static int mouseX;
+
+    private static int mouseY;
 
     #endregion
 
@@ -65,6 +70,7 @@ internal static class MultilineInputFocusCheck
         scroller.Loaded += (_, _) => _ = RunChecks(
             window,
             scroller,
+            body,
             sink,
             nameField,
             passwordField,
@@ -84,6 +90,7 @@ internal static class MultilineInputFocusCheck
     private static async Task RunChecks(
         Window window,
         ScrollViewer scroller,
+        StackPanel body,
         Button sink,
         Field nameField,
         Field passwordField,
@@ -114,6 +121,8 @@ internal static class MultilineInputFocusCheck
             await Notes_text_area_takes_focus_and_accepts_text_after_a_tap(window, injector, sink, notes, failures);
             await Composer_multiline_field_takes_focus_and_accepts_text_after_a_tap(
                 window, injector, sink, composer, composerModel, failures);
+            await Reused_sheet_inputs_reset_viewport_when_cleared_across_close(
+                injector, sink, body, failures);
 
             injector.UninitializeTouchInjection();
 
@@ -264,6 +273,221 @@ internal static class MultilineInputFocusCheck
             window, injector, sink, input, input, () => input.Text = string.Empty, 0.75, "chat",
             "Composer field (lower)", () => model.Text, failures);
     }
+
+    private static async Task Reused_sheet_inputs_reset_viewport_when_cleared_across_close(
+        Windows.UI.Input.Preview.Injection.InputInjector injector,
+        Button sink,
+        StackPanel host,
+        List<string> failures)
+    {
+        Volatile.Write(ref stage, "reused Sheet inputs");
+
+        var headerValue = new Field { Label = "Header value", Type = "password" };
+        var address = new Field { Label = "Address", Type = "url" };
+        var instructions = new TextArea { Label = "Instructions", Rows = 2 };
+        var search = new SearchBox { Label = "Search" };
+        var sheetBody = new StackPanel
+        {
+            Spacing = Tokens.Number("DvSpace3"),
+            Children = { headerValue, address, instructions, search },
+        };
+        var sheet = new Sheet { Title = "Reused sheet", Body = sheetBody };
+        host.Children.Add(sheet);
+
+        var longLine = new string('x', 96);
+        var longLines = string.Join(" ", Enumerable.Repeat("overflow", 40));
+
+        // Round 1: scroll each input past its viewport, close the sheet, then clear while unloaded (Add / Escape order).
+        sheet.Open = true;
+        await WaitForLayout(sheetBody, search);
+
+        await OverflowSheetInput(
+            injector, headerValue, longLine, vertical: false, "Reused password Field (round 1)", failures);
+        await OverflowSheetInput(
+            injector, address, longLine, vertical: false, "Reused text Field (round 1)", failures);
+        await OverflowSheetInput(
+            injector, instructions, longLines, vertical: true, "Reused TextArea (round 1)", failures);
+        await OverflowSheetInput(
+            injector, search, longLine, vertical: false, "Reused SearchBox (round 1)", failures);
+
+        sheet.Open = false;
+        await WaitFor(() => !headerValue.IsLoaded && !instructions.IsLoaded && !search.IsLoaded ? true : null);
+
+        headerValue.Value = string.Empty;
+        address.Value = string.Empty;
+        instructions.Value = string.Empty;
+        search.Value = string.Empty;
+        await Settle(host);
+
+        // Round 2: reopen the same sheet and prove every input shows its caret and typed text inside the viewport.
+        sheet.Open = true;
+        await WaitForLayout(sheetBody, search);
+
+        await VerifyReusedSheetInput(
+            injector, headerValue, "ok", () => headerValue.Value, "Reused password Field (cleared unloaded)", failures);
+        await VerifyReusedSheetInput(
+            injector, address, "ok", () => address.Value, "Reused text Field (cleared unloaded)", failures);
+        await VerifyReusedSheetInput(
+            injector, instructions, "ok", () => instructions.Value, "Reused TextArea (cleared unloaded)", failures);
+        await VerifyReusedSheetInput(
+            injector, search, "ok", () => search.Value, "Reused SearchBox (cleared unloaded)", failures);
+
+        // Round 3: clear while still loaded and immediately close on the same tick (Cancel order).
+        await OverflowSheetInput(
+            injector, headerValue, longLine, vertical: false, "Reused password Field (round 3)", failures);
+        headerValue.Value = string.Empty;
+        sheet.Open = false;
+        await WaitFor(() => !headerValue.IsLoaded ? true : null);
+
+        sheet.Open = true;
+        await WaitForLayout(sheetBody, search);
+        await VerifyReusedSheetInput(
+            injector, headerValue, "ok", () => headerValue.Value, "Reused password Field (cleared on close)", failures);
+
+        sheet.Open = false;
+        await Settle(host);
+        sink.Focus(FocusState.Programmatic);
+    }
+
+    private static async Task OverflowSheetInput(
+        Windows.UI.Input.Preview.Injection.InputInjector injector,
+        FrameworkElement container,
+        string text,
+        bool vertical,
+        string label,
+        List<string> failures)
+    {
+        var input = FirstInput(container);
+        var frame = First<Facet>(container) ?? throw new InvalidOperationException($"{label} has no frame.");
+        await ClickElement(injector, frame);
+
+        TypeText(injector, text);
+        var scrolled = await WaitFor(() =>
+        {
+            var scroller = First<ScrollViewer>(input);
+            if (scroller is null)
+            {
+                return null;
+            }
+
+            var offset = vertical ? scroller.VerticalOffset : scroller.HorizontalOffset;
+            return offset > 10 ? true : null;
+        });
+
+        if (!scrolled)
+        {
+            var scroller = First<ScrollViewer>(input);
+            var h = scroller?.HorizontalOffset ?? -1;
+            var v = scroller?.VerticalOffset ?? -1;
+            failures.Add($"{label} did not scroll during setup (h={h:0.#}, v={v:0.#}).");
+        }
+    }
+
+    private static async Task VerifyReusedSheetInput(
+        Windows.UI.Input.Preview.Injection.InputInjector injector,
+        FrameworkElement container,
+        string typed,
+        Func<string> readBound,
+        string label,
+        List<string> failures)
+    {
+        var input = FirstInput(container);
+        var frame = First<Facet>(container) ?? throw new InvalidOperationException($"{label} has no frame.");
+        await ClickElement(injector, frame);
+
+        if (input.FocusState is FocusState.Unfocused)
+        {
+            failures.Add($"{label} did not take focus after reopening.");
+            return;
+        }
+
+        TypeText(injector, typed);
+        var landed = await WaitFor(() => readBound() == typed ? true : null);
+        if (!landed)
+        {
+            failures.Add(
+                $"{label} took focus ({input.FocusState}) but bound value was \"{readBound()}\" instead of \"{typed}\".");
+            return;
+        }
+
+        await Settle(input);
+        await Task.Delay(50);
+
+        var scroller = First<ScrollViewer>(input);
+        if (scroller is null)
+        {
+            failures.Add($"{label} has no ContentElement ScrollViewer.");
+            return;
+        }
+
+        var origin = scroller.Content is UIElement content
+            ? content.TransformToVisual(scroller).TransformPoint(new Point(0, 0))
+            : new Point(0, 0);
+        var display = First<TextBlock>(scroller);
+        var displayOrigin = display is not null
+            ? display.TransformToVisual(scroller).TransformPoint(new Point(0, 0))
+            : new Point(0, 0);
+
+        if (scroller.HorizontalOffset > 1
+            || scroller.VerticalOffset > 1
+            || origin.X < -1
+            || origin.Y < -1
+            || displayOrigin.X < -1
+            || displayOrigin.Y < -1)
+        {
+            failures.Add(
+                $"{label} stayed scrolled off-screen after reuse (h={scroller.HorizontalOffset:0.#}, v={scroller.VerticalOffset:0.#}, content=({origin.X:0.#},{origin.Y:0.#}), display=({displayOrigin.X:0.#},{displayOrigin.Y:0.#})).");
+        }
+    }
+
+    private static async Task ClickElement(
+        Windows.UI.Input.Preview.Injection.InputInjector injector,
+        FrameworkElement targetArea)
+    {
+        targetArea.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        await Settle(targetArea);
+        await Task.Delay(50);
+
+        var bounds = targetArea.TransformToVisual(null)
+            .TransformBounds(new Rect(0, 0, targetArea.ActualWidth, targetArea.ActualHeight));
+        var tapX = (int)Math.Round(bounds.X + (bounds.Width * 0.5));
+        var tapY = (int)Math.Round(bounds.Y + (bounds.Height * 0.5));
+
+        MouseClick(injector, tapX, tapY);
+        await Settle(targetArea);
+        await Task.Delay(50);
+    }
+
+    private static void MouseClick(Windows.UI.Input.Preview.Injection.InputInjector injector, int x, int y)
+    {
+        var dx = x - mouseX;
+        var dy = y - mouseY;
+        mouseX = x;
+        mouseY = y;
+
+        var move = new Windows.UI.Input.Preview.Injection.InjectedInputMouseInfo
+        {
+            DeltaX = dx,
+            DeltaY = dy,
+            MouseOptions = Windows.UI.Input.Preview.Injection.InjectedInputMouseOptions.Move,
+        };
+        var down = new Windows.UI.Input.Preview.Injection.InjectedInputMouseInfo
+        {
+            MouseOptions = Windows.UI.Input.Preview.Injection.InjectedInputMouseOptions.LeftDown,
+        };
+        var up = new Windows.UI.Input.Preview.Injection.InjectedInputMouseInfo
+        {
+            MouseOptions = Windows.UI.Input.Preview.Injection.InjectedInputMouseOptions.LeftUp,
+        };
+        injector.InjectMouseInput([move]);
+        injector.InjectMouseInput([down]);
+        injector.InjectMouseInput([up]);
+    }
+
+    private static Control FirstInput(DependencyObject root) =>
+        (Control?)First<PasswordBox>(root)
+        ?? (Control?)First<TextBox>(root)
+        ?? throw new InvalidOperationException("Reused sheet input has no TextBox or PasswordBox.");
 
     private static async Task TapAndType(
         Window window,

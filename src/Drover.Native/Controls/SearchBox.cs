@@ -13,11 +13,17 @@ public sealed class SearchBox : Grid
 
     private readonly Icon icon = new() { NameOfIcon = IconName.Search, VerticalAlignment = VerticalAlignment.Center };
 
-    private readonly TextBox input = new() { Template = Styles.Template("DvTextBoxTemplate") };
+    private readonly Grid line = new();
 
     private readonly TextBlock placeholder = Styles.Text(null);
 
+    private TextBox input = new();
+
     private string label = string.Empty;
+
+    private string id = string.Empty;
+
+    private string reported = string.Empty;
 
     private bool focused;
 
@@ -31,41 +37,22 @@ public sealed class SearchBox : Grid
         var padding = Tokens.Number("DvSpace3");
         icon.Margin = new(padding, 0, 0, 0);
 
-        input.FontFamily = Tokens.FontUi;
-        input.FontSize = Tokens.Number("DvText14");
-        input.Padding = new(Tokens.Number("DvSpace2"), 0, padding, 0);
-        input.VerticalAlignment = VerticalAlignment.Center;
-        input.VerticalContentAlignment = VerticalAlignment.Center;
-        input.MinHeight = Targets.Minimum;
-        input.UseSystemFocusVisuals = false;
-        input.IsSpellCheckEnabled = false;
-        input.GotFocus += (_, _) => SetFocused(true);
-        input.StaysWherePressed();
-        input.LostFocus += (_, _) => SetFocused(false);
-        input.TextChanged += (_, _) =>
-        {
-            placeholder.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            ValueChanged?.Invoke(this, EventArgs.Empty);
-        };
-
         placeholder.IsHitTestVisible = false;
         placeholder.VerticalAlignment = VerticalAlignment.Center;
         placeholder.TextTrimming = TextTrimming.CharacterEllipsis;
         placeholder.TextWrapping = TextWrapping.NoWrap;
+        placeholder.Margin = new(padding, 0, padding, 0);
         AutomationProperties.SetAccessibilityView(placeholder, AccessibilityView.Raw);
 
-        var line = new Grid();
         line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        SetColumn(input, 1);
         SetColumn(placeholder, 1);
-        placeholder.Margin = new(padding, 0, padding, 0);
         line.Children.Add(icon);
-        line.Children.Add(input);
-        line.Children.Add(placeholder);
         frame.Children.Add(line);
         Children.Add(frame);
 
+        BuildInput();
+        Unloaded += (_, _) => BuildInput();
         this.WhenShownOrRethemed(Paint);
     }
 
@@ -91,8 +78,12 @@ public sealed class SearchBox : Grid
     /// <summary>What a screen check finds the input by. Empty when it has none.</summary>
     public string Id
     {
-        get => AutomationProperties.GetAutomationId(input);
-        set => AutomationProperties.SetAutomationId(input, value);
+        get => id;
+        set
+        {
+            id = value;
+            AutomationProperties.SetAutomationId(input, value);
+        }
     }
 
     /// <summary>The text in the box.</summary>
@@ -132,6 +123,74 @@ public sealed class SearchBox : Grid
     #endregion
 
     #region Private Methods
+
+    // A managed TextBox unloaded after scrolling can leave Uno's ScrollContentPresenter stranded off-screen
+    // when cleared and reused inside a sheet or dialog. Replacing it on unload keeps every reopened search box
+    // on a fresh scroll viewer.
+    private void BuildInput()
+    {
+        var text = input.Text;
+        focused = false;
+        line.Children.Remove(input);
+        line.Children.Remove(placeholder);
+
+        var current = new TextBox
+        {
+            Template = Styles.Template("DvTextBoxTemplate"),
+            FontFamily = Tokens.FontUi,
+            FontSize = Tokens.Number("DvText14"),
+            Padding = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace3"), 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            MinHeight = Targets.Minimum,
+            UseSystemFocusVisuals = false,
+            IsSpellCheckEnabled = false,
+            Text = text,
+        };
+        current.GotFocus += (_, _) =>
+        {
+            if (ReferenceEquals(input, current))
+            {
+                SetFocused(true);
+            }
+        };
+        current.StaysWherePressed();
+        current.LostFocus += (_, _) =>
+        {
+            if (ReferenceEquals(input, current))
+            {
+                SetFocused(false);
+            }
+        };
+        current.TextChanged += (_, _) =>
+        {
+            if (!ReferenceEquals(input, current))
+            {
+                return;
+            }
+
+            placeholder.Visibility = current.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (reported != current.Text)
+            {
+                reported = current.Text;
+                ValueChanged?.Invoke(this, EventArgs.Empty);
+            }
+        };
+
+        input = current;
+        reported = text;
+        AutomationProperties.SetName(current, label);
+        if (!string.IsNullOrEmpty(id))
+        {
+            AutomationProperties.SetAutomationId(current, id);
+        }
+
+        placeholder.Visibility = text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SetColumn(current, 1);
+        line.Children.Add(current);
+        line.Children.Add(placeholder);
+        Paint();
+    }
 
     private void SetFocused(bool value)
     {

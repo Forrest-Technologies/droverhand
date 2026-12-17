@@ -56,7 +56,11 @@ public sealed class Field : StackPanel
         BuildInput();
         IsEnabledChangedBridge();
         Loaded += (_, _) => RegisterForPasswordManagers();
-        Unloaded += (_, _) => UnregisterForPasswordManagers();
+        Unloaded += (_, _) =>
+        {
+            UnregisterForPasswordManagers();
+            ResetInput();
+        };
         this.WhenShownOrRethemed(Paint);
     }
 
@@ -169,28 +173,58 @@ public sealed class Field : StackPanel
 
     #region Private Methods
 
+    // A managed TextBox or PasswordBox unloaded after scrolling can leave Uno's ScrollContentPresenter
+    // stranded off-screen when cleared and reused inside a sheet or dialog. Replacing it on unload keeps
+    // every reopened field on a fresh scroll viewer.
+    private void ResetInput()
+    {
+        if (input is TextBox or PasswordBox)
+        {
+            BuildInput();
+        }
+    }
+
     private void BuildInput()
     {
+        focused = false;
         frame.Children.Remove(input);
         frame.Children.Remove(placeholder);
 
-        input = MakeInput();
-        input.FontFamily = Tokens.FontUi;
-        input.FontSize = Tokens.Number("DvText14");
-        input.Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0);
-        input.VerticalAlignment = VerticalAlignment.Center;
-        input.VerticalContentAlignment = VerticalAlignment.Center;
-        input.MinHeight = Targets.Minimum;
-        input.UseSystemFocusVisuals = false;
-        input.GotFocus += (_, _) => SetFocused(true);
-        input.StaysWherePressed();
-        input.LostFocus += (_, _) => SetFocused(false);
-        input.KeyDown += (_, key) =>
+        var current = MakeInput();
+        input = current;
+        current.FontFamily = Tokens.FontUi;
+        current.FontSize = Tokens.Number("DvText14");
+        current.Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0);
+        current.VerticalAlignment = VerticalAlignment.Center;
+        current.VerticalContentAlignment = VerticalAlignment.Center;
+        current.MinHeight = Targets.Minimum;
+        current.UseSystemFocusVisuals = false;
+        current.GotFocus += (_, _) =>
         {
+            if (ReferenceEquals(input, current))
+            {
+                SetFocused(true);
+            }
+        };
+        current.StaysWherePressed();
+        current.LostFocus += (_, _) =>
+        {
+            if (ReferenceEquals(input, current))
+            {
+                SetFocused(false);
+            }
+        };
+        current.KeyDown += (_, key) =>
+        {
+            if (!ReferenceEquals(input, current))
+            {
+                return;
+            }
+
             if (key.Key is VirtualKey.Enter)
             {
 #if ANDROID
-                if (input is AndroidTextEditor)
+                if (current is AndroidTextEditor)
                 {
                     key.Handled = true;
                 }
@@ -199,15 +233,15 @@ public sealed class Field : StackPanel
             }
         };
 #if ANDROID
-        if (input is AndroidTextEditor)
+        if (current is AndroidTextEditor)
         {
             frame.Children.Add(placeholder);
-            frame.Children.Add(input);
+            frame.Children.Add(current);
         }
         else
 #endif
         {
-            frame.Children.Add(input);
+            frame.Children.Add(current);
             frame.Children.Add(placeholder);
         }
         Describe();
@@ -220,8 +254,20 @@ public sealed class Field : StackPanel
         if (AndroidEditor() is { } editor)
         {
             editor.Text = Value;
-            editor.TextChanged += (_, _) => Take(editor.Text);
-            editor.Submitted += (_, _) => Submit();
+            editor.TextChanged += (_, _) =>
+            {
+                if (ReferenceEquals(input, editor))
+                {
+                    Take(editor.Text);
+                }
+            };
+            editor.Submitted += (_, _) =>
+            {
+                if (ReferenceEquals(input, editor))
+                {
+                    Submit();
+                }
+            };
             return editor;
         }
 
@@ -234,7 +280,13 @@ public sealed class Field : StackPanel
                 Password = Value,
                 InputScope = Scope(DesktopScope()),
             };
-            box.PasswordChanged += (_, _) => Take(box.Password);
+            box.PasswordChanged += (_, _) =>
+            {
+                if (ReferenceEquals(input, box))
+                {
+                    Take(box.Password);
+                }
+            };
             return box;
         }
 
@@ -245,7 +297,13 @@ public sealed class Field : StackPanel
             InputScope = Scope(DesktopScope()),
             IsSpellCheckEnabled = Type is not ("url" or "email" or "number"),
         };
-        text.TextChanged += (_, _) => Take(text.Text);
+        text.TextChanged += (_, _) =>
+        {
+            if (ReferenceEquals(input, text))
+            {
+                Take(text.Text);
+            }
+        };
         return text;
     }
 
