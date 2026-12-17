@@ -120,7 +120,7 @@ A permission the person refused: the control that needs it shows a `StatusNote` 
 
 ### Icon and launch screen
 
-The app icon is the DroverHand mark, the wedge head with its visor cut out, in `text` on `bg-0`, with no text and no border. The launch screen is `bg-0` with the mark centered at 64 pt, in both appearances. Nothing animates on launch.
+The app icon comes from the iOS AppIcon catalog in the brand kit. The launch screen centers the full DroverHand mark on `bg-0` in both appearances. Nothing animates on launch.
 
 ## Layout at each width
 

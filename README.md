@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="docs/drover.svg" width="72" height="72" alt="The DroverHand mark: a cut-corner bot head with a lit visor" />
-</p>
-
-<h1 align="center">DroverHand</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brandkit/01-logos/svg/horizontal-dark.svg" />
+    <img src="assets/brandkit/01-logos/svg/horizontal-light.svg" width="430" alt="DroverHand" />
+  </picture>
+</h1>
 
 <p align="center"><strong>A crew of AI bots you run on your own server.</strong></p>
 

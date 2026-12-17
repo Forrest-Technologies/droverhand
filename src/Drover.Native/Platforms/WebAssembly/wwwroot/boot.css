@@ -16,18 +16,14 @@ html[data-theme="light"] .uno-loader {
     background-color: #F6F6F7;
 }
 
-/* The mark is drawn light, for a dark surface. */
-html[data-theme="light"] .uno-loader .logo {
-    filter: invert(1);
+.uno-loader .logo {
+    width: 96px;
+    height: 96px;
 }
 
 @media (prefers-color-scheme: light) {
     html:not([data-theme]),
     html:not([data-theme]) .uno-loader {
         background-color: #F6F6F7;
-    }
-
-    html:not([data-theme]) .uno-loader .logo {
-        filter: invert(1);
     }
 }

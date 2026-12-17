@@ -22,7 +22,7 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
 
     private const string RootPage = "<!DOCTYPE html><title>Client at the root</title><link rel=\"manifest\" href=\"/manifest.webmanifest\">";
 
-    private static readonly string[] icons = ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "icon.svg"];
+    private static readonly string[] icons = ["icon-192.png", "icon-512.png", "maskable-192.png", "maskable-512.png", "favicon.svg"];
 
     private readonly string profile = Directory.CreateTempSubdirectory("drover-installed-app-").FullName;
 
@@ -227,10 +227,13 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
     private static string ClientManifest() =>
         Path.Combine(Repository.NativeFolder, "Platforms", "WebAssembly", "wwwroot", "manifest.webmanifest");
 
-    private static IResult WebFile(string name) =>
-        icons.Contains(name)
-            ? Results.File(Path.Combine(Repository.Root, "src", "Shared", "Web", name), name.EndsWith(".svg", StringComparison.Ordinal) ? "image/svg+xml" : "image/png")
-            : Results.NotFound();
+    private static IResult WebFile(string name)
+    {
+        // The original install used a different name for the maskable image.
+        var file = name is "icon-maskable-512.png" ? "maskable-512.png" : name;
+        var type = file.EndsWith(".svg", StringComparison.Ordinal) ? "image/svg+xml" : "image/png";
+        return icons.Contains(file) ? Results.File(Path.Combine(Repository.WebIcons, file), type) : Results.NotFound();
+    }
 
     #endregion
 }

@@ -1,0 +1,30 @@
+:root {
+  --dh-navy: #0B1022;
+  --dh-cyan: #00E5FF;
+  --dh-blue: #4A7BFF;
+  --dh-purple: #A855F7;
+  --dh-slate: #E5E7EB;
+  --dh-white: #FFFFFF;
+  --dh-cyan-on-light: #007C9C;
+  --dh-blue-on-light: #3265DD;
+  --dh-purple-on-light: #8541D9;
+  --dh-ink-muted: #40516B;
+  --dh-gradient: linear-gradient(135deg, var(--dh-cyan), var(--dh-blue) 52%, var(--dh-purple));
+  --dh-gradient-on-light: linear-gradient(135deg, var(--dh-cyan-on-light), var(--dh-blue-on-light) 52%, var(--dh-purple-on-light));
+  --dh-font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --dh-font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --dh-radius-sm: 8px;
+  --dh-radius-md: 16px;
+  --dh-radius-lg: 24px;
+  --dh-space: 4px;
+  --dh-surface: var(--dh-white);
+  --dh-text: var(--dh-navy);
+  --dh-text-muted: var(--dh-ink-muted);
+  --dh-accent: var(--dh-cyan-on-light);
+}
+[data-theme="dark"] {
+  --dh-surface: var(--dh-navy);
+  --dh-text: var(--dh-white);
+  --dh-text-muted: var(--dh-slate);
+  --dh-accent: var(--dh-cyan);
+}

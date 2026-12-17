@@ -41,7 +41,7 @@ try {
     Add-Type -AssemblyName System.Drawing
     $assetDirectory = Join-Path $stage "Assets"
     New-Item $assetDirectory -ItemType Directory -Force | Out-Null
-    $sourceImage = [System.Drawing.Image]::FromFile((Resolve-Path "src/Shared/Web/icon-512.png"))
+    $sourceImage = [System.Drawing.Image]::FromFile((Resolve-Path "assets/brandkit/03-platforms/web/icon-512.png"))
     try {
         foreach ($asset in @(
             @{ Name = "StoreLogo.png"; Size = 50 },

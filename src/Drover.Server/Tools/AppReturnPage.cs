@@ -22,7 +22,7 @@ public static class AppReturnPage
                 <meta name="color-scheme" content="dark light" />
                 <meta http-equiv="refresh" content="0;url={address}" />
                 <title>Return to DroverHand</title>
-                <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+                <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
                 <link rel="stylesheet" href="/boot.css" />
             </head>
             <body>

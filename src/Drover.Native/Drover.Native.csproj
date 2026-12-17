@@ -46,9 +46,27 @@
          still asks for the device's culture by name at startup; this lets it have one, with invariant data. -->
     <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
 
+    <BrandPlatforms>../../assets/brandkit/03-platforms</BrandPlatforms>
+    <UnoSplashScreenFile>$(BrandPlatforms)/macos/DroverHand.iconset/icon_256x256.png</UnoSplashScreenFile>
+    <UnoSplashScreenBaseSize>96,96</UnoSplashScreenBaseSize>
+
     <!-- Dark until a person chooses otherwise, from the first frame: the first surface of the default theme. -->
     <UnoSplashScreenBackgroundColor>#16181C</UnoSplashScreenBackgroundColor>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(BrandPlatforms)/web/favicon-48.png" LogicalName="Drover.Mark.png" />
+    <EmbeddedResource Include="$(UnoSplashScreenFile)" LogicalName="Drover.Splash.png" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'">
+    <ApplicationIcon>$(BrandPlatforms)/windows/DroverHand.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
+    <ImageAsset Include="$(BrandPlatforms)/ios/AppIcon.appiconset/*"
+                Link="Assets.xcassets/AppIcon.appiconset/%(Filename)%(Extension)" />
+  </ItemGroup>
 
   <PropertyGroup Condition="'$(DroverReleaseVersion)' != ''">
     <ApplicationDisplayVersion>$(DroverReleaseVersion)</ApplicationDisplayVersion>
@@ -180,11 +198,11 @@
     <Compile Include="../Shared/Transport/AntiforgeryHandler.cs" Link="Transport/AntiforgeryHandler.cs" />
   </ItemGroup>
 
-  <!-- The page's start script, the cookie reader, notifications, the service worker, and the icons are in
+  <!-- The page's start script, the cookie reader, notifications, and the service worker are in
        src/Shared/Web: the stored theme from the first frame, a new build that takes over and reloads the page unless
        the person is writing, and notifications through the worker. -->
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'browserwasm'">
-    <Content Include="../Shared/Web/*.js;../Shared/Web/*.png;../Shared/Web/*.svg" Exclude="../Shared/Web/service-worker.published.js">
+    <Content Include="../Shared/Web/*.js;$(BrandPlatforms)/web/*.png;$(BrandPlatforms)/web/favicon.*" Exclude="../Shared/Web/service-worker.published.js">
       <Link>%(Filename)%(Extension)</Link>
       <UnoDeploy>Root</UnoDeploy>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -281,7 +299,8 @@
        framework's names are in Platforms/Android/AndroidShims.cs. -->
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
     <Compile Include="../Shared/Android/*.cs" Link="Platforms/Android/Shared/%(Filename)%(Extension)" />
-    <AndroidResource Include="../Shared/Android/drover_notification.xml" Link="Platforms/Android/Resources/drawable/drover_notification.xml" />
+    <AndroidResource Include="$(BrandPlatforms)/android/res/**/*"
+                     Link="Platforms/Android/Resources/%(RecursiveDir)%(Filename)%(Extension)" />
     <Using Include="Android.App" />
     <Using Include="Android.Content" />
     <Using Include="Android.Content.PM" />

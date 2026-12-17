@@ -7,6 +7,8 @@ public static class Repository
 
     public static string Root { get; } = FindRoot();
 
+    public static string WebIcons => Path.Combine(Root, "assets", "brandkit", "03-platforms", "web");
+
     public static string NativeFolder => Path.Combine(Root, "src", "Drover.Native");
 
     /// <summary>The view models and words the native client draws from.</summary>

@@ -1,18 +1,13 @@
 namespace Drover.Native.Controls;
 
-/// <summary>
-/// The Drover mark: the lead of the crew, the wedge head cocked, with the visor cut out of the head so it holds in
-/// one color. It is decoration beside the word "Drover", so it has no name of its own.
-/// </summary>
+/// <summary>The wordmark supplies the name in a header. The splash supplies its own accessible name.</summary>
 public sealed class DroverMark : SKCanvasElement
 {
     #region Private Fields
 
-    private const float Grid = 64;
+    private static readonly SKImage compact = ReadMark("Drover.Mark.png");
 
-    private const float Tilt = -7;
-
-    private static readonly string[] parts = ["M12 14L52 14L56.2 27.5L9.6 21.7Z", "M7.2 30.4L53.8 36.2L44 55L20 55Z"];
+    private static readonly SKImage full = ReadMark("Drover.Splash.png");
 
     #endregion
 
@@ -23,37 +18,28 @@ public sealed class DroverMark : SKCanvasElement
         IsHitTestVisible = false;
         AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
         Width = Height = Tokens.Number("DvMark");
-        this.WhenShownOrRethemed(Invalidate);
     }
 
     #endregion
 
-    #region Properties
+    #region Overrides
 
-    public static readonly DependencyProperty ForegroundProperty =
-        Dp.Register<DroverMark, Brush?>(nameof(Foreground), null, mark => mark.Invalidate());
-
-    /// <summary>The color of the mark. The text color when not set.</summary>
-    public Brush? Foreground
+    protected override void RenderOverride(SKCanvas canvas, Size area)
     {
-        get => (Brush?)GetValue(ForegroundProperty);
-        set => SetValue(ForegroundProperty, value);
+        var mark = area.Width >= Tokens.Number("DvMarkSplash") ? full : compact;
+        var bounds = new SKRect(0, 0, (float)area.Width, (float)area.Height);
+        canvas.DrawImage(mark, bounds, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
     }
 
     #endregion
 
     #region Private Methods
 
-    protected override void RenderOverride(SKCanvas canvas, Size area)
+    private static SKImage ReadMark(string name)
     {
-        var color = (Foreground as SolidColorBrush)?.Color ?? Tokens.Color(this, "DvText");
-        canvas.Scale((float)area.Width / Grid);
-        canvas.RotateDegrees(Tilt, 32, 36);
-
-        foreach (var part in parts)
-        {
-            ShapePainter.Fill(canvas, new SvgPath(part, null), color.ToSkia());
-        }
+        using var stream = typeof(DroverMark).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"Missing app mark {name}.");
+        return SKImage.FromEncodedData(stream);
     }
 
     #endregion

@@ -64,7 +64,7 @@ public static class ModelSignInReturnEndpoint
                 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
                 <meta name="color-scheme" content="dark light" />
                 <title>{(signedIn ? "Signed in" : "Sign-in did not finish")}</title>
-                <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+                <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
                 <link rel="stylesheet" href="/boot.css" />
             </head>
             <body>

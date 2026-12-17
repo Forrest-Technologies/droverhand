@@ -58,6 +58,8 @@ FROM dependencies AS build
 # Only the server's project graph is built: no tests, no app host.
 COPY BannedSymbols.txt .editorconfig ./
 COPY tools tools
+COPY assets/brandkit/03-platforms/web assets/brandkit/03-platforms/web
+COPY assets/brandkit/03-platforms/macos/DroverHand.iconset/icon_256x256.png assets/brandkit/03-platforms/macos/DroverHand.iconset/
 COPY src src
 RUN dotnet publish src/Drover.Server/Drover.Server.csproj \
     --no-restore -c Release -o /app/publish \

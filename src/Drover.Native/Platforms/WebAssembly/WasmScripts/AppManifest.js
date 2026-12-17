@@ -2,5 +2,5 @@
 // one the loader asks another site for a picture, which the content security policy refuses.
 var UnoAppManifest = {
     displayName: "DroverHand",
-    splashScreenImage: "splash_screen.png"
+    splashScreenImage: "icon_256x256.png"
 }

@@ -327,7 +327,7 @@ Every component of the retired web client has a control of the same name in `src
 | `Dialog` | `Open` (two-way), `Title`, `Body`, `Actions` |
 | `Disclosure` | `Title`, `Summary`, `SummaryLines`, `Status`, `Open` (two-way), `Body`, `Edge` (a color token, in place of the web's `Class`), `Running`, `Dense` (a section in a conversation: less room around its line, and a one-line summary stands on the title's line and stays there while the section is open), `CopyText` and `CopyLabel` (a copy icon in the top right corner, beside the control that opens the section). It opens and closes through `Fold` |
 | `Fold` (native only) | `Child`, `IsOpen`, `Show(open, eased)`, `Closed`. What opens under a line. It takes the height of what it holds times how far open it is and clips the rest, over `DvDur2` through `Motion.Ease`, so what is under it moves with it. What it holds is measured at full height throughout, so text arriving while it moves does not make it jump. Not eased with reduced motion, or before it is on the screen. `Disclosure`, `WorkLedger` and `LedgerRow` open through it, and what they hold leaves the tree when `Closed` is raised |
-| `DroverMark` | `Foreground` |
+| `DroverMark` | Compact beside the name, full size on `Splash`. Both images are embedded from `assets/brandkit/03-platforms`. |
 | `EmptyState` | `Title`, `Cause`, `ActionLabel`, `ActionHref`, `ActionCommand` or the `Action` event |
 | `Field` | `Label`, `Value` (two-way), `Type`, `Placeholder`, `Hint`, `Error`, `Disabled`, `MaxLength` (the web's `maxlength`), `Autofill` (the web's `autocomplete`), the `Submitted` event |
 | `Icon` | `NameOfIcon` (the web's `Name`), `Size`, `Foreground`, `ColorToken`. Drawn from `IconShapes` |

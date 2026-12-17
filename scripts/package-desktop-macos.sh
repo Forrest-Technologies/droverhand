@@ -62,7 +62,7 @@ for asset in "$resources"/Assets* "$resources"/Uno.Fonts.* "$resources"/*.png; d
     ln -s "../${asset##*/}" "$resources/Resources/"
   fi
 done
-install -m 0644 src/Shared/Web/icon-512.png "$app/Contents/Resources/drover.png"
+install -m 0644 assets/brandkit/03-platforms/macos/DroverHand.icns "$app/Contents/Resources/DroverHand.icns"
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -71,7 +71,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleDisplayName</key><string>DroverHand</string>
   <key>CFBundleExecutable</key><string>Drover.Native</string>
-  <key>CFBundleIconFile</key><string>drover.png</string>
+  <key>CFBundleIconFile</key><string>DroverHand.icns</string>
   <key>CFBundleIdentifier</key><string>com.forresttechnologies.drover.client</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>DroverHand</string>

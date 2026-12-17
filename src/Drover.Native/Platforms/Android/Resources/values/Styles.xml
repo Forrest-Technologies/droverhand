@@ -4,11 +4,11 @@
     <item name="android:windowBackground">@color/uno_splash_color</item>
   </style>
 
-  <!-- uno_splash_color and uno_splash_image are generated from Assets/Splash at build time. -->
+  <!-- uno_splash_color and uno_splash_image are generated from the brand kit at build time. -->
   <style name="Theme.App.Starting" parent="Theme.SplashScreen">
     <item name="android:windowSplashScreenBackground">@color/uno_splash_color</item>
     <item name="android:windowBackground">@drawable/uno_splash_image</item>
-    <item name="android:windowSplashScreenAnimatedIcon">@drawable/uno_splash_image</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
     <item name="postSplashScreenTheme">@style/AppTheme</item>
   </style>
 </resources>
