@@ -28,6 +28,7 @@ the server's floors for confirming completion and selecting an action, target or
 | `hint`, `id` | Conditional instructions for the normal route, and a name for the step in the result. |
 | `recovery` | A safe alternate route the pilot can try once when the step gets stuck. The original completion check and plan limits still apply. |
 | `recoveryExpect` | An optional visible checkpoint that ends backtracking and resumes the original step. |
+| `holdMs` | Duration of a sustained press the decision model can choose, from 1 to 5,000 milliseconds. Use with `intent` and `expect` on a step without `do` or `collect`. |
 | `routine` | The primary model has checked that an exact move has no persistent or external effect. Only marked routine moves can skip live decision classification. |
 | `do` | An exact move, when the bot already knows it: `tap`, `double_tap`, `right_click`, `long_press`, `hold`, `swipe`, `drag`, `pinch_in`, `pinch_out`, `touch`, `type`, `key`, `scroll`, `wait`. A step with `do` and `routine` can run directly on the device. Other moves use the decision path. |
 | `on`, `x` and `y` | Where: the words on the control, or a point in the last picture of the window. With neither, a touch lands in the middle of the window. |
@@ -146,6 +147,18 @@ A kind that locates gets one locate question. A kind that only reads pictures pi
 **Picture size is chosen for the model.** The look job carries a longest side and a JPEG quality. A smaller picture is fewer bytes to upload and fewer tokens to read, which is most of a tick's time. Answers are fractions, and the computer clicks by the picture it last sent for that window, so a smaller picture still lands on the right place. An older computer ignores both fields and sends its usual PNG, which is used as it is.
 
 A box comes back even when the thing asked for is not in the picture, so a yes or no question ("is it visible") stands beside every locate question, and both must pass.
+
+## Sustained presses
+
+A step with `holdMs` lets the decision model select a sustained press from the live accessibility tree or image.
+The pilot gates the complete stroke as a click, sends it as one device touch, and asks for the next screen in the
+same job without the fixed settle delay. A hold releases at the end of its duration. The next decision can select
+another hold or wait with the control released. On a connector that rejects the queue, the pilot returns its
+refusal. If an exact hold reaches the decision path, only a hold can replace its press.
+
+The Android companion's accessibility screenshot path spaces captures by 350 ms on Android 12 and later and 1,100
+ms on Android 11. End-to-end visual feedback also includes gesture, transport and model time. Continuous hold
+across decisions requires a device-side continuation with a bounded lease and release on pause or expiry.
 
 ## The watcher
 

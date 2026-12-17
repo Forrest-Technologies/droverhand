@@ -62,6 +62,8 @@ public sealed record PilotStep(
 
     public string? RecoveryExpect { get; init; }
 
+    public int? HoldMs { get; init; }
+
     public bool Routine { get; init; }
 
     #endregion
@@ -244,8 +246,24 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
             Stated = stated is not null,
             Recovery = Line(item, "recovery", MaxStepCharacters),
             RecoveryExpect = Line(item, "recoveryExpect", MaxStepCharacters),
+            HoldMs = ReadHoldMs(item, number, move, collect),
             Routine = item.TryGetProperty("routine", out var routine) && routine.ValueKind is JsonValueKind.True,
         };
+    }
+
+    private static int? ReadHoldMs(JsonElement item, int number, PilotMove? move, PilotCollect? collect)
+    {
+        if (!item.TryGetProperty("holdMs", out var value))
+        {
+            return null;
+        }
+
+        return move is null && collect is null
+            && value.ValueKind is JsonValueKind.Number && value.TryGetInt32(out var duration)
+            && duration is >= 1 and <= ScreenPilot.MaxAdaptiveHoldMs
+            ? duration
+            : throw new BuiltinToolException(
+                $"Step {number}: holdMs must be 1 to {ScreenPilot.MaxAdaptiveHoldMs} ms on a step without do or collect.");
     }
 
     private static PilotCollect? ReadCollect(JsonElement step, int number)

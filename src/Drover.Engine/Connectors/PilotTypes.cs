@@ -33,6 +33,7 @@ public enum PilotEnd
 public enum PilotVerb
 {
     Click,
+    Hold,
     Type,
     Enter,
     ScrollDown,
@@ -42,7 +43,14 @@ public enum PilotVerb
 
 
 /// <summary>One action for the computer: on an element of the tree just read, or at a point of the picture just taken.</summary>
-public sealed record PilotAction(PilotVerb Verb, string Window, string? Element, int? X, int? Y, string? Text);
+public sealed record PilotAction(PilotVerb Verb, string Window, string? Element, int? X, int? Y, string? Text)
+{
+    #region Properties
+
+    public int HoldMs { get; init; }
+
+    #endregion
+}
 
 
 /// <summary>
@@ -89,7 +97,14 @@ public sealed record PilotDevice(
 
 
 /// <summary>Actions for the computer to carry out in order without asking between them, and whether a picture is wanted after.</summary>
-public sealed record PilotBatch(string Window, IReadOnlyList<LocalScreenQueueStep> Steps, bool Picture);
+public sealed record PilotBatch(string Window, IReadOnlyList<LocalScreenQueueStep> Steps, bool Picture)
+{
+    #region Properties
+
+    public bool ReadImmediately { get; init; }
+
+    #endregion
+}
 
 
 /// <summary>

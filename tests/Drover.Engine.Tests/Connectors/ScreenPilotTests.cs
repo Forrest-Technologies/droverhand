@@ -550,6 +550,132 @@ public sealed class ScreenPilotTests
 
     #endregion
 
+    #region Adaptive Holds
+
+    [Fact]
+    public async Task A_live_game_step_sends_a_timed_stroke_at_the_control_the_model_sees()
+    {
+        var rig = new Rig { Tree = null, ReadsPictures = true, LocatesInPictures = true };
+        rig.Device.OnQueue = batch => new(true, 1, ScreenQueueStops.Done, new PilotAnswer(true)
+        {
+            Picture = new DecisionPicture([1, 2, 3], "image/jpeg"),
+            Width = 480,
+            Height = 320,
+        });
+        rig.Judge = request => rig.Device.Batches.Count == 0
+            ? With(Answers(request, verb: "hold", seen: 0.95), "spot",
+                new DecisionResult { Box = new DecisionBox(0.6, 0.7, 0.9, 0.9, 0.95) })
+            : Answers(request, done: 0.99);
+        LocalScreenQueueStep? gated = null;
+        rig.MayStep = step =>
+        {
+            gated = step;
+            return null;
+        };
+
+        var outcome = await rig.Fly(Plan(
+            Step("Hold the gas when the road climbs", "The car has cleared the hill") with { HoldMs = 750 }));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        var batch = rig.Device.Batches.Should().ContainSingle().Subject;
+        batch.ReadImmediately.Should().BeTrue();
+        batch.Picture.Should().BeTrue();
+        var sent = batch.Steps.Should().ContainSingle().Subject;
+        sent.Should().Be(gated);
+        sent.Do.Should().Be(ScreenQueueActions.Touch);
+        var stroke = sent.Strokes.Should().ContainSingle().Subject;
+        stroke.Ms.Should().Be(750);
+        stroke.Points.Should().ContainSingle().Which.Should().Be(new LocalScreenPoint(X: 360, Y: 256));
+        rig.Device.Acts.Should().BeEmpty();
+        rig.Device.Looks.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_fresh_picture_can_change_the_control_while_the_pilot_keeps_the_plan()
+    {
+        var rig = new Rig { ReadsPictures = true, LocatesInPictures = true };
+        rig.Device.OnQueue = batch => new(true, 1, ScreenQueueStops.Done, new PilotAnswer(true)
+        {
+            Tree = DesktopTree,
+            Picture = new DecisionPicture([2, 3, 4], "image/jpeg"),
+            Width = 480,
+            Height = 320,
+        });
+        rig.Judge = request => rig.Device.Batches.Count switch
+        {
+            0 => With(Answers(request, verb: "hold", seen: 0.95), "spot",
+                new DecisionResult { Box = new DecisionBox(0.6, 0.7, 0.9, 0.9, 0.95) }),
+            1 => With(Answers(request, verb: "hold", seen: 0.95), "spot",
+                new DecisionResult { Box = new DecisionBox(0.1, 0.7, 0.4, 0.9, 0.95) }),
+            _ => Answers(request, done: 0.99),
+        };
+
+        var outcome = await rig.Fly(Plan(
+            Step("Use gas uphill and brake when descending", "The hill is clear") with { HoldMs = 600 }));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Batches.Select(batch => batch.Steps.Single().Strokes!.Single().Points.Single().X)
+            .Should().Equal(360, 120);
+        rig.Model.Requests.Should().HaveCount(3);
+        rig.Model.Requests[0].State.Should().ContainKey("screen");
+        rig.Device.Looks.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task An_exact_hold_that_needs_live_classification_cannot_turn_into_a_tap()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+        rig.Judge = request => rig.Device.Batches.Count == 0
+            ? Answers(request, target: "c1", verb: "hold")
+            : Answers(request, done: 0.99);
+        var step = Exact("Hold Gas", new("hold") { On = "Gas", Ms = 1_500 }) with { Routine = false };
+
+        var outcome = await rig.Fly(Plan(step));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        var verbs = rig.Model.Requests[0].Questions.Single(question => question.Name == "verb").Choices;
+        verbs.Should().Contain("hold").And.NotContain("click");
+        rig.Device.Batches.Single().Steps.Single().Strokes!.Single().Ms.Should().Be(1_500);
+    }
+
+    [Fact]
+    public async Task A_hold_that_no_longer_fits_after_the_gate_is_not_sent()
+    {
+        var rig = new Rig { Judge = request => Answers(request, target: "c1", verb: "hold") };
+        rig.Device.OnQueue = batch => Ran(batch, batch.Steps.Count);
+        rig.MayStep = _ =>
+        {
+            rig.Time.Advance(TimeSpan.FromMilliseconds(400));
+            return null;
+        };
+        var step = Step("Hold the gas", "The hill is clear") with { HoldMs = 750 };
+
+        var outcome = await rig.Fly(Plan(step) with { Seconds = 1 });
+
+        outcome.Reason.Should().Be(PilotEnd.Budget);
+        rig.Device.Batches.Should().BeEmpty();
+        rig.Device.Acts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_connector_refusal_of_a_sustained_press_cannot_fall_back_to_a_tap()
+    {
+        var rig = new Rig();
+        rig.Device.OnQueue = _ => new(false, 0, ScreenQueueStops.Refused, new(false, "Update this companion."));
+        rig.Judge = request => Answers(request, target: "c1", verb: "hold");
+        var step = Step("Hold the gas", "The hill is clear") with { HoldMs = 750 };
+
+        var outcome = await rig.Fly(Plan(step));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        outcome.Note.Should().Be("Update this companion.");
+        rig.Device.Acts.Should().BeEmpty();
+        rig.Device.Batches.Should().ContainSingle();
+    }
+
+    #endregion
+
     #region Plan Guidance and Recovery
 
     [Fact]
@@ -1687,7 +1813,7 @@ public sealed class ScreenPilotTests
         public bool LocatesInPictures { get; set; }
 
         public IReadOnlySet<PilotVerb> Offered { get; set; } =
-            new HashSet<PilotVerb> { PilotVerb.Click, PilotVerb.Type, PilotVerb.Enter, PilotVerb.ScrollDown, PilotVerb.ScrollUp };
+            new HashSet<PilotVerb> { PilotVerb.Click, PilotVerb.Hold, PilotVerb.Type, PilotVerb.Enter, PilotVerb.ScrollDown, PilotVerb.ScrollUp };
 
         public Func<PilotAction, string?> MayAct { get; set; } = _ => null;
 
