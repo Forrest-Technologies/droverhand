@@ -148,7 +148,7 @@ public sealed class LocalPilot(
     private static string ToolOf(PilotVerb verb) =>
         verb switch
         {
-            PilotVerb.Click => LocalScreenTools.ClickName,
+            PilotVerb.Click or PilotVerb.Hold => LocalScreenTools.ClickName,
             PilotVerb.Type => LocalScreenTools.TypeName,
             PilotVerb.Enter => LocalScreenTools.KeyName,
             _ => LocalScreenTools.ScrollName,
@@ -311,7 +311,7 @@ public sealed class LocalPilot(
         var settings = options.Value;
         var request = new LocalScreenQueueJob(seat.Run, seat.Conversation, batch.Window, batch.Steps, seat.Bot)
         {
-            SettleMs = (int)Math.Clamp(settings.Settle.TotalMilliseconds, 0, 2000),
+            SettleMs = batch.ReadImmediately ? 0 : (int)Math.Clamp(settings.Settle.TotalMilliseconds, 0, 2000),
             Picture = batch.Picture,
             Side = batch.Picture ? Math.Clamp(settings.PictureSide, ConnectorLimits.MinPictureSide, ConnectorLimits.MaxPictureSide) : null,
             Quality = batch.Picture && settings.PictureQuality is >= 1 and <= 100 ? settings.PictureQuality : null,

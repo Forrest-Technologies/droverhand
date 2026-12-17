@@ -42,7 +42,7 @@ public static class PilotMoves
 
     public const string MixSentence = "a step that uses a point (x and y) cannot also wait for words (see, gone, on, toOn). Use two steps.";
 
-    private const int LongPressMs = 650;
+    public const int LongPressMs = 650;
 
     private const int SwipeMs = 250;
 

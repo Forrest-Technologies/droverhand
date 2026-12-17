@@ -51,8 +51,9 @@ public static class LocalScreenTools
         Do not click, type, press keys, scroll or read screen after screen one call at a time: that is slow, and the
         person is waiting. Open the app or link, read the window once to learn it, then hand everything that follows
         to one local_pilot call. Give the goal, relevant context and rules in guidance, and all anticipated steps.
-        Use hints for ordinary if/then branches and recovery for backtracking within a step. Mark writes,
-        submits and destructive actions commit. Include exact moves for known routine controls, and a
+        Use hints for ordinary if/then branches and recovery for backtracking within a step. For a game whose
+        controls change with the screen, use a step with holdMs, intent and expect. Let the fast model aim and hold
+        the control between screen reads. Mark writes, submits and destructive actions commit. Include exact moves for known routine controls, and a
         collect step for anything to find or compare in a list, a feed or search results. When several computers
         are connected, name the one you mean in computer on the first call. Use the single screen tools only for
         the one step local_pilot handed back (a commit step, needs_planner, needs_person), then go back to
@@ -387,8 +388,10 @@ public static class LocalScreenTools
             the decision model reads every line, scrolls, and reads on, for as many screens as you ask. The result
             brings back the lines that fit (collected) and the ones it was not sure of (unsure), which are the only
             ones left for you to judge.
-            For a game or an app that draws its own controls, act by x and y, and use hold with ms to keep a finger
-            down. Text to type comes only from a step's inputs. Mark commit true on writes, sends, payments, purchases, deletes,
+            For changing game controls, give a step with holdMs (for example 750), intent, and expect. The
+            decision model can use fresh pictures to choose a control to hold for that duration or wait with the
+            finger released. Use do=hold, routine=true, x, y and ms for a known safe control at a fixed point
+            in the last picture. For supervised exact holds, keep the duration and any wait within five seconds. Text to type comes only from a step's inputs. Mark commit true on writes, sends, payments, purchases, deletes,
             submits, permission changes and publishing: the plan stops before it and you do that step yourself. The result says
             why it stopped (done, stuck, needs_planner, needs_person, person_took_over, steered, budget,
             device_gone), at which step, and the screen then, so you need no look to go on. {NeverAPassword} {Untrusted}
@@ -424,6 +427,7 @@ public static class LocalScreenTools
                             },
                             "required": ["keep"]
                         },
+                        "holdMs": { "type": "integer", "minimum": 1, "maximum": {{ScreenPilot.MaxAdaptiveHoldMs}}, "description": "Duration of a decision-model-selected sustained press. Use on a step with intent and expect, without do or collect." },
                         "routine": { "type": "boolean", "description": "True only when the planner has checked that this exact move is routine and cannot write, submit, send, or destroy data. An exact move without this flag is reviewed by the decision model." },
                         "do": { "type": "string", "enum": [{{string.Join(", ", PilotMoves.All.Select(move => $"\"{move}\""))}}], "description": "The exact action. Leave it out to let the decision model pick." },
                         "on": { "type": "string", "maxLength": {{ConnectorLimits.MaxWatchCharacters}}, "description": "Text the control shows. The computer finds the control by it when the step fires." },
