@@ -33,7 +33,24 @@ internal static class SafeArea
 
             void KeyboardChanged(
                 Windows.UI.ViewManagement.InputPane sender,
-                Windows.UI.ViewManagement.InputPaneVisibilityEventArgs args) => ApplyPadding();
+                Windows.UI.ViewManagement.InputPaneVisibilityEventArgs args)
+            {
+                ApplyPadding();
+                // The shell and any open sheet each need padding, but only one should scroll the focused form.
+                // Letting Uno move the root viewport as well would push the conversation header offscreen.
+                if (sender.Visible && !args.EnsuredFocusedElementInView)
+                {
+                    grid.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (sender.Visible && grid.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is UIElement editor)
+                        {
+                            editor.StartBringIntoView(new() { AnimationDesired = false });
+                        }
+                    });
+                }
+
+                args.EnsuredFocusedElementInView = true;
+            }
 
             void Detach(object sender, RoutedEventArgs args)
             {

@@ -96,6 +96,10 @@ panels use Uno's visible bounds to keep controls clear of the bars and display c
 compares the first and last rows of the connection screen's yard with Android's system-bar bounds at 360 dp
 and captures the screen in both themes.
 
+On iOS, the shell and each open sheet use the larger of the bottom safe inset and the keyboard height.
+They tell Uno that the app handles keyboard avoidance so the root stays in place. After layout, the focused
+editor can scroll into view inside its form. The header stays at the top of the safe area.
+
 Taking a screenshot of the browser build: serve the published `wwwroot` at the root with any static host that falls back to `index.html`, open it in Playwright, wait until the element with class `uno-loader` is gone, then capture. The app is one canvas, so Playwright's full-page capture gives one viewport: use a tall viewport, or send wheel events of about 1300 pixels and capture again. A development build takes about fifteen seconds to start in headless Chromium; a published build about three.
 
 Taking a screenshot of the desktop build on a machine with no display: `xvfb-run -a --server-args="-screen 0 1280x800x24"` around a script that starts `bin/Debug/net11.0-desktop/Drover.Native.dll`, waits, and runs `import -window root out.png`. A Debug build started with `DROVER_DEV_GALLERY` set shows the gallery's conversation samples with no server (`Pages/Dev/DevGallery.cs`): some words of a section's title show the sections that hold them, and `pane` shows one sample conversation over its composer and status line, as wide as `DROVER_DEV_WIDTH` says, light or black with `DROVER_DEV_MODE=light` or `black`, thinking or with a turn of two messages with `DROVER_DEV_STATE=thinking` or `turn`. `DROVER_DEV_THEME` names the theme (`front-office`, `night-yard`). `git` shows the Git screen ([20-git-hosts.md](20-git-hosts.md)) with labeled samples, in the state `DROVER_DEV_STATE` names (`not-set-up`, `waiting`, `accounts`, `choose`) (`Pages/Dev/GitSamples.cs`). None of it is in a Release build.
@@ -168,6 +172,9 @@ so each shows the same controls.
 - **Shipping build guard.** After building the shipping Android, iOS, and desktop targets without `-p:DroverUiChecks=true`,
   `.github/workflows/native.yml` scans the compiled `Drover.Native.dll` for UTF-8 metadata names that only exist in
   the checks build (`ScreenChecks`, `CheckSettings`, `TryGetIsolatedText`) and fails if any match.
+- **iOS keyboard.** Run the simulator with its software keyboard enabled. The check focuses the composer,
+  waits for the header to stay put and the status row to meet the keyboard, then dismisses the keyboard
+  and checks that the conversation fills the safe area again.
 - **iOS restart.** The simulator runs the same screen flow, closes the app, and opens the installed app again.
   The second run passes only when the server choice and sign-in from the first run restore and the crew appears.
 - **Switching the theme.** The last step applies a sample theme made for the checks (`SampleTheme`, Night Yard with a different value in each group, never offered to a person) and reads one value from each group off the open screen: the type scale's base size, the spacing step, the size and language of a frame's corner, the list row, bloom, the duration scale, that live states fade, the yard texture where it is drawn, the character line weight and an accent color. It then switches back and requires exactly what was there before.

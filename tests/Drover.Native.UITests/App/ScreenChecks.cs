@@ -87,6 +87,9 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("notification position and swipe", NotificationSwipe);
                 await Step("sentence rule", SentenceRule);
                 await Step("composer bounds", ComposerBounds);
+#if __IOS__
+                await Step("conversation above the iOS keyboard", ConversationAboveKeyboard);
+#endif
                 await Step("model picker", ModelPicker);
                 await Step("send a message", SendMessage);
                 await Step("reply metrics", ReplyMetrics);
@@ -1305,6 +1308,60 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Until("the focus to return to AddToolServer", () => IsFocused(add) ? add : null);
     }
 
+#if __IOS__ || __ANDROID__
+    private static Windows.Foundation.Rect BoundsInWindow(FrameworkElement element) =>
+        element.TransformToVisual(null).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
+#endif
+
+#if __IOS__
+    private async Task ConversationAboveKeyboard()
+    {
+        var pane = Windows.UI.ViewManagement.InputPane.GetForCurrentView();
+        var header = await Shown("TalkBack");
+        var status = await Shown("ConversationStatus");
+        var send = await Shown("ComposerSend");
+        var field = await Shown("ComposerField") as TextBox ?? throw new CheckFailedException("the composer field is missing");
+        var top = BoundsInWindow(header).Top;
+        var bottom = BoundsInWindow(status).Bottom;
+
+        // Focus alone can settle before Uno tries to move the viewport. A tap can reverse that order.
+        var showing = (Windows.UI.ViewManagement.InputPaneVisibilityEventArgs?)null;
+        pane.Showing += KeyboardShowing;
+        try
+        {
+            field.Focus(FocusState.Pointer);
+            var opened = await Until("the iOS software keyboard to open", () => pane.Visible && IsFocused(field) ? showing : null);
+            Require(opened.EnsuredFocusedElementInView, "the padded shell should prevent a second viewport adjustment");
+        }
+        finally
+        {
+            pane.Showing -= KeyboardShowing;
+        }
+
+        // The first layout can be right before the queued focus adjustment moves the whole page.
+        var settled = System.Diagnostics.Stopwatch.StartNew();
+        await Until("the header and footer to stay at the safe edges while typing", () =>
+        {
+            if (!pane.Visible || Math.Abs(BoundsInWindow(header).Top - top) > 1
+                || Math.Abs(BoundsInWindow(status).Bottom - pane.OccludedRect.Top) > 1)
+            {
+                settled.Restart();
+                return null;
+            }
+
+            return settled.Elapsed >= TimeSpan.FromMilliseconds(500) ? status : null;
+        });
+        Require(BoundsInWindow(send).Bottom <= pane.OccludedRect.Top, "Send should stay above the keyboard");
+        pane.TryHide();
+        await Until("the conversation to regain its full height", () =>
+            !pane.Visible && Math.Abs(BoundsInWindow(status).Bottom - bottom) <= 1 ? status : null);
+
+        void KeyboardShowing(
+            Windows.UI.ViewManagement.InputPane sender,
+            Windows.UI.ViewManagement.InputPaneVisibilityEventArgs args) => showing = args;
+    }
+#endif
+
 #if __ANDROID__
     private async Task ComposerAfterRecents()
     {
@@ -1466,10 +1523,6 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Until("the workspace to return to the bottom after the keyboard closes", () =>
             MeetsBottomInset(activity, layout, keyboardVisible: false) ? layout : null);
     }
-
-
-    private static Windows.Foundation.Rect BoundsInWindow(FrameworkElement element) =>
-        element.TransformToVisual(null).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
 
     private static bool MeetsBottomInset(
         Droid.MainActivity activity, FrameworkElement element, bool keyboardVisible)
