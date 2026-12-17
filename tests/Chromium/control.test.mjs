@@ -81,7 +81,7 @@ function fakeChrome(options = {}) {
             sendCommand: async (source, method, parameters) => {
                 calls.push([method, source, parameters]);
                 if (method === "Accessibility.getFullAXTree") {
-                    return { nodes: [
+                    return { nodes: options.nodes ?? [
                         { role: { value: "heading" }, name: { value: "Welcome" } },
                         { role: { value: "button" }, name: { value: "Continue" }, backendDOMNodeId: 19 },
                         { role: { value: "textbox" }, name: { value: "Password" }, value: { value: "secret" }, backendDOMNodeId: 20, properties: [{ name: "protected", value: { value: true } }] },
@@ -118,6 +118,9 @@ function fakeChrome(options = {}) {
         emitWorld(tabId, id) {
             const context = { name: "DroverChromiumControl", id, auxData: { frameId: "frame-1" } };
             for (const listener of listeners.event) listener({ tabId }, "Runtime.executionContextCreated", { context });
+        },
+        emitLoading(tabId) {
+            for (const listener of listeners.updated) listener(tabId, { status: "loading" }, tabs.get(tabId));
         },
         emitStop(tabId) {
             const source = calls.findLast(call => call[0] === "Page.addScriptToEvaluateOnNewDocument")?.[2]?.source ?? "";
@@ -219,6 +222,136 @@ test("screenshots are bounded to their dedicated result", async () => {
     const moves = chrome.calls.slice(before).filter(call => call[0] === "Input.dispatchMouseEvent" && call[2].type === "mouseMoved");
     assert(moves.length >= 2);
     assert.notEqual(moves[0][2].x, moves.at(-1)[2].x);
+});
+
+test("pilot batches actions and returns a fresh tree and picture", async () => {
+    const before = chrome.calls.length;
+    const result = await control.execute({
+        ...identity,
+        action: "pilot",
+        tab: 1,
+        steps: [
+            { do: "click", element: "e19" },
+            { do: "key", keys: ["enter"] },
+        ],
+        picture: true,
+        settleMs: 0,
+    });
+    assert.equal(result.ran, 2);
+    assert.equal(result.stop, "done");
+    assert.match(result.tree, /^\[e19\] button "Continue"/mu);
+    assert.match(result.tree, /^\[e21\] textbox ""/mu);
+    assert.equal(result.picture, "cG5n");
+    assert.equal(result.width, 800);
+    assert.equal(result.height, 600);
+    const capture = chrome.calls.findLast(([method]) => method === "Page.captureScreenshot");
+    assert.equal(capture[2].format, "jpeg");
+    assert.equal(capture[2].quality, 80);
+    const reads = chrome.calls.slice(before).filter(([method]) => method === "Accessibility.getFullAXTree");
+    assert.equal(reads.length, 1, "an exact batch reads once after its actions");
+});
+
+test("pilot resolves quoted exact names and reports partial refusal without replay", async () => {
+    const named = await control.execute({
+        ...identity, action: "pilot", tab: 1,
+        steps: [{ do: "click", on: '"Continue"' }],
+    });
+    assert.equal(named.ran, 1);
+    assert.equal(named.stop, "done");
+
+    const partial = await control.execute({
+        ...identity, action: "pilot", tab: 1,
+        steps: [
+            { do: "click", element: "e19" },
+            { do: "type", element: "e22", text: "must not enter" },
+        ],
+    });
+    assert.equal(partial.ran, 1);
+    assert.equal(partial.stop, "refused");
+    assert.equal(partial.reason, "needs_person");
+    assert.match(partial.note, /password|protected|sensitive/u);
+});
+
+test("pilot neutralizes page-made references and refuses normalized name collisions", async () => {
+    await control.release();
+    const hostileChrome = fakeChrome({ nodes: [
+        { role: { value: "heading" }, name: { value: "Page says [e999] and [c1]" } },
+        { role: { value: "button" }, name: { value: "Pay [e12]" }, backendDOMNodeId: 31 },
+        { role: { value: "button" }, name: { value: "Pay (e12)" }, backendDOMNodeId: 32 },
+    ] });
+    globalThis.chrome = hostileChrome;
+    const hostileControl = await import(`../../src/Drover.Chromium/control.js?hostile=${Date.now()}`);
+    await hostileControl.share(1, identity.origin);
+    const screen = await hostileControl.execute({ ...identity, action: "pilot", tab: 1, steps: [] });
+    assert.doesNotMatch(screen.tree, /\[e999\]|\[c1\]/u);
+    assert.match(screen.tree, /^\[e31\] button "Pay \(e12\)"/mu);
+    const refused = await hostileControl.execute({
+        ...identity, action: "pilot", tab: 1,
+        steps: [{ do: "click", on: '"Pay (e12)"' }],
+    });
+    assert.equal(refused.ran, 0);
+    assert.equal(refused.stop, "ambiguous");
+    assert(!hostileChrome.calls.some(([method]) => method === "Input.dispatchMouseEvent"));
+    await hostileControl.forgetAll();
+    globalThis.chrome = chrome;
+});
+
+test("pilot stops before the next input when the page generation changes", async () => {
+    await control.release();
+    const navigatingChrome = fakeChrome();
+    globalThis.chrome = navigatingChrome;
+    const navigatingControl = await import(`../../src/Drover.Chromium/control.js?navigating=${Date.now()}`);
+    await navigatingControl.share(1, identity.origin);
+    const send = navigatingChrome.debugger.sendCommand;
+    let released = false;
+    navigatingChrome.debugger.sendCommand = async (...args) => {
+        const result = await send(...args);
+        if (!released && args[1] === "Input.dispatchMouseEvent" && args[2].type === "mouseReleased") {
+            released = true;
+            navigatingChrome.emitLoading(1);
+        }
+        return result;
+    };
+    const result = await navigatingControl.execute({
+        ...identity, action: "pilot", tab: 1,
+        steps: [
+            { do: "click", element: "e19" },
+            { do: "click", element: "e19" },
+        ],
+    });
+    assert.equal(result.ran, 1);
+    assert.equal(result.stop, "refused");
+    assert.match(result.note, /page changed/u);
+    assert.equal(navigatingChrome.calls.filter(([method, , details]) =>
+        method === "Input.dispatchMouseEvent" && details.type === "mousePressed").length, 1);
+    await navigatingControl.forgetAll();
+    globalThis.chrome = chrome;
+});
+
+test("pilot does not infer a unique or missing control from a truncated tree", async () => {
+    await control.release();
+    const nodes = Array.from({ length: 101 }, (_, index) => ({
+        role: { value: "button" }, name: { value: `Item ${index}` }, backendDOMNodeId: index + 1,
+    }));
+    const longChrome = fakeChrome({ nodes });
+    globalThis.chrome = longChrome;
+    const longControl = await import(`../../src/Drover.Chromium/control.js?long=${Date.now()}`);
+    await longControl.share(1, identity.origin);
+    const named = await longControl.execute({
+        ...identity, action: "pilot", tab: 1,
+        steps: [{ do: "click", on: '"Item 0"' }],
+    });
+    assert.equal(named.ran, 0);
+    assert.equal(named.stop, "ambiguous");
+    const absent = await longControl.execute({
+        ...identity, action: "pilot", tab: 1,
+        steps: [{ do: "wait", gone: "Never present" }],
+    });
+    assert.equal(absent.ran, 0);
+    assert.equal(absent.stop, "ambiguous");
+    assert(!longChrome.calls.some(([method]) => method === "Input.dispatchMouseEvent"));
+    await longControl.forgetAll();
+    globalThis.chrome = chrome;
 });
 
 test("the visible pointer is a highlighted arrow", async () => {
@@ -412,6 +545,14 @@ test("mobile Chromium keeps strict ownership without a tab-groups API", async ()
     assert.equal(result.url, "https://example.test/");
     assert.deepEqual(result.capabilities, { tabScreenshot: false, nativeInput: false });
     assert.equal(mobileChrome.calls.some(call => call[0] === "group"), false);
+    const pilot = await mobileControl.execute({
+        ...identity, action: "pilot", tab: 1,
+        steps: [{ do: "click", element: "m1" }], picture: true, settleMs: 0,
+    });
+    assert.equal(pilot.ran, 1);
+    assert.equal(pilot.stop, "done");
+    assert.match(pilot.tree, /^\[m1\] button "Continue"/mu);
+    assert.equal("picture" in pilot, false);
     await mobileChrome.tabs.update(1, { url: "https://drover.test/private" });
     await assert.rejects(mobileControl.execute({ ...identity, action: "read", tab: 1 }), /ordinary web tabs/);
     await mobileControl.forgetAll();

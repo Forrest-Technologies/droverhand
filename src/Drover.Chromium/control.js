@@ -14,6 +14,9 @@ const NotDrawnMessage = "The page is not being drawn: the device screen is off o
     + "Ask the person to wake the device or show the browser, then try again.";
 const MaxConsoleEntries = 25;
 const MaxConsoleText = 2_000;
+const MaxPilotSteps = 24;
+const MaxPilotMs = 90_000;
+const MaxPilotTree = 16_000;
 const ControlWorld = "DroverChromiumControl";
 const InputActions = new Set(["type", "handoff", "key", "click", "doubleClick", "move", "drag", "scroll", "select"]);
 const AllowedButtons = new Set(["left", "middle", "right"]);
@@ -1020,6 +1023,194 @@ async function read(tabId, request, owner, generation) {
     };
 }
 
+function pilotText(value) {
+    return String(value ?? "")
+        .replace(/\[(?:[cem]\d{1,12}|\d{1,12}|none)\]/giu, match => `(${match.slice(1, -1)})`)
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu, " ")
+        .trim();
+}
+
+function pilotTree(result) {
+    const lines = [];
+    for (const element of result.elements ?? []) {
+        if (!/^[em]\d{1,12}$/u.test(element.ref ?? "")) continue;
+        const role = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(element.role ?? "") ? element.role : "control";
+        const value = pilotText(element.value);
+        lines.push(`[${element.ref}] ${role} ${JSON.stringify(pilotText(element.name))}${value ? ` value ${JSON.stringify(value)}` : ""}`);
+    }
+    for (const line of String(result.text ?? "").split("\n")) {
+        const text = pilotText(line);
+        if (text) lines.push(`text ${JSON.stringify(text)}`);
+    }
+    const kept = [];
+    let length = 0;
+    for (const line of lines) {
+        const added = line.length + (kept.length ? 1 : 0);
+        if (length + added > MaxPilotTree) break;
+        kept.push(line);
+        length += added;
+    }
+    return {
+        tree: kept.join("\n"),
+        truncated: kept.length < lines.length || result.nextOffset !== null && result.nextOffset !== undefined,
+    };
+}
+
+function pilotName(value) {
+    if (typeof value !== "string") return null;
+    if (value.startsWith('"') && value.endsWith('"')) {
+        try {
+            const parsed = JSON.parse(value);
+            return typeof parsed === "string" ? parsed : null;
+        } catch {
+            return null;
+        }
+    }
+    return value;
+}
+
+function pilotSteps(value) {
+    if (!Array.isArray(value) || value.length > MaxPilotSteps) {
+        throw new Error(`steps must hold at most ${MaxPilotSteps} browser actions.`);
+    }
+    return value.map(step => {
+        if (!step || typeof step !== "object" || !["click", "type", "key", "scroll", "wait"].includes(step.do)) {
+            throw new Error("Each pilot step must be click, type, key, scroll, or wait.");
+        }
+        if (step.strokes !== undefined || step.ms !== undefined && step.do !== "wait") {
+            throw new Error("This browser does not support touch or held pilot actions.");
+        }
+        return step;
+    });
+}
+
+async function pilotRead(tab, owner, signal, generation) {
+    await ensureAccess(tab.id, owner, generation);
+    const result = supportsDebugger()
+        ? await read(tab.id, {}, owner, generation)
+        : await mobileAction(tab, { action: "read" }, owner, signal);
+    if (result?.error) throw new Error(result.error);
+    await ensureAccess(tab.id, owner, generation);
+    return { result, ...pilotTree(result) };
+}
+
+function waitMilliseconds(milliseconds, signal) {
+    return new Promise((resolve, reject) => {
+        const stopped = () => {
+            clearTimeout(timer);
+            reject(signal.reason ?? new DOMException("Browser access stopped.", "AbortError"));
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener("abort", stopped);
+            resolve();
+        }, milliseconds);
+        signal.addEventListener("abort", stopped, { once: true });
+        if (signal.aborted) stopped();
+    });
+}
+
+async function pilotTarget(tab, step, owner, signal, generation, deadline) {
+    if (step.see === undefined && step.gone === undefined && step.on === undefined) {
+        return {};
+    }
+    const waitMs = Number.isInteger(step.waitMs) && step.waitMs >= 0 && step.waitMs <= 30_000 ? step.waitMs : 2_000;
+    const until = Math.min(deadline, Date.now() + waitMs);
+    do {
+        const screen = await pilotRead(tab, owner, signal, generation);
+        const folded = screen.tree.toLocaleLowerCase();
+        const visible = !step.see || folded.includes(pilotText(step.see).toLocaleLowerCase());
+        const gone = !step.gone || !folded.includes(pilotText(step.gone).toLocaleLowerCase());
+        const wanted = pilotName(step.on);
+        const safeWanted = wanted === null ? null : pilotText(wanted);
+        const matches = step.on === undefined
+            ? []
+            : (screen.result.elements ?? []).filter(element => pilotText(element.name) === safeWanted);
+        if (step.on !== undefined && wanted === null) {
+            return { stop: "refused", note: "The quoted browser control name is invalid." };
+        }
+        if (matches.length > 1) {
+            return { stop: "ambiguous", note: `More than one control is named ${JSON.stringify(safeWanted)}.` };
+        }
+        if (screen.truncated && (step.on !== undefined || step.gone !== undefined || !visible)) {
+            return { stop: "ambiguous", note: "The page tree was truncated before the browser pilot could check this step." };
+        }
+        if (visible && gone && (step.on === undefined || matches.length === 1)) {
+            return { element: matches[0]?.ref };
+        }
+        if (Date.now() >= until) {
+            return { stop: "timeout", note: "The browser pilot wait ended before the page matched the step." };
+        }
+        await waitMilliseconds(Math.min(80, until - Date.now()), signal);
+    } while (Date.now() <= until);
+    return { stop: "timeout", note: "The browser pilot wait ended before the page matched the step." };
+}
+
+async function pilotAction(tab, step, element, owner, signal, generation) {
+    const action = step.do === "click" && step.twice ? "doubleClick" : step.do;
+    const request = {
+        action, element: element ?? step.element, x: step.x, y: step.y, button: step.button,
+        text: step.text, keys: action === "key" ? normalizedKeys(step.keys) : step.keys,
+        direction: step.direction, amount: step.amount,
+    };
+    if (!supportsDebugger()) {
+        const result = await mobileAction(tab, request, owner, signal);
+        if (result?.error) throw new Error(result.error);
+        return;
+    }
+    await ensureDrawn(tab.id);
+    if (action === "click" || action === "doubleClick") {
+        await mouse(tab.id, request, owner, signal, generation);
+    } else if (action === "type") {
+        await type(tab.id, request, owner, generation);
+    } else if (action === "key") {
+        await ensureAccess(tab.id, owner, generation);
+        await pressKeys(tab.id, request);
+    } else if (action === "scroll") {
+        await scroll(tab.id, request, owner, generation);
+    }
+}
+
+async function pilot(tab, request, owner, signal, generation) {
+    let ran = 0;
+    try {
+        const steps = pilotSteps(request.steps);
+        const deadline = Date.now() + MaxPilotMs;
+        for (const step of steps) {
+            checkAbort(signal);
+            if (Date.now() >= deadline) return { ran, stop: "timeout", note: "The browser pilot reached its 90 second limit." };
+            const target = await pilotTarget(tab, step, owner, signal, generation, deadline);
+            if (target.stop) {
+                return { ran, stop: target.stop, note: target.note,
+                    ...(target.stop === "refused" ? { reason: "needs_person" } : {}) };
+            }
+            checkAbort(signal);
+            await ensureAccess(tab.id, owner, generation);
+            if (step.do === "wait") {
+                const ms = Number.isInteger(step.ms) && step.ms >= 0 && step.ms <= 30_000 ? step.ms : 0;
+                if (Date.now() + ms > deadline) return { ran, stop: "timeout", note: "The browser pilot reached its 90 second limit." };
+                if (ms) await waitMilliseconds(ms, signal);
+            } else {
+                await pilotAction(tab, step, target.element, owner, signal, generation);
+            }
+            ran++;
+        }
+        const settleMs = Number.isInteger(request.settleMs) && request.settleMs >= 0 && request.settleMs <= 2_000
+            ? request.settleMs : 0;
+        if (settleMs) await waitMilliseconds(settleMs, signal);
+        const screen = await pilotRead(tab, owner, signal, generation);
+        if (request.picture === true && supportsDebugger()) {
+            await ensureDrawn(tab.id);
+            const shot = await screenshot(tab.id, request);
+            await ensureAccess(tab.id, owner, generation);
+            return { ran, stop: "done", tree: screen.tree, truncated: screen.truncated, ...shot };
+        }
+        return { ran, stop: "done", tree: screen.tree, truncated: screen.truncated };
+    } catch (error) {
+        return { ran, stop: "refused", note: error instanceof Error ? error.message : "The browser refused the pilot action.",
+            reason: error?.name === "AbortError" ? "paused" : "needs_person" };
+    }
+}
+
 function clean(value) {
     return typeof value === "string" ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ").trim() : "";
 }
@@ -1488,7 +1679,7 @@ async function select(tabId, request, owner, generation) {
     return { done: true };
 }
 
-async function screenshot(tabId) {
+async function screenshot(tabId, options) {
     const metrics = await command(tabId, "Page.getLayoutMetrics");
     const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
     const density = await evaluateControl(
@@ -1503,12 +1694,17 @@ async function screenshot(tabId) {
     if (!(cssWidth > 0 && cssHeight > 0)) {
         throw new Error("The tab has no visible viewport. Restore it and try the screenshot again.");
     }
+    const reduced = options !== undefined;
+    const side = Number.isInteger(options?.side) && options.side >= 256 && options.side <= 4096 ? options.side : 1024;
+    const quality = Number.isInteger(options?.quality) && options.quality >= 1 && options.quality <= 100 ? options.quality : 80;
+    const outputScale = reduced ? Math.min(1, side / Math.max(cssWidth, cssHeight)) : 1;
     const contextId = controlContexts.get(tabId);
     let captured;
     try {
         await evaluateControl(tabId, "globalThis.__droverCapture(true)");
         captured = await command(tabId, "Page.captureScreenshot", {
-            format: "png",
+            format: reduced ? "jpeg" : "png",
+            ...(reduced ? { quality } : {}),
             fromSurface: true,
             captureBeyondViewport: false,
             clip: {
@@ -1516,7 +1712,7 @@ async function screenshot(tabId) {
                 y: viewport.pageY ?? 0,
                 width: cssWidth,
                 height: cssHeight,
-                scale: 1 / devicePixelRatio,
+                scale: outputScale / devicePixelRatio,
             },
         });
     } finally {
@@ -1533,11 +1729,11 @@ async function screenshot(tabId) {
     }
     return {
         picture: captured.data,
-        width: cssWidth,
-        height: cssHeight,
+        width: Math.round(cssWidth * outputScale),
+        height: Math.round(cssHeight * outputScale),
         cssWidth,
         cssHeight,
-        coordinateScale: 1,
+        coordinateScale: 1 / outputScale,
     };
 }
 
@@ -1585,6 +1781,9 @@ async function perform(request, owner, signal) {
     checkAbort(signal);
     if (request.action === "key") {
         request = { ...request, keys: normalizedKeys(request.keys) };
+    }
+    if (request.action === "pilot" && supportsDebugger()) {
+        inputTarget = { owner, generation, origin: new URL(tab.url).origin, sent: 0, held: new Set() };
     }
     if (InputActions.has(request.action)) {
         inputTarget = { owner, generation, origin: new URL(tab.url).origin, sent: 0, held: new Set() };
@@ -1658,6 +1857,7 @@ async function perform(request, owner, signal) {
         case "key": await ensureAccess(tab.id, owner, generation); return await pressKeys(tab.id, request);
         case "scroll": return await scroll(tab.id, request, owner, generation);
         case "select": return await select(tab.id, request, owner, generation);
+        case "pilot": return await pilot(tab, request, owner, signal, generation);
         default: throw new Error("Unknown browser action.");
     }
 }

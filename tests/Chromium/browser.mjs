@@ -139,6 +139,34 @@ try {
 
     assert.equal(await isActive(personGroup.tabId), true, "a read took focus from a person's tab");
 
+    progress("running a fast pilot round trip with a bounded picture");
+    const pilotStarted = performance.now();
+    const pilot = await fixture.run(browserJob("pilot", {
+        tab: tabId,
+        steps: [
+            { do: "type", element: field.ref, text: "Pilot browser work" },
+            { do: "key", keys: ["control", "a"] },
+            { do: "type", element: field.ref, text: "Queued browser work" },
+        ],
+        picture: true,
+        side: 640,
+        quality: 70,
+        settleMs: 0,
+    }));
+    const pilotMs = performance.now() - pilotStarted;
+    assert.equal(pilot.result.ran, 3);
+    assert.equal(pilot.result.stop, "done");
+    assert.match(pilot.result.tree, /^\[e\d+\] textbox "Message"/mu);
+    assert.equal(typeof pilot.picture, "string");
+    assert(pilot.picture.length > 100);
+    assert(pilot.result.width <= 640 && pilot.result.height <= 640);
+    assert(pilot.result.cssWidth >= pilot.result.width);
+    assert(pilot.result.cssHeight >= pilot.result.height);
+    process.stdout.write(`Pilot round trip: ${Math.round(pilotMs)} ms\n`);
+    const pilotPage = context.pages().find(page => page.url() === `${site.origin}/`);
+    assert.equal(await pilotPage.getByRole("textbox", { name: "Message" }).inputValue(), "Queued browser work");
+    assert.equal(await isActive(personGroup.tabId), true, "the pilot took focus from a person's tab");
+
     progress("typing without taking focus");
     await fixture.run(browserJob("type", { tab: tabId, element: field.ref, text: "Sample browser work" }));
     assert.equal(await isActive(personGroup.tabId), true, "typing took focus");

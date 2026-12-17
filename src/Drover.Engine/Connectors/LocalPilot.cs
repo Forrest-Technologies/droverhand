@@ -9,7 +9,7 @@ namespace Drover.Engine.Connectors;
 /// acting: a grant taken away, an approval withdrawn or a rule that says no stops it at the next action. No tenant
 /// scope is open while a job, a decision or the watcher is waited for.
 /// </summary>
-public sealed class LocalPilot(
+public sealed partial class LocalPilot(
     ConnectorBroker broker,
     LocalScreens screens,
     FindDecisionModel findDecisionModel,
@@ -48,6 +48,13 @@ public sealed class LocalPilot(
         && connection is { Status: ConnectionStatus.Ready }
         && rules.OffersDecisionModel(connection.Kind);
 
+    internal static async Task<bool> FastUseReady(
+        IServiceProvider services, Guid spaceId, DeploymentPolicy rules, CancellationToken token) =>
+        rules.AllowScreenPilot
+        && await services.GetRequiredService<AccountRepository>().GetSpace(spaceId, token)
+            is { Settings.FastComputerUse: true }
+        && Ready(rules, await services.GetRequiredService<DecisionConnectionRepository>().FindConnection(token));
+
     public async Task<JsonElement> Run(BuiltinToolCall call, CancellationToken cancellationToken)
     {
         var rules = deployment.Value.Rules;
@@ -60,6 +67,15 @@ public sealed class LocalPilot(
         var plan = PilotPlan.Read(call.Arguments);
         var (computer, reach, bot) = await screens.Choose(call, cancellationToken);
 
+        var seat = new Seat(call, computer, LocalScreens.RunOf(reach), LocalScreens.ConversationOf(reach), bot);
+        return await RunPlan(seat, plan, rules, cancellationToken);
+    }
+
+    private async Task<JsonElement> RunPlan(
+        Seat seat, PilotPlan plan, DeploymentPolicy rules, CancellationToken cancellationToken)
+    {
+        var call = seat.Call;
+        var computer = seat.Computer;
         if (await FindModel(call, cancellationToken) is null)
         {
             throw new BuiltinToolException(NoDecisionModelSentence);
@@ -68,7 +84,6 @@ public sealed class LocalPilot(
         // What the screen shows is text and pixels from anywhere, and it shapes this call's result.
         await call.Taint();
 
-        var seat = new Seat(call, computer, LocalScreens.RunOf(reach), LocalScreens.ConversationOf(reach), bot);
         Task<PilotWatcher.Watching?>? watching = null;
         var context = new PilotContext
         {
@@ -92,14 +107,21 @@ public sealed class LocalPilot(
             MaxSeconds = rules.MaxPilotSeconds,
         };
 
-        var outcome = await new ScreenPilot(Device(seat), options.Value, time, logger).Run(plan, context, cancellationToken);
+        var device = seat.Tab is null ? Device(seat) : BrowserDevice(seat);
+        if (seat.Tab is not null)
+        {
+            context = BrowserContext(seat, context);
+        }
+
+        var pilot = new ScreenPilot(device, options.Value, time, logger);
+        var outcome = await pilot.Run(plan, context, cancellationToken);
         logger.LogInformation(
             "The fast lane of run {RunId} ended {Reason} after {Actions} actions and {Calls} decisions in {Elapsed} ms, {DecisionMs} ms deciding",
             call.RunId, outcome.Reason, outcome.Actions, outcome.DecisionCalls, outcome.ElapsedMs, outcome.DecisionMs);
         return LocalTools.Result(new
         {
             computer = computer.Name,
-            platform = computer.Screen!.Platform,
+            platform = computer.Screen?.Platform ?? computer.Platform,
             reason = ReasonName(outcome.Reason),
             step = outcome.StepId,
             stepsDone = outcome.StepsDone,
@@ -113,7 +135,7 @@ public sealed class LocalPilot(
             unsure = outcome.Unsure.Count == 0 ? null : outcome.Unsure,
             collectedAre = outcome.Collected.Count + outcome.Unsure.Count == 0 ? null : CollectedSentence,
             screen = outcome.Screen is null ? null : $"{LabelsSentence}\n{outcome.Screen}",
-            beforeAPoint = outcome.Looked ? LookAgainSentence : null,
+            beforeAPoint = outcome.Looked && seat.Tab is null ? LookAgainSentence : null,
         });
     }
 
@@ -467,7 +489,9 @@ public sealed class LocalPilot(
     #region Nested Types
 
     /// <summary>One call's place at one computer: what every job of the call carries.</summary>
-    private sealed record Seat(BuiltinToolCall Call, Connector Computer, string Run, string Conversation, string? Bot);
+    private sealed record Seat(
+        BuiltinToolCall Call, Connector Computer, string Run, string Conversation, string? Bot,
+        int? Tab = null);
 
     #endregion
 }

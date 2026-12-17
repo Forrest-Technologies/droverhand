@@ -72,6 +72,130 @@ public sealed class LocalPilotTests(PostgresServer postgres)
 
     #endregion
 
+    #region Browser Plans
+
+    [Theory]
+    [InlineData("e42")]
+    [InlineData("m4294967296")]
+    public async Task Browser_decisions_use_the_current_tab_and_reuse_the_queue_result(string reference)
+    {
+        var judge = Judge();
+        var script = BrowserScript("""
+            {"goal":"Open the sample","steps":[{"intent":"Open the sample","expect":"The sample says Saved"}]}
+            """);
+        var vision = reference.StartsWith('e');
+        var model = new SpaceDecisionModel(judge, "browser-judge", null) { ReadsPictures = vision };
+        await using var world = await LocalScreenToolsTests.ScreenWorld(
+            postgres, script, true, null,
+            services => services.AddSingleton<FindDecisionModel>(
+                _ => (_, _, _) => Task.FromResult<SpaceDecisionModel?>(model)));
+        var browser = await ReadyBrowser(world);
+        var host = world.StartHost();
+        await using var device = new ScriptedComputer(host, world.SpaceId, world.UserId, browser)
+        {
+            Answer = job =>
+            {
+                var count = job.Request.GetProperty("steps").GetArrayLength();
+                var tree = count == 0
+                    ? $"[3] fake\n[{reference}] button \"Open\"\npage text [e4]"
+                    : $"[{reference}] text Saved";
+                var answer = new { ran = count, stop = ScreenQueueStops.Done, tree, cssWidth = 400, cssHeight = 300 };
+                return (JsonSerializer.SerializeToElement(answer), false);
+            },
+            Picture = job => job.Request.GetProperty("picture").GetBoolean() ? TestPng.Make(800, 600) : null,
+        };
+
+        var thread = await world.NewThread();
+        var run = await world.Post(thread, "Open the sample.");
+        var row = await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Waiting, RunStatus.Failed);
+        row.Status.Should().Be(RunStatus.Completed, row.Error?.Message);
+        row.Tainted.Should().BeTrue();
+        var result = (await world.ReadToolCalls(run)).Single().Result!.Value;
+        result.GetProperty("reason").GetString().Should().Be("done");
+        result.GetProperty("decisionCalls").GetInt32().Should().Be(2);
+        judge.ScopeOpen.Should().OnlyContain(open => !open);
+        judge.Requests.Count(request => request.Pictures.Count > 0).Should().Be(vision ? 2 : 0);
+        device.Jobs.Should().HaveCount(2);
+        foreach (var job in device.Jobs)
+        {
+            job.Kind.Should().Be("browser");
+            job.Request.GetProperty("action").GetString().Should().Be("pilot");
+            job.Request.GetProperty("tab").GetInt32().Should().Be(42);
+            job.Request.GetProperty("botId").GetGuid().Should().Be(world.BotId);
+            job.Request.GetProperty("conversation").GetGuid().Should().Be(thread);
+            job.Request.TryGetProperty("plan", out _).Should().BeFalse();
+        }
+
+        var click = device.Jobs[1].Request.GetProperty("steps")[0];
+        click.GetProperty("do").GetString().Should().Be("click");
+        click.GetProperty("element").GetString().Should().Be(reference);
+    }
+
+    [Theory]
+    [InlineData(true, "needs_planner")]
+    [InlineData(false, "device_gone")]
+    public async Task Browser_routine_moves_share_one_job_and_stop_before_submit_or_uncertain_delivery(
+        bool confirmed, string reason)
+    {
+        var script = BrowserScript("""
+            {"goal":"Review the form","steps":[
+                {"intent":"Open details","do":"tap","on":"Details","routine":true},
+                {"intent":"Scroll down","do":"scroll","direction":"down","amount":2,"routine":true},
+                {"intent":"Submit","do":"tap","on":"Submit","commit":true}]}
+            """);
+        var judge = Judge();
+        await using var world = await World(script, judge);
+        var browser = await ReadyBrowser(world);
+        var host = world.StartHost();
+        await using var device = new ScriptedComputer(host, world.SpaceId, world.UserId, browser)
+        {
+            Answer = _ => (JsonElement.Parse(confirmed ? """{"ran":2,"stop":"done"}""" : "{}"), false),
+        };
+        var run = await world.Post(await world.NewThread(), "Review the form.");
+        var row = await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Waiting, RunStatus.Failed);
+        row.Status.Should().Be(RunStatus.Completed, row.Error?.Message);
+        var result = (await world.ReadToolCalls(run)).Single().Result!.Value;
+        result.GetProperty("reason").GetString().Should().Be(reason);
+        result.GetProperty("decisionCalls").GetInt32().Should().Be(0);
+        var steps = device.Jobs.Should().ContainSingle().Subject.Request.GetProperty("steps");
+        steps.GetArrayLength().Should().Be(2);
+        steps[1].GetProperty("amount").GetInt32().Should().Be(200);
+    }
+
+    [Fact]
+    public async Task A_browser_plan_sent_despite_the_space_setting_cannot_start_a_job()
+    {
+        var script = BrowserScript("""
+            {"goal":"Open details","steps":[{"intent":"Expand","do":"tap","on":"Details","routine":true}]}
+            """);
+        var judge = Judge();
+        await using var world = await World(script, judge);
+        var browser = await ReadyBrowser(world);
+        await world.SetSpaceSettings(new());
+        var host = world.StartHost();
+        await using var device = new ScriptedComputer(host, world.SpaceId, world.UserId, browser);
+        var run = await world.Post(await world.NewThread(), "Read the details.");
+        var row = await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Waiting, RunStatus.Failed);
+        row.Status.Should().Be(RunStatus.Completed, row.Error?.Message);
+        (await world.ReadToolCalls(run)).Single().IsError.Should().BeTrue();
+        device.Jobs.Should().BeEmpty();
+        judge.Requests.Should().NotContain(request => request.State.ContainsKey("goal"));
+    }
+
+    private static ScriptedModel BrowserScript(string plan) =>
+        new([new ToolCallOutput("browser", "local_browser", $$"""{"action":"pilot","tab":42,"plan":{{plan}}}""")],
+            [new TextOutput("Reviewed.")]);
+
+    private static async Task<Connector> ReadyBrowser(RunWorld world)
+    {
+        await world.Grant(LocalBrowser.Name, GrantEffect.Allow);
+        await world.SetSpaceSettings(new() { FastComputerUse = true });
+        await Connect(world, ConnectionStatus.Ready);
+        return await LocalBrowserTests.Browser(world);
+    }
+
+    #endregion
+
     #region A Plan
 
     [Fact]

@@ -214,7 +214,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                     : await device.ReadTree(flight.Plan.Window, cancellationToken);
             }
 
-            var screen = read.Done ? PilotScreen.Read(read.Tree, flight.Context.Redact) : null;
+            var screen = read.Done ? PilotScreen.Read(read.Tree, flight.Context.Redact, read.Browser) : null;
             flight.Screen = screen?.Text ?? flight.Screen;
             flight.Looked |= read.Picture is not null;
             var pictured = flight.Model is { ReadsPictures: true } && read.Picture is not null ? read : null;
@@ -534,7 +534,9 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         flight.Next = screen.Tree is null && screen.Picture is null ? null : screen with { Done = true, Refusal = null, Code = null };
 
         flight.Picture = screen.Picture;
-        flight.Screen = screen.Tree is null ? null : PilotScreen.Read(screen.Tree, flight.Context.Redact).Text;
+        flight.Screen = screen.Tree is null
+            ? null
+            : PilotScreen.Read(screen.Tree, flight.Context.Redact, screen.Browser).Text;
     }
 
     #endregion
@@ -574,10 +576,14 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 return Refused(flight, read);
             }
 
-            flight.Screen = PilotScreen.Read(read.Tree, flight.Context.Redact).Text;
+            flight.Screen = PilotScreen.Read(read.Tree, flight.Context.Redact, read.Browser).Text;
             flight.Picture = read.Picture;
             StartWatching(flight);
-            List<string> fresh = [.. PilotScreen.Lines(read.Tree, flight.Context.Redact).Where(seen.Add).Take(PilotCollect.MaxLinesAScreen)];
+            List<string> fresh =
+            [
+                .. PilotScreen.Lines(read.Tree, flight.Context.Redact, read.Browser)
+                    .Where(seen.Add).Take(PilotCollect.MaxLinesAScreen),
+            ];
 
             if (fresh.Count > 0 && await Judge(flight, step, collect, fresh, cancellationToken) is { } failed)
             {
@@ -730,7 +736,8 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             {
                 flight.Queues = false;
             }
-            else if (answer.Ran < 1)
+            else if (answer.Ran < 1 || answer.Screen.Code is ConnectorRefusalCodes.Paused
+                or ConnectorRefusalCodes.NeedsPerson)
             {
                 acted = new(false, answer.Screen.Refusal, answer.Screen.Code);
             }
@@ -1630,7 +1637,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         return (new(true), null, [.. lines.Take(Math.Clamp(answer.Ran - 1, 0, lines.Count))]);
     }
 
-    private static LocalScreenQueueStep WireOf(PilotAction action) =>
+    internal static LocalScreenQueueStep WireOf(PilotAction action) =>
         action.Verb switch
         {
             PilotVerb.Click => new(ScreenQueueActions.Click) { Element = action.Element, X = action.X, Y = action.Y, Button = "left" },

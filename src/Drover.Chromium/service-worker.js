@@ -197,13 +197,7 @@ async function handleJob(job) {
         await updateAction();
         const result = await execute({ ...job.request, origin: client.credential.origin }, controller.signal);
         const picture = typeof result?.picture === "string" ? result.picture : null;
-        const answer = picture ? {
-            width: result.width,
-            height: result.height,
-            cssWidth: result.cssWidth,
-            cssHeight: result.cssHeight,
-            coordinateScale: result.coordinateScale,
-        } : result;
+        const answer = picture ? { ...result, picture: undefined } : result;
         await client.result(job, answer, false, picture, controller.signal);
     } catch (error) {
         if (error instanceof ConnectorError && error.code === "removed") {
