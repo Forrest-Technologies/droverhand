@@ -20,14 +20,23 @@ from drover.data import (
     require_safe_runtime_role,
 )
 from drover.http import Boundary, Problem, problem_reply
+from drover.models.catalog import catalog_routes
+from drover.models.connections import model_routes
 from drover.runs.routes import run_routes
 from drover.schema import MIGRATION_IDS
 from drover.spaces import space_routes
 from drover.threads.routes import thread_routes
+from drover.vault import Vault
 from drover.worker.commands import command_routes
 
 
-def create_app(pool: DatabasePool, tickets: Tickets, *, setup_code: str | None = None) -> FastAPI:
+def create_app(
+    pool: DatabasePool,
+    tickets: Tickets,
+    *,
+    vault: Vault | None = None,
+    setup_code: str | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with pool.acquire() as connection:
@@ -63,4 +72,6 @@ def create_app(pool: DatabasePool, tickets: Tickets, *, setup_code: str | None =
     app.include_router(thread_routes(auth, pool))
     app.include_router(run_routes(auth, pool))
     app.include_router(command_routes(auth, pool))
+    app.include_router(model_routes(auth, pool, vault))
+    app.include_router(catalog_routes(auth, pool))
     return app

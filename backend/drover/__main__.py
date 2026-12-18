@@ -13,6 +13,7 @@ from drover.app import create_app
 from drover.config import Database, runtime_database, secret, ticket_keys
 from drover.data import DatabasePool, inspect_database_role, require_safe_runtime_role
 from drover.schema import initialize
+from drover.vault import Vault
 
 
 async def run() -> int:
@@ -43,7 +44,7 @@ async def run() -> int:
             setup_code = secret("DROVER_SETUP_CODE").replace("-", "").upper()
             if len(setup_code) < 12 or not setup_code.isascii() or not setup_code.isalnum():
                 raise ValueError("Invalid setup code format")
-        app = create_app(pool, ticket_keys(), setup_code=setup_code)
+        app = create_app(pool, ticket_keys(), vault=Vault.load(), setup_code=setup_code)
         server = uvicorn.Server(
             uvicorn.Config(
                 app,

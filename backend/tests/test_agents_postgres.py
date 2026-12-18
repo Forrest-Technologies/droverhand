@@ -4,19 +4,41 @@ from __future__ import annotations
 
 import json
 import secrets
+from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+from agent_framework import (
+    BaseChatClient,
+    ChatMiddlewareLayer,
+    ChatResponse,
+    ChatResponseUpdate,
+    Content,
+    FunctionInvocationLayer,
+    Message,
+    ResponseStream,
+)
+from agent_framework.observability import ChatTelemetryLayer
 
 from drover.accounts.credentials import hash_password
 from drover.agents import (
+    AgentRuntime,
+    ApprovalRequested,
+    ApprovalResponse,
     CanonicalMessage,
     PostgresCanonicalHistory,
     PostgresSessionStore,
+    RunFinished,
+    RunRequest,
     SessionKey,
     TextPart,
+    ToolCallDecision,
     ToolCallPart,
+    ToolCallRequest,
+    ToolDefinition,
+    ToolOutcome,
     ToolResultPart,
 )
 from drover.data import DatabasePool
@@ -39,6 +61,58 @@ class _World:
             str(self.thread),
             str(self.bot),
         )
+
+
+class _ScriptedChatClient(
+    FunctionInvocationLayer, ChatTelemetryLayer, ChatMiddlewareLayer, BaseChatClient
+):
+    OTEL_PROVIDER_NAME = "drover-postgres-tests"
+
+    def __init__(self, turns: Sequence[Sequence[Content]]) -> None:
+        super().__init__()
+        self._turns = list(turns)
+        self.requests: list[list[Message]] = []
+
+    def _inner_get_response(
+        self,
+        *,
+        messages: Sequence[Message],
+        stream: bool,
+        options: Mapping[str, Any],
+        **kwargs: Any,
+    ) -> Awaitable[ChatResponse[Any]] | ResponseStream[ChatResponseUpdate, ChatResponse[Any]]:
+        del options, kwargs
+        self.requests.append(list(messages))
+        if not self._turns:
+            raise AssertionError("The scripted client received an unexpected model call.")
+        update = ChatResponseUpdate(
+            role="assistant",
+            contents=self._turns.pop(0),
+            finish_reason="stop",
+        )
+        if stream:
+            return self._build_response_stream(_updates(update))
+
+        async def response() -> ChatResponse[Any]:
+            return ChatResponse.from_updates([update])
+
+        return response()
+
+
+class _Governor:
+    def __init__(self) -> None:
+        self.invoked: list[ToolCallRequest] = []
+
+    async def decide(self, request: ToolCallRequest) -> ToolCallDecision:
+        return ToolCallDecision("run")
+
+    async def invoke(self, request: ToolCallRequest) -> ToolOutcome:
+        self.invoked.append(request)
+        return ToolOutcome({"answer": 42})
+
+
+async def _updates(update: ChatResponseUpdate) -> AsyncIterator[ChatResponseUpdate]:
+    yield update
 
 
 async def _seed(database: asyncpg.Connection[asyncpg.Record]) -> _World:
@@ -213,3 +287,65 @@ async def test_postgres_canonical_history_uses_existing_message_schema(
 
     context = await history.load()
     assert [message.role for message in context] == ["tool", "assistant"]
+
+
+async def test_postgres_state_resumes_real_framework_approval_after_restart(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+) -> None:
+    world = await _seed(database)
+    sessions = PostgresSessionStore(app_pool)
+    history = PostgresCanonicalHistory(app_pool, world.key, str(world.run))
+    tool = ToolDefinition(
+        tool_id="tool-1",
+        name="lookup",
+        description="Look up a value.",
+        input_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        requires_approval=True,
+    )
+    first_client = _ScriptedChatClient(
+        [[Content.from_function_call("call-1", "lookup", arguments={"query": "answer"})]]
+    )
+    first = [
+        event
+        async for event in AgentRuntime().execute(
+            RunRequest(str(world.run), world.key, await history.load(), [tool]),
+            first_client,
+            _Governor(),
+            sessions,
+            history,
+        )
+    ]
+    approval = next(event for event in first if isinstance(event, ApprovalRequested))
+
+    assert first[-1] == RunFinished("waiting")
+    assert await sessions.load(world.key) is not None
+
+    second_client = _ScriptedChatClient([[Content.from_text("Approved and finished.")]])
+    second_governor = _Governor()
+    resumed = [
+        event
+        async for event in AgentRuntime().execute(
+            RunRequest(
+                str(world.run),
+                world.key,
+                await history.load(),
+                [tool],
+                [ApprovalResponse(approval.request_id, True)],
+            ),
+            second_client,
+            second_governor,
+            sessions,
+            history,
+        )
+    ]
+
+    assert len(second_governor.invoked) == 1
+    assert resumed[-1] == RunFinished("completed")
+    assert sum(message.text == "Hello" for message in second_client.requests[0]) == 1
+    assert (await history.load())[-1].parts == [TextPart("Approved and finished.")]
