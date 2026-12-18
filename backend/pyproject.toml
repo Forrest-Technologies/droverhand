@@ -36,7 +36,7 @@ pythonpath = ["."]
 
 [tool.mypy]
 strict = true
-files = ["drover", "tests", "cutover"]
+files = ["drover", "tests", "cutover", "checks"]
 
 [tool.ruff]
 line-length = 100

@@ -1,0 +1,46 @@
+# Build from backend/. Only the API and worker need PostgreSQL or a vault.
+FROM astral/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb AS uv
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS python
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+
+FROM python AS dependencies
+COPY --from=uv /uv /usr/local/bin/uv
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project --no-build --no-cache --python /usr/local/bin/python
+
+FROM python AS engine-gate
+COPY drover/__init__.py drover/
+COPY drover/engine_gate/ drover/engine_gate/
+USER 1654:1654
+EXPOSE 2375
+ENTRYPOINT ["python", "-m", "drover.engine_gate"]
+
+FROM python AS runtime
+COPY --from=dependencies /app/.venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH"
+
+FROM runtime AS claude-runner
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 1654 -g 1654 -m 0700 /opt/claude /var/lib/claude-runner/profiles
+COPY --chmod=0755 install-claude.sh /usr/local/bin/install-claude
+COPY drover/__init__.py drover/
+COPY drover/claude_runner/ drover/claude_runner/
+ENV HOME=/opt/claude CLAUDE_CODE_VERSION=2.1.332
+USER 1654:1654
+EXPOSE 8080
+ENTRYPOINT ["python", "-m", "drover.claude_runner"]
+
+FROM runtime AS server
+RUN install -d -o 1654 -g 1654 -m 0700 /var/lib/drover/files /run/drover
+COPY drover/ drover/
+ENV DROVER_BIND=0.0.0.0 Files__Root=/var/lib/drover/files
+USER 1654:1654
+ENTRYPOINT ["python", "-m", "drover"]
+
+FROM server AS worker
+CMD ["--worker"]
+
+FROM server AS api
+EXPOSE 8080

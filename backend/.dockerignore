@@ -1,0 +1,8 @@
+*
+!drover/
+!drover/**
+!pyproject.toml
+!uv.lock
+!install-claude.sh
+**/__pycache__/
+**/*.pyc
