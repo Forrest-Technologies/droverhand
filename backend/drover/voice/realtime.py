@@ -407,7 +407,7 @@ class RealtimeCallProvider:
                 if plan.authorization is None:
                     return False
                 await self._resolver.revalidate(plan.authorization, work)
-        except (RealtimeUnavailable, ProviderError, ValueError):
+        except (RealtimeUnavailable, ProviderError, ValueError, asyncpg.PostgresError):
             return False
         return True
 
