@@ -412,6 +412,13 @@ def test_pointer_hold_has_process_independent_safety_release() -> None:
     assert down.arguments[1].index("printf") < down.arguments[1].index("mousedown")
     assert 'xdotool "$@" && rm' in up.arguments[1]
     release = _desktop_command({"kind": "release_held"})
+    for command in (down, up, release):
+        script = command.arguments[1]
+        assert script.index("flock -w 5 9") < script.index("xdotool")
+        assert "timeout -k 1 2 xdotool" in script
+    timer = down.arguments[1].split("sleep 15", 1)[1]
+    assert timer.index("flock 9") < timer.index("cat") < timer.index("mouseup")
+    assert "9<&-" in timer  # Sleeping watchdog must drop its parent's lock.
     assert "for button in 1 2 3" in release.arguments[1]
     assert 'xdotool mouseup "$button" || exit 1' in release.arguments[1]
 

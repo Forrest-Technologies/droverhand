@@ -48,28 +48,48 @@ _KILL = (
     'p=$(cat "/run/drover/$0.pid" 2>/dev/null) && [ -n "$p" ] || exit 0; '
     'kill -s KILL -- "-$p" 2>/dev/null; rm -f "/run/drover/$0.pid"; exit 0'
 )
-_RELEASE_HELD = """
+# The independent watchdog cannot take the server's advisory lock. Serialize
+# marker checks and X11 events on the runtime directory inode inside the guest.
+_POINTER_LOCK = """
+exec 9</run/drover || exit 1
+flock -w 5 9 || exit 1
+"""
+_RELEASE_HELD = (
+    _POINTER_LOCK
+    + """
 for button in 1 2 3; do
   file="/run/drover/pointer-$button.pid"
   [ -e "$file" ] || continue
-  xdotool mouseup "$button" || exit 1
+  timeout -k 1 2 xdotool mouseup "$button" || exit 1
   rm -f -- "$file" || exit 1
 done
 """
+)
 # Start the independent release before sending input. Keep the marker on a
 # failed lift so handback can retry. A replaced marker disarms an old timer.
-_POINTER_DOWN = """
+_POINTER_DOWN = (
+    _POINTER_LOCK
+    + """
 file="/run/drover/pointer-$3.pid"
-setsid bash -c 'sleep 15; [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0; DISPLAY=:0 xdotool mouseup "$1" && rm -f -- "$2"' bash "$3" "$file" \
-  </dev/null >/dev/null 2>&1 &
+setsid bash -c '
+  sleep 15
+  exec 9</run/drover || exit 1
+  flock 9 || exit 1
+  [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0
+  DISPLAY=:0 timeout -k 1 2 xdotool mouseup "$1" && rm -f -- "$2"
+' bash "$3" "$file" 9<&- </dev/null >/dev/null 2>&1 &
 printf '%s' "$!" > "$file" || exit 1
-exec xdotool mousemove "$1" "$2" mousedown "$3"
+exec timeout -k 1 2 xdotool mousemove "$1" "$2" mousedown "$3"
 """
-_POINTER_UP = """
+)
+_POINTER_UP = (
+    _POINTER_LOCK
+    + """
 file="/run/drover/pointer-$1.pid"
 shift
-xdotool "$@" && rm -f -- "$file"
+timeout -k 1 2 xdotool "$@" && rm -f -- "$file"
 """
+)
 _KEY_SYMBOLS = {
     "alt": "Alt_L",
     "alt_left": "Alt_L",
