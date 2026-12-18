@@ -14,7 +14,7 @@ import asyncpg
 
 from drover.agents import ToolOutcome
 from drover.agents.governance import JsonValue
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantWork
 from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.limits import Limits, RunLimit
@@ -24,10 +24,9 @@ from drover.providers import ProviderConfig, ProviderError
 from drover.providers.images import PROVIDERS, generate
 from drover.vault import Vault
 from drover.worker.ledger import Claim
+from drover.worker.publication import PendingFile
 
-type ImageGenerator = Callable[
-    [ProviderConfig, str, bool, int], Awaitable[bytes]
-]
+type ImageGenerator = Callable[[ProviderConfig, str, bool, int], Awaitable[bytes]]
 
 _SIZES = frozenset({"1024x1024", "1536x1024", "1024x1536"})
 _MAX_PROMPT = 1500
@@ -56,7 +55,7 @@ class ImageTool:
         tool_call_id: UUID,
         reply_message_id: UUID,
         arguments: Mapping[str, object],
-    ) -> ToolOutcome:
+    ) -> ToolOutcome | PendingFile:
         problem = self._arguments(arguments)
         if isinstance(problem, str):
             return self._error(problem)
@@ -64,9 +63,7 @@ class ImageTool:
         if not self._policy.enabled("AllowImageGeneration"):
             return self._error("This server does not offer image generation.")
         try:
-            prepared = await self._prepare(
-                claim, tool_call_id, reply_message_id, model
-            )
+            prepared = await self._prepare(claim, tool_call_id, reply_message_id, model)
         except (ProviderError, RunLimit, ValueError) as error:
             return self._error(str(error) or "Image generation is unavailable.")
         if isinstance(prepared, ToolOutcome):
@@ -103,25 +100,26 @@ class ImageTool:
         )
         if uploaded.file is None:
             return self._error(self._file_problem(uploaded.problem))
-        try:
-            kept = await self._attach(
+        stored = uploaded.file
+
+        async def attach(work: TenantWork) -> bool:
+            return await self._attach(
+                work,
                 claim,
                 tool_call_id,
                 reply_message_id,
-                uploaded.file,
+                stored,
                 caption,
                 connection_id,
                 selected_model,
                 price,
                 currency,
             )
-        except BaseException:
-            await files.remove_generated_pending(uploaded.file.id, claim.bot)
-            raise
-        if not kept:
-            await files.remove_generated_pending(uploaded.file.id, claim.bot)
-            return self._error("The reply for this image is no longer available.")
-        return ToolOutcome(
+
+        async def cleanup() -> None:
+            await files.remove_generated_pending(stored.id, claim.bot)
+
+        outcome = ToolOutcome(
             cast(
                 "JsonValue",
                 {
@@ -133,6 +131,8 @@ class ImageTool:
             )
         )
 
+        return PendingFile(outcome, attach, cleanup)
+
     async def _prepare(
         self,
         claim: Claim,
@@ -143,7 +143,7 @@ class ImageTool:
         async with claim.begin(self._pool) as work:
             run = await claim.lock(work)
             row = await self._authorized(work.connection, claim, tool_call_id)
-            if row is None:
+            if run["cancel_requested_at"] or row is None:
                 raise ValueError("This image call is no longer authorized.")
             if run["parent_run_id"] is not None:
                 raise ValueError(
@@ -158,9 +158,7 @@ class ImageTool:
             )
             if reply is None or not self._has_call(reply["parts"], tool_call_id):
                 raise ValueError("The reply for this image is no longer available.")
-            existing = await self._existing(
-                work.connection, reply_message_id, tool_call_id
-            )
+            existing = await self._existing(work.connection, reply_message_id, tool_call_id)
             if existing is not None:
                 await work.commit()
                 return self._result(existing)
@@ -191,7 +189,9 @@ class ImageTool:
                 if choice["kind"] in PROVIDERS and self._policy.offers(choice["kind"])
             ]
             if requested_model is not None:
-                candidates = [choice for choice in candidates if choice["image_model"] == requested_model]
+                candidates = [
+                    choice for choice in candidates if choice["image_model"] == requested_model
+                ]
             if not candidates:
                 raise ValueError("This space has no enabled image model matching that request.")
             candidates.sort(
@@ -233,6 +233,7 @@ class ImageTool:
 
     async def _attach(
         self,
+        work: TenantWork,
         claim: Claim,
         tool_call_id: UUID,
         reply_message_id: UUID,
@@ -243,83 +244,84 @@ class ImageTool:
         price: Decimal | None,
         currency: str,
     ) -> bool:
-        async with claim.begin(self._pool) as work:
-            run = await claim.lock(work)
-            if await self._authorized(work.connection, claim, tool_call_id) is None:
-                return False
-            reply = await work.connection.fetchrow(
-                """SELECT parts::text parts FROM messages
-                    WHERE id=$1 AND thread_id=$2 AND run_id=$3 FOR UPDATE""",
-                reply_message_id,
-                claim.thread,
+        run = await claim.lock(work)
+        if (
+            run["cancel_requested_at"]
+            or await self._authorized(work.connection, claim, tool_call_id) is None
+        ):
+            return False
+        reply = await work.connection.fetchrow(
+            """SELECT parts::text parts FROM messages
+                WHERE id=$1 AND thread_id=$2 AND run_id=$3 FOR UPDATE""",
+            reply_message_id,
+            claim.thread,
+            claim.run,
+        )
+        if (
+            reply is None
+            or not self._has_call(reply["parts"], tool_call_id)
+            or self._file_count(reply["parts"]) >= self._settings.max_files_per_message
+        ):
+            return False
+        stored = await work.connection.fetchrow(
+            """SELECT id FROM files WHERE id=$1 AND thread_id=$2 AND message_id IS NULL
+                AND created_by_bot_id=$3 AND created_by_user_id IS NULL FOR UPDATE""",
+            file.id,
+            claim.thread,
+            claim.bot,
+        )
+        if stored is None:
+            return False
+        part: dict[str, object] = {
+            "type": "image",
+            "name": file.name,
+            "file_id": str(file.id),
+            "media_type": file.content_type,
+            "size": file.size,
+            "caption": caption,
+            "width": file.width,
+            "height": file.height,
+            "alt_text": None,
+            "tool_call_id": str(tool_call_id),
+        }
+        await work.connection.execute(
+            """UPDATE files SET message_id=$2,created_by_user_id=NULL,created_by_bot_id=$3,
+                   reading_note=$4 WHERE id=$1""",
+            file.id,
+            reply_message_id,
+            claim.bot,
+            caption,
+        )
+        await work.connection.execute(
+            "UPDATE messages SET parts=parts||$2::jsonb WHERE id=$1",
+            reply_message_id,
+            json.dumps([part]),
+        )
+        await work.connection.execute(
+            """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,
+                   model_connection_id,model,input_tokens,output_tokens,cached_tokens,cost,
+                   currency,principal_user_id)
+               VALUES($1,$2,$3,$4,$5,$6,$7,0,0,0,$8,$9,$10)""",
+            uuid4(),
+            claim.space,
+            claim.run,
+            run["root_run_id"],
+            claim.bot,
+            connection_id,
+            model,
+            price,
+            currency,
+            claim.user,
+        )
+        if price is not None:
+            await work.connection.execute(
+                """UPDATE runs SET usage=usage||jsonb_build_object(
+                       'cost',coalesce((usage->>'cost')::numeric,0)+$2::numeric)
+                   WHERE id=$1""",
                 claim.run,
-            )
-            if (
-                reply is None
-                or not self._has_call(reply["parts"], tool_call_id)
-                or self._file_count(reply["parts"]) >= self._settings.max_files_per_message
-            ):
-                return False
-            stored = await work.connection.fetchrow(
-                """SELECT id FROM files WHERE id=$1 AND thread_id=$2 AND message_id IS NULL
-                    AND created_by_bot_id=$3 AND created_by_user_id IS NULL FOR UPDATE""",
-                file.id,
-                claim.thread,
-                claim.bot,
-            )
-            if stored is None:
-                return False
-            part: dict[str, object] = {
-                "type": "image",
-                "name": file.name,
-                "file_id": str(file.id),
-                "media_type": file.content_type,
-                "size": file.size,
-                "caption": caption,
-                "width": file.width,
-                "height": file.height,
-                "alt_text": None,
-                "tool_call_id": str(tool_call_id),
-            }
-            await work.connection.execute(
-                """UPDATE files SET message_id=$2,created_by_user_id=NULL,created_by_bot_id=$3,
-                       reading_note=$4 WHERE id=$1""",
-                file.id,
-                reply_message_id,
-                claim.bot,
-                caption,
-            )
-            await work.connection.execute(
-                "UPDATE messages SET parts=parts||$2::jsonb WHERE id=$1",
-                reply_message_id,
-                json.dumps([part]),
-            )
-            await work.connection.execute(
-                """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,
-                       model_connection_id,model,input_tokens,output_tokens,cached_tokens,cost,
-                       currency,principal_user_id)
-                   VALUES($1,$2,$3,$4,$5,$6,$7,0,0,0,$8,$9,$10)""",
-                uuid4(),
-                claim.space,
-                claim.run,
-                run["root_run_id"],
-                claim.bot,
-                connection_id,
-                model,
                 price,
-                currency,
-                claim.user,
             )
-            if price is not None:
-                await work.connection.execute(
-                    """UPDATE runs SET usage=usage||jsonb_build_object(
-                           'cost',coalesce((usage->>'cost')::numeric,0)+$2::numeric)
-                       WHERE id=$1""",
-                    claim.run,
-                    price,
-                )
-            await work.commit()
-            return True
+        return True
 
     @staticmethod
     async def _authorized(
@@ -443,9 +445,7 @@ class ImageTool:
                 settings.max_space_bytes,
                 int(policy.values["MaxSpaceFileMegabytes"]) * 1024 * 1024,
             ),
-            max_files_per_message=maximum(
-                "MaxFilesPerMessage", settings.max_files_per_message
-            ),
+            max_files_per_message=maximum("MaxFilesPerMessage", settings.max_files_per_message),
         )
 
     @staticmethod

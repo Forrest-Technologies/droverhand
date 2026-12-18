@@ -25,6 +25,7 @@ from drover.voice.relay import CellularRelayClient
 from drover.voice.tools import PHONE_TOOL_NAMES, PhoneToolContext, PhoneToolError, PhoneToolHandlers
 from drover.worker.image import ImageTool
 from drover.worker.ledger import Claim
+from drover.worker.publication import PendingFile
 from drover.worker.web import fetch
 
 LOCAL = {t.name for t in builtins() if t.name.startswith("local.") and t.name != "local.pilot"}
@@ -37,7 +38,7 @@ SCREEN = LOCAL - {
     "local.list_files",
 }
 EXTERNAL = LOCAL | {"web.fetch", "image.create"} | set(PHONE_TOOL_NAMES)
-type Operation = Callable[[], Awaitable[ToolOutcome]]
+type Operation = Callable[[], Awaitable[ToolOutcome | PendingFile]]
 
 
 async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin, str]]:

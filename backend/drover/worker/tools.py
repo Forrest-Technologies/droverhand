@@ -39,6 +39,7 @@ from drover.worker.guardrails import enabled, tool_rule
 from drover.worker.ledger import Claim, append
 from drover.worker.notes import NAMES, notes
 from drover.worker.plans import crew, plan
+from drover.worker.publication import PendingFile
 from drover.worker.remote import EXTERNAL, LOCAL, SCREEN, Remote, connected
 from drover.worker.replies import choose, show
 from drover.worker.routines import ROUTINES, routine
@@ -457,6 +458,13 @@ class Governor:
                 await work.commit()
                 await work.close()
                 answer = await operation()
+                if isinstance(answer, PendingFile):
+                    try:
+                        return await self._external(
+                            grant, request, row["id"], answer.outcome, remote.taints, pending=answer
+                        )
+                    finally:
+                        await answer.cleanup()
                 return await self._external(grant, request, row["id"], answer, remote.taints)
             if grant.tool.name == "time.now":
                 result = read_time(request.arguments.get("time_zone"))
@@ -621,6 +629,7 @@ class Governor:
         result: ToolOutcome,
         taints: bool,
         *,
+        pending: PendingFile | None = None,
         child: Claim | None = None,
         child_status: str | None = None,
     ) -> ToolOutcome:
@@ -663,6 +672,8 @@ class Governor:
                         )
                     else:
                         result = ToolOutcome({"error": "Stopped by a rule."}, True)
+                elif pending and not result.is_error and not await pending.attach(work):
+                    result = ToolOutcome({"error": "This file could not be attached."}, True)
                 if taints and not result.is_error:
                     await db.execute("UPDATE runs SET tainted=true WHERE id=$1", c.run)
             if child:

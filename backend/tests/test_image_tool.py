@@ -6,14 +6,19 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import asyncpg
+import pytest
 
+from drover.agents import ToolCallRequest
 from drover.catalog import builtins
 from drover.data import DatabasePool
 from drover.files.settings import FileSettings
 from drover.policy import DEFAULT
 from drover.providers import ProviderConfig
+from drover.rules.types import RuleDecision
 from drover.worker.image import ImageTool
 from drover.worker.ledger import Claim
+from drover.worker.publication import PendingFile
+from drover.worker.tools import Governor
 
 
 async def _seed(database: asyncpg.Connection) -> tuple[Claim, UUID, UUID, UUID]:
@@ -171,26 +176,36 @@ async def test_image_tool_enforces_review_meters_and_attaches_one_bounded_file(
             "caption": "  Generated\n illustration  ",
         },
     )
+    assert isinstance(result, PendingFile)
+    assert not await database.fetchval("SELECT true FROM files WHERE message_id=$1", reply)
+    async with claim.begin(app_pool) as work:
+        assert await result.attach(work)
+        await work.commit()
+    await result.cleanup()
+    result = result.outcome
     assert not result.is_error
     assert generated == [("picture-model", "A careful technical illustration", 1024)]
     assert isinstance(result.result, dict)
     raw_file_id = result.result.get("file_id")
     assert isinstance(raw_file_id, str)
     file_id = UUID(raw_file_id)
-    stored = await database.fetchrow(
-        "SELECT * FROM files WHERE id=$1", file_id
-    )
+    stored = await database.fetchrow("SELECT * FROM files WHERE id=$1", file_id)
     assert stored is not None
     assert stored["message_id"] == reply
     assert stored["created_by_bot_id"] == claim.bot
     assert stored["created_by_user_id"] is None
     assert stored["reading_note"] == "Generated illustration"
-    parts = json.loads(await database.fetchval("SELECT parts::text FROM messages WHERE id=$1", reply))
+    parts = json.loads(
+        await database.fetchval("SELECT parts::text FROM messages WHERE id=$1", reply)
+    )
     assert parts[-1]["type"] == "image"
     assert parts[-1]["tool_call_id"] == str(call)
     usage = await database.fetchrow("SELECT * FROM usage_records WHERE run_id=$1", claim.run)
     assert usage is not None and usage["cost"] == Decimal("0.03")
-    assert await database.fetchval("SELECT usage->>'model_calls' FROM runs WHERE id=$1", claim.run) == "1"
+    assert (
+        await database.fetchval("SELECT usage->>'model_calls' FROM runs WHERE id=$1", claim.run)
+        == "1"
+    )
 
     await database.execute(
         "UPDATE tool_grants SET review_state='needs_review' WHERE bot_id=$1 AND tool_id=$2",
@@ -198,5 +213,56 @@ async def test_image_tool_enforces_review_meters_and_attaches_one_bounded_file(
         tool,
     )
     denied = await image.create(claim, call, reply, {"prompt": "Try again"})
-    assert denied.is_error
+    assert not isinstance(denied, PendingFile) and denied.is_error
     assert len(generated) == 1
+
+
+@pytest.mark.parametrize("stop", ["block", "redact", "cancel"])
+async def test_no_publication_after_veto(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stop: str,
+) -> None:
+    claim, call, reply, tool = await _seed(database)
+
+    async def fake(config: ProviderConfig, prompt: str, transparent: bool, limit: int) -> bytes:
+        return _png()
+
+    image = ImageTool(
+        app_pool,
+        None,
+        FileSettings(root=tmp_path, max_file_bytes=1024, max_space_bytes=4096),
+        DEFAULT,
+        fake,
+    )
+    governor = Governor(app_pool, claim)
+    async with claim.begin(app_pool) as work:
+        grant = (await governor.grants(work))["image_create"]
+    pending = await image.create(claim, call, reply, {"prompt": "A drawing"})
+    assert isinstance(pending, PendingFile)
+    if stop == "cancel":
+        await database.execute("UPDATE runs SET cancel_requested_at=now() WHERE id=$1", claim.run)
+    else:
+
+        async def veto(*args: object, **kwargs: object) -> RuleDecision:
+            assert kwargs["after"]
+            return RuleDecision(
+                "redact" if stop == "redact" else "block", "test", uuid4(), "test", redacted_json={}
+            )
+
+        monkeypatch.setattr("drover.worker.tools.tool_rule", veto)
+    request = ToolCallRequest(str(claim.run), "call", str(tool), grant.model_name, {}, False)
+    try:
+        outcome = await governor._external(
+            grant, request, call, pending.outcome, False, pending=pending
+        )
+        assert outcome.is_error or outcome.result == {}
+    finally:
+        await pending.cleanup()
+    assert not await database.fetchval("SELECT true FROM files WHERE thread_id=$1", claim.thread)
+    assert (
+        await database.fetchval("SELECT jsonb_array_length(parts) FROM messages WHERE id=$1", reply)
+        == 1
+    )
