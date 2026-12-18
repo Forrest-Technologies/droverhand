@@ -1,6 +1,7 @@
 import { chatAttachmentActions } from './attachmentHandlers.ts'
 import { botDefinitionActions } from './botDefinitionHandlers.ts'
 import { botEditorActions } from './botEditorHandlers.ts'
+import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient, type DroverClientOptions } from './api.ts'
 
@@ -8,6 +9,7 @@ import { createDroverClient, type DroverClientOptions } from './api.ts'
 export const implementedActions = [
     ...botDefinitionActions,
     ...botEditorActions,
+    ...botToolGrantActions,
     'address',
     'appearance',
     'attach',
@@ -78,6 +80,7 @@ async function dispatch(
     if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
+    if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {
         return client.setAppearance({
