@@ -44,7 +44,6 @@ def signin_routes(
     @router.get(
         "/model-sign-in/return/{attempt_id:uuid}",
         response_class=HTMLResponse,
-        include_in_schema=False,
     )
     async def provider_return(request: Request, attempt_id: UUID) -> HTMLResponse:
         identity = await auth.identify(request)

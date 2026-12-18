@@ -437,14 +437,18 @@ class Threads:
                 any(not r["parent_id"] for r in rows),
             )
             versions = {s["parent_id"]: s["versions"] for s in siblings}
-            return [
+            from drover.threads.outreach import attach
+
+            rendered = [
                 message_view(r)
                 | {
                     "reactions": counts.get(r["id"]),
                     "versions": versions.get(r["parent_id"]) if r["position"] is not None else None,
                 }
                 for r in rows
-            ], earlier
+            ]
+            await attach(db, rendered, self.user)
+            return rendered, earlier
 
     async def seen(self, thread: UUID) -> None:
         async with self.scope.begin() as work:

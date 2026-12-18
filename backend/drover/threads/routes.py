@@ -13,6 +13,7 @@ from drover.http import Problem
 from drover.policy import Policy
 from drover.spaces import require_space
 from drover.threads.deletion import delete_side_chat
+from drover.threads.outreach import Dismiss, Feedback, respond
 from drover.threads.parts import Quote, Reference
 from drover.threads.search import Search, SearchLimiter, search
 from drover.threads.service import Threads
@@ -42,6 +43,20 @@ def thread_routes(
         identity = await auth.require(request)
         await require_space(pool, identity, space_id)
         return Threads(pool, space_id, identity.user_id)
+
+    outreach_path = "/threads/{thread_id:uuid}/messages/{message_id:uuid}/outreach"
+
+    @router.put(outreach_path + "/feedback")
+    async def feedback(
+        request: Request, space_id: UUID, thread_id: UUID, message_id: UUID, body: Feedback
+    ) -> dict[str, object]:
+        return await respond(await service(request, space_id), thread_id, message_id, body)
+
+    @router.post(outreach_path + "/dismiss")
+    async def dismiss(
+        request: Request, space_id: UUID, thread_id: UUID, message_id: UUID, body: Dismiss
+    ) -> dict[str, object]:
+        return await respond(await service(request, space_id), thread_id, message_id, body)
 
     limiter = SearchLimiter()
 

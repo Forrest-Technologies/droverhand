@@ -57,6 +57,38 @@ async def test_durable_send(
         run = first.json()["run"]
         assert run["status"] == "queued" and run["lastEventSeq"] == 1
         assert (await client.get(first.headers["location"])).json() == run
+        message_id = UUID(first.json()["message"]["id"])
+        await database.execute(
+            """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id)
+             VALUES ($1,$2,$3) ON CONFLICT DO NOTHING""",
+            space,
+            bot,
+            account.user_id,
+        )
+        await database.execute(
+            """INSERT INTO initiative_outreach(id,space_id,bot_id,audience_user_id,
+             kind,text,fingerprint,state,message_id) VALUES ($1,$2,$3,$4,'idea','Coffee   break','a','sent',$5)""",
+            uuid4(),
+            space,
+            bot,
+            account.user_id,
+            message_id,
+        )
+        outreach = f"{path}/messages/{message_id}/outreach"
+        assert (
+            await client.put(outreach + "/feedback", json={"feedback": "no"})
+        ).status_code == 400
+        for answer in ("useful", None, "less_of_this"):
+            result = await client.put(outreach + "/feedback", json={"feedback": answer})
+            assert result.json()["feedback"] == answer
+        for _ in range(2):
+            result = await client.post(outreach + "/dismiss", json={"stopReminding": True})
+            assert result.json()["state"] == "dismissed"
+        assert (
+            await database.fetchval("SELECT muted_topics FROM bot_initiative WHERE bot_id=$1", bot)
+            == '["Coffee break"]'
+        )
+        assert (await client.get(path + "/messages")).json()[0]["outreach"] == result.json()
         pending = await client.post(path + "/messages", json={"text": "Steer"})
         assert pending.json()["message"]["steers"]
         queued = await client.post(path + "/messages", json={"text": "Queue", "whenBusy": "queue"})
