@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, cast
 
 from agent_framework import (
@@ -119,6 +119,8 @@ class AgentRuntime:
                         if decision is not None and decision.reuse_consent:
                             automatic.append(ApprovalResponse(event.request_id, True))
                             continue
+                        if decision is not None and decision.rule is not None:
+                            event = replace(event, rule=decision.rule)
                         # Partial responses cause MAF to repeat outstanding cards.
                         # Never persist a duplicate or substitute a different call.
                         if event.request_id in waiting:

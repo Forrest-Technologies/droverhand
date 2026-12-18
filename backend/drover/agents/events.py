@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,11 +32,19 @@ class ToolCallFinished:
 
 
 @dataclass(frozen=True, slots=True)
+class ApprovalRule:
+    id: UUID
+    name: str
+    why: str
+
+
+@dataclass(frozen=True, slots=True)
 class ApprovalRequested:
     request_id: str
     call_id: str
     tool_name: str
     arguments: str
+    rule: ApprovalRule | None = None
 
 
 @dataclass(frozen=True, slots=True)

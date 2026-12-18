@@ -18,6 +18,8 @@ from drover.connectors.consent import resolve
 from drover.connectors.previews import ScreenPreviews
 from drover.data import DatabasePool
 from drover.http import Problem, problem_reply
+from drover.policy import DEFAULT
+from drover.rules import RuleBody, RuleCondition, RuleStore
 from drover.worker.commands import command_routes
 from drover.worker.ledger import Claim
 from drover.worker.tools import Governor
@@ -60,18 +62,49 @@ async def test_consent_binds_one_computer_and_scope(
     assert event["details"][-1]["name"] == "consent"
     assert "Mac mini" in event["details"][-1]["text"]
     assert len(event["details"]) == (2 if scope == "folder" else 1)
-    for sibling in ("second", "independent"):
-        await governor.wait(
-            ApprovalRequested(sibling, sibling, tool.name, json.dumps(first.arguments))
+    await governor.wait(
+        ApprovalRequested("second", "second", tool.name, json.dumps(first.arguments))
+    )
+    store = RuleStore(DEFAULT)
+    async with claim.begin(app_pool) as work:
+        rule_id = await store.save(
+            work,
+            bot_id=seed.bot,
+            actor_user_id=seed.owner,
+            body=RuleBody(
+                name="Always ask",
+                enabled=True,
+                checkpoint="before_tool",
+                effect="ask",
+                conditions=[RuleCondition(kind="tool_is", tools=[name])],
+            ),
         )
-    await database.execute(
-        """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-        SELECT space_id,run_id,7,run_id,thread_id,audience_user_id,'rule.fired',
-               jsonb_build_object('toolCallId',id) FROM tool_calls WHERE model_call_id='independent'"""
+        await work.commit()
+    independent = await governor.decide(
+        ToolCallRequest(str(seed.run), "independent", str(seed.tool), tool.name, {}, False)
     )
-    await database.execute(
-        "UPDATE runs SET status='waiting',last_event_seq=7 WHERE id=$1", seed.run
+    assert independent.rule and independent.rule.id == rule_id
+    await governor.wait(
+        ApprovalRequested(
+            "independent",
+            "independent",
+            tool.name,
+            json.dumps(independent.arguments),
+            independent.rule,
+        )
     )
+    assert (
+        await database.fetchval(
+            """SELECT count(*) FROM run_events e JOIN tool_calls c ON e.data->>'toolCallId'=c.id::text
+           WHERE e.type='rule.fired' AND c.model_call_id='independent' AND e.data->>'ruleId'=$1""",
+            str(rule_id),
+        )
+        == 1
+    )
+    async with claim.begin(app_pool) as work:
+        assert await store.remove(work, bot_id=seed.bot, rule_id=rule_id)
+        await work.commit()
+    await database.execute("UPDATE runs SET status='waiting' WHERE id=$1", seed.run)
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)
     app.include_router(

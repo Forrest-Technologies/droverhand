@@ -442,9 +442,17 @@ async def test_reusable_consent_invokes_only_the_bound_call_without_another_card
 
 
 async def test_reused_consent_keeps_other_calls_waiting_for_a_person() -> None:
+    from uuid import uuid4
+
+    from drover.agents.events import ApprovalRule
+
+    rule = ApprovalRule(uuid4(), "Confirm", "Ask before reading")
+
     class Partial(_Governor):
         async def decide(self, request: ToolCallRequest) -> ToolCallDecision:
-            return ToolCallDecision("run", reuse_consent=request.call_id == "reusable")
+            if request.call_id == "private":
+                return ToolCallDecision("run", rule=rule)
+            return ToolCallDecision("run", reuse_consent=True)
 
     client = _ScriptedChatClient(
         [
@@ -463,6 +471,7 @@ async def test_reused_consent_keeps_other_calls_waiting_for_a_person() -> None:
     )
     pending = [event for event in events if isinstance(event, ApprovalRequested)]
     assert [event.call_id for event in pending] == ["private"]
+    assert pending[0].rule == rule
     assert events[-1] == RunFinished("waiting")
     assert all(call.call_id == "reusable" for call in governor.invoked)
     await _collect(

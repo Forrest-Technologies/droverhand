@@ -15,6 +15,8 @@ from agent_framework import (
 )
 from pydantic import BaseModel
 
+from drover.agents.events import ApprovalRule
+
 type JsonScalar = str | int | float | bool | None
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
 
@@ -44,6 +46,7 @@ class ToolCallDecision:
     reason: str | None = None
     arguments: Mapping[str, JsonValue] | None = None
     reuse_consent: bool = False
+    rule: ApprovalRule | None = None
 
 
 @dataclass(frozen=True, slots=True)

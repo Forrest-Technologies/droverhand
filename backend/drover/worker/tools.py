@@ -18,6 +18,7 @@ from drover.agents import (
     ToolDefinition,
     ToolOutcome,
 )
+from drover.agents.events import ApprovalRule
 from drover.agents.governance import ChildWaiting, JsonValue
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
@@ -334,15 +335,18 @@ class Governor:
         return ToolCallDecision(
             "run",
             arguments=args,
-            reuse_consent=computer.allowed
-            and grant.effect == "allow"
-            and not (decision and decision.effect == "ask"),
+            reuse_consent=computer.allowed and grant.effect == "allow" and verdict.rule is None,
+            rule=verdict.rule,
         )
 
     @staticmethod
     def verdict(decision: RuleDecision | None) -> ToolCallDecision:
-        if not decision or decision.effect == "ask":
+        if not decision:
             return ToolCallDecision("run")
+        if decision.effect == "ask":
+            return ToolCallDecision(
+                "run", rule=ApprovalRule(decision.rule_id, decision.rule_name, decision.why)
+            )
         if decision.effect == "redact" and isinstance(decision.redacted_json, dict):
             return ToolCallDecision("run", arguments=decision.redacted_json)
         return ToolCallDecision("refuse", "Stopped by a rule.", {})
@@ -415,6 +419,20 @@ class Governor:
             ):
                 raise ValueError("Duplicate tool request")
             row = await self._record(work, grant, event.call_id, event.arguments, event.request_id)
+            if event.rule:
+                await append(
+                    work,
+                    c,
+                    "rule.fired",
+                    {
+                        "ruleId": event.rule.id,
+                        "ruleName": event.rule.name,
+                        "checkpoint": "before_tool",
+                        "effect": "ask",
+                        "why": event.rule.why,
+                        "toolCallId": row["id"],
+                    },
+                )
             if grant.tool.name == "computer.ask_secret":
                 if not self.sandbox:
                     raise ValueError("Sandbox unavailable")
