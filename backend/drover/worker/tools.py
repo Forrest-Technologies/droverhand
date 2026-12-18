@@ -164,6 +164,8 @@ class Governor:
                 "owner",
             }:
                 continue
+            if tool.name == "image.create" and not self.policy.enabled("AllowImageGeneration"):
+                continue
             if tool.name.startswith("phone.") and not self.policy.enabled("AllowPhoneCalls"):
                 continue
             if tool.name in LOCAL and not self.policy.enabled("AllowLocalConnectors"):
@@ -439,7 +441,13 @@ class Governor:
                     await running()
                 try:
                     operation = await remote.prepare(
-                        work, c, grant.tool, request, row["id"], mcp=grant.remote_name is not None
+                        work,
+                        c,
+                        grant.tool,
+                        request,
+                        row["id"],
+                        source,
+                        mcp=grant.remote_name is not None,
                     )
                 except (McpAuthorizationError, PhoneToolError):
                     return await self._complete(work, row["id"], request, refused)

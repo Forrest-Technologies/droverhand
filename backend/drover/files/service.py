@@ -188,6 +188,23 @@ class Files:
 
         return await self._upload("bot", bot, "bot-picture.png", chunks(), len(clean_png))
 
+    async def upload_generated(
+        self,
+        thread: UUID,
+        bot: UUID,
+        name: str,
+        chunks: AsyncIterator[bytes],
+        declared_length: int,
+    ) -> UploadResult:
+        return await self._upload(
+            "generated",
+            thread,
+            name,
+            chunks,
+            declared_length,
+            created_by_bot=bot,
+        )
+
     async def _upload(
         self,
         owner_kind: str,
@@ -195,6 +212,8 @@ class Files:
         name: str | None,
         chunks: AsyncIterator[bytes],
         declared_length: int | None,
+        *,
+        created_by_bot: UUID | None = None,
     ) -> UploadResult:
         if declared_length is not None and declared_length > self.settings.max_file_bytes:
             return UploadResult(problem="too_large")
@@ -223,6 +242,7 @@ class Files:
                 facts,
                 owner_kind,
                 owner,
+                created_by_bot,
             )
         except BaseException:
             await asyncio.to_thread(self.store.delete, self.space, key)
@@ -247,19 +267,24 @@ class Files:
         facts: FileFacts,
         owner_kind: str,
         owner: UUID,
+        created_by_bot: UUID | None,
     ) -> StoredFile | bool | str | None:
         async with self.scope.begin() as work:
             db = work.connection
-            if owner_kind == "thread":
+            if owner_kind in {"thread", "generated"}:
                 parent = await db.fetchrow(
-                    "SELECT id,audience_user_id FROM threads WHERE id=$1 FOR UPDATE", owner
+                    "SELECT id,audience_user_id,bot_id FROM threads WHERE id=$1 FOR UPDATE", owner
                 )
                 audience = parent["audience_user_id"] if parent else None
-                abilities = await _abilities(db, owner, self.settings)
-                if abilities is None:
-                    return None
-                if refusal := _refusal(facts.kind, abilities):
-                    return refusal
+                if owner_kind == "generated":
+                    if parent is None or parent["bot_id"] != created_by_bot or facts.kind != "image":
+                        return None
+                else:
+                    abilities = await _abilities(db, owner, self.settings)
+                    if abilities is None:
+                        return None
+                    if refusal := _refusal(facts.kind, abilities):
+                        return refusal
             elif owner_kind == "bot":
                 parent = await db.fetchrow("SELECT id FROM bots WHERE id=$1 FOR UPDATE", owner)
                 audience = EVERYONE if parent else None
@@ -280,23 +305,24 @@ class Files:
                 return False
             row = await db.fetchrow(
                 f"""INSERT INTO files({_FILE_COLUMNS}) VALUES (
-                   $1,$2,$3,$4,$5,$6,$15,NULL,$7,$8,$9,$10,$11,NULL,$12,$13,$14,NULL,now())
+                   $1,$2,$3,$4,$5,$6,$15,NULL,$7,$8,$9,$10,$11,$16,$12,$13,$14,NULL,now())
                    RETURNING {_FILE_COLUMNS}""",  # noqa: S608 - fixed column declarations.
                 file_id,
                 self.space,
                 audience,
                 key,
-                owner if owner_kind == "thread" else None,
+                owner if owner_kind in {"thread", "generated"} else None,
                 owner if owner_kind == "project" else None,
                 name,
                 facts.content_type,
                 saved.size,
                 saved.sha256,
-                self.user,
+                None if owner_kind == "generated" else self.user,
                 facts.width,
                 facts.height,
                 facts.preview,
                 owner if owner_kind == "bot" else None,
+                created_by_bot,
             )
             if row is None:
                 raise RuntimeError("The stored file row was not returned.")
@@ -356,6 +382,28 @@ class Files:
         async with self.scope.begin() as work:
             await work.connection.execute("DELETE FROM pending_upload_deletions WHERE id=$1", file)
             await work.commit()
+        return True
+
+    async def remove_generated_pending(self, file: UUID, bot: UUID) -> bool:
+        async with self.scope.begin() as work:
+            row = await work.connection.fetchrow(
+                """DELETE FROM files WHERE id=$1 AND thread_id IS NOT NULL
+                   AND project_id IS NULL AND message_id IS NULL AND bot_id IS NULL
+                   AND created_by_bot_id=$2 AND created_by_user_id IS NULL
+                   RETURNING storage_key,size""",
+                file,
+                bot,
+            )
+            if row is None:
+                return False
+            await work.connection.execute(
+                """UPDATE spaces SET stored_file_bytes=greatest(0,stored_file_bytes-$2)
+                   WHERE id=$1""",
+                self.space,
+                row["size"],
+            )
+            await work.commit()
+        await asyncio.to_thread(self.store.delete, self.space, row["storage_key"])
         return True
 
     async def remove_project(self, project: UUID, file: UUID) -> bool:

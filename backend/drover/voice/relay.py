@@ -158,12 +158,18 @@ class CellularRelayServer:
                 """SELECT EXISTS(
                       SELECT 1 FROM tool_calls tc
                       JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
+                      JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
                       JOIN threads h ON h.id=r.thread_id AND h.bot_id=$3
                       JOIN effective_grants($3) g ON g.tool_id=tc.tool_id
                      WHERE tc.id=$1 AND tc.run_id=$2 AND tc.tool_name=ANY($4::text[])
                        AND tc.status='running' AND tc.cleared_at IS NULL
                        AND r.principal_user_id=$5 AND r.cancel_requested_at IS NULL
-                       AND r.status='running' AND h.id=$6 AND h.audience_user_id=$7
+                       AND r.status='running' AND r.lease_owner=$8 AND r.attempt=$9
+                       AND r.lease_expires_at>clock_timestamp()
+                       AND root.status='running' AND root.cancel_requested_at IS NULL
+                       AND root.lease_owner=$8 AND root.attempt=$9
+                       AND root.lease_expires_at>clock_timestamp()
+                       AND h.id=$6 AND h.audience_user_id=$7
                        AND g.effect IN ('ask','allow'))""",
                 context.tool_call,
                 context.run,
@@ -172,6 +178,8 @@ class CellularRelayServer:
                 context.user,
                 context.thread,
                 context.audience,
+                context.owner,
+                context.attempt,
             )
             if not allowed:
                 raise PhoneToolError("This cellular relay request is no longer authorized.")
@@ -299,15 +307,23 @@ async def _remove_stale_socket(path: Path) -> None:
 def _context(value: object) -> PhoneToolContext:
     if not isinstance(value, dict):
         raise TypeError("relay context")
+    attempt = value.get("attempt")
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 0:
+        raise ValueError("relay attempt")
     return PhoneToolContext(
-        *(
-            UUID(_text(value, name, 36))
-            for name in ("space", "user", "audience", "bot", "thread", "run", "tool_call")
-        )
+        UUID(_text(value, "space", 36)),
+        UUID(_text(value, "user", 36)),
+        UUID(_text(value, "audience", 36)),
+        UUID(_text(value, "bot", 36)),
+        UUID(_text(value, "thread", 36)),
+        UUID(_text(value, "run", 36)),
+        UUID(_text(value, "tool_call", 36)),
+        _text(value, "owner", 200),
+        attempt,
     )
 
 
-def _context_wire(context: PhoneToolContext) -> dict[str, str]:
+def _context_wire(context: PhoneToolContext) -> dict[str, str | int]:
     return {
         "space": str(context.space),
         "user": str(context.user),
@@ -316,6 +332,8 @@ def _context_wire(context: PhoneToolContext) -> dict[str, str]:
         "thread": str(context.thread),
         "run": str(context.run),
         "tool_call": str(context.tool_call),
+        "owner": context.owner,
+        "attempt": context.attempt,
     }
 
 

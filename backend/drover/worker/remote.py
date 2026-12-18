@@ -14,6 +14,7 @@ from drover.connectors.broker import ConnectorBroker
 from drover.connectors.execution import ConnectorCall, ConnectorExecution
 from drover.connectors.previews import ScreenPreviews
 from drover.data import DatabasePool, TenantWork
+from drover.files.settings import FileSettings
 from drover.http import Problem
 from drover.mcp import GovernedMcp, McpCallStamp, McpError, McpRunContext
 from drover.mcp.names import names
@@ -22,6 +23,7 @@ from drover.vault import Vault
 from drover.voice.providers import BlandPhoneProvider
 from drover.voice.relay import CellularRelayClient
 from drover.voice.tools import PHONE_TOOL_NAMES, PhoneToolContext, PhoneToolError, PhoneToolHandlers
+from drover.worker.image import ImageTool
 from drover.worker.ledger import Claim
 from drover.worker.web import fetch
 
@@ -34,7 +36,7 @@ SCREEN = LOCAL - {
     "local.write_file",
     "local.list_files",
 }
-EXTERNAL = LOCAL | {"web.fetch"} | set(PHONE_TOOL_NAMES)
+EXTERNAL = LOCAL | {"web.fetch", "image.create"} | set(PHONE_TOOL_NAMES)
 type Operation = Callable[[], Awaitable[ToolOutcome]]
 
 
@@ -96,6 +98,7 @@ class Remote:
         tool: Builtin,
         request: ToolCallRequest,
         call: UUID,
+        source: UUID,
         *,
         mcp: bool,
     ) -> Operation:
@@ -127,6 +130,10 @@ class Remote:
                     )
 
             return invoke
+        if tool.name == "image.create":
+            self.taints = False
+            image = ImageTool(self.pool, self.vault, FileSettings.from_environment(), self.policy)
+            return lambda: image.create(c, call, source, request.arguments)
         if tool.name in PHONE_TOOL_NAMES:
             if not self.vault:
                 raise PhoneToolError("Phone credentials unavailable.")
@@ -138,7 +145,9 @@ class Remote:
             )
             phone = await handlers.prepare(
                 work,
-                PhoneToolContext(c.space, c.user, c.audience, c.bot, c.thread, c.run, call),
+                PhoneToolContext(
+                    c.space, c.user, c.audience, c.bot, c.thread, c.run, call, c.owner, c.attempt
+                ),
                 tool.name,
                 request.arguments,
             )

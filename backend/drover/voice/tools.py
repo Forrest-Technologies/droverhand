@@ -64,6 +64,8 @@ class PhoneToolContext:
     thread: UUID
     run: UUID
     tool_call: UUID
+    owner: str
+    attempt: int
 
 
 class CellularToolBridge(Protocol):
@@ -213,9 +215,7 @@ class PhoneToolHandlers:
                     "This phone's SIM is available only in a private conversation."
                 )
             if self._cellular is None:
-                raise PhoneToolError(
-                    "Cellular calling is not connected to this worker."
-                )
+                raise PhoneToolError("Cellular calling is not connected to this worker.")
             return PreparedPhoneTool(
                 "phone.call",
                 context,
@@ -464,12 +464,17 @@ async def _require_authority(work: TenantWork, context: PhoneToolContext, name: 
         """SELECT EXISTS(
               SELECT 1 FROM tool_calls tc
               JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
+              JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
               JOIN threads h ON h.id=r.thread_id AND h.bot_id=$3
               JOIN effective_grants($3) g ON g.tool_id=tc.tool_id
              WHERE tc.id=$1 AND tc.run_id=$2 AND tc.tool_name=$4
                AND tc.status='running' AND tc.cleared_at IS NULL
                AND r.principal_user_id=$5 AND r.cancel_requested_at IS NULL
-               AND r.status='running'
+               AND r.status='running' AND r.lease_owner=$8 AND r.attempt=$9
+               AND r.lease_expires_at>clock_timestamp()
+               AND root.status='running' AND root.cancel_requested_at IS NULL
+               AND root.lease_owner=$8 AND root.attempt=$9
+               AND root.lease_expires_at>clock_timestamp()
                AND h.id=$6 AND h.audience_user_id=$7
                AND g.effect IN ('ask','allow'))""",
         context.tool_call,
@@ -479,6 +484,8 @@ async def _require_authority(work: TenantWork, context: PhoneToolContext, name: 
         context.user,
         context.thread,
         context.audience,
+        context.owner,
+        context.attempt,
     )
     if not allowed:
         raise PhoneToolError("This phone tool is no longer authorized.")

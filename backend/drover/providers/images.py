@@ -37,7 +37,14 @@ def _inline(value: object, gemini: bool) -> str:
     raise ProviderError("The provider did not return an inline picture.")
 
 
-async def generate(config: ProviderConfig, prompt: str, transparent: bool, limit: int) -> bytes:
+async def generate(
+    config: ProviderConfig,
+    prompt: str,
+    transparent: bool,
+    limit: int,
+    *,
+    size: str = "1024x1024",
+) -> bytes:
     kind = config.kind
     if kind not in PROVIDERS or (kind in _FIXED and not config.api_key):
         raise ProviderError("The picture provider is unavailable.")
@@ -51,16 +58,34 @@ async def generate(config: ProviderConfig, prompt: str, transparent: bool, limit
         path = f"/v1beta/models/{quote(config.model, safe='')}:generateContent"
         body = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
+            "generationConfig": {
+                "responseModalities": ["TEXT", "IMAGE"],
+                "imageConfig": {
+                    "aspectRatio": {
+                        "1536x1024": "3:2",
+                        "1024x1536": "2:3",
+                    }.get(size, "1:1")
+                },
+            },
         }
     else:
         path = "/images/generations"
         if config.api_key:
             headers["Authorization"] = f"Bearer {config.api_key}"
         body = {"model": config.model, "prompt": prompt, "n": 1}
-        if not config.model.casefold().startswith("gpt-image-"):
+        if config.model.casefold().startswith("grok-"):
             body["response_format"] = "b64_json"
-        elif transparent and kind == "openai":
+            body["aspect_ratio"] = {
+                "1536x1024": "3:2",
+                "1024x1536": "2:3",
+            }.get(size, "1:1")
+        else:
+            body["size"] = size
+            if config.model.casefold().startswith("dall-e-"):
+                body["response_format"] = "b64_json"
+            else:
+                body["output_format"] = "png"
+        if transparent and kind == "openai":
             body["background"] = "transparent"
     try:
         async with SecureTransport(
