@@ -259,7 +259,14 @@ class Bots:
             await work.commit()
         return _detail(row, [item["shared_with_bot_id"] for item in shares]) if row else None
 
-    async def create(self, access: Access, request: CreateBotRequest) -> BotSummary:
+    async def create(
+        self,
+        access: Access,
+        request: CreateBotRequest,
+        *,
+        description: str = "",
+        paused: bool = False,
+    ) -> BotSummary:
         async with self._scope(access).begin() as work:
             await self._lock_tree(work.connection, access.space_id)
             identifier = (
@@ -283,7 +290,7 @@ class Bots:
 
             name = (request.name or "").strip()
             instructions = request.instructions or ""
-            self._validate_text(name, "", instructions)
+            self._validate_text(name, description, instructions)
             settings = _json(
                 await work.connection.fetchval(
                     "SELECT settings::text FROM spaces WHERE id=$1", access.space_id
@@ -308,7 +315,9 @@ class Bots:
                     if first is not None:
                         connection_id = first["id"]
             connection = await work.connection.fetchrow(
-                "SELECT id, default_model FROM model_connections WHERE id=$1", connection_id
+                "SELECT id, default_model FROM model_connections WHERE id=$1 AND (NOT $2 OR status<>'disabled') FOR SHARE",
+                connection_id,
+                paused,
             )
             if connection is None:
                 raise BotProblem("Choose a model connection of this space.")
@@ -354,7 +363,7 @@ class Bots:
                      sandbox_policy, sandbox_settings, status, depth, run_limits,
                      created_by_user_id,voice)
                 VALUES
-                    ($1,$2,$3,$4,$5,'',$6,$7,$8,$9::jsonb,$10,$11::jsonb,'active',$12,
+                    ($1,$2,$3,$4,$5,$16,$6,$7,$8,$9::jsonb,$10,$11::jsonb,$17,$12,
                      $13::jsonb,$14,$15::jsonb)
                 """,
                 identifier,
@@ -372,6 +381,8 @@ class Bots:
                 json.dumps(run_limits),
                 access.user_id,
                 json.dumps(defaults["voice"]) if defaults.get("voice") else None,
+                description,
+                "paused" if paused else "active",
             )
             await self._add_tree(work.connection, access.space_id, identifier, parent)
             await self._grant_defaults(work.connection, access, identifier, parent)

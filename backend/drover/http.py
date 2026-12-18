@@ -172,6 +172,10 @@ class Boundary:
             limit = 256 * 1024
         elif re.fullmatch(r"/api/connector/jobs/[^/]+/result", scope["path"]):
             limit = 2 * 1024 * 1024 + (((4 * 1024 * 1024 + 2) // 3) * 4) + 1024
+        elif re.fullmatch(r"/api/spaces/[^/]+/git/accounts/[^/]+/access", scope["path"]):
+            limit = 4 * 1024 * 1024
+        elif re.fullmatch(r"/api/spaces/[^/]+/git/(?:sign-in|token|accounts)", scope["path"]):
+            limit = 4 * 1024
         if re.fullmatch(
             r"/api/spaces/[^/]+/sandbox-secrets(?:/[^/]+/(?:scope|binding|description|value))?",
             scope["path"],

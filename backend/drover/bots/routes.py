@@ -18,6 +18,7 @@ from drover.bots.contracts import (
     UpdateBotRequest,
 )
 from drover.bots.service import Access, BotProblem, Bots
+from drover.bots.transfer import BotFile, FileText, choose, read, show_hidden
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.limits import UNLIMITED, Limits
@@ -35,6 +36,62 @@ def bot_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DEFAUL
         if admin and role not in {"owner", "admin"}:
             raise Problem(403)
         return Access(space_id, identity.user_id)
+
+    @router.get("/{bot_id:uuid}/export")
+    async def export(request: Request, space_id: UUID, bot_id: UUID) -> BotFile:
+        detail = await bots.detail(await access(request, space_id, admin=True), bot_id)
+        if not detail:
+            raise Problem(404)
+        return BotFile(
+            version=1,
+            name=detail.name,
+            description=detail.descriptionForBots,
+            instructions=detail.instructions,
+            suggestedModel=detail.model,
+        )
+
+    @router.post("/import/preview")
+    async def preview(request: Request, space_id: UUID, body: FileText) -> dict[str, object]:
+        actor = await access(request, space_id, admin=True)
+        file = read(body)
+        model = await choose(pool, actor, file)
+        instructions, count = show_hidden(file.instructions)
+        return {
+            "name": file.name,
+            "description": file.description,
+            "instructions": instructions,
+            "hiddenCharacters": count,
+            "modelConnection": model[1] if model else None,
+            "model": model[2] if model else None,
+        }
+
+    @router.post("/import", status_code=201)
+    async def add(
+        request: Request, space_id: UUID, body: FileText, response: Response
+    ) -> BotSummary:
+        actor = await access(request, space_id, admin=True)
+        file = read(body)
+        model = await choose(pool, actor, file)
+        if not model:
+            raise Problem(
+                400, "No model is available for this bot yet. Connect a model, then import this."
+            )
+        try:
+            created = await bots.create(
+                actor,
+                CreateBotRequest(
+                    name=file.name,
+                    instructions=file.instructions,
+                    modelConnectionId=UUID(model[0]),
+                    model=model[2],
+                ),
+                description=file.description,
+                paused=True,
+            )
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        response.headers["Location"] = f"/api/spaces/{space_id}/bots/{created.id}"
+        return created
 
     @router.get("/{bot_id:uuid}/limits/options")
     async def options(request: Request, space_id: UUID, bot_id: UUID) -> dict[str, int | None]:

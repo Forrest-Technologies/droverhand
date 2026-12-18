@@ -1,3 +1,4 @@
+import json
 import secrets
 from uuid import UUID, uuid4
 
@@ -72,3 +73,21 @@ async def test_stale_defaults(database: asyncpg.Connection, app_pool: DatabasePo
         payload = {"setting": "memory", "fingerprint": change["fingerprint"]}
         assert (await client.post(path + "/apply", json=payload)).json() == change["changes"]
         assert (await client.post(path + "/apply", json=payload)).status_code == 409
+
+        await database.execute("UPDATE model_connections SET default_model='local'")
+        file = {
+            "version": 1,
+            "name": "Portable",
+            "description": "purpose",
+            "instructions": "hello\u202eworld",
+            "suggestedModel": "local",
+        }
+        assert (
+            await client.post(bots + "/import", json={"file": json.dumps(file | {"grants": []})})
+        ).status_code == 400
+        contents = {"file": json.dumps(file)}
+        view = (await client.post(bots + "/import/preview", json=contents)).json()
+        assert view["hiddenCharacters"] == 1 and view["instructions"] == "hello[U+202E]world"
+        imported = await client.post(bots + "/import", json=contents)
+        assert imported.status_code == 201 and imported.json()["status"] == "paused"
+        assert (await client.get(imported.headers["location"] + "/export")).json() == file
