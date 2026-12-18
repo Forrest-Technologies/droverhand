@@ -185,7 +185,7 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 
 ## Python backend
 
-The backend pins resolved versions and artifact hashes in `backend/uv.lock`. The runtime exceptions approved for this migration cover Python's PSF and CNRI licenses and Pillow's MIT-CMU license. They apply to the packages identified below and do not change the .NET allowlist.
+The backend pins resolved versions and artifact hashes in `backend/uv.lock`. The runtime exceptions approved for this migration cover Python's PSF and CNRI licenses, Pillow's MIT-CMU license and cffi's MIT-0 license. Two MPL-2.0 packages are approved for the development environment only, and the license check fails if either reaches a serving image. They apply to the packages identified below and do not change the .NET allowlist.
 
 | Package | License | Maintainer | Use |
 | --- | --- | --- | --- |
@@ -194,6 +194,9 @@ The backend pins resolved versions and artifact hashes in `backend/uv.lock`. The
 | aiohappyeyeballs 2.7.1 | PSF-2.0 | aio-libs | Address selection in the aiohttp transport |
 | regex 2026.12.10 | Apache-2.0 AND CNRI-Python | Matthew Barnett | Bounded rule matching and framework dependency |
 | Pillow 13.0.0 | MIT-CMU | Pillow maintainers | Decode a single PNG, JPEG or WebP frame in a separate process and emit a bounded metadata-free PNG |
+| cffi 2.1.1 | MIT-0 | Armin Rigo and Maciej Fijalkowski | Native binding layer required by cryptography |
+| certifi 2026.11.20 (development only) | MPL-2.0 | Kenneth Reitz and the certifi maintainers | Certificate bundle required by the httpx test client. Never installed in a serving image |
+| pathspec 1.1.1 (development only) | MPL-2.0 | Caleb P. Burns | File matching required by mypy. Never installed in a serving image |
 | pypdf 7.4.1 | BSD-3-Clause | py-pdf maintainers | Inspect bounded PDF pages in a disposable parser process with external decoding disabled |
 | agent-framework-core 1.29.0 | MIT | Microsoft | Wrapped by the agent runtime for model calls, governance and session state |
 | fastapi 0.168.3 | MIT | FastAPI maintainers | ASGI routes and request validation |

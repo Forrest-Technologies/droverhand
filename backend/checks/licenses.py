@@ -14,7 +14,14 @@ EXCEPTIONS = {
     ("typing-extensions", "4.16.0", "PSF-2.0"),
     ("regex", "2026.12.10", "Apache-2.0 AND CNRI-Python"),
     ("pillow", "13.0.0", "MIT-CMU"),
+    ("cffi", "2.1.1", "MIT-0"),
 }
+# Approved for the development environment only. verify() refuses them in a serving image.
+DEVELOPMENT_EXCEPTIONS = {
+    ("certifi", "2026.11.20", "MPL-2.0"),
+    ("pathspec", "1.1.1", "MPL-2.0"),
+}
+DEVELOPMENT_ONLY = {name for name, _, _ in DEVELOPMENT_EXCEPTIONS}
 CLASSIFIERS = {
     "License :: OSI Approved :: MIT License": "MIT",
     "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)": "MPL-2.0",
@@ -34,8 +41,10 @@ def license_expression(name: str, version: str) -> str:
     return matches[0]
 
 
-def approved(name: str, version: str, expression: str) -> bool:
+def approved(name: str, version: str, expression: str, runtime: bool) -> bool:
     if (name, version, expression) in EXCEPTIONS:
+        return True
+    if not runtime and (name, version, expression) in DEVELOPMENT_EXCEPTIONS:
         return True
     return all(part in ALLOWED for part in re.split(" AND | OR ", expression))
 
@@ -46,7 +55,7 @@ def verify(path: Path) -> list[str]:
     runtime = {c["name"]: c for c in sbom["components"]}
     if not runtime or sbom["bomFormat"] != "CycloneDX":
         raise ValueError("No runtime inventory")
-    if {"certifi", "pathspec"} & runtime.keys():
+    if DEVELOPMENT_ONLY & runtime.keys():
         raise ValueError("Development-only dependencies in serving image")
     failures = []
     seen = set()
@@ -68,7 +77,7 @@ def verify(path: Path) -> list[str]:
                 raise ValueError(f"Runtime version mismatch for {name}")
             runtime[name]["licenses"] = [{"expression": expression}]
             seen.add(name)
-        if not approved(name, version, expression):
+        if not approved(name, version, expression, name in runtime):
             failures.append(f"{name} {version} requires review ({expression})")
     if seen != runtime.keys():
         raise ValueError("Unexpected runtime package")
