@@ -12,6 +12,7 @@ from drover.agents.governance import JsonValue
 from drover.catalog import Builtin, builtins
 from drover.connectors.broker import ConnectorBroker
 from drover.connectors.execution import ConnectorCall, ConnectorExecution
+from drover.connectors.pilot import LocalPilot, PilotContext
 from drover.connectors.previews import ScreenPreviews
 from drover.data import DatabasePool, TenantWork
 from drover.files.settings import FileSettings
@@ -36,7 +37,7 @@ from drover.worker.ledger import Claim
 from drover.worker.publication import PendingFile
 from drover.worker.web import fetch
 
-LOCAL = {t.name for t in builtins() if t.name.startswith("local.") and t.name != "local.pilot"}
+LOCAL = {t.name for t in builtins() if t.name.startswith("local.")}
 SCREEN = LOCAL - {
     "local.browser",
     "local.run",
@@ -208,6 +209,28 @@ class Remote:
             return dial
         if tool.name in LOCAL:
             run = await c.lock(work)
+            if tool.name == "local.pilot":
+                pilot = LocalPilot(
+                    self.pool, ConnectorBroker(self.pool, ScreenPreviews()), self.policy, self.vault
+                )
+                plan = await pilot.prepare(
+                    work,
+                    PilotContext(
+                        c.space,
+                        c.user,
+                        c.audience,
+                        c.bot,
+                        c.thread,
+                        c.run,
+                        call,
+                        c.owner,
+                        c.attempt,
+                        unattended=run["trigger"] != "message",
+                        shared=c.audience != c.user,
+                    ),
+                    request.arguments,
+                )
+                return lambda: pilot.invoke(plan)
             local = ConnectorCall(
                 c.space,
                 c.user,

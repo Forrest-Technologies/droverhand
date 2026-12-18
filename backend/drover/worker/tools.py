@@ -21,6 +21,7 @@ from drover.agents import (
 from drover.agents.governance import ChildWaiting, JsonValue
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
+from drover.connectors.pilot_plan import PilotPlanError
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
@@ -192,6 +193,8 @@ class Governor:
             if tool.name.startswith("phone.") and not self.policy.enabled("AllowPhoneCalls"):
                 continue
             if tool.name in LOCAL and not self.policy.enabled("AllowLocalConnectors"):
+                continue
+            if tool.name == "local.pilot" and not self.policy.enabled("AllowScreenPilot"):
                 continue
             if tool.name in SCREEN and not self.policy.enabled("AllowLocalScreen"):
                 continue
@@ -513,7 +516,12 @@ class Governor:
                         source,
                         mcp=grant.remote_name is not None,
                     )
-                except (McpAuthorizationError, PhoneToolError, SandboxAuthorizationError):
+                except (
+                    McpAuthorizationError,
+                    PhoneToolError,
+                    SandboxAuthorizationError,
+                    PilotPlanError,
+                ):
                     return await self._complete(work, row["id"], request, refused)
                 if verify_first:
                     await running()

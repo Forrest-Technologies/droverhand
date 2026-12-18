@@ -1,0 +1,766 @@
+"""Bounded local.pilot execution with per-action lease and grant fences."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal, Protocol, cast
+from uuid import UUID
+
+from drover.agents import ToolOutcome
+from drover.agents.governance import JsonValue
+from drover.catalog import builtins
+from drover.connectors.broker import ConnectorBroker, JobResult
+from drover.connectors.pilot_plan import (
+    PilotCollect,
+    PilotMove,
+    PilotPlan,
+    PilotPlanError,
+    PilotStep,
+)
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.decisions.client import Failure, best, choice, probability
+from drover.decisions.judge import judgments
+from drover.decisions.service import Decisions
+from drover.http import Problem
+from drover.policy import Policy
+from drover.redaction import redact
+from drover.rules.runtime import RuleRuntime
+from drover.rules.types import RuleDecision, RuleSubject, ToolKind
+from drover.vault import Vault
+from drover.worker.guardrails import tool_rule
+from drover.worker.ledger import Claim
+
+_MAX_TREE = 32_000
+_MAX_LINES = 120
+_MAX_COLLECTED = 120
+_LABEL = re.compile(r"^\s*\[([^\]\r\n]{1,120})\]\s*(.*)$")
+_WRITE_TARGET = re.compile(
+    r"^(?:save|submit|send|delete|publish|pay|purchase|buy|checkout|place order|grant access)(?:\s|$)",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PilotContext:
+    space: UUID
+    user: UUID
+    audience: UUID
+    bot: UUID
+    thread: UUID
+    run: UUID
+    tool_call: UUID
+    owner: str
+    attempt: int
+    unattended: bool = False
+    shared: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PilotComputer:
+    id: UUID
+    name: str
+    platform: str
+    bot_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedPilot:
+    context: PilotContext
+    plan: PilotPlan
+    computer: PilotComputer
+
+
+@dataclass(frozen=True, slots=True)
+class PilotScreen:
+    tree: str
+    note: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PilotAction:
+    tool: str
+    step: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class PilotActionResult:
+    done: bool
+    screen: PilotScreen | None = None
+    note: str | None = None
+    ambiguous: bool = False
+
+
+type PilotPermission = Literal["allow", "ask", "refuse"]
+
+
+class PilotAuthority(Protocol):
+    async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission: ...
+
+
+class PilotTransport(Protocol):
+    async def read(self, window: str) -> PilotScreen: ...
+
+    async def act(self, window: str, action: PilotAction) -> PilotActionResult: ...
+
+
+class PilotDecider(Protocol):
+    async def review(
+        self, plan: PilotPlan, step: PilotStep, action: PilotAction, screen: PilotScreen
+    ) -> bool: ...
+
+    async def choose(
+        self,
+        plan: PilotPlan,
+        step: PilotStep,
+        screen: PilotScreen,
+        offered: frozenset[str],
+    ) -> PilotAction | None: ...
+
+    async def complete(self, plan: PilotPlan, step: PilotStep, screen: PilotScreen) -> bool: ...
+
+    async def collect(
+        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, collect: PilotCollect
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]: ...
+
+
+class PilotRunner:
+    def __init__(
+        self,
+        authority: PilotAuthority,
+        transport: PilotTransport,
+        decider: PilotDecider,
+    ) -> None:
+        self._authority = authority
+        self._transport = transport
+        self._decider = decider
+
+    async def run(self, plan: PilotPlan) -> dict[str, object]:
+        started = time.monotonic()
+        actions = 0
+        completed = 0
+        collected: list[str] = []
+        unsure: list[str] = []
+        screen: PilotScreen | None = None
+        for step in plan.steps:
+            if actions >= plan.max_actions or time.monotonic() - started >= plan.max_seconds:
+                return _result("budget", step, completed, actions, screen, collected, unsure)
+            if step.commit or _requires_planner(step):
+                return _result("needs_planner", step, completed, actions, screen, collected, unsure)
+            if step.collect is not None:
+                outcome = await self._gather(plan, step, step.collect, actions)
+                actions += outcome[0]
+                screen = outcome[1]
+                collected.extend(outcome[2])
+                unsure.extend(outcome[3])
+                if outcome[4] is not None:
+                    return _result(outcome[4], step, completed, actions, screen, collected, unsure)
+                completed += 1
+                continue
+            if await self._permission("local.look", {"window": plan.window}) != "allow":
+                return _result("needs_person", step, completed, actions, screen, collected, unsure)
+            screen = await self._transport.read(plan.window)
+            action = (
+                _exact_action(step)
+                if step.move is not None
+                else await self._decider.choose(plan, step, screen, _OFFERED)
+            )
+            if action is None:
+                return _result("stuck", step, completed, actions, screen, collected, unsure)
+            if (
+                step.move is not None
+                and not step.routine
+                and not await self._decider.review(plan, step, action, screen)
+            ):
+                return _result("needs_planner", step, completed, actions, screen, collected, unsure)
+            permission = await self._permission(action.tool, action.step)
+            if permission != "allow":
+                reason = "needs_person" if permission == "ask" else "needs_planner"
+                return _result(reason, step, completed, actions, screen, collected, unsure)
+            result = await self._transport.act(plan.window, action)
+            actions += 1
+            if result.ambiguous:
+                return _result(
+                    "needs_person", step, completed, actions, result.screen, collected, unsure
+                )
+            if not result.done:
+                return _result("stuck", step, completed, actions, result.screen, collected, unsure)
+            screen = result.screen or screen
+            if step.expect is not None:
+                if await self._permission("local.look", {"window": plan.window}) != "allow":
+                    return _result(
+                        "needs_person", step, completed, actions, screen, collected, unsure
+                    )
+                screen = await self._transport.read(plan.window)
+                if not await self._decider.complete(plan, step, screen):
+                    return _result("stuck", step, completed, actions, screen, collected, unsure)
+            completed += 1
+        return _result("done", None, completed, actions, screen, collected, unsure)
+
+    async def _gather(
+        self, plan: PilotPlan, step: PilotStep, collect: PilotCollect, actions: int
+    ) -> tuple[int, PilotScreen | None, list[str], list[str], str | None]:
+        used = 0
+        screen: PilotScreen | None = None
+        kept: list[str] = []
+        unsure: list[str] = []
+        for index in range(collect.screens):
+            if actions + used >= plan.max_actions:
+                return used, screen, kept, unsure, "budget"
+            if await self._permission("local.look", {"window": plan.window}) != "allow":
+                return used, screen, kept, unsure, "needs_person"
+            screen = await self._transport.read(plan.window)
+            yes, maybe = await self._decider.collect(plan, step, screen, collect)
+            kept.extend(yes[: _MAX_COLLECTED - len(kept)])
+            unsure.extend(maybe[: _MAX_COLLECTED - len(unsure)])
+            if index + 1 == collect.screens:
+                break
+            action = PilotAction("local.scroll", {"do": "scroll", "direction": "down"})
+            permission = await self._permission(action.tool, action.step)
+            if permission != "allow":
+                return (
+                    used,
+                    screen,
+                    kept,
+                    unsure,
+                    ("needs_person" if permission == "ask" else "needs_planner"),
+                )
+            result = await self._transport.act(plan.window, action)
+            used += 1
+            if not result.done or result.ambiguous:
+                return used, result.screen, kept, unsure, "stuck"
+        return used, screen, kept, unsure, None
+
+    async def _permission(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
+        return await self._authority.check(tool, arguments)
+
+
+class LocalPilot:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        broker: ConnectorBroker,
+        policy: Policy,
+        vault: Vault | None,
+    ) -> None:
+        self._pool = pool
+        self._broker = broker
+        self._policy = policy
+        self._vault = vault
+
+    async def prepare(
+        self,
+        work: TenantWork,
+        context: PilotContext,
+        arguments: Mapping[str, object],
+    ) -> PreparedPilot:
+        if not self._policy.enabled("AllowScreenPilot"):
+            raise PilotPlanError("Fast computer use is disabled on this server.")
+        plan = PilotPlan.read(
+            dict(arguments),
+            action_limit=_limit(self._policy.values["MaxPilotActions"]),
+            seconds_limit=_limit(self._policy.values["MaxPilotSeconds"]),
+        )
+        rows = await work.connection.fetch(
+            """SELECT c.id,c.name,c.platform,c.screen,b.name bot_name
+                 FROM tool_calls tc
+                 JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
+                 JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
+                 JOIN bots b ON b.id=r.bot_id
+                 JOIN threads h ON h.id=r.thread_id AND h.bot_id=r.bot_id
+                 JOIN spaces s ON s.id=r.space_id
+                 JOIN decision_connections d ON d.space_id=s.id AND d.status='ready'
+                 JOIN connectors c ON c.space_id=r.space_id
+                    AND c.audience_user_id=r.principal_user_id
+                 JOIN effective_grants(r.bot_id) own ON own.tool_id=tc.tool_id
+                WHERE tc.id=$1 AND tc.run_id=$2 AND tc.tool_name='local.pilot'
+                  AND tc.status='running' AND tc.cleared_at IS NULL
+                  AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
+                  AND h.audience_user_id=$8
+                  AND r.status='running' AND r.cancel_requested_at IS NULL
+                  AND r.lease_owner=$6 AND r.attempt=$7
+                  AND r.lease_expires_at>clock_timestamp()
+                  AND root.status='running' AND root.cancel_requested_at IS NULL
+                  AND root.lease_owner=$6 AND root.attempt=$7
+                  AND root.lease_expires_at>clock_timestamp()
+                  AND own.effect IN ('ask','allow')
+                  AND coalesce((s.settings->>'fast_computer_use')::boolean,false)
+                  AND c.paired_at IS NOT NULL AND c.last_seen_at>now()-interval '60 seconds'
+                  AND (NOT $9 OR c.allow_routines) AND (NOT $10 OR c.allow_shared)
+                  AND (c.platform='browser' OR c.screen IS NOT NULL)
+                  AND (NOT c.only_chosen_bots OR EXISTS(
+                       SELECT 1 FROM connector_bots cb WHERE cb.connector_id=c.id
+                         AND cb.bot_id=r.bot_id))
+                ORDER BY c.name,c.id""",
+            context.tool_call,
+            context.run,
+            context.bot,
+            context.user,
+            context.thread,
+            context.owner,
+            context.attempt,
+            context.audience,
+            context.unattended,
+            context.shared,
+        )
+        requested = arguments.get("computer")
+        if requested is not None and not isinstance(requested, str):
+            raise PilotPlanError("The computer name is invalid.")
+        if requested:
+            rows = [
+                item
+                for item in rows
+                if str(item["id"]) == requested
+                or str(item["name"]).casefold() == requested.casefold()
+            ]
+        if not rows:
+            raise PilotPlanError(
+                "Fast computer use needs its space setting, decision model, grant, and computer."
+            )
+        if len(rows) != 1:
+            raise PilotPlanError("Name which connected computer should run this plan.")
+        selected = rows[0]
+        if selected["platform"] == "browser" and (context.unattended or context.shared):
+            raise PilotPlanError("A paired browser cannot run unattended or shared fast work.")
+        return PreparedPilot(
+            context,
+            plan,
+            PilotComputer(
+                selected["id"], selected["name"], selected["platform"], selected["bot_name"]
+            ),
+        )
+
+    async def invoke(self, prepared: PreparedPilot) -> ToolOutcome:
+        decisions = Decisions(
+            self._pool,
+            self._policy,
+            self._vault,
+            prepared.context.space,
+            prepared.context.user,
+        )
+        runner = PilotRunner(
+            _DatabaseAuthority(self._pool, prepared, self._policy, decisions),
+            _BrokerTransport(self._broker, prepared),
+            _SystemOneDecider(decisions),
+        )
+        try:
+            result = await runner.run(prepared.plan)
+        except asyncio.CancelledError:
+            raise
+        except (Failure, Problem, OSError, ValueError):
+            return ToolOutcome({"error": "The fast computer plan could not continue."}, True)
+        return ToolOutcome(cast("JsonValue", {"computer": prepared.computer.name, **result}))
+
+
+class _DatabaseAuthority:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        prepared: PreparedPilot,
+        policy: Policy,
+        decisions: Decisions,
+    ) -> None:
+        self._pool = pool
+        self._prepared = prepared
+        self._policy = policy
+        self._decisions = decisions
+
+    async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
+        context = self._prepared.context
+        gated = "local.browser" if self._prepared.computer.platform == "browser" else tool
+        builtin = _BUILTINS.get(gated)
+        if builtin is None:
+            return "refuse"
+        claim = Claim(
+            context.run,
+            context.space,
+            context.user,
+            context.owner,
+            context.attempt,
+            context.thread,
+            context.bot,
+            context.audience,
+        )
+        async with TenantScope(
+            self._pool.raw_pool, TenantContext(context.space, context.user)
+        ).begin() as work:
+            permission = await _authority_effect(work, context, gated)
+            if permission != "allow":
+                return permission
+            rules = await RuleRuntime(self._policy).load(work, context.bot)
+            subject = RuleSubject(
+                "before_tool",
+                gated,
+                cast(ToolKind, builtin.sensitivity.lower()),
+                dict(arguments),
+            )
+            if not rules.judgments_due(subject):
+                decision = await tool_rule(
+                    work, claim, rules, builtin, cast("JsonValue", dict(arguments))
+                )
+                return _rule_permission(decision, arguments)
+        scores = await judgments(self._decisions, rules, subject)
+        async with TenantScope(
+            self._pool.raw_pool, TenantContext(context.space, context.user)
+        ).begin() as work:
+            if await _authority_effect(work, context, gated) != "allow":
+                return "refuse"
+            current = await RuleRuntime(self._policy).load(work, context.bot)
+            if current.rules != rules.rules:
+                return "refuse"
+            decision = await tool_rule(
+                work,
+                claim,
+                current,
+                builtin,
+                cast("JsonValue", dict(arguments)),
+                scores=scores,
+            )
+            return _rule_permission(decision, arguments)
+
+
+class _BrokerTransport:
+    def __init__(self, broker: ConnectorBroker, prepared: PreparedPilot) -> None:
+        self._broker = broker
+        self._prepared = prepared
+
+    async def read(self, window: str) -> PilotScreen:
+        computer = self._prepared.computer
+        context = self._prepared.context
+        if computer.platform == "browser":
+            request: dict[str, object] = {
+                "action": "read",
+                "tab": _tab(window),
+                "bot": computer.bot_name,
+                "botId": str(context.bot),
+                "conversation": str(context.thread),
+                "run": str(context.run),
+            }
+            kind = "browser"
+        else:
+            request = {
+                "run": context.run.hex,
+                "conversation": context.thread.hex,
+                "window": window,
+                "treeOnly": True,
+                "bot": computer.bot_name,
+            }
+            kind = "screen_look"
+        answer = await self._job(kind, request)
+        value = answer.result if isinstance(answer.result, dict) else {}
+        if answer.is_error or not isinstance(value.get("tree"), str):
+            raise OSError("The computer did not return a screen tree.")
+        return PilotScreen(value["tree"][:_MAX_TREE], _note(value))
+
+    async def act(self, window: str, action: PilotAction) -> PilotActionResult:
+        computer = self._prepared.computer
+        context = self._prepared.context
+        step = dict(action.step)
+        if computer.platform == "browser":
+            request: dict[str, object] = {
+                "action": "pilot",
+                "tab": _tab(window),
+                "bot": computer.bot_name,
+                "botId": str(context.bot),
+                "conversation": str(context.thread),
+                "run": str(context.run),
+                "steps": [step],
+                "picture": False,
+                "settleMs": 0,
+            }
+            kind = "browser"
+        else:
+            request = {
+                "run": context.run.hex,
+                "conversation": context.thread.hex,
+                "window": window,
+                "steps": [step],
+                "bot": computer.bot_name,
+                "settleMs": 0,
+                "picture": False,
+            }
+            kind = "screen_click"
+        answer = await self._job(kind, request)
+        value = answer.result if isinstance(answer.result, dict) else {}
+        if answer.is_error:
+            return PilotActionResult(False, note=_note(value))
+        ran, stop = value.get("ran"), value.get("stop")
+        tree = value.get("tree")
+        screen = PilotScreen(tree[:_MAX_TREE], _note(value)) if isinstance(tree, str) else None
+        if not isinstance(ran, int) or isinstance(ran, bool) or ran not in {0, 1}:
+            return PilotActionResult(
+                False, screen, "The computer did not confirm the action.", True
+            )
+        if stop not in {"done", "refused", "timeout", "ambiguous"}:
+            return PilotActionResult(False, screen, "The computer returned an unknown stop.", True)
+        return PilotActionResult(
+            stop == "done" and ran == 1,
+            screen,
+            _note(value),
+            stop == "ambiguous" or stop == "done" and ran != 1,
+        )
+
+    async def _job(self, kind: str, request: Mapping[str, object]) -> JobResult:
+        context = self._prepared.context
+        job = await self._broker.queue(
+            context.space,
+            context.user,
+            self._prepared.computer.id,
+            context.tool_call,
+            kind,
+            dict(request),
+            bot_id=context.bot,
+            unattended=context.unattended,
+            shared=context.shared,
+        )
+        answer = await self._broker.wait_result(
+            context.space, context.user, job, timeout_seconds=30
+        )
+        if answer is None:
+            raise OSError("The computer did not answer the pilot job.")
+        return answer
+
+
+class _SystemOneDecider:
+    def __init__(self, decisions: Decisions) -> None:
+        self._decisions = decisions
+
+    async def review(
+        self, plan: PilotPlan, step: PilotStep, action: PilotAction, screen: PilotScreen
+    ) -> bool:
+        answer = await self._ask(
+            plan,
+            step,
+            screen,
+            [
+                {
+                    "type": "noul",
+                    "instructions": (
+                        "Is this exact action routine, reversible, and free of any send, submit, "
+                        "purchase, delete, permission, or publication effect?"
+                    ),
+                }
+            ],
+            action=json.dumps(action.step, separators=(",", ":")),
+        )
+        score = probability(answer.get("q1"))
+        return score is not None and score >= max(0.8, plan.minimum_confidence)
+
+    async def choose(
+        self,
+        plan: PilotPlan,
+        step: PilotStep,
+        screen: PilotScreen,
+        offered: frozenset[str],
+    ) -> PilotAction | None:
+        candidates = _candidates(screen, step, offered)
+        if not candidates:
+            return None
+        question = choice("Choose the single safest action that advances this step.", *candidates)
+        answer = await self._ask(plan, step, screen, [question])
+        selected = best(answer.get("q1"), question)
+        return candidates.get(selected) if selected is not None else None
+
+    async def complete(self, plan: PilotPlan, step: PilotStep, screen: PilotScreen) -> bool:
+        answer = await self._ask(
+            plan,
+            step,
+            screen,
+            [{"type": "noul", "instructions": "Does the screen show the expected result?"}],
+        )
+        score = probability(answer.get("q1"))
+        return score is not None and score >= max(0.8, plan.minimum_confidence)
+
+    async def collect(
+        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, collect: PilotCollect
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        lines = tuple(line for line in screen.tree.splitlines() if line.strip())[:_MAX_LINES]
+        if not lines:
+            return (), ()
+        questions: list[dict[str, object]] = [
+            {"type": "noul", "instructions": f"Does line {index + 1} match what should be kept?"}
+            for index in range(len(lines))
+        ]
+        answer = await self._ask(plan, step, screen, questions, action=collect.keep)
+        yes: list[str] = []
+        maybe: list[str] = []
+        for index, line in enumerate(lines):
+            score = probability(answer.get(f"q{index + 1}"))
+            if score is not None and score >= max(0.8, plan.minimum_confidence):
+                yes.append(line[:500])
+            elif score is None or score >= 0.4:
+                maybe.append(line[:500])
+        return tuple(yes), tuple(maybe)
+
+    async def _ask(
+        self,
+        plan: PilotPlan,
+        step: PilotStep,
+        screen: PilotScreen,
+        questions: list[dict[str, object]],
+        *,
+        action: str = "",
+    ) -> dict[str, object]:
+        snapshot = await self._decisions.snapshot()
+        if snapshot is None:
+            raise Failure("decision model unavailable")
+        return await snapshot[1].ask(
+            {
+                "goal": redact(plan.goal)[:500],
+                "step": redact(step.intent)[:300],
+                "expect": redact(step.expect or "")[:300],
+                "action": redact(action)[:2_000],
+                "screen": redact(screen.tree)[:_MAX_TREE],
+            },
+            questions,
+        )
+
+
+_OFFERED = frozenset({"local.click", "local.type", "local.key", "local.scroll"})
+_BUILTINS = {tool.name: tool for tool in builtins()}
+
+
+async def _authority_effect(work: TenantWork, context: PilotContext, tool: str) -> PilotPermission:
+    effect = await work.connection.fetchval(
+        """SELECT target.effect FROM tool_calls tc
+             JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
+             JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
+             JOIN spaces s ON s.id=r.space_id
+             JOIN decision_connections d ON d.space_id=s.id AND d.status='ready'
+             JOIN tools action ON action.space_id=r.space_id AND action.name=$8
+                 AND action.state='available'
+             JOIN effective_grants(r.bot_id) target ON target.tool_id=action.id
+             JOIN effective_grants(r.bot_id) own ON own.tool_id=tc.tool_id
+            WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
+              AND tc.cleared_at IS NULL AND tc.tool_name='local.pilot'
+              AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
+              AND r.status='running' AND r.cancel_requested_at IS NULL
+              AND r.lease_owner=$6 AND r.attempt=$7
+              AND r.lease_expires_at>clock_timestamp()
+              AND root.status='running' AND root.cancel_requested_at IS NULL
+              AND root.lease_owner=$6 AND root.attempt=$7
+              AND root.lease_expires_at>clock_timestamp()
+              AND own.effect IN ('ask','allow')
+              AND coalesce((s.settings->>'fast_computer_use')::boolean,false)""",
+        context.tool_call,
+        context.run,
+        context.bot,
+        context.user,
+        context.thread,
+        context.owner,
+        context.attempt,
+        tool,
+    )
+    if effect == "allow":
+        return "allow"
+    return "ask" if effect == "ask" else "refuse"
+
+
+def _rule_permission(
+    decision: RuleDecision | None, arguments: Mapping[str, object]
+) -> PilotPermission:
+    if decision is None:
+        return "allow"
+    if decision.effect == "ask":
+        return "ask"
+    if decision.effect == "redact" and decision.redacted_json == dict(arguments):
+        return "allow"
+    return "refuse"
+
+
+def _exact_action(step: PilotStep) -> PilotAction:
+    move = cast(PilotMove, step.move)
+    tool = _tool(move.action)
+    return PilotAction(tool, {"do": move.action, **move.values})
+
+
+def _tool(action: str) -> str:
+    if action == "type":
+        return "local.type"
+    if action == "key":
+        return "local.key"
+    if action in {"scroll", "wait"}:
+        return "local.scroll"
+    return "local.click"
+
+
+def _requires_planner(step: PilotStep) -> bool:
+    move = step.move
+    if move is None:
+        return False
+    target = move.values.get("on")
+    if isinstance(target, str) and _WRITE_TARGET.match(target.strip(' "')):
+        return True
+    keys = move.values.get("keys")
+    return isinstance(keys, list) and any(
+        isinstance(key, str) and key.casefold() in {"delete", "enter", "return"} for key in keys
+    )
+
+
+def _candidates(
+    screen: PilotScreen, step: PilotStep, offered: frozenset[str]
+) -> dict[str, PilotAction]:
+    result: dict[str, PilotAction] = {}
+    labels: list[tuple[str, str]] = []
+    for line in screen.tree.splitlines()[:40]:
+        match = _LABEL.match(line)
+        if match:
+            labels.append((match.group(1), match.group(2)[:120]))
+    if "local.click" in offered:
+        for index, (label, _) in enumerate(labels[:30]):
+            result[f"tap_{index}"] = PilotAction("local.click", {"do": "tap", "element": label})
+    if "local.type" in offered:
+        for input_name, text in list(step.inputs.items())[:4]:
+            for index, (label, _) in enumerate(labels[:10]):
+                result[f"type_{input_name}_{index}"] = PilotAction(
+                    "local.type", {"do": "type", "element": label, "text": text}
+                )
+    if "local.scroll" in offered:
+        result["scroll_down"] = PilotAction("local.scroll", {"do": "scroll", "direction": "down"})
+        result["scroll_up"] = PilotAction("local.scroll", {"do": "scroll", "direction": "up"})
+    return dict(list(result.items())[:64])
+
+
+def _result(
+    reason: str,
+    step: PilotStep | None,
+    completed: int,
+    actions: int,
+    screen: PilotScreen | None,
+    collected: list[str],
+    unsure: list[str],
+) -> dict[str, object]:
+    return {
+        "reason": reason,
+        "step": step.id if step is not None else None,
+        "stepsDone": completed,
+        "actions": actions,
+        "collected": collected or None,
+        "unsure": unsure or None,
+        "screen": screen.tree if screen is not None else None,
+        "note": screen.note if screen is not None else None,
+    }
+
+
+def _tab(window: str) -> int:
+    value = window.removeprefix("browser:")
+    try:
+        tab = int(value)
+    except ValueError as error:
+        raise ValueError("A browser plan needs its numeric tab id as window.") from error
+    if tab < 0:
+        raise ValueError("A browser tab id cannot be negative.")
+    return tab
+
+
+def _note(value: Mapping[str, object]) -> str | None:
+    note = value.get("note") or value.get("error")
+    return note[:500] if isinstance(note, str) and note else None
+
+
+def _limit(value: str) -> int:
+    return 2_147_483_647 if value.casefold().replace(" ", "") == "nolimit" else int(value)
