@@ -551,3 +551,24 @@ async def _serve_gate(gate: GateServer) -> asyncio.Server:
             await writer.wait_closed()
 
     return await asyncio.start_server(serve, "127.0.0.1", 0)
+
+
+def test_a_move_keeps_only_the_named_buttons_from_the_safety_release() -> None:
+    plain = _desktop_command({"kind": "move", "x": 3, "y": 4})
+    assert (plain.program, plain.arguments) == ("xdotool", ("mousemove", "3", "4"))
+
+    kept = _desktop_command({"kind": "move", "x": 3, "y": 4, "held": ["left", "right"]})
+    assert kept.program == "/bin/bash"
+    assert kept.arguments[2:] == ("bash", "3", "4", "1", "3")
+    script = kept.arguments[1]
+    assert script.index("flock -w 5 9") < script.index("timeout -k 1 2 xdotool mousemove")
+    # A marker that is gone was let go of already: the move never makes one.
+    assert '[ -e "$file" ] && touch -- "$file"' in script
+    assert "mousedown" not in script and "printf" not in script
+
+    # The watchdog waits on from the last time its own marker was kept, and never past 75 seconds.
+    timer = _desktop_command({"kind": "down", "x": 1, "y": 2}).arguments[1].split("sleep 15", 1)[1]
+    assert timer.index('= "$$" ] || exit 0') < timer.index("stat -c %Y") < timer.index("mouseup")
+    assert "-ge 75" in timer
+    with pytest.raises(DockerAdapterError):
+        _desktop_command({"kind": "move", "x": 3, "y": 4, "held": "left"})

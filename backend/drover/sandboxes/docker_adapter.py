@@ -67,19 +67,49 @@ done
 )
 # Start the independent release before sending input. Keep the marker on a
 # failed lift so handback can retry. A replaced marker disarms an old timer.
+# The server lets go first, 10 seconds after the pressing session last moved and
+# 60 after the press. This timer is the fallback for a server that is gone: it
+# waits 15 seconds from the last time a move of that session touched the marker,
+# and never past 75 seconds from the press.
 _POINTER_DOWN = (
     _POINTER_LOCK
     + """
 file="/run/drover/pointer-$3.pid"
 setsid bash -c '
+  born=$(date +%s)
   sleep 15
-  exec 9</run/drover || exit 1
-  flock 9 || exit 1
-  [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0
+  while :; do
+    exec 9</run/drover || exit 1
+    flock 9 || exit 1
+    [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0
+    now=$(date +%s)
+    kept=$(stat -c %Y "$2") || exit 1
+    left=$((kept + 15 - now))
+    if [ "$left" -le 0 ] || [ $((now - born)) -ge 75 ]; then break; fi
+    if [ $((born + 75 - now)) -lt "$left" ]; then left=$((born + 75 - now)); fi
+    exec 9<&-
+    sleep "$left"
+  done
   DISPLAY=:0 timeout -k 1 2 xdotool mouseup "$1" && rm -f -- "$2"
 ' bash "$3" "$file" 9<&- </dev/null >/dev/null 2>&1 &
 printf '%s' "$!" > "$file" || exit 1
 exec timeout -k 1 2 xdotool mousemove "$1" "$2" mousedown "$3"
+"""
+)
+# A move by the session that pressed keeps its buttons: touching a marker moves
+# its watchdog's deadline. A marker that is gone is never made here.
+_POINTER_MOVE = (
+    _POINTER_LOCK
+    + """
+x=$1
+y=$2
+shift 2
+timeout -k 1 2 xdotool mousemove "$x" "$y" || exit 1
+for button in "$@"; do
+  file="/run/drover/pointer-$button.pid"
+  [ -e "$file" ] && touch -- "$file"
+done
+exit 0
 """
 )
 _POINTER_UP = (
@@ -1039,6 +1069,23 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
             environment=display,
         )
     elif kind == "move":
+        held = action.get("held", [])
+        if not isinstance(held, list):
+            raise DockerAdapterError("The desktop pointer action was invalid.")
+        if held:
+            return Command(
+                "/bin/bash",
+                (
+                    "-c",
+                    _POINTER_MOVE,
+                    "bash",
+                    str(action["x"]),
+                    str(action["y"]),
+                    *(_button(button) for button in held),
+                ),
+                10,
+                environment=display,
+            )
         args = ("mousemove", str(action["x"]), str(action["y"]))
     elif kind == "drag":
         start_x, start_y = _coordinate(action, "x"), _coordinate(action, "y")

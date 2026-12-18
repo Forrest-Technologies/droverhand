@@ -129,6 +129,16 @@ class FailingStoreVault(Vault):
         raise RuntimeError("synthetic vault failure")
 
 
+@pytest.fixture(autouse=True)
+async def clean_holds() -> AsyncIterator[None]:
+    from drover.sandboxes.holds import HOLDS
+
+    # The registry is the process's own: an app that stopped earlier in this run closed it.
+    await HOLDS.reset()
+    yield
+    await HOLDS.reset()
+
+
 async def _seed(
     database: asyncpg.Connection[Any], pool: DatabasePool
 ) -> tuple[Identity, Identity, UUID, UUID]:
@@ -465,6 +475,7 @@ async def test_handback_drains_screen_and_rejects_queued_input(
     from drover.connectors.routes import connector_routes
     from drover.sandboxes import SandboxBroker
     from drover.sandboxes.contracts import SandboxInput
+    from drover.sandboxes.holds import HOLDS
     from drover.sandboxes.runtime import SandboxRefusal
 
     releasing, resume, checked = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -516,6 +527,10 @@ async def test_handback_drains_screen_and_rejects_queued_input(
     runtime = ObservedRuntime(app_pool, vault, provider, DEFAULT, seed.space, seed.owner)
     await runtime.run(seed.bot, "echo synthetic")
     await runtime.input(seed.bot, SandboxInput(kind="down", x=10, y=20), operator=True)
+    held_on = await database.fetchval(
+        "SELECT id FROM sandboxes WHERE owner_bot_id=$1 AND state='running'", seed.bot
+    )
+    assert HOLDS.is_held_on(seed.space, held_on)
     checked.clear()
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)
@@ -550,6 +565,7 @@ async def test_handback_drains_screen_and_rejects_queued_input(
             with pytest.raises(SandboxRefusal, match="screen changed"):
                 await pending
         assert [action["kind"] for action in provider.inputs] == ["down", "release_held"]
+        assert not HOLDS.is_held_on(seed.space, held_on)
         assert (await client.post(path, json={"done": True})).status_code == 409
         assert len(provider.inputs) == 2
 
@@ -567,9 +583,14 @@ async def test_operator_input_reserves_release_capacity_and_recovers_after_cance
     resume = asyncio.Event()
 
     async def block(
-        self: SandboxRuntime, bot_id: UUID, body: SandboxInput, *, operator: bool = False
+        self: SandboxRuntime,
+        bot_id: UUID,
+        body: SandboxInput,
+        *,
+        operator: bool = False,
+        session: UUID | None = None,
     ) -> None:
-        assert operator
+        assert operator and session
         entered.put_nowait(body.kind)
         await resume.wait()
 

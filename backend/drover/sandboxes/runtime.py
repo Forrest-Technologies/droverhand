@@ -7,8 +7,8 @@ import base64
 import json
 import struct
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -20,6 +20,14 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.policy import Policy
 from drover.runs.screen import HANDOVERS
 from drover.sandboxes.contracts import SandboxInput
+from drover.sandboxes.holds import (
+    HOLDS,
+    HoldRefusal,
+    Outcome,
+    PointerHolds,
+    PointerOwner,
+    Press,
+)
 from drover.sandboxes.limits import sandbox_file_bytes
 from drover.sandboxes.protocol import (
     Command,
@@ -40,6 +48,23 @@ _MAX_PICTURE = 16 * 1024 * 1024
 _MAX_LIMIT = 2_147_483_647
 _MAX_TYPED = 2000
 _POWER_TIMEOUT = 60
+_NO_SESSION = UUID(int=0)
+_CHANGED = "The screen changed while this input was waiting."
+_ROLE_LOST = frozenset({403, 404})
+_NOT_PAUSED = (
+    "A mouse button on this screen could not be let go of, so it was not paused. "
+    "Try again or rebuild it."
+)
+_NOT_RESTARTED = (
+    "A mouse button on this screen could not be let go of, so nothing was stopped. "
+    "Try again or rebuild it."
+)
+_MOVED = "The bot's sandbox changed while this was under way, so nothing was done. Try again."
+_HELD_FOR_BOT = (
+    "A mouse button a person pressed on this sandbox's screen could not be let go of, "
+    "so nothing was done. Try again in a moment; an owner or admin can let go of it or "
+    "rebuild the sandbox from the bot's sandbox page."
+)
 _KEY_NAMES = frozenset(
     {
         "alt",
@@ -167,7 +192,9 @@ class SandboxRuntime:
         policy: Policy,
         space_id: UUID,
         user_id: UUID,
+        holds: PointerHolds | None = None,
     ) -> None:
+        self._holds = HOLDS if holds is None else holds
         self._pool = pool
         self._vault = vault
         self._provider = provider
@@ -234,6 +261,8 @@ class SandboxRuntime:
         if row is None or handle is None:
             return await self.status(bot_id)
         async with sandbox_operation(self._pool, self._space, row["id"]):
+            await self._admit_power(bot_id, row["id"])
+            await self._let_go_first(row["id"], _NOT_PAUSED)
             await self._call(self._provider_required().pause(handle))
             await self._finish_power(row["id"], "paused", "sandbox.paused", paused=True)
         return await self.status(bot_id)
@@ -244,8 +273,12 @@ class SandboxRuntime:
             return await self.status(bot_id)
         idle = await self._idle(bot_id)
         async with sandbox_operation(self._pool, self._space, row["id"]):
+            await self._admit_power(bot_id, row["id"])
             resumed = await self._call(self._provider_required().resume(handle, idle))
             await self._replace_handle(row, resumed, "running", "sandbox.resumed")
+            if row["state"] != "running" or resumed.was_paused:
+                # What a pause kept held is let go of before the gate is given back.
+                await self._holds.release_each(self._space, row["id"])
         return await self.status(bot_id)
 
     async def restart(self, bot_id: UUID) -> dict[str, object]:
@@ -254,6 +287,8 @@ class SandboxRuntime:
             return await self.status(bot_id)
         idle = await self._idle(bot_id)
         async with sandbox_operation(self._pool, self._space, row["id"]):
+            await self._admit_power(bot_id, row["id"])
+            await self._let_go_first(row["id"], _NOT_RESTARTED)
             restarted = await self._call(self._provider_required().restart(handle, idle))
             await self._replace_handle(row, restarted, "running", "sandbox.restarted")
         return await self.status(bot_id)
@@ -270,7 +305,11 @@ class SandboxRuntime:
         if row is None or handle is None:
             return await self.status(bot_id)
         async with sandbox_operation(self._pool, self._space, row["id"]):
+            await self._admit_power(bot_id, row["id"])
+            # Destroying the display is what resets it: let go as far as possible, refuse nothing.
+            await self._holds.release_each(self._space, row["id"])
             await self._call(self._provider_required().destroy(handle))
+            self._holds.forget(self._space, row["id"])
             async with self._scope().begin() as work:
                 current = await work.connection.fetchrow(
                     "SELECT * FROM sandboxes WHERE id=$1 FOR UPDATE", row["id"]
@@ -357,6 +396,8 @@ class SandboxRuntime:
                     "A mouse button on this screen could not be let go of, so the screen was not handed back. "
                     "Try again, or rebuild the sandbox.",
                 ) from error
+            # That let go of every button on the display, whoever pressed it.
+            self._holds.forget(self._space, current[0])
             yield
 
     async def _control_state(self, bot_id: UUID) -> ControlState:
@@ -366,6 +407,9 @@ class SandboxRuntime:
                 self._user,
                 self._space,
             )
+            if role is None:
+                # No longer in the space: the same answer as a bot that is not there.
+                raise SandboxRefusal(404, "This bot is not here.")
             if role not in {"owner", "admin"}:
                 raise SandboxRefusal(
                     403, "Owners and admins of this space use its bots' sandboxes."
@@ -400,7 +444,16 @@ class SandboxRuntime:
                 tuple(r["id"] for r in pending),
             )
 
-    async def input(self, bot_id: UUID, body: SandboxInput, *, operator: bool = False) -> None:
+    async def input(
+        self,
+        bot_id: UUID,
+        body: SandboxInput,
+        *,
+        operator: bool = False,
+        session: UUID | None = None,
+    ) -> None:
+        """One desktop action. A person's (``operator``) passes the held-button rules of its
+        screen under the sandbox's gate; a bot's first lets go of what a person holds there."""
         action = _input_action(body)
         before = await self._control_state(bot_id) if operator else None
         row, handle = await self._acquire(bot_id, create=False)
@@ -409,10 +462,20 @@ class SandboxRuntime:
                 409, "This bot has no sandbox yet. Run a command in the terminal to start one."
             )
         async with sandbox_operation(self._pool, self._space, row["id"]):
-            if before is not None and (
-                before.sandbox != row["id"] or await self._control_state(bot_id) != before
-            ):
-                raise SandboxRefusal(409, "The screen changed while this input was waiting.")
+            if before is not None:
+                owner = PointerOwner(self._user, session or _NO_SESSION)
+                try:
+                    await self._operator_input(bot_id, body, action, row, handle, before, owner)
+                except HoldRefusal as refused:
+                    raise SandboxRefusal(409, str(refused)) from refused
+                finally:
+                    # A deadline that passed during this work is kept the moment it ends.
+                    await self._holds.release_due(self._space, row["id"], refuse=False)
+                return
+            if self._holds.is_held_on(
+                self._space, row["id"]
+            ) and not await self._holds.release_each(self._space, row["id"]):
+                raise SandboxRefusal(409, _HELD_FOR_BOT)
             if row["state"] == "paused":
                 handle = await self._call(
                     self._provider_required().resume(handle, await self._idle(bot_id))
@@ -421,6 +484,129 @@ class SandboxRuntime:
             await self._call(self._provider_required().input(handle, action))
             await self._audit_action(row["id"], "sandbox.input", {"input": body.kind})
             await self._used(row["id"])
+
+    async def _operator_input(
+        self,
+        bot_id: UUID,
+        body: SandboxInput,
+        action: dict[str, object],
+        row: asyncpg.Record,
+        handle: Handle,
+        before: ControlState,
+        owner: PointerOwner,
+    ) -> None:
+        """A person's input with its sandbox's gate held, in the reference server's order:
+        due buttons are let go of, the held-button rules and the person's role are checked
+        before the sandbox is woken, and a press is noted before its command is sent."""
+        holds, sandbox = self._holds, row["id"]
+        kind, button = body.kind, body.button or "left"
+        lift, press = kind == "up", kind in {"down", "drag"}
+        await holds.release_due(self._space, sandbox, refuse=False)
+        if press:
+            holds.admit(self._space, sandbox, button, owner)
+        elif not lift:
+            # Letting go is never refused: it is how a stuck button is let go of by a person.
+            holds.refuse_stuck(self._space, sandbox)
+        if not lift:
+            holds.refuse_due(self._space, sandbox)
+        current = await self._still_allowed(bot_id, sandbox)
+        if before.sandbox != sandbox or current != before:
+            raise SandboxRefusal(409, _CHANGED)
+        woken = row["state"] == "paused"
+        if woken:
+            handle = await self._call(
+                self._provider_required().resume(handle, await self._idle(bot_id))
+            )
+            await self._replace_handle(row, handle, "running", None)
+        await holds.release_due(self._space, sandbox, refuse=not lift)
+        if woken:
+            # Waking waited on the provider, so the person's role is read once more before
+            # anything is sent. An input that woke nothing was checked a moment ago, and a
+            # second read would only cost every move a transaction.
+            after = await self._still_allowed(bot_id, sandbox)
+            if after.sandbox != sandbox or after.pending != before.pending:
+                raise SandboxRefusal(409, _CHANGED)
+        provider = self._provider_required()
+
+        async def send(sent: Mapping[str, object]) -> None:
+            await self._call(provider.input(handle, sent))
+            await self._audit_action(sandbox, "sandbox.input", {"input": kind})
+            await self._used(sandbox)
+
+        if press:
+            held = holds.register(
+                self._space,
+                sandbox,
+                button,
+                owner,
+                handle.provider_id,
+                self._releaser(),
+                self._gate(sandbox),
+            )
+            try:
+                await send(action)
+            except BaseException:
+                # Failed, cancelled, or not recorded: the button may be down, so it is let go
+                # of on the exact sandbox that was pressed before the failure goes on.
+                await _finish(holds.release_held(held, lambda: self._let_go(handle, button)))
+                raise
+            holds.settle(held, stays_down=kind == "down")
+        elif kind == "move":
+            at = holds.now()
+            kept = holds.held_by(self._space, sandbox, owner)
+            await send({**action, "held": list(kept)} if kept else action)
+            holds.renew(self._space, sandbox, owner, at)
+        else:
+            await send(action)
+            if lift:
+                holds.lifted(self._space, sandbox, button)
+
+    async def _still_allowed(self, bot_id: UUID, sandbox: UUID) -> ControlState:
+        """Whether the person still may, read with the gate held. When they may not, every
+        button they hold on this screen is let go of before the input is refused."""
+        try:
+            return await self._control_state(bot_id)
+        except SandboxRefusal as refused:
+            if refused.status in _ROLE_LOST:
+                await self._holds.release_owned(self._space, sandbox, self._user)
+            raise
+
+    async def _admit_power(self, bot_id: UUID, sandbox: UUID) -> None:
+        """The role was read before the gate was waited for. With the gate held it is read
+        again, with the check that the bot still reaches the sandbox that was gated, before
+        anything is let go of: a control refused here changes nothing, and held buttons stay
+        with their records, whose deadlines let go of them."""
+        if (await self._control_state(bot_id)).sandbox != sandbox:
+            raise SandboxRefusal(409, _MOVED)
+
+    async def _let_go_first(self, sandbox: UUID, refusal: str) -> None:
+        """Pausing and restarting keep or reuse the display, so a button still down would stay
+        down: every held button is let go of first, and the control is refused when one cannot
+        be. Called with the sandbox's gate held."""
+        if self._holds.is_held_on(self._space, sandbox) and not await self._holds.release_each(
+            self._space, sandbox
+        ):
+            raise SandboxRefusal(409, refusal)
+
+    async def _let_go(self, handle: Handle, button: str) -> Outcome:
+        await self._call(self._provider_required().input(handle, {"kind": "up", "button": button}))
+        return "released"
+
+    def _gate(self, sandbox: UUID) -> Callable[[], AbstractAsyncContextManager[None]]:
+        pool, space = self._pool, self._space
+        return lambda: sandbox_operation(pool, space, sandbox)
+
+    def _releaser(self) -> Callable[[Press], Awaitable[Outcome]]:
+        pool, vault, provider = self._pool, self._vault, self._provider_required()
+
+        async def release(press: Press) -> Outcome:
+            return await _release_press(pool, vault, provider, press)
+
+        return release
+
+    async def release_held_by_person(self) -> None:
+        """The person may no longer use this space's sandboxes: what they hold is let go of now."""
+        await self._holds.release_held_by(self._space, self._user)
 
     async def run(self, bot_id: UUID, command: str) -> dict[str, object]:
         _validate_command(command)
@@ -941,6 +1127,45 @@ class SandboxRuntime:
             minutes = settings.get("idleTimeoutMinutes")
             value = int(minutes) if type(minutes) is int else 15
             return max(1, min(value, _limit(self._policy.values["MaxSandboxIdleMinutes"]))) * 60
+
+
+async def _finish[T](work: Awaitable[T]) -> T:
+    """Runs to its end even when the request that started it is cancelled meanwhile."""
+    task = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
+
+
+async def _release_press(
+    pool: DatabasePool, vault: Vault, provider: SandboxProvider, press: Press
+) -> Outcome:
+    """Lets go of a button on the physical sandbox it was pressed on, read by its row in the
+    space's own scope: never through a bot or the person who pressed, whose role may be gone."""
+    scope = TenantScope(pool.raw_pool, TenantContext(space_id=press.space_id))
+    async with scope.begin() as work:
+        row = await work.connection.fetchrow(
+            "SELECT * FROM sandboxes WHERE id=$1", press.sandbox_id
+        )
+        if (
+            row is None
+            or row["state"] == "destroyed"
+            or row["provider"] != provider.kind
+            or (press.provider_id and row["provider_sandbox_id"] != press.provider_id)
+        ):
+            return "gone"
+        if (
+            row["state"] not in {"running", "retiring"}
+            or not row["access_secret_id"]
+            or not row["provider_sandbox_id"]
+        ):
+            return "unreachable"
+        token = await vault.reveal(work, press.space_id, row["access_secret_id"], _TOKEN_KIND)
+    handle = Handle(row["provider_sandbox_id"], press.space_id, row["owner_bot_id"], token)
+    await provider.input(handle, {"kind": "up", "button": press.button})
+    return "released"
 
 
 async def _bot_and_owner(work: TenantWork, bot_id: UUID) -> tuple[asyncpg.Record, asyncpg.Record]:

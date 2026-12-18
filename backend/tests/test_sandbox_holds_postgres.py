@@ -1,0 +1,532 @@
+"""Held mouse buttons against SandboxPointerHolds.cs and SandboxControlService.cs.
+
+Every provider here is the synthetic one: no desktop is touched.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import AsyncIterator, Mapping
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+import pytest
+from cryptography.fernet import Fernet
+from test_sandboxes_postgres import SyntheticProvider, _app, _client, _seed
+
+from drover.accounts.credentials import Identity, Tickets
+from drover.data import DatabasePool
+from drover.policy import DEFAULT
+from drover.sandboxes.contracts import SandboxInput
+from drover.sandboxes.protocol import Handle
+from drover.sandboxes.runtime import SandboxRefusal, SandboxRuntime
+from drover.vault import Vault
+
+_TAKEN = "Another person is holding that mouse button on this screen."
+_ADMINS = "Owners and admins of this space use its bots' sandboxes."
+_NOT_PAUSED = (
+    "A mouse button on this screen could not be let go of, so it was not paused. "
+    "Try again or rebuild it."
+)
+_NOT_RESTARTED = (
+    "A mouse button on this screen could not be let go of, so nothing was stopped. "
+    "Try again or rebuild it."
+)
+_LIFT = {"kind": "up", "button": "left"}
+
+
+class RecordingProvider(SyntheticProvider):
+    """Keeps the order of power controls and inputs, and can refuse to let go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.log: list[str] = []
+        self.fail_lift = False
+        self.fail_down = False
+
+    async def pause(self, handle: Handle) -> None:
+        self.log.append("pause")
+        await super().pause(handle)
+
+    async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
+        self.log.append("resume")
+        return await super().resume(handle, idle_seconds)
+
+    async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
+        self.log.append("restart")
+        return await super().restart(handle, idle_seconds)
+
+    async def destroy(self, handle: Handle) -> None:
+        self.log.append("destroy")
+        await super().destroy(handle)
+
+    async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+        kind = str(action["kind"])
+        if (kind == "up" and self.fail_lift) or (kind == "down" and self.fail_down):
+            self.log.append(kind + "!")
+            raise OSError("Synthetic desktop failure")
+        self.log.append(kind)
+        await super().input(handle, action)
+
+
+@pytest.fixture(autouse=True)
+async def clean_holds() -> AsyncIterator[None]:
+    from drover.sandboxes.holds import HOLDS
+
+    # The registry is the process's own: an app that stopped earlier in this run closed it.
+    await HOLDS.reset()
+    yield
+    await HOLDS.reset()
+
+
+async def _second_session(database: asyncpg.Connection[Any], identity: Identity) -> Identity:
+    session = uuid4()
+    await database.execute(
+        "INSERT INTO user_sessions(id,user_id,created_at,last_seen_at) VALUES($1,$2,now(),now())",
+        session,
+        identity.user_id,
+    )
+    return Identity(identity.user_id, session, identity.stamp)
+
+
+async def _started(
+    database: asyncpg.Connection[Any], pool: DatabasePool, provider: SyntheticProvider
+) -> tuple[Identity, Identity, UUID, UUID, Vault, UUID]:
+    owner, member, space, bot = await _seed(database, pool)
+    vault = Vault([os.urandom(32)])
+    await SandboxRuntime(pool, vault, provider, DEFAULT, space, owner.user_id).run(bot, "true")
+    sandbox = await database.fetchval(
+        "SELECT id FROM sandboxes WHERE owner_bot_id=$1 AND state='running'", bot
+    )
+    return owner, member, space, bot, vault, sandbox
+
+
+async def test_a_held_button_belongs_to_the_session_that_pressed_it(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, _ = await _started(database, app_pool, provider)
+    other = await _second_session(database, owner)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/input"
+    down = {"kind": "down", "x": 4, "y": 5}
+    async with _client(app, tickets, owner) as first, _client(app, tickets, other) as second:
+        assert (await first.post(path, json=down)).status_code == 204
+        taken = await second.post(path, json=down)
+        assert taken.status_code == 409 and taken.json()["title"] == _TAKEN
+        assert provider.log == ["down"]
+        # Another button is free, the pressing session may press again, and anyone lets go.
+        assert (await second.post(path, json=down | {"button": "right"})).status_code == 204
+        assert (await first.post(path, json=down)).status_code == 204
+        assert (await second.post(path, json={"kind": "up"})).status_code == 204
+        assert (await second.post(path, json=down)).status_code == 204
+        blocked = await first.post(path, json=down)
+        assert blocked.status_code == 409 and blocked.json()["title"] == _TAKEN
+    assert provider.log == ["down", "down", "down", "up", "down"]
+
+
+async def test_only_the_pressing_session_keeps_its_button_by_moving(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, _ = await _started(database, app_pool, provider)
+    other = await _second_session(database, owner)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/input"
+    move = {"kind": "move", "x": 6, "y": 7}
+    async with _client(app, tickets, owner) as first, _client(app, tickets, other) as second:
+        assert (await first.post(path, json={"kind": "down", "x": 4, "y": 5})).status_code == 204
+        assert (await second.post(path, json=move)).status_code == 204
+        assert (await first.post(path, json=move)).status_code == 204
+    # The provider is told which buttons a move keeps, so its own fallback timer follows.
+    assert provider.inputs[1] == {"kind": "move", "x": 6, "y": 7, "twice": False}
+    assert provider.inputs[2] == {
+        "kind": "move",
+        "x": 6,
+        "y": 7,
+        "twice": False,
+        "held": ["left"],
+    }
+
+
+@pytest.mark.parametrize("lost", ["demoted", "removed"])
+async def test_losing_the_role_lets_go_at_the_next_input(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, lost: str
+) -> None:
+    provider = RecordingProvider()
+    _, admin, space, bot, vault, _ = await _started(database, app_pool, provider)
+    await database.execute(
+        "UPDATE memberships SET role='admin' WHERE user_id=$1 AND space_id=$2",
+        admin.user_id,
+        space,
+    )
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/input"
+    async with _client(app, tickets, admin) as client:
+        assert (await client.post(path, json={"kind": "down", "x": 4, "y": 5})).status_code == 204
+        if lost == "demoted":
+            await database.execute(
+                "UPDATE memberships SET role='member' WHERE user_id=$1 AND space_id=$2",
+                admin.user_id,
+                space,
+            )
+        else:
+            await database.execute(
+                "DELETE FROM memberships WHERE user_id=$1 AND space_id=$2", admin.user_id, space
+            )
+        refused = await client.post(path, json={"kind": "move", "x": 6, "y": 7})
+        if lost == "demoted":
+            assert refused.status_code == 403 and refused.json()["title"] == _ADMINS
+        else:
+            assert refused.status_code == 404
+    assert provider.log == ["down", "up"]
+    assert provider.inputs[-1] == _LIFT
+
+
+@pytest.mark.parametrize("lost", ["demoted", "removed"])
+async def test_losing_the_role_while_an_input_waits_lets_go_under_the_gate(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, lost: str
+) -> None:
+    provider = RecordingProvider()
+    _, admin, space, bot, vault, _ = await _started(database, app_pool, provider)
+    await database.execute(
+        "UPDATE memberships SET role='admin' WHERE user_id=$1 AND space_id=$2",
+        admin.user_id,
+        space,
+    )
+    checked, release = asyncio.Event(), asyncio.Event()
+
+    class DelayedRuntime(SandboxRuntime):
+        async def _acquire(
+            self, bot_id: UUID, *, create: bool
+        ) -> tuple[asyncpg.Record | None, Handle | None]:
+            acquired = await super()._acquire(bot_id, create=create)
+            checked.set()
+            await release.wait()
+            return acquired
+
+    runtime = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, admin.user_id)
+    waiting = DelayedRuntime(app_pool, vault, provider, DEFAULT, space, admin.user_id)
+    await runtime.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    async with asyncio.timeout(10):
+        pending = asyncio.create_task(
+            waiting.input(bot, SandboxInput(kind="click", x=2, y=4), operator=True)
+        )
+        await checked.wait()
+        if lost == "demoted":
+            await database.execute(
+                "UPDATE memberships SET role='member' WHERE user_id=$1 AND space_id=$2",
+                admin.user_id,
+                space,
+            )
+        else:
+            await database.execute(
+                "DELETE FROM memberships WHERE user_id=$1 AND space_id=$2", admin.user_id, space
+            )
+        release.set()
+        with pytest.raises(SandboxRefusal) as refused:
+            await pending
+    assert (refused.value.status, str(refused.value)) == (
+        (403, _ADMINS) if lost == "demoted" else (404, "This bot is not here.")
+    )
+    assert provider.log == ["down", "up"]
+    assert provider.inputs[-1] == _LIFT
+
+
+@pytest.mark.parametrize(
+    ("operation", "sentence"), [("pause", _NOT_PAUSED), ("restart", _NOT_RESTARTED)]
+)
+async def test_pause_and_restart_let_go_first_and_refuse_when_they_cannot(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, operation: str, sentence: str
+) -> None:
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, _ = await _started(database, app_pool, provider)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox"
+    async with _client(app, tickets, owner) as client:
+        down = await client.post(path + "/input", json={"kind": "down", "x": 4, "y": 5})
+        assert down.status_code == 204
+        provider.fail_lift = True
+        refused = await client.post(f"{path}/{operation}")
+        assert refused.status_code == 409 and refused.json()["title"] == sentence
+        assert provider.log == ["down", "up!"]
+        assert (await client.get(path)).json()["state"] == "running"
+        provider.fail_lift = False
+        done = await client.post(f"{path}/{operation}")
+        assert done.status_code == 200
+        assert done.json()["state"] == ("paused" if operation == "pause" else "running")
+        assert provider.log == ["down", "up!", "up", operation]
+        assert provider.inputs[-1] == _LIFT
+        # Nothing is held any more, so the next control lets go of nothing.
+        assert (await client.post(f"{path}/{operation}")).status_code == 200
+        assert provider.log[4:] == [operation]
+
+
+async def test_resume_lets_go_of_what_a_pause_kept(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox"
+    async with _client(app, tickets, owner) as client:
+        down = await client.post(path + "/input", json={"kind": "down", "x": 4, "y": 5})
+        assert down.status_code == 204
+        # The provider paused the sandbox by itself, as the sweep records it, with the button down.
+        await database.execute(
+            "UPDATE sandboxes SET state='paused',expires_at=NULL WHERE id=$1", sandbox
+        )
+        resumed = await client.post(path + "/resume")
+        assert resumed.status_code == 200 and resumed.json()["state"] == "running"
+    assert provider.log == ["down", "resume", "up"]
+    assert provider.inputs[-1] == _LIFT
+
+
+@pytest.mark.parametrize("operation", ["turn-off", "rebuild"])
+async def test_destroying_the_display_forgets_what_was_held(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, operation: str
+) -> None:
+    from drover.sandboxes.holds import HOLDS
+
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox"
+    async with _client(app, tickets, owner) as client:
+        down = await client.post(path + "/input", json={"kind": "down", "x": 4, "y": 5})
+        assert down.status_code == 204
+        assert HOLDS.is_held_on(space, sandbox)
+        # A display that is about to go is still asked to let go, and its failure refuses nothing.
+        provider.fail_lift = True
+        assert (await client.post(f"{path}/{operation}")).status_code == 200
+    assert provider.log == ["down", "up!", "destroy"]
+    assert not HOLDS.is_held_on(space, sandbox)
+
+
+async def test_a_press_that_fails_is_let_go_of_before_it_answers(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from drover.sandboxes.holds import HOLDS
+
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/input"
+    async with _client(app, tickets, owner) as client:
+        provider.fail_down = True
+        failed = await client.post(path, json={"kind": "down", "x": 4, "y": 5})
+        assert failed.status_code == 409
+    assert provider.log == ["down!", "up"]
+    assert not HOLDS.is_held_on(space, sandbox)
+
+
+async def test_a_bot_call_lets_go_of_a_persons_button_first(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, _ = await _started(database, app_pool, provider)
+    runtime = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    await runtime.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    provider.fail_lift = True
+    with pytest.raises(SandboxRefusal, match="a person pressed"):
+        await runtime.input(bot, SandboxInput(kind="click", x=2, y=4))
+    assert provider.log == ["down", "up!"]
+    provider.fail_lift = False
+    await runtime.input(bot, SandboxInput(kind="click", x=2, y=4))
+    assert provider.log == ["down", "up!", "up", "click"]
+
+
+async def test_the_server_lets_go_of_everything_as_it_stops(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from drover.sandboxes.holds import HOLDS
+
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/input"
+    down = {"kind": "down", "x": 4, "y": 5}
+    async with app.router.lifespan_context(app), _client(app, tickets, owner) as client:
+        assert (await client.post(path, json=down)).status_code == 204
+        assert HOLDS.is_held_on(space, sandbox)
+    assert provider.log == ["down", "up"] and not HOLDS.is_held_on(space, sandbox)
+    async with _client(app, tickets, owner) as client:
+        stopped = await client.post(path, json=down)
+        assert stopped.status_code == 409
+        assert stopped.json()["title"] == (
+            "This server is stopping, so nothing was pressed. Try again soon."
+        )
+    assert provider.log == ["down", "up"]
+
+
+class WaitingRuntime(SandboxRuntime):
+    """Stops after it has looked for the sandbox and before it waits for the gate."""
+
+    def __init__(self, *arguments: Any) -> None:
+        super().__init__(*arguments)
+        self.looked, self.go = asyncio.Event(), asyncio.Event()
+
+    async def _acquire(
+        self, bot_id: UUID, *, create: bool
+    ) -> tuple[asyncpg.Record | None, Handle | None]:
+        acquired = await super()._acquire(bot_id, create=create)
+        self.looked.set()
+        await self.go.wait()
+        return acquired
+
+
+@pytest.mark.parametrize("operation", ["pause", "resume", "restart", "turn_off"])
+@pytest.mark.parametrize("lost", ["demoted", "removed"])
+async def test_a_power_control_reads_the_role_again_before_it_lets_go_of_anything(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, operation: str, lost: str
+) -> None:
+    from drover.sandboxes.holds import HOLDS
+
+    provider = RecordingProvider()
+    owner, admin, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    await database.execute(
+        "UPDATE memberships SET role='admin' WHERE user_id=$1 AND space_id=$2",
+        admin.user_id,
+        space,
+    )
+    holder = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    await holder.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    waiting = WaitingRuntime(app_pool, vault, provider, DEFAULT, space, admin.user_id)
+    async with asyncio.timeout(10):
+        pending = asyncio.create_task(getattr(waiting, operation)(bot))
+        await waiting.looked.wait()
+        if lost == "demoted":
+            await database.execute(
+                "UPDATE memberships SET role='member' WHERE user_id=$1 AND space_id=$2",
+                admin.user_id,
+                space,
+            )
+        else:
+            await database.execute(
+                "DELETE FROM memberships WHERE user_id=$1 AND space_id=$2", admin.user_id, space
+            )
+        waiting.go.set()
+        with pytest.raises(SandboxRefusal) as refused:
+            await pending
+    assert (refused.value.status, str(refused.value)) == (
+        (403, _ADMINS) if lost == "demoted" else (404, "This bot is not here.")
+    )
+    # A control refused at the gate changes nothing: the other person's button stays with its
+    # record, whose deadlines still let go of it.
+    assert provider.log == ["down"]
+    assert HOLDS.is_held_on(space, sandbox)
+    assert await database.fetchval("SELECT state FROM sandboxes WHERE id=$1", sandbox) == "running"
+
+
+@pytest.mark.parametrize("operation", ["pause", "resume", "restart", "turn_off"])
+async def test_a_power_control_does_nothing_to_a_sandbox_replaced_while_it_waited(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, operation: str
+) -> None:
+    provider = RecordingProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    waiting = WaitingRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    async with asyncio.timeout(10):
+        pending = asyncio.create_task(getattr(waiting, operation)(bot))
+        await waiting.looked.wait()
+        await SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id).turn_off(bot)
+        waiting.go.set()
+        with pytest.raises(SandboxRefusal) as refused:
+            await pending
+    assert (refused.value.status, str(refused.value)) == (
+        409,
+        "The bot's sandbox changed while this was under way, so nothing was done. Try again.",
+    )
+    assert provider.log == ["destroy"]
+    assert (
+        await database.fetchval("SELECT state FROM sandboxes WHERE id=$1", sandbox) == "destroyed"
+    )
+
+
+@pytest.mark.parametrize("lost", ["demoted", "removed"])
+async def test_losing_the_role_while_the_sandbox_wakes_sends_nothing(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, lost: str
+) -> None:
+    waking, wake = asyncio.Event(), asyncio.Event()
+
+    class SlowWake(RecordingProvider):
+        async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
+            waking.set()
+            await wake.wait()
+            return await super().resume(handle, idle_seconds)
+
+    provider = SlowWake()
+    _, admin, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    await database.execute(
+        "UPDATE memberships SET role='admin' WHERE user_id=$1 AND space_id=$2",
+        admin.user_id,
+        space,
+    )
+    await database.execute(
+        "UPDATE sandboxes SET state='paused',expires_at=NULL WHERE id=$1", sandbox
+    )
+    runtime = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, admin.user_id)
+    async with asyncio.timeout(10):
+        pending = asyncio.create_task(
+            runtime.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+        )
+        await waking.wait()
+        if lost == "demoted":
+            await database.execute(
+                "UPDATE memberships SET role='member' WHERE user_id=$1 AND space_id=$2",
+                admin.user_id,
+                space,
+            )
+        else:
+            await database.execute(
+                "DELETE FROM memberships WHERE user_id=$1 AND space_id=$2", admin.user_id, space
+            )
+        wake.set()
+        with pytest.raises(SandboxRefusal) as refused:
+            await pending
+    assert (refused.value.status, str(refused.value)) == (
+        (403, _ADMINS) if lost == "demoted" else (404, "This bot is not here.")
+    )
+    assert provider.log == ["resume"]
+
+
+async def test_a_press_under_way_as_the_server_stops_is_let_go_of_when_it_ends(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from drover.sandboxes import holds as rules
+    from drover.sandboxes.holds import HOLDS
+
+    pressing, press = asyncio.Event(), asyncio.Event()
+
+    class SlowPress(RecordingProvider):
+        async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+            if action["kind"] == "down":
+                pressing.set()
+                await press.wait()
+            await super().input(handle, action)
+
+    provider = SlowPress()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    runtime = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    monkeypatch.setattr(rules, "LIMIT", 0.2)
+    async with asyncio.timeout(10):
+        pending = asyncio.create_task(
+            runtime.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+        )
+        await pressing.wait()
+        # The stop cannot take the busy screen's gate within its bound.
+        await HOLDS.stop()
+        assert HOLDS.is_held_on(space, sandbox) and provider.log == []
+        press.set()
+        await pending
+    assert provider.log == ["down", "up"]
+    assert not HOLDS.is_held_on(space, sandbox)

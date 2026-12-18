@@ -1,8 +1,10 @@
 """Admin-only sandbox controls with no provider identifiers in responses."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, FastAPI, Request, Response
 from starlette.responses import Response as StarletteResponse
 
 from drover.accounts.routes import Authentication
@@ -15,6 +17,7 @@ from drover.sandboxes.contracts import (
     SecretCardRequest,
     SecretInput,
 )
+from drover.sandboxes.holds import HOLDS
 from drover.sandboxes.protocol import SandboxProvider
 from drover.sandboxes.runtime import SandboxRefusal, SandboxRuntime
 from drover.spaces import require_space
@@ -28,7 +31,19 @@ def sandbox_routes(
     provider: SandboxProvider | None,
     policy: Policy,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots/{bot_id:uuid}/sandbox")
+    @asynccontextmanager
+    async def held_buttons(app: FastAPI) -> AsyncIterator[None]:
+        del app
+        HOLDS.reopen()
+        try:
+            yield
+        finally:
+            # While a release can still reach the database and the provider.
+            await HOLDS.stop()
+
+    router = APIRouter(
+        prefix="/api/spaces/{space_id:uuid}/bots/{bot_id:uuid}/sandbox", lifespan=held_buttons
+    )
 
     # Bound work per API instance. Reserve a separate lane for releases so
     # a burst of moves cannot consume every slot needed to lift a button.
@@ -149,7 +164,17 @@ def sandbox_routes(
     async def send_input(
         request: Request, space_id: UUID, bot_id: UUID, body: SandboxInput
     ) -> None:
-        current = await runtime(request, space_id)
+        identity = await auth.require(request)
+        current = SandboxRuntime(pool, vault, provider, policy, space_id, identity.user_id)
+        try:
+            if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
+                raise Problem(403, "Owners and admins of this space use its bots' sandboxes.")
+        except Problem as refused:
+            if refused.status in {403, 404}:
+                # The person may no longer use this space's sandboxes: what they hold is let
+                # go of now, not when its time runs out.
+                await current.release_held_by_person()
+            raise
         key = (space_id, body.kind == "up")
         count = in_flight.get(key, 0)
         if count >= 4:
@@ -160,7 +185,11 @@ def sandbox_routes(
             )
         in_flight[key] = count + 1
         try:
-            await answer(current.input(bot_id, body, operator=True))
+            await current.input(bot_id, body, operator=True, session=identity.session_id)
+        except SandboxRefusal as error:
+            if error.status in {403, 404}:
+                await current.release_held_by_person()
+            raise Problem(error.status, str(error)) from error
         finally:
             in_flight[key] -= 1
             if not in_flight[key]:
