@@ -117,7 +117,8 @@ async def resolve_connection(
                     WHERE m.id=root.trigger_message_id AND s.bot_id=root.bot_id
                     AND s.owner_user_id=root.principal_user_id AND s.trigger='time')
                  AND EXISTS(SELECT 1 FROM connector_thread_approvals a WHERE a.connector_id=c.id
-                    AND a.bot_id=root.bot_id AND a.scope='folder')))
+                    AND a.bot_id=root.bot_id AND a.scope='folder'
+                    AND (a.approved_shared OR h.audience_user_id=root.principal_user_id))))
            ORDER BY c.id""",
         run,
         scope,
@@ -142,15 +143,15 @@ async def resolve_connection(
 
 async def record(
     work: TenantWork, root: asyncpg.Record, call: asyncpg.Record, user: UUID, approved: bool
-) -> bool:
+) -> Computer | None:
     """Only a consent card for this still-paired device can create reusable authority."""
     arguments = json.loads(call["arguments"])
     if not isinstance(arguments, dict) or not arguments.get("computer"):
-        return False
+        return None
     db = work.connection
     target = await resolve(work, call["run_id"], call["tool_name"], arguments)
     if not target or target.routine or root["principal_user_id"] != user:
-        return False
+        return None
     if not await db.fetchval(
         """SELECT true FROM connectors WHERE id=$1 AND paired_at IS NOT NULL
           AND name=$2 AND ($3='folder' OR screen IS NOT NULL OR platform='browser')
@@ -159,7 +160,7 @@ async def record(
         target.name,
         target.scope,
     ):
-        return False
+        return None
     if approved:
         if not await db.fetchval(
             """SELECT true FROM run_events WHERE root_run_id=$1 AND run_id=$2
@@ -171,7 +172,7 @@ async def record(
             json.dumps(target.details()),
             target.id,
         ):
-            return False
+            return None
         await db.execute(
             """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,
                audience_user_id,approved_by,approved_shared,scope)
@@ -203,4 +204,52 @@ async def record(
             }
         ),
     )
-    return True
+    return target
+
+
+async def settle_others(
+    work: TenantWork, root: UUID, answered: UUID, user: UUID, target: Computer, approved: bool
+) -> list[UUID]:
+    """Apply the computer decision without satisfying an independent approval gate."""
+    reason = (
+        "The person did not let bots use the screen of that computer in this conversation."
+        if target.scope == "screen"
+        else "The person did not let bots work on that computer in this conversation."
+    )
+    changed = await work.connection.fetch(
+        """WITH eligible AS (
+            SELECT c.id FROM tool_calls c JOIN runs r ON r.id=c.run_id
+              JOIN tools t ON t.id=c.tool_id JOIN threads h ON h.id=c.thread_id
+            WHERE r.root_run_id=$1 AND c.id<>$2 AND r.principal_user_id=$3
+              AND r.status='waiting' AND r.cancel_requested_at IS NULL
+              AND c.status='pending_approval' AND t.source_kind='builtin'
+              AND c.tool_name=ANY($4::text[]) AND c.arguments->>'computer'=$5
+              AND (NOT $6 OR (
+                EXISTS(SELECT 1 FROM run_events e WHERE e.root_run_id=$1 AND e.run_id=r.id
+                    AND e.type='tool.requested' AND e.data->>'toolCallId'=c.id::text
+                    AND e.data->>'effect'='allow')
+                AND EXISTS(SELECT 1 FROM run_events e WHERE e.root_run_id=$1 AND e.run_id=r.id
+                    AND e.type='tool.approval_requested' AND e.data->>'toolCallId'=c.id::text
+                    AND e.data->'details'=$7::jsonb
+                    AND e.created_at>=(SELECT paired_at FROM connectors WHERE id=$8))
+                AND NOT EXISTS(SELECT 1 FROM run_events e WHERE e.root_run_id=$1 AND e.run_id=r.id
+                    AND e.type='rule.fired' AND e.data->>'toolCallId'=c.id::text)
+              ))
+            ORDER BY r.id,c.id FOR UPDATE OF r,c SKIP LOCKED
+        )
+        UPDATE tool_calls c SET status=CASE WHEN $6 THEN 'approved' ELSE 'denied' END,
+           decided_by_user_id=$3,decided_at=now(),is_error=NOT $6,
+           result=CASE WHEN NOT $6 THEN jsonb_build_object('error',$9::text) END,
+           finished_at=CASE WHEN NOT $6 THEN now() END
+        FROM eligible WHERE c.id=eligible.id RETURNING c.id""",
+        root,
+        answered,
+        user,
+        list(_SCREEN if target.scope == "screen" else _FOLDER),
+        target.name,
+        approved,
+        json.dumps(target.details()),
+        target.id,
+        reason,
+    )
+    return sorted(row["id"] for row in changed)

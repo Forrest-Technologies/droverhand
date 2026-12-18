@@ -24,8 +24,9 @@ from drover.worker.tools import Governor
 
 
 @pytest.mark.parametrize(("name", "scope"), [("local.run", "folder"), ("local.look", "screen")])
+@pytest.mark.parametrize("approved", [True, False])
 async def test_consent_binds_one_computer_and_scope(
-    database: asyncpg.Connection, app_pool: DatabasePool, name: str, scope: str
+    database: asyncpg.Connection, app_pool: DatabasePool, name: str, scope: str, approved: bool
 ) -> None:
     seed = await _seed(database)
     paired, _ = await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
@@ -59,7 +60,18 @@ async def test_consent_binds_one_computer_and_scope(
     assert event["details"][-1]["name"] == "consent"
     assert "Mac mini" in event["details"][-1]["text"]
     assert len(event["details"]) == (2 if scope == "folder" else 1)
-    await database.execute("UPDATE runs SET status='waiting' WHERE id=$1", seed.run)
+    for sibling in ("second", "independent"):
+        await governor.wait(
+            ApprovalRequested(sibling, sibling, tool.name, json.dumps(first.arguments))
+        )
+    await database.execute(
+        """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
+        SELECT space_id,run_id,7,run_id,thread_id,audience_user_id,'rule.fired',
+               jsonb_build_object('toolCallId',id) FROM tool_calls WHERE model_call_id='independent'"""
+    )
+    await database.execute(
+        "UPDATE runs SET status='waiting',last_event_seq=7 WHERE id=$1", seed.run
+    )
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)
     app.include_router(
@@ -69,8 +81,33 @@ async def test_consent_binds_one_computer_and_scope(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://test"
     ) as client:
-        response = await client.post(path, json={"approved": True})
+        response = await client.post(path, json={"approved": approved})
         assert response.status_code == 200, response.text
+        if not approved:
+            assert response.json()["lastEventSeq"] == 10
+            assert (
+                await database.fetchval("SELECT count(*) FROM tool_calls WHERE status='denied'")
+                == 3
+            )
+            assert await database.fetchval("SELECT count(*) FROM connector_thread_approvals") == 0
+            assert (
+                await database.fetchval("SELECT count(*) FROM run_events WHERE type='tool.denied'")
+                == 3
+            )
+            assert (
+                await database.fetchval(
+                    "SELECT count(*) FROM audit_log WHERE action='connector.approval_denied'"
+                )
+                == 1
+            )
+            return
+        assert response.json()["lastEventSeq"] == 9
+        assert await database.fetchval(
+            "SELECT array_agg(status ORDER BY model_call_id) FROM tool_calls"
+        ) == ["approved", "pending_approval", "approved"]
+        assert await database.fetchval(
+            "SELECT array_agg(seq ORDER BY seq) FROM run_events WHERE type='tool.approved'"
+        ) == [8, 9]
     assert (
         await database.fetchval(
             "SELECT scope FROM connector_thread_approvals WHERE connector_id=$1",
@@ -110,3 +147,54 @@ async def test_consent_binds_one_computer_and_scope(
         assert not await broker._authorized(
             work.connection, event["toolCallId"], paired.identity.connector_id, False
         )
+
+
+async def test_shared_routine_requires_shared_folder_approval(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    paired, _ = await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
+    schedule, message = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO bot_schedules(id,space_id,bot_id,owner_user_id,cron,time_zone,
+            prompt,thread_mode,enabled) VALUES($1,$2,$3,$4,'0 9 * * *','UTC','Test','same_thread',true)""",
+        schedule,
+        seed.space,
+        seed.bot,
+        seed.owner,
+    )
+    await database.execute(
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts,schedule_id)
+           VALUES($1,$2,$3,$4,1,'user',$3,'[]',$5)""",
+        message,
+        seed.space,
+        seed.owner,
+        seed.thread,
+        schedule,
+    )
+    await database.execute(
+        "UPDATE runs SET trigger='schedule',trigger_message_id=$1 WHERE id=$2", message, seed.run
+    )
+    await database.execute(
+        """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,audience_user_id,approved_by,scope)
+           VALUES($1,$2,$3,$4,$5,$5,'folder')""",
+        seed.space,
+        paired.identity.connector_id,
+        seed.thread,
+        seed.bot,
+        seed.owner,
+    )
+    claim = Claim(seed.run, seed.space, seed.owner, "worker", 1, seed.thread, seed.bot, seed.owner)
+    async with claim.begin(app_pool) as work:
+        private = await resolve(work, seed.run, "local.run", {})
+        assert private and private.allowed and private.routine
+        assert not await resolve(work, seed.run, "local.look", {})
+    await database.execute(
+        "UPDATE threads SET audience_user_id=sys.everyone() WHERE id=$1", seed.thread
+    )
+    async with claim.begin(app_pool) as work:
+        assert not await resolve(work, seed.run, "local.run", {})
+    await database.execute("UPDATE connector_thread_approvals SET approved_shared=true")
+    async with claim.begin(app_pool) as work:
+        shared = await resolve(work, seed.run, "local.run", {})
+        assert shared and shared.allowed and shared.shared

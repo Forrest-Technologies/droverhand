@@ -95,10 +95,17 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 )
             if not secret and source != "mcp" and name not in ENABLED:
                 raise Problem(409, "This call needs its own decision handler.")
+            decided = [call_id]
             if source == "builtin" and consent.scope_of(name):
                 recorded = await consent.record(work, run, call, user, body.approved)
                 if body.approved and not recorded:
                     raise Problem(409, "The computer or conversation changed. Ask again.")
+                if recorded:
+                    decided.extend(
+                        await consent.settle_others(
+                            work, run["id"], call_id, user, recorded, body.approved
+                        )
+                    )
             result = None
             if secret:
                 # Only the dedicated secret endpoint can type. Never retain free text here.
@@ -131,21 +138,20 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                     run["acting_bot"],
                     call_id,
                 )
-            seq = await db.fetchval(
-                "UPDATE runs SET last_event_seq=last_event_seq+1 WHERE id=$1 RETURNING last_event_seq",
-                run["id"],
-            )
             await db.execute(
-                """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-                   VALUES($1,$2,$3,$8,$4,$5,$6,$7)""",
-                space_id,
+                """WITH allocated AS (
+                     UPDATE runs SET last_event_seq=last_event_seq+cardinality($2::uuid[])
+                     WHERE id=$1 RETURNING last_event_seq-cardinality($2::uuid[]) AS base
+                   )
+                   INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
+                   SELECT c.space_id,$1,a.base+i.n,c.run_id,c.thread_id,c.audience_user_id,$3,
+                          jsonb_build_object('toolCallId',c.id,'decidedByUserId',$4::uuid)
+                   FROM unnest($2::uuid[]) WITH ORDINALITY AS i(id,n)
+                   JOIN tool_calls c ON c.id=i.id CROSS JOIN allocated a""",
                 run["id"],
-                seq,
-                call["thread_id"],
-                call["audience_user_id"],
+                decided,
                 "tool.approved" if body.approved else "tool.denied",
-                json.dumps({"toolCallId": str(call_id), "decidedByUserId": str(user)}),
-                run["acting_run"],
+                user,
             )
             await db.execute("SELECT pg_notify($1,$2)", RUN_CHANNEL, run["id"].hex)
             await db.execute("SELECT pg_notify('drover_runs','')")
