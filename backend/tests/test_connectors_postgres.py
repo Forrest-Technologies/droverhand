@@ -242,6 +242,10 @@ async def test_pair_state_grants_revocation_and_abuse_are_tenant_safe(
             },
         )
         assert pair.status_code == 200
+        refreshed = await client.post(
+            "/api/connector/refresh", json={"refreshToken": pair.json()["refreshToken"]}
+        )
+        assert refreshed.status_code == 200 and refreshed.json()["accessToken"]
         token = pair.json()["accessToken"]
         connector_id = UUID(pair.json()["connectorId"])
         connector_headers = {"Authorization": f"Bearer {token}"}
@@ -353,6 +357,12 @@ async def test_job_lease_reclaim_result_preview_and_cross_user_denial(
             headers=headers,
             json={"claimId": str(first_claim)},
         )
+        alive = await client.post(
+            f"/api/connector/jobs/{job_id}/heartbeat",
+            headers=headers,
+            json={"claimId": str(second_claim)},
+        )
+        assert alive.status_code == 200 and alive.json() == {"cancel": False}
         png = b"\x89PNG\r\n\x1a\n" + b"preview"
         result = await client.post(
             f"/api/connector/jobs/{job_id}/result",

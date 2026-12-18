@@ -133,6 +133,11 @@ async def test_member_memory_is_private_flattened_and_undo_is_scoped(
         stale = await member_client.post(
             f"{path}/notes/{note_id}/forget", json={"text": "something else"}
         )
+        transient = await member_client.post(path + "/notes", json={"text": "transient"})
+        forgotten = await member_client.post(
+            path + "/notes/" + transient.json()["id"] + "/forget", json={"text": "transient"}
+        )
+        assert forgotten.status_code == 200 and forgotten.json()["undo"]
         removed = await member_client.delete(f"{path}/notes/{note_id}")
         foreign_restore = await owner_client.post(
             f"{path}/notes/restore", json={"undo": removed.json()["undo"]}

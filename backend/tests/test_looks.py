@@ -5,6 +5,7 @@ from __future__ import annotations
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import asyncpg
@@ -41,6 +42,22 @@ async def test_appearance(
         assert (
             await client.post(path + "/generate", json={"description": "portrait", "count": 0})
         ).status_code == 400
+        await database.execute(
+            """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,capabilities,last_seen_at)
+             VALUES($1,$2,'gpt-image-1','Image','available','{"image_generation":true}',now())""",
+            seed.space_id,
+            seed.connection_id,
+        )
+        picture = BytesIO()
+        Image.new("RGB", (20, 20), "blue").save(picture, format="PNG")
+        with patch(
+            "drover.bots.looks.generate", new_callable=AsyncMock, return_value=picture.getvalue()
+        ) as render:
+            generated = await client.post(
+                path + "/generate", json={"description": "portrait", "count": 1}
+            )
+            assert generated.status_code == 200 and len(generated.json()["options"]) == 1
+            render.assert_awaited_once()
         for method, suffix in [
             ("POST", "sheet"),
             ("POST", "animation"),

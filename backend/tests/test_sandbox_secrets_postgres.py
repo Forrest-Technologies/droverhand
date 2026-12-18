@@ -138,6 +138,8 @@ async def test_sandbox_secret_routes_keep_values_write_only_and_scoped(
             "rotatedAt",
             "lastUsedAt",
         }
+        safe = await owner_client.get(f"{prefix}/sandbox-secrets")
+        assert safe.status_code == 200 and set(safe.json()[0]) == expected_keys
         assert set(created.json()) == expected_keys
         assert created.json()["hosts"] == ["api.example.com"]
         assert first_value not in created.text

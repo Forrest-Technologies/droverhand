@@ -385,6 +385,11 @@ async def test_production_http_bot_editor_routes_match_contracts(
         granted = await owner_client.put(
             f"{root}/{bot_id}/tools/{seed.connected_tool_id}", json={"grant": "allow"}
         )
+        batch = await owner_client.put(
+            f"{root}/{bot_id}/tools",
+            json={"grants": [{"toolId": str(seed.connected_tool_id), "grant": "allow"}]},
+        )
+        assert batch.status_code == 200
         empty_batch = await owner_client.put(f"{root}/{bot_id}/tools", json={})
         await owner_client.put(
             f"{root}/{bot_id}/tools/{seed.builtin_tool_id}", json={"grant": "ask"}
