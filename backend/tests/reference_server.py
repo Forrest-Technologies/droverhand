@@ -290,6 +290,7 @@ async def test_reference_contracts(
             assert (await dotnet.get("/api/antiforgery")).status_code == 204
             dotnet.headers.update(cookies(dotnet))
             await compare_writes(dotnet, py, f"/api/spaces/{space}", str(bot))
+            await compare_projects(dotnet, py, f"/api/spaces/{space}/projects", str(bot))
 
 
 def same_response(first: httpx.Response, second: httpx.Response, status: int) -> bool:
@@ -372,3 +373,63 @@ async def compare_writes(
                 failures.append((index, direction, first_read.status_code, response.status_code))
     if failures:
         raise AssertionError(f"Write comparison failed on {failures}")
+
+
+async def compare_projects(
+    dotnet: httpx.AsyncClient, py: httpx.AsyncClient, root: str, bot: str
+) -> None:
+    from datetime import datetime
+    from uuid import UUID
+
+    for invalid in (
+        {"name": " "},
+        {"name": "project", "botIds": [str(uuid4())]},
+        {"name": "project", "description": "🌻" * 251},
+    ):
+        assert same_response(
+            await dotnet.post(root, json=invalid), await py.post(root, json=invalid), 400
+        )
+
+    fields = {
+        "name": "  Garden  ",
+        "description": "  Notes ",
+        "instructions": "  Keep spaces. ",
+        "botIds": [bot, bot],
+    }
+    records = []
+    for writer, reader in ((dotnet, py), (py, dotnet)):
+        created = await writer.post(root, json=fields)
+        assert created.status_code == 201
+        record = created.json()
+        assert UUID(record["id"]).version == 7
+        location = root + "/" + record["id"]
+        assert created.headers["location"] == location
+        assert record["createdAt"] == record["updatedAt"]
+        assert datetime.fromisoformat(record["createdAt"]).utcoffset() is not None
+        records.append(
+            {
+                key: value
+                for key, value in record.items()
+                if key not in {"id", "createdAt", "updatedAt"}
+            }
+        )
+        for path in (root, location, location + "/threads"):
+            assert same_response(await writer.get(path), await reader.get(path), 200), (
+                path.removeprefix(root).replace(record["id"], "{project}")
+            )
+        edited = await reader.put(location, json={"name": " New name ", "botIds": []})
+        assert edited.status_code == 200 and edited.json()["name"] == "New name"
+        assert edited.json()["botIds"] is None
+        assert same_response(await writer.get(location), await reader.get(location), 200)
+        assert (await reader.delete(location)).status_code == 204
+        assert same_response(await writer.get(root), await reader.get(root), 200)
+        for method, suffix in (("GET", ""), ("GET", "/threads"), ("DELETE", ""), ("PUT", "")):
+            first = await dotnet.request(
+                method, location + suffix, json={} if method == "PUT" else None
+            )
+            second = await py.request(
+                method, location + suffix, json={} if method == "PUT" else None
+            )
+            assert first.status_code == second.status_code == 404
+            assert first.content == second.content, (method, suffix)
+    assert equal(*records)

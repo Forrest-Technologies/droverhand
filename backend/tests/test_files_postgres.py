@@ -199,6 +199,12 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
         )
         assert project.status_code == 201
         project_id = project.json()["id"]
+        assert UUID(project_id).version == 7
+        assert project.json()["botIds"] is None
+        assert project.json()["createdAt"].endswith("+00:00")
+        project_path = f"{prefix}/projects/{project_id}"
+        assert (await member_client.put(project_path, json={"name": "Refused"})).status_code == 403
+        assert (await member_client.delete(project_path)).status_code == 403
         assert (await owner_client.get(prefix + "/projects/")).json()[0]["id"] == project_id
         added = await owner_client.post(
             f"{prefix}/projects/{project_id}/files?name=short.txt", content=b"file"
@@ -223,7 +229,9 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
         ).content == b"a" * 40
         stored_path = settings.root / space.hex / UUID(project_file).hex
         assert stored_path.is_file()
-        assert (await owner_client.delete(f"{prefix}/projects/{project_id}")).status_code == 204
+        assert (await owner_client.delete(project_path)).status_code == 204
+        missing = await owner_client.get(project_path)
+        assert missing.status_code == 404 and missing.content == b""
         assert not stored_path.exists()
         assert not await database.fetchval(
             "SELECT true FROM pending_file_deletions WHERE project_id=$1", UUID(project_id)

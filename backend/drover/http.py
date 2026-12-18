@@ -49,6 +49,8 @@ BAD_REQUEST_TYPE = "https://tools.ietf.org/html/rfc9110#section-15.5.1"
 def problem_reply(request: Request, error: Exception) -> Response:
     if not isinstance(error, Problem):
         raise error
+    if error.status == 404 and not error.title:
+        return Response(status_code=404)
     return JSONResponse(
         {
             "status": error.status,

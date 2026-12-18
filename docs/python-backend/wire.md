@@ -41,6 +41,13 @@ include two rejected updates. Both servers read back the changes. After a
 successful reference write, the test restores a contrasting value before
 Python performs its write, so an ignored update cannot pass by accident.
 
+The project fixture creates a project on each server, verifies the Location
+header and UUID version, and compares both servers' reads of the same row.
+The other server edits the project, clears its bot list, deletes it, and
+checks missing-resource responses on both servers. Generated identities and
+creation times differ across creations. The fixture compares stored timestamps
+on the same row and checks the remaining fields across creations.
+
 This fixture covers one owner and one bot. It excludes streaming, provider
 calls, and latency. The default suite separately checks successful HTTP
 exchanges against the exported contracts. Its coverage report counts route

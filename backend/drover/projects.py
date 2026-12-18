@@ -12,8 +12,10 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files import FileSettings, cleanup_pending_project_files
 from drover.http import Problem
+from drover.ids import uuid7
 from drover.spaces import require_space
 from drover.threads.service import Threads
+from drover.timestamps import format_offset
 
 
 class ProjectChange(BaseModel):
@@ -33,9 +35,9 @@ def view(row: asyncpg.Record) -> dict[str, object]:
         "name": row["name"],
         "description": row["description"],
         "instructions": row["instructions"],
-        "botIds": row["bot_ids"],
-        "createdAt": row["created_at"],
-        "updatedAt": row["updated_at"],
+        "botIds": row["bot_ids"] or None,
+        "createdAt": format_offset(row["created_at"]),
+        "updatedAt": format_offset(row["updated_at"]),
     }
 
 
@@ -75,12 +77,22 @@ async def audit(
 def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSettings) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
-    async def access(request: Request, space: UUID, *, admin: bool = False) -> UUID:
+    async def access(request: Request, space: UUID) -> UUID:
         identity = await auth.require(request)
-        role = await require_space(pool, identity, space)
-        if admin and role not in {"owner", "admin"}:
-            raise Problem(403)
+        await require_space(pool, identity, space)
         return identity.user_id
+
+    async def require_admin(work: TenantWork, space: UUID, user: UUID) -> None:
+        # Hold membership through the project mutation and its audit entry.
+        role = await work.connection.fetchval(
+            "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
+            space,
+            user,
+        )
+        if not role:
+            raise Problem(404)
+        if role not in {"owner", "admin"}:
+            raise Problem(403)
 
     @router.get("/projects")
     async def projects(request: Request, space_id: UUID) -> list[dict[str, object]]:
@@ -112,8 +124,9 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
     async def change(
         request: Request, space: UUID, body: ProjectChange, project: UUID | None = None
     ) -> dict[str, object]:
-        user = await access(request, space, admin=True)
+        user = (await auth.require(request)).user_id
         async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
+            await require_admin(work, space, user)
             db = work.connection
             old = (
                 await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project)
@@ -162,7 +175,7 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
             ):
                 return view(old)
             if project is None:
-                project = uuid4()
+                project = uuid7()
                 new = await db.fetchrow(
                     """INSERT INTO projects(id,space_id,name,description,instructions,bot_ids)
                   VALUES($1,$2,$3,$4,$5,$6) RETURNING *""",
@@ -212,8 +225,9 @@ def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSetti
 
     @router.delete("/projects/{project_id:uuid}", status_code=204)
     async def remove(request: Request, space_id: UUID, project_id: UUID) -> None:
-        user = await access(request, space_id, admin=True)
+        user = (await auth.require(request)).user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            await require_admin(work, space_id, user)
             db = work.connection
             old = await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project_id)
             if not old:

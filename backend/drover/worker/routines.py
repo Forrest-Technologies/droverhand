@@ -13,6 +13,7 @@ from drover.policy import Policy
 from drover.redaction import redact
 from drover.schedules.contracts import BotScheduleBody
 from drover.schedules.service import Access, ScheduleProblem, Schedules
+from drover.timestamps import format_offset
 
 ROUTINES = {"routine.list", "routine.manage_own", "routine.manage_descendant"}
 _FIELDS = {
@@ -89,7 +90,7 @@ async def routine(
                             "prompt": r["prompt"],
                             "threadMode": r["thread_mode"],
                             "enabled": r["enabled"],
-                            "nextRunAt": r["next_run_at"].isoformat().replace("+00:00", "Z")
+                            "nextRunAt": format_offset(r["next_run_at"])
                             if r["next_run_at"]
                             else None,
                         }

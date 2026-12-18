@@ -15,7 +15,11 @@ class DatabasePool:
 
     def __init__(self, pool: asyncpg.Pool[asyncpg.Record]) -> None:
         self._pool = pool
-        self.job_wakes = JobWakes(pool)
+        self._job_wakes = JobWakes(pool)
+
+    @property
+    def job_wakes(self) -> JobWakes:
+        return self._job_wakes
 
     @classmethod
     async def open(
