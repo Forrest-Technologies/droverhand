@@ -517,19 +517,24 @@ On accept, one short transaction as the caller reads the bot's name, description
 
 ### Wire protocol
 
-Binary frames in both directions are audio: 16-bit little-endian samples, one channel, 24,000 a second (`RealtimeAudio`). Text frames are JSON with a `type`.
+Client binary frames are microphone audio: 16-bit little-endian samples, one channel, 24,000 a second (`RealtimeAudio`). Server binary frames are the same audio, except when the client asked for `vf=bin`: a frame whose first eight bytes are `44 52 56 46 00 01 FA CE` is an avatar JPEG, and every other binary frame is audio. Text frames are JSON with a `type`. The executable client reading, sanitized fixtures, and the split between the authorization probe and platform audio are in [contracts/voice](../../contracts/voice/README.md).
 
 | Direction | Frame | Meaning |
 | --- | --- | --- |
 | Client to server | binary | What the microphone heard. The provider decides when the person has finished speaking |
 | Client to server | `{"type":"interrupt","heardMs":N}` | The person talked over the bot; `heardMs` is how much of the answer they heard, so the model's memory of the conversation matches what was said aloud |
 | Client to server | `{"type":"hangup"}` | End the call |
+| Client to server | `{"type":"video_on"}` or `{"type":"video_off"}` | Open or close the provider face. The voice continues |
+| Client to server | `{"type":"avatar_ack","frames":N}` | How many avatar pictures the client has taken off the socket since the call began |
 | Server to client | `{"type":"ready","model":"..","voice":"..","maxMinutes":N}` | The call is connected. `maxMinutes` is left out when the server sets no limit |
-| Server to client | binary | The bot's voice |
+| Server to client | binary | The bot's voice, or an avatar JPEG when the frame is the binary picture layout |
 | Server to client | `{"type":"person_started"}` | The person started speaking. Audio still playing should stop |
 | Server to client | `{"type":"person_said","text":".."}` | The words of what the person just said |
 | Server to client | `{"type":"bot_saying","text":".."}` | The next words of the answer being spoken |
 | Server to client | `{"type":"bot_said","text":".."}` | The whole answer, once spoken or cut off |
+| Server to client | `{"type":"avatar_frame",...}` | An avatar JPEG when the client did not ask for binary pictures. `avatarAnswer` and `avatarAudioMs` place it in the answer |
+| Server to client | `{"type":"avatar_stalled"}` | Pictures have paused. The provider stream and the call stay open |
+| Server to client | `{"type":"avatar_unavailable"}` | The face is gone. The voice continues |
 | Server to client | `{"type":"failed","message":".."}` | Something failed; the message is a sentence to show. The call may go on |
 | Server to client | `{"type":"ended","reason":".."}` | The last frame: `hung_up`, `time_limit`, `provider` or `server` |
 

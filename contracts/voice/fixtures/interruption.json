@@ -1,0 +1,68 @@
+{
+  "id": "interruption",
+  "summary": "person_started stops playback and sends how many milliseconds were heard. A model that hands work over never sends person_started, so the client does not invent an interruption.",
+  "cases": [
+    {
+      "name": "talking over the bot",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "audio", "pcmHex": "01000200" },
+          "expect": { "phase": "speaking", "audio": { "queuedBytes": 4 } }
+        },
+        { "playedMs": 40 },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_started" } },
+          "expect": {
+            "phase": "listening",
+            "authorization": "upgrade",
+            "audio": { "queuedBytes": 0, "heldBytes": 0, "microphone": "open" },
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"interrupt\",\"heardMs\":40}" }]
+          }
+        },
+        {
+          "receive": { "kind": "audio", "pcmHex": "ffff" },
+          "expect": { "phase": "listening", "audio": { "queuedBytes": 0 }, "outbound": [] }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "bot_saying", "text": "More." } },
+          "expect": { "botWords": "", "phase": "listening" }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_said", "text": "Wait." } },
+          "expect": { "phase": "thinking", "personWords": "Wait." }
+        }
+      ]
+    },
+    {
+      "name": "person_started while listening sends no interrupt",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_started" } },
+          "expect": { "phase": "listening", "outbound": [], "audio": { "queuedBytes": 0 } }
+        }
+      ]
+    },
+    {
+      "name": "handover audio plays out",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "audio", "pcmHex": "0100" },
+          "expect": { "phase": "speaking", "audio": { "queuedBytes": 2 }, "outbound": [] }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "bot_said", "text": "I asked the bot." } },
+          "expect": { "botWords": "I asked the bot.", "phase": "speaking", "outbound": [] }
+        }
+      ]
+    }
+  ]
+}

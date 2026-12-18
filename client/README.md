@@ -27,7 +27,7 @@ The check runs strict TypeScript, Node tests and Metro release bundling for iOS 
 | #1839 | Transport and session implementation | Start with v1 and fixture tests |
 | #1840 | Android head and platform bindings | Fixture entry first, then #1839 |
 | #1841 | Bot editor field and permission inventory | Start against the existing app |
-| #1842 | Voice and avatar lifecycle and protocol tests | Start with recorded or generated fixtures |
+| #1842 | Voice and avatar lifecycle and protocol tests | [Voice contract](../contracts/voice/README.md), fixtures first |
 | #1843 | Contract drift CI and SSE compatibility | Coordinate wire changes with #1839 |
 | #1844 | Apple and browser host replacement | Requires transport parity |
 | #1845 | Editor design, navigation and shared tokens | Consult #1841 before finalizing controls |

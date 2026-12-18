@@ -1,0 +1,30 @@
+{
+  "id": "captions",
+  "summary": "Captions are text frames. They do not carry audio, and a caption the client is dropping after an interruption is ignored until the person has finished.",
+  "cases": [
+    {
+      "name": "the exchange under way",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "person_said", "text": "Where did I leave the notes?" } },
+          "expect": { "phase": "thinking", "personWords": "Where did I leave the notes?", "audio": { "queuedBytes": 0 } }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "bot_saying", "text": "On the " } },
+          "expect": { "phase": "speaking", "botWords": "On the " }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "bot_saying", "text": "desk." } },
+          "expect": { "phase": "speaking", "botWords": "On the desk." }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "bot_said", "text": "On the desk." } },
+          "expect": { "botWords": "On the desk.", "phase": "speaking", "outbound": [] }
+        }
+      ]
+    }
+  ]
+}
