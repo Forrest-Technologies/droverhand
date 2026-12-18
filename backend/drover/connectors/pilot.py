@@ -23,7 +23,7 @@ from drover.connectors.pilot_plan import (
     PilotStep,
 )
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
-from drover.decisions.client import KINDS, Failure, best, choice, probability
+from drover.decisions.client import KINDS, Failure, best, box, choice, probability
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.files.model_images import fit_for_model
@@ -75,6 +75,7 @@ class PreparedPilot:
     plan: PilotPlan
     computer: PilotComputer
     picture_revision: str | None = None
+    picture_locates: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,12 +83,15 @@ class PilotScreen:
     tree: str
     note: str | None = None
     picture: bytes | None = field(default=None, repr=False)
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class PilotAction:
     tool: str
     step: dict[str, object]
+    followups: tuple[PilotAction, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,24 +238,42 @@ class PilotRunner:
                     return _result(stopped, step, completed, actions, screen, collected, unsure)
                 if action is None:
                     return _result("stuck", step, completed, actions, screen, collected, unsure)
-                permission = (
-                    "allow"
-                    if action.step.get("do") == "wait"
-                    else await self._permission(action.tool, action.step)
-                )
-                if permission != "allow":
-                    reason = "needs_person" if permission == "ask" else "needs_planner"
-                    return _result(reason, step, completed, actions, screen, collected, unsure)
-                interrupted = await self._authority.interrupted()
-                if interrupted is not None:
-                    return _result(interrupted, step, completed, actions, screen, collected, unsure)
-                result = await self._transport.act(plan.window, action)
-                actions += max(1, result.ran)
-                screen = result.screen or screen
-                if result.stop_reason == "paused":
-                    return _result(
-                        "person_took_over", step, completed, actions, screen, collected, unsure
+                sequence = (action, *action.followups)
+                if actions + len(sequence) > plan.max_actions:
+                    return _result("budget", step, completed, actions, screen, collected, unsure)
+                last_result: PilotActionResult | None = None
+                for dispatched in sequence:
+                    permission = (
+                        "allow"
+                        if dispatched.step.get("do") == "wait"
+                        else await self._permission(dispatched.tool, dispatched.step)
                     )
+                    if permission != "allow":
+                        reason = "needs_person" if permission == "ask" else "needs_planner"
+                        return _result(reason, step, completed, actions, screen, collected, unsure)
+                    interrupted = await self._authority.interrupted()
+                    if interrupted is not None:
+                        return _result(
+                            interrupted, step, completed, actions, screen, collected, unsure
+                        )
+                    last_result = await self._transport.act(plan.window, dispatched)
+                    actions += max(1, last_result.ran)
+                    screen = last_result.screen or screen
+                    if last_result.stop_reason == "paused":
+                        return _result(
+                            "person_took_over",
+                            step,
+                            completed,
+                            actions,
+                            screen,
+                            collected,
+                            unsure,
+                        )
+                    if last_result.ambiguous or not last_result.done:
+                        break
+                if last_result is None:
+                    return _result("stuck", step, completed, actions, screen, collected, unsure)
+                result = last_result
                 complete = result.done and not result.ambiguous
                 if complete and step.expect is not None:
                     permission = await self._permission("local.look", {"window": plan.window})
@@ -477,6 +499,7 @@ class LocalPilot:
         selected = rows[0]
         if selected["platform"] == "browser" and (context.unattended or context.shared):
             raise PilotPlanError("A paired browser cannot run unattended or shared fast work.")
+        picture_kind = KINDS.get(cast(str, selected["kind"]))
         return PreparedPilot(
             context,
             plan,
@@ -484,23 +507,41 @@ class LocalPilot:
                 selected["id"], selected["name"], selected["platform"], selected["bot_name"]
             ),
             selected["revision"]
-            if selected["kind"] in KINDS and KINDS[selected["kind"]].picture_wire
+            if picture_kind is not None and picture_kind.picture_wire
             else None,
+            bool(picture_kind and picture_kind.locates_pictures),
         )
 
     async def invoke(self, prepared: PreparedPilot) -> ToolOutcome:
+        context = prepared.context
+        claim = Claim(
+            context.run,
+            context.space,
+            context.user,
+            context.owner,
+            context.attempt,
+            context.thread,
+            context.bot,
+            context.audience,
+        )
         decisions = Decisions(
             self._pool,
             self._policy,
             self._vault,
-            prepared.context.space,
-            prepared.context.user,
+            context.space,
+            context.user,
+            claim=claim,
         )
         authority = _DatabaseAuthority(self._pool, prepared, self._policy, decisions)
         runner = PilotRunner(
             authority,
             _BrokerTransport(self._broker, prepared, authority),
-            _SystemOneDecider(decisions, authority, prepared.picture_revision),
+            _SystemOneDecider(
+                decisions,
+                authority,
+                prepared.picture_revision,
+                prepared.picture_locates,
+            ),
         )
         try:
             result = await runner.run(prepared.plan)
@@ -695,7 +736,24 @@ class _BrokerTransport:
                 frame = fitted[0]
         if not isinstance(tree, str) and frame is None:
             raise OSError("The computer did not return a readable screen.")
-        return PilotScreen(tree[:_MAX_TREE] if isinstance(tree, str) else "", _note(value), frame)
+        width = value.get("width")
+        height = value.get("height")
+        dimensions = (
+            (width, height)
+            if isinstance(width, int)
+            and not isinstance(width, bool)
+            and isinstance(height, int)
+            and not isinstance(height, bool)
+            and width > 0
+            and height > 0
+            else (None, None)
+        )
+        return PilotScreen(
+            tree[:_MAX_TREE] if isinstance(tree, str) else "",
+            _note(value),
+            frame,
+            *dimensions,
+        )
 
     async def act(self, window: str, action: PilotAction) -> PilotActionResult:
         return await self.batch(window, (action,))
@@ -775,11 +833,16 @@ class _BrokerTransport:
 
 class _SystemOneDecider:
     def __init__(
-        self, decisions: Decisions, authority: PilotAuthority, revision: str | None
+        self,
+        decisions: Decisions,
+        authority: PilotAuthority,
+        revision: str | None,
+        locates_pictures: bool = False,
     ) -> None:
         self._decisions = decisions
         self._authority = authority
         self._revision = revision
+        self._locates_pictures = locates_pictures
 
     async def review(
         self, plan: PilotPlan, step: PilotStep, action: PilotAction, screen: PilotScreen
@@ -810,12 +873,162 @@ class _SystemOneDecider:
         offered: frozenset[str],
     ) -> PilotAction | None:
         candidates = _candidates(screen, step, offered)
+        if not _tree_names_candidate(screen):
+            return await self._choose_by_sight(plan, step, screen, offered)
         if not candidates:
             return None
         question = choice("Choose the single safest action that advances this step.", *candidates)
         answer = await self._ask(plan, step, screen, [question])
-        selected = best(answer.get("q1"), question)
+        selected = _strong_choice(answer.get("q1"), question, max(0.6, plan.minimum_confidence))
         return candidates.get(selected) if selected is not None else None
+
+    async def _choose_by_sight(
+        self,
+        plan: PilotPlan,
+        step: PilotStep,
+        screen: PilotScreen,
+        offered: frozenset[str],
+    ) -> PilotAction | None:
+        if (
+            screen.picture is None
+            or screen.width is None
+            or screen.height is None
+            or self._revision is None
+        ):
+            return None
+        verbs = ["wait", "other"]
+        if step.hold_ms is not None and "local.click" in offered:
+            verbs.insert(0, "hold")
+        elif "local.click" in offered:
+            verbs.insert(0, "click")
+            if step.inputs and "local.type" in offered:
+                verbs.insert(1, "type")
+        if step.hold_ms is None and "local.scroll" in offered:
+            verbs[1:1] = ["scroll down", "scroll up"]
+        target = redact(step.hint or step.intent)[:300]
+        spot: dict[str, object] = (
+            {"type": "box", "instructions": f"Locate `{target}` in `picture`."}
+            if self._locates_pictures
+            else choice(
+                "The picture is a 6 by 6 grid, columns A-F and rows 1-6. Which cell "
+                f"contains the center of `{target}`?",
+                *_GRID_CELLS,
+                "none",
+            )
+        )
+        verb = choice(
+            "Choose the single safe next action for `step`; choose other when none fits.",
+            *verbs,
+        )
+        questions: list[dict[str, object]] = [
+            {
+                "type": "noul",
+                "instructions": (
+                    "Does `picture` show an unrelated app or page where neither `step` nor "
+                    "`goal` can be carried out?"
+                ),
+            },
+            {
+                "type": "noul",
+                "instructions": (
+                    "Does `picture` show a sign-in, captcha, permission prompt, or error that "
+                    "must be handled before `step`?"
+                ),
+            },
+            {
+                "type": "noul",
+                "instructions": (
+                    "Could the next action write persistent data, send, pay, buy, delete, "
+                    "submit, publish, or change permissions?"
+                ),
+            },
+            {
+                "type": "noul",
+                "instructions": f"Is `{target}` visible in `picture`?",
+            },
+            spot,
+            verb,
+        ]
+        input_question = None
+        if "type" in verbs:
+            input_question = choice(
+                "Which declared input is typed? Choose none when none fits.",
+                *step.inputs,
+                "none",
+            )
+            questions.append(input_question)
+        answer = await self._ask(
+            plan,
+            step,
+            screen,
+            questions,
+        )
+        selected = _strong_choice(answer.get("q6"), verb, max(0.5, plan.minimum_confidence))
+        if selected in {None, "other"}:
+            return None
+        lost = probability(answer.get("q1"))
+        blocked = probability(answer.get("q2"))
+        risky = probability(answer.get("q3"))
+        if (
+            (lost is not None and lost >= 0.7)
+            or (blocked is not None and blocked >= 0.7)
+            or (risky is not None and risky >= 0.5)
+        ):
+            return None
+        if selected == "wait":
+            return PilotAction("local.scroll", {"do": "wait", "ms": 500})
+        if selected in {"scroll down", "scroll up"}:
+            return PilotAction(
+                "local.scroll",
+                {"do": "scroll", "direction": selected.removeprefix("scroll "), "amount": 3},
+            )
+        seen = probability(answer.get("q4"))
+        if (
+            risky is None
+            or risky >= 0.5
+            or seen is None
+            or seen < max(0.8, plan.minimum_confidence)
+        ):
+            return None
+        point = _sight_point(
+            answer.get("q5"),
+            spot,
+            screen.width,
+            screen.height,
+            self._locates_pictures,
+            plan.minimum_confidence,
+        )
+        if point is None:
+            return None
+        x, y = point
+        if selected == "hold" and step.hold_ms is not None:
+            return PilotAction(
+                "local.click",
+                {
+                    "do": "touch",
+                    "strokes": [
+                        {
+                            "points": [{"x": x, "y": y}],
+                            "ms": step.hold_ms,
+                            "startMs": 0,
+                            "holdMs": 0,
+                        }
+                    ],
+                },
+            )
+        if selected == "type" and input_question is not None:
+            input_name = _strong_choice(
+                answer.get("q7"), input_question, max(0.5, plan.minimum_confidence)
+            )
+            text = step.inputs.get(input_name or "")
+            if text is None:
+                return None
+            return PilotAction(
+                "local.click",
+                {"do": "click", "x": x, "y": y, "button": "left"},
+                (PilotAction("local.type", {"do": "type", "element": None, "text": text}),),
+            )
+        return PilotAction("local.click", {"do": "click", "x": x, "y": y, "button": "left"})
 
     async def complete(self, plan: PilotPlan, step: PilotStep, screen: PilotScreen) -> bool:
         answer = await self._ask(
@@ -890,6 +1103,10 @@ class _SystemOneDecider:
                 "goal": redact(plan.goal)[:500],
                 "step": redact(step.intent)[:300],
                 "expect": redact(step.expect or "")[:300],
+                "hint": redact(step.hint or "")[:300],
+                "inputs": redact(
+                    "\n".join(f"{name}: {value}" for name, value in step.inputs.items())
+                )[:2_000],
                 "action": redact(action)[:2_000],
                 "screen": redact(screen.tree)[:_MAX_TREE],
             },
@@ -900,6 +1117,50 @@ class _SystemOneDecider:
 
 _OFFERED = frozenset({"local.click", "local.type", "local.key", "local.scroll"})
 _BUILTINS = {tool.name: tool for tool in builtins()}
+_GRID_CELLS = tuple(f"{column}{row}" for row in range(1, 7) for column in "ABCDEF")
+
+
+def _tree_names_candidate(screen: PilotScreen) -> bool:
+    return any(_LABEL.match(line) for line in screen.tree.splitlines()[:40])
+
+
+def _strong_choice(
+    answer: object, question: dict[str, object], floor: float, margin: float = 0.15
+) -> str | None:
+    selected = best(answer, question)
+    if selected is None or not isinstance(answer, dict):
+        return None
+    values = answer.get("probabilities")
+    if not isinstance(values, dict):
+        return None
+    ranked = sorted(cast(dict[str, float], values).items(), key=lambda item: (-item[1], item[0]))
+    lead = ranked[0][1] - (ranked[1][1] if len(ranked) > 1 else 0)
+    return selected if ranked[0][1] >= floor and lead >= margin else None
+
+
+def _sight_point(
+    answer: object,
+    question: dict[str, object],
+    width: int,
+    height: int,
+    locates: bool,
+    minimum_confidence: float,
+) -> tuple[int, int] | None:
+    if locates:
+        found = box(answer)
+        if found is None:
+            return None
+        left, top, right, bottom, confidence = found
+        if confidence is not None and confidence < max(0.2, minimum_confidence):
+            return None
+        across, down = (left + right) / 2, (top + bottom) / 2
+    else:
+        cell = _strong_choice(answer, question, max(0.6, minimum_confidence))
+        if cell not in _GRID_CELLS:
+            return None
+        column, row = ord(cell[0]) - ord("A"), int(cell[1]) - 1
+        across, down = (column + 0.5) / 6, (row + 0.5) / 6
+    return min(width - 1, round(across * width)), min(height - 1, round(down * height))
 
 
 async def _authority_effect(work: TenantWork, context: PilotContext, tool: str) -> PilotPermission:

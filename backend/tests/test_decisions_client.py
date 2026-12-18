@@ -4,7 +4,7 @@ from typing import Any, ClassVar, Self
 import pytest
 
 from drover.decisions import client as decisions_client
-from drover.decisions.client import Client, Failure
+from drover.decisions.client import Client, Failure, box
 from drover.providers.transport import JsonResponse
 
 
@@ -146,3 +146,40 @@ async def test_unknown_picture_format_is_rejected_before_transport() -> None:
         await client.ask({}, [{"type": "noul"}], picture=b"not-an-image")
 
     assert FakeTransport.requests == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        {"type": "noul", "noul": 1.0},
+        {"type": "box", "box": []},
+        {
+            "type": "box",
+            "box": {"left": 0.4, "top": 0.2, "right": 0.3, "bottom": 0.8},
+        },
+        {
+            "type": "box",
+            "box": {"left": 0.1, "top": 0.2, "right": float("nan"), "bottom": 0.8},
+        },
+    ],
+)
+def test_box_rejects_malformed_or_empty_locations(answer: object) -> None:
+    assert box(answer) is None
+
+
+def test_box_reads_bounded_edges_and_optional_confidence() -> None:
+    assert box(
+        {
+            "type": "box",
+            "box": {"left": 0.1, "top": 0.2, "right": 0.5, "bottom": 0.8},
+            "confidence": 0.9,
+        }
+    ) == (0.1, 0.2, 0.5, 0.8, 0.9)
+    assert box(
+        {
+            "type": "box",
+            "box": {"left": 0.1, "top": 0.2, "right": 0.5, "bottom": 0.8},
+            "confidence": "high",
+        }
+    ) == (0.1, 0.2, 0.5, 0.8, None)

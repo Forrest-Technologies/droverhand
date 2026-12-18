@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from typing import cast
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 from drover.connectors.broker import ConnectorBroker, JobResult
@@ -16,6 +17,7 @@ from drover.connectors.pilot import (
     _BrokerTransport,
     _candidates,
     _exact_action,
+    _SystemOneDecider,
 )
 from drover.connectors.pilot_plan import PilotCollect, PilotPlan, PilotPlanError, PilotStep
 from drover.data import TenantWork
@@ -485,12 +487,10 @@ async def test_connector_queue_wire_matches_screen_and_browser_pilot_contracts()
 
 async def test_picture_requires_both_screen_permissions_and_unchanged_provider() -> None:
     from io import BytesIO
-    from unittest.mock import AsyncMock
 
     import pytest
     from PIL import Image
 
-    from drover.connectors.pilot import _SystemOneDecider
     from drover.decisions.client import Failure
 
     buffer = BytesIO()
@@ -501,7 +501,12 @@ async def test_picture_requires_both_screen_permissions_and_unchanged_provider()
         async def wait_result(
             self, space_id: UUID, user_id: UUID, job_id: UUID, *, timeout_seconds: float
         ) -> JobResult:
-            return JobResult({"tree": "[next] Continue"}, False, False, picture=image)
+            return JobResult(
+                {"tree": "[next] Continue", "width": 30, "height": 20},
+                False,
+                False,
+                picture=image,
+            )
 
     class OnlyTree(_Authority):
         async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
@@ -517,6 +522,7 @@ async def test_picture_requires_both_screen_permissions_and_unchanged_provider()
     transport = _BrokerTransport(cast(ConnectorBroker, broker), prepared, gate)
     picture = await transport.read(plan.window)
     assert picture.picture == image and "PNG" not in repr(picture)
+    assert (picture.width, picture.height) == (30, 20)
     assert isinstance(broker.request, dict) and broker.request["treeOnly"] is False
     denied = _BrokerTransport(cast(ConnectorBroker, broker), prepared, OnlyTree())
     assert (await denied.read(plan.window)).picture is None
@@ -536,3 +542,212 @@ async def test_picture_requires_both_screen_permissions_and_unchanged_provider()
     with pytest.raises(Failure):
         await decider.complete(plan, plan.steps[0], picture)
     model.ask.assert_awaited_once()
+
+
+def _sight_answer(
+    *,
+    lost: float = 0.05,
+    blocked: float = 0.05,
+    risky: float = 0.1,
+    seen: float = 0.95,
+    verb: float = 0.95,
+    selected: str = "click",
+) -> dict[str, object]:
+    return {
+        "q1": {"type": "noul", "noul": lost},
+        "q2": {"type": "noul", "noul": blocked},
+        "q3": {"type": "noul", "noul": risky},
+        "q4": {"type": "noul", "noul": seen},
+        "q5": {
+            "type": "box",
+            "box": {"left": 0.2, "top": 0.3, "right": 0.4, "bottom": 0.5},
+            "confidence": 0.9,
+        },
+        "q6": {
+            "type": "choice",
+            "probabilities": {selected: verb, "other": 1 - verb},
+        },
+    }
+
+
+async def test_sight_chooses_bounded_click_only_after_tree_has_no_candidate() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    model.ask.return_value = _sight_answer()
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "advance",
+            "steps": [{"intent": "Continue", "expect": "Next view"}],
+        }
+    )
+    screen = PilotScreen("", picture=b"picture", width=100, height=200)
+
+    action = await _SystemOneDecider(decisions, _Authority(), "1", True).choose(
+        plan, plan.steps[0], screen, frozenset({"local.click", "local.scroll"})
+    )
+
+    assert action == PilotAction("local.click", {"do": "click", "x": 30, "y": 80, "button": "left"})
+    assert model.ask.await_args.kwargs["picture"] == b"picture"
+
+
+async def test_named_tree_candidate_stays_on_tree_path() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    model.ask.return_value = {
+        "q1": {
+            "type": "choice",
+            "probabilities": {"tap_0": 0.95, "scroll_down": 0.05},
+        }
+    }
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "advance",
+            "steps": [{"intent": "Continue", "expect": "Next view"}],
+        }
+    )
+
+    action = await _SystemOneDecider(decisions, _Authority(), "1", True).choose(
+        plan,
+        plan.steps[0],
+        PilotScreen("[button-1] Continue", picture=b"picture", width=100, height=100),
+        frozenset({"local.click", "local.scroll"}),
+    )
+
+    assert action == PilotAction(
+        "local.click", {"do": "click", "element": "button-1", "button": "left"}
+    )
+    questions = model.ask.await_args.args[1]
+    assert len(questions) == 1 and questions[0]["type"] == "choice"
+
+
+async def test_sight_refuses_risky_uncertain_or_low_confidence_clicks() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "advance",
+            "minimumConfidence": 0.9,
+            "steps": [{"intent": "Continue", "expect": "Next view"}],
+        }
+    )
+    screen = PilotScreen("", picture=b"picture", width=100, height=100)
+    low_box = _sight_answer()
+    cast(dict[str, object], low_box["q5"])["confidence"] = 0.89
+    for answer in (
+        _sight_answer(lost=0.7),
+        _sight_answer(blocked=0.7),
+        _sight_answer(risky=0.5),
+        {**_sight_answer(), "q3": {"type": "noul", "noul": "unknown"}},
+        _sight_answer(seen=0.89),
+        _sight_answer(verb=0.89),
+        low_box,
+    ):
+        decisions = AsyncMock()
+        model = AsyncMock()
+        model.ask.return_value = answer
+        decisions.snapshot.return_value = ({"revision": "1"}, model)
+
+        action = await _SystemOneDecider(decisions, _Authority(), "1", True).choose(
+            plan, plan.steps[0], screen, frozenset({"local.click"})
+        )
+
+        assert action is None
+
+
+async def test_sight_grid_fallback_requires_clear_cell_lead() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    answer = _sight_answer()
+    answer["q5"] = {
+        "type": "choice",
+        "probabilities": {"B2": 0.95, "none": 0.05},
+    }
+    model.ask.return_value = answer
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "advance",
+            "steps": [{"intent": "Continue", "expect": "Next view"}],
+        }
+    )
+
+    action = await _SystemOneDecider(decisions, _Authority(), "1").choose(
+        plan,
+        plan.steps[0],
+        PilotScreen("", picture=b"picture", width=600, height=300),
+        frozenset({"local.click"}),
+    )
+
+    assert action == PilotAction(
+        "local.click", {"do": "click", "x": 150, "y": 75, "button": "left"}
+    )
+
+
+async def test_sight_typing_rechecks_steering_between_focus_and_text() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    answer = _sight_answer(selected="type")
+    answer["q7"] = {
+        "type": "choice",
+        "probabilities": {"name": 0.95, "none": 0.05},
+    }
+    model.ask.return_value = answer
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    authority = _Authority(interruptions=[None, None, None, "steered"])
+    transport = _Transport()
+    transport.screen = PilotScreen("", picture=b"picture", width=100, height=100)
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "fill the form",
+            "steps": [
+                {
+                    "intent": "Type the name",
+                    "expect": "Name appears",
+                    "inputs": {"name": "Ada"},
+                }
+            ],
+        }
+    )
+
+    result = await PilotRunner(
+        authority,
+        transport,
+        _SystemOneDecider(decisions, authority, "1", True),
+    ).run(plan)
+
+    assert result["reason"] == "steered"
+    assert len(transport.acted) == 1
+    assert transport.acted[0].step["do"] == "click"
+    assert "Ada" not in str(transport.acted)
+
+
+async def test_sight_action_still_obeys_action_permission_before_dispatch() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    model.ask.return_value = _sight_answer()
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    authority = _Authority({"local.click": "ask"})
+    transport = _Transport()
+    transport.screen = PilotScreen("", picture=b"picture", width=100, height=100)
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "advance",
+            "steps": [{"intent": "Continue", "expect": "Next view"}],
+        }
+    )
+
+    result = await PilotRunner(
+        authority,
+        transport,
+        _SystemOneDecider(decisions, authority, "1", True),
+    ).run(plan)
+
+    assert result["reason"] == "needs_person"
+    assert transport.acted == []
+    assert authority.checked[-1] == "local.click"

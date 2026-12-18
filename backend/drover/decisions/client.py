@@ -1,6 +1,7 @@
 """Bounded System One transport. A snapshot may be used only outside tenant transactions."""
 
 import base64
+import math
 import secrets
 from dataclasses import dataclass, field
 from typing import Literal
@@ -19,6 +20,7 @@ class Kind:
     default: str | None = None
     choices: tuple[str, ...] = ()
     picture_wire: Literal["assets", "images"] | None = None
+    locates_pictures: bool = False
 
     def view(self, name: str) -> dict[str, object]:
         return {
@@ -34,7 +36,13 @@ class Kind:
 
 
 KINDS = {
-    "typesafe": Kind("TypeSafe", "fixed", default="jev-latest", picture_wire="assets"),
+    "typesafe": Kind(
+        "TypeSafe",
+        "fixed",
+        default="jev-latest",
+        picture_wire="assets",
+        locates_pictures=True,
+    ),
     "cloudflare_workers_ai": Kind(
         "Cloudflare Workers AI",
         "account",
@@ -201,6 +209,43 @@ def probability(answer: object) -> float | None:
     if isinstance(p, (float, int)) and not isinstance(p, bool) and 0 <= p <= 1:
         return float(p)
     return None
+
+
+def box(answer: object) -> tuple[float, float, float, float, float | None] | None:
+    if not isinstance(answer, dict) or answer.get("type") != "box":
+        return None
+    raw = answer.get("box")
+    if not isinstance(raw, dict):
+        return None
+
+    def fraction(name: str) -> float | None:
+        value = raw.get(name)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or not 0 <= value <= 1
+        ):
+            return None
+        return float(value)
+
+    left = fraction("left")
+    top = fraction("top")
+    right = fraction("right")
+    bottom = fraction("bottom")
+    if left is None or top is None or right is None or bottom is None:
+        return None
+    if left >= right or top >= bottom:
+        return None
+    confidence = answer.get("confidence")
+    if (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, (int, float))
+        or not math.isfinite(confidence)
+        or not 0 <= confidence <= 1
+    ):
+        confidence = None
+    return left, top, right, bottom, float(confidence) if confidence is not None else None
 
 
 def choice(text: str, *options: str) -> dict[str, object]:
