@@ -164,12 +164,83 @@ export function projectMessage(value: unknown, userId: string): Message {
 export function projectHistory(thread: Thread, page: unknown, userId: string): History {
     const record = recordOf(page, 'history')
     if (!Array.isArray(record.messages)) throw new Error('The server’s history could not be read.')
-    return {
+    const history: History = {
         summary: thread,
         pageSize: messagePageLimit,
         hasEarlier: record.hasEarlier === true,
         messages: record.messages.map((item) => projectMessage(item, userId)),
     }
+    if (typeof record.next === 'string' && record.next) history.next = record.next
+    return history
+}
+
+export function projectThreads(value: unknown): Thread[] {
+    if (!Array.isArray(value)) throw new Error('The server’s threads could not be read.')
+    return value.map(projectThread)
+}
+
+export type AccountAppearance = {
+    themeId: string
+    mode: 'system' | 'dark' | 'light' | 'black'
+    accent: string
+    liveness: string
+}
+
+const appearanceModes = ['system', 'dark', 'light', 'black'] as const
+const appearanceAccents = new Set(['theme', 'orange', 'green', 'blue'])
+const appearanceLiveness = new Set(['trail-ticker', 'ticker', 'edge-ticker', 'trail', 'edge', 'all'])
+const themeIdPattern = /^[a-z]+(-[a-z]+)*$/
+
+export function projectAppearance(value: unknown): AccountAppearance {
+    const record = recordOf(value, 'appearance')
+    const themeId = required(record, 'themeId', 'appearance')
+    const mode = required(record, 'mode', 'appearance')
+    const accent = required(record, 'accent', 'appearance')
+    const liveness = required(record, 'liveness', 'appearance')
+    if (!isAppearance(themeId, mode, accent, liveness)) throw new Error('The server’s appearance could not be read.')
+    return { themeId, mode, accent, liveness }
+}
+
+/** The four fields the account appearance route accepts. Anything else stays off the wire. */
+export function appearanceBody(value: AccountAppearance): AccountAppearance {
+    if (typeof value.themeId !== 'string' || value.themeId.length > 40 || !themeIdPattern.test(value.themeId)) {
+        throw new Error('Use a lowercase hyphenated theme id.')
+    }
+    if (!(appearanceModes as readonly string[]).includes(value.mode)) throw new Error('Choose a supported mode.')
+    if (typeof value.accent !== 'string' || value.accent.length > 40 || !appearanceAccents.has(value.accent)) {
+        throw new Error('Choose a supported accent.')
+    }
+    if (typeof value.liveness !== 'string' || value.liveness.length > 20 || !appearanceLiveness.has(value.liveness)) {
+        throw new Error('Choose a supported liveness.')
+    }
+    return { themeId: value.themeId, mode: value.mode, accent: value.accent, liveness: value.liveness }
+}
+
+export type SpaceThemeFile = { id: string; name: string; source: string; file: string }
+
+export function projectSpaceThemes(value: unknown): SpaceThemeFile[] {
+    if (!Array.isArray(value)) throw new Error('The server’s themes could not be read.')
+    return value.map((item) => {
+        const record = recordOf(item, 'theme')
+        return {
+            id: required(record, 'id', 'theme'),
+            name: required(record, 'name', 'theme'),
+            source: required(record, 'source', 'theme'),
+            file: required(record, 'file', 'theme'),
+        }
+    })
+}
+
+function isAppearance(themeId: string, mode: string, accent: string, liveness: string): mode is AccountAppearance['mode'] {
+    return (
+        themeId.length <= 40 &&
+        themeIdPattern.test(themeId) &&
+        (appearanceModes as readonly string[]).includes(mode) &&
+        appearanceAccents.has(accent) &&
+        accent.length <= 40 &&
+        appearanceLiveness.has(liveness) &&
+        liveness.length <= 20
+    )
 }
 
 export function timeLabel(iso: string): string {

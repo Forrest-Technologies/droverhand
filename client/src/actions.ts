@@ -2,16 +2,27 @@ import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient } from './api.ts'
 import type { ClientOptions } from './session.ts'
 
-/** Pilot actions this transport speaks over HTTP. Every other inventory name stays on the pilot gateway. */
+/** Pilot actions this transport speaks. Every other inventory name stays on the pilot gateway. */
 export const implementedActions = [
     'address',
+    'appearance',
     'bots',
+    'draft',
     'history',
+    'inbox',
     'login',
     'logout',
+    'open',
+    'parts',
     'resume',
+    'saveDraft',
+    'saveParts',
+    'seen',
     'send',
+    'setAppearance',
+    'signals',
     'stop',
+    'themes',
     'unwatch',
     'watch',
 ] as const
@@ -40,6 +51,7 @@ async function dispatch(
     onEvent: Parameters<Request>[2],
 ): Promise<unknown> {
     if (action === 'address') return client.origin()
+    if (action === 'themes') return client.themes()
     if (action === 'login') {
         const address = text(args, 'address', 'Choose a server first.')
         const email = text(args, 'email', 'Enter an email and a password.')
@@ -58,11 +70,28 @@ async function dispatch(
         return undefined
     }
     scope(client, args)
+    if (action === 'appearance') return client.appearance()
+    if (action === 'setAppearance') {
+        return client.setAppearance({
+            themeId: text(args, 'themeId', 'Choose a theme, mode, accent, and liveness.'),
+            mode: modeOf(text(args, 'mode', 'Choose a supported mode.')),
+            accent: text(args, 'accent', 'Choose a supported accent.'),
+            liveness: text(args, 'liveness', 'Choose a supported liveness.'),
+        })
+    }
     if (action === 'bots') return client.listBots()
+    if (action === 'inbox') return client.listThreads()
+    if (action === 'open') return client.openMainThread(text(args, 'bot', 'Choose a bot first.'))
+    if (action === 'seen') return client.markSeen(text(args, 'thread', 'Choose a conversation first.'))
+    if (action === 'draft') return client.readLocal(text(args, 'thread', 'Choose a conversation first.'), 'draft')
+    if (action === 'parts') return client.readLocal(text(args, 'thread', 'Choose a conversation first.'), 'parts')
+    if (action === 'saveDraft') return client.writeLocal(text(args, 'thread', 'Choose a conversation first.'), 'draft', savedText(args))
+    if (action === 'saveParts') return client.writeLocal(text(args, 'thread', 'Choose a conversation first.'), 'parts', savedText(args))
     if (action === 'history') {
         return client.history(text(args, 'thread', 'Choose a conversation first.'), {
             before: optional(args, 'before'),
             around: optional(args, 'around'),
+            from: optional(args, 'from'),
         })
     }
     if (action === 'send') {
@@ -80,6 +109,13 @@ async function dispatch(
         if (typeof subscription !== 'number') throw new Error('Choose a subscription first.')
         const signal = client.subscribe(subscription)
         return client.watchRun(text(args, 'run', 'There is no run to watch.'), signal, (activity) => onEvent?.(activity))
+    }
+    if (action === 'signals') {
+        const subscription = args.subscription
+        if (typeof subscription !== 'number') throw new Error('Choose a subscription first.')
+        const signal = client.subscribe(subscription)
+        await client.watchSignals(signal, (event) => onEvent?.(event))
+        return undefined
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
 }
@@ -100,4 +136,14 @@ function text(args: Params, name: string, missing: string): string {
 function optional(args: Params, name: string): string | undefined {
     const value = args[name]
     return typeof value === 'string' && value ? value : undefined
+}
+
+function savedText(args: Params): string {
+    if (typeof args.text !== 'string') throw new Error('The draft could not be saved.')
+    return args.text
+}
+
+function modeOf(value: string): 'system' | 'dark' | 'light' | 'black' {
+    if (value === 'system' || value === 'dark' || value === 'light' || value === 'black') return value
+    throw new Error('Choose a supported mode.')
 }
