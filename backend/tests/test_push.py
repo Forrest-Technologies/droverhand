@@ -1,7 +1,8 @@
 """Standards vector and account/device privacy tests, with no push service traffic."""
 
 import secrets
-from uuid import uuid4
+from unittest.mock import AsyncMock, patch
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
@@ -68,6 +69,12 @@ async def test_registration(database: asyncpg.Connection, app_pool: DatabasePool
         body = {"endpoint": old, "publicKey": PUBLIC, "authSecret": AUTH}
         assert (await client.put(path, json=body | {"publicKey": "bad"})).status_code == 400
         assert (await client.put(path, json=body)).status_code == 204
+        with patch.object(Channel, "send", new_callable=AsyncMock, return_value=204) as send:
+            assert (await client.post(path + "/test", json={"endpoint": new})).status_code == 404
+            assert (await client.post(path + "/test", json={"endpoint": old})).status_code == 204
+            send.assert_awaited_once_with(
+                old, PUBLIC, AUTH, user.user_id, "device.test", UUID(int=0)
+            )
         move = {"previousEndpoint": old, "device": body | {"endpoint": new}}
         assert (await client.post(path + "/move", json=move)).status_code == 204
         assert (await client.post(path + "/move", json=move)).status_code == 404

@@ -199,6 +199,15 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
         )
         assert project.status_code == 201
         project_id = project.json()["id"]
+        assert (await owner_client.get(prefix + "/projects/")).json()[0]["id"] == project_id
+        added = await owner_client.post(
+            f"{prefix}/projects/{project_id}/files?name=short.txt", content=b"file"
+        )
+        temporary = added.json()["file"]["id"]
+        target = f"{prefix}/projects/{project_id}/files/{temporary}"
+        assert (await member_client.delete(target)).status_code == 403
+        assert (await owner_client.delete(target)).status_code == 204
+        assert (await owner_client.delete(target)).status_code == 404
         first = await owner_client.post(
             f"{prefix}/projects/{project_id}/files?name=one.txt", content=b"a" * 40
         )

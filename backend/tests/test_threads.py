@@ -57,6 +57,9 @@ async def test_durable_send(
         run = first.json()["run"]
         assert run["status"] == "queued" and run["lastEventSeq"] == 1
         assert (await client.get(first.headers["location"])).json() == run
+        for target in (f"{prefix}/threads/", f"{prefix}/bots/{bot}/threads"):
+            threads = await client.get(target)
+            assert threads.status_code == 200 and threads.json()[0]["id"] == thread
         message_id = UUID(first.json()["message"]["id"])
         await database.execute(
             """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id)

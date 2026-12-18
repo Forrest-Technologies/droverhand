@@ -126,6 +126,10 @@ async def test_member_memory_is_private_flattened_and_undo_is_scoped(
         note_id = UUID(created.json()["id"])
         owner_list = await owner_client.get(path)
         member_list = await member_client.get(path)
+        edit_path = f"{path}/notes/{note_id}"
+        assert (await owner_client.put(edit_path, json={"text": "wrong user"})).status_code == 404
+        edited = await member_client.put(edit_path, json={"text": "changed fact"})
+        assert edited.status_code == 200 and edited.json()["text"] == "changed fact"
         stale = await member_client.post(
             f"{path}/notes/{note_id}/forget", json={"text": "something else"}
         )

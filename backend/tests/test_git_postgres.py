@@ -184,6 +184,12 @@ async def test_token_account_access_repository_and_private_authority(
     ) as member_client:
         forbidden = await member_client.get(f"/api/spaces/{space}/git")
         bot_access = await member_client.get(f"/api/spaces/{space}/bots/{bot}/git")
+        url = f"/api/spaces/{space}/git/accounts/{account}"
+        assert (await member_client.delete(url)).status_code == 403
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=owner_app), base_url="https://test"
+    ) as admin:
+        assert (await admin.delete(url)).status_code == 204
     assert forbidden.status_code == 403
     assert bot_access.status_code == 200 and bot_access.json()[0]["access"] == "write"
 

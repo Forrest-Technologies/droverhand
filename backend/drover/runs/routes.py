@@ -180,13 +180,17 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         async def stream() -> AsyncIterator[bytes]:
             async with notifications.user(space_id, identity.user_id) as queue:
                 while not await request.is_disconnected():
-                    if not await _still_allowed(request, auth, pool, space_id):
-                        return
                     try:
                         signal = await asyncio.wait_for(queue.get(), _HEARTBEAT_SECONDS)
-                        yield _sse(signal.kind, signal.model_dump(mode="json", exclude_none=True))
                     except TimeoutError:
+                        signal = None
+                    # Access may have changed while the listener was idle.
+                    if not await _still_allowed(request, auth, pool, space_id):
+                        return
+                    if signal is None:
                         yield b": keep-alive\n\n"
+                    else:
+                        yield _sse(signal.kind, signal.model_dump(mode="json", exclude_none=True))
 
         return StreamingResponse(
             stream(),

@@ -91,5 +91,6 @@ async def test_extensions(database: asyncpg.Connection, app_pool: DatabasePool) 
         assert key not in (await client.get(path)).text
         assert await database.fetchval("SELECT count(*) FROM secrets WHERE kind='tool_header'") == 1
         assert (await client.delete(uri)).status_code == 204
+        assert (await client.get(f"/api/spaces/{space}/themes")).json() == []
         assert not (await client.get(path)).json()
         assert await database.fetchval("SELECT count(*) FROM secrets WHERE kind='tool_header'") == 0

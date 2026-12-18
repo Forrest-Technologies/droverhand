@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -289,6 +291,12 @@ async def test_waiting_calls_keep_typed_takeover_contract(
 
     waiting = await Runs(app_pool).waiting(seed.space_id, seed.user_id, True, None)
 
+    identity = Identity(seed.user_id, uuid4(), "stamp")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app(app_pool, identity)), base_url="https://test"
+    ) as client:
+        response = await client.get(f"/api/spaces/{seed.space_id}/runs/waiting")
+        assert response.json() == waiting.model_dump(mode="json")
     assert len(waiting.calls) == 1
     assert waiting.calls[0].id == call_id
     assert waiting.calls[0].kind == "takeover"
@@ -367,4 +375,43 @@ async def test_unknown_user_signal_is_never_published(app_pool: DatabasePool) ->
             uuid4(),
             uuid4(),
             UserSignal(kind="reconnected"),
+        )
+
+
+async def test_signal_stream_checks_access_after_waiting(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await _seed(database)
+    identity = Identity(seed.user_id, uuid4(), "stamp")
+
+    class Queue(asyncio.Queue[UserSignal]):
+        async def get(self) -> UserSignal:
+            if self.empty():
+                await database.execute(
+                    "DELETE FROM memberships WHERE user_id=$1 AND space_id=$2",
+                    seed.user_id,
+                    seed.space_id,
+                )
+                return UserSignal(kind="thread.changed", threadId=seed.thread_id)
+            return self.get_nowait()
+
+    @asynccontextmanager
+    async def signals(self: Notifications, space: UUID, user: UUID) -> AsyncIterator[Queue]:
+        assert (space, user) == (seed.space_id, seed.user_id)
+        queue = Queue()
+        queue.put_nowait(UserSignal(kind="run.finished", runId=seed.run_id))
+        yield queue
+
+    monkeypatch.setattr(Notifications, "user", signals)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app(app_pool, identity)), base_url="https://test"
+    ) as client:
+        async with asyncio.timeout(5):
+            reply = await client.get(f"/api/spaces/{seed.space_id}/stream")
+        assert reply.status_code == 200
+        assert reply.headers["content-type"].startswith("text/event-stream")
+        assert reply.headers["x-accel-buffering"] == "no"
+        assert (
+            reply.text
+            == f'event: run.finished\ndata: {{"kind":"run.finished","runId":"{seed.run_id}"}}\n\n'
         )

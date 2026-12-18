@@ -227,6 +227,10 @@ async def test_sandbox_secret_routes_keep_values_write_only_and_scoped(
         )
         assert first_value not in audit and second_value not in audit
 
+        url = f"{prefix}/sandbox-secrets/{secret_id}/description"
+        assert (await member_client.put(url, json={"description": "blocked"})).status_code == 403
+        updated = await owner_client.put(url, json={"description": "Rotated build key"})
+        assert updated.status_code == 200 and updated.json()["description"] == "Rotated build key"
         deleted = await owner_client.delete(f"{prefix}/sandbox-secrets/{secret_id}")
         assert deleted.status_code == 204
         assert not await database.fetchval(
