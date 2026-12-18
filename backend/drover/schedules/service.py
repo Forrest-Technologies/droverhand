@@ -148,7 +148,9 @@ def _validate_body(
     except CronProblem as error:
         raise ScheduleProblem(str(error)) from error
     if body.callAuth is not None or body.eventFilter is not None or body.maxCallsPerDay is not None:
-        raise ScheduleProblem("Only a routine started by a call can verify, filter, or limit deliveries.")
+        raise ScheduleProblem(
+            "Only a routine started by a call can verify, filter, or limit deliveries."
+        )
     return trigger, occurrences, None
 
 
@@ -156,47 +158,71 @@ def _resolve_call_auth(body: BotScheduleBody) -> RoutineCallAuth | None:
     request = body.callAuth
     if request is None:
         if body.eventFilter is not None:
-            raise ScheduleProblem("Choose signed delivery verification before adding an event filter.")
+            raise ScheduleProblem(
+                "Choose signed delivery verification before adding an event filter."
+            )
         return None
     if not any(value is not None for key, value in request.model_dump().items() if key != "secret"):
         return None
     preset = request.preset or "custom"
     if preset == "standard_webhooks":
         auth = RoutineCallAuth(
-            preset=preset, scheme="hmac_sha256", signatureHeader="webhook-signature",
-            prefix="v1,", encoding="base64", signedContent="id.timestamp.body",
-            timestampHeader="webhook-timestamp", toleranceSeconds=300,
-            deliveryIdHeader="webhook-id", eventHeader=request.eventHeader,
-            repositoryPointer=request.repositoryPointer, labelPointer=request.labelPointer,
+            preset=preset,
+            scheme="hmac_sha256",
+            signatureHeader="webhook-signature",
+            prefix="v1,",
+            encoding="base64",
+            signedContent="id.timestamp.body",
+            timestampHeader="webhook-timestamp",
+            toleranceSeconds=300,
+            deliveryIdHeader="webhook-id",
+            eventHeader=request.eventHeader,
+            repositoryPointer=request.repositoryPointer,
+            labelPointer=request.labelPointer,
             keyEncoding="whsec_base64",
         )
     elif preset == "custom":
         auth = RoutineCallAuth(
-            preset=preset, scheme=request.scheme or "hmac_sha256",
-            signatureHeader=request.signatureHeader, prefix=request.prefix or "",
-            encoding=request.encoding or "hex", signedContent=request.signedContent or "body",
-            timestampHeader=request.timestampHeader, toleranceSeconds=request.toleranceSeconds,
-            deliveryIdHeader=request.deliveryIdHeader, eventHeader=request.eventHeader,
-            repositoryPointer=request.repositoryPointer, labelPointer=request.labelPointer,
+            preset=preset,
+            scheme=request.scheme or "hmac_sha256",
+            signatureHeader=request.signatureHeader,
+            prefix=request.prefix or "",
+            encoding=request.encoding or "hex",
+            signedContent=request.signedContent or "body",
+            timestampHeader=request.timestampHeader,
+            toleranceSeconds=request.toleranceSeconds,
+            deliveryIdHeader=request.deliveryIdHeader,
+            eventHeader=request.eventHeader,
+            repositoryPointer=request.repositoryPointer,
+            labelPointer=request.labelPointer,
             keyEncoding=request.keyEncoding or "utf8",
         )
     else:
         raise ScheduleProblem("Choose a known call preset.")
     if (
-        auth.scheme != "hmac_sha256" or auth.encoding not in {"hex", "base64"}
+        auth.scheme != "hmac_sha256"
+        or auth.encoding not in {"hex", "base64"}
         or auth.keyEncoding not in {"utf8", "whsec_base64"}
         or auth.signedContent not in {"body", "id.timestamp.body"}
         or not auth.signatureHeader
-        or (auth.signedContent == "id.timestamp.body" and (
-            not auth.timestampHeader or not auth.deliveryIdHeader
-            or auth.toleranceSeconds is None or auth.toleranceSeconds <= 0
-        ))
+        or (
+            auth.signedContent == "id.timestamp.body"
+            and (
+                not auth.timestampHeader
+                or not auth.deliveryIdHeader
+                or auth.toleranceSeconds is None
+                or auth.toleranceSeconds <= 0
+            )
+        )
     ):
         raise ScheduleProblem("Choose a valid signature header, format, and signed content.")
     if body.eventFilter is not None and (
-        body.eventFilter.kinds and not auth.eventHeader
-        or body.eventFilter.repositories and not auth.repositoryPointer
-        or body.eventFilter.labels and not auth.labelPointer
+        body.eventFilter.kinds
+        and not auth.eventHeader
+        or body.eventFilter.repositories
+        and not auth.repositoryPointer
+        or body.eventFilter.labels
+        and not auth.labelPointer
     ):
         raise ScheduleProblem("The selected signature preset cannot provide every filtered field.")
     return auth
@@ -230,7 +256,10 @@ def _header(headers: Mapping[str, str], name: object) -> str | None:
 
 
 def _verify_hmac(
-    auth: dict[str, object], secret: str, body: bytes, headers: Mapping[str, str],
+    auth: dict[str, object],
+    secret: str,
+    body: bytes,
+    headers: Mapping[str, str],
     now: datetime,
 ) -> VerifiedCall | None:
     signature_text = _header(headers, auth.get("signatureHeader"))
@@ -327,8 +356,11 @@ def _matches_value(value: object, expected: list[object]) -> bool:
 
 
 def _event_matches(
-    event_filter: dict[str, object], kind: str | None, repository_pointer: str | None,
-    label_pointer: str | None, body: bytes,
+    event_filter: dict[str, object],
+    kind: str | None,
+    repository_pointer: str | None,
+    label_pointer: str | None,
+    body: bytes,
 ) -> bool:
     kinds = event_filter.get("kinds")
     if isinstance(kinds, list) and kinds and kind not in kinds:
@@ -343,8 +375,10 @@ def _event_matches(
     try:
         for key, pointer in (("repositories", repository_pointer), ("labels", label_pointer)):
             expected = event_filter.get(key)
-            if isinstance(expected, list) and expected and not _matches_value(
-                _at_pointer(document, pointer), expected
+            if (
+                isinstance(expected, list)
+                and expected
+                and not _matches_value(_at_pointer(document, pointer), expected)
             ):
                 return False
         fields = event_filter.get("fields")
@@ -411,8 +445,13 @@ class Schedules:
             found = next_occurrences(cron, time_zone, datetime.now(UTC))
             async with self._scope(access).begin() as work:
                 problem = await self._interval_problem(
-                    work.connection, bot_id, body.scheduleId, cron, time_zone,
-                    body.enabled is not False, datetime.now(UTC),
+                    work.connection,
+                    bot_id,
+                    body.scheduleId,
+                    cron,
+                    time_zone,
+                    body.enabled is not False,
+                    datetime.now(UTC),
                 )
             if problem:
                 return ScheduleCheckResponse(problem=problem, next=[])
@@ -421,8 +460,14 @@ class Schedules:
             return ScheduleCheckResponse(problem=str(error), next=[])
 
     async def _interval_problem(
-        self, db: DbConnection, bot_id: UUID, schedule_id: UUID | None, cron: str,
-        time_zone: str, enabled: bool, now: datetime,
+        self,
+        db: DbConnection,
+        bot_id: UUID,
+        schedule_id: UUID | None,
+        cron: str,
+        time_zone: str,
+        enabled: bool,
+        now: datetime,
     ) -> str | None:
         minutes = int(self.policy.values["MinScheduleIntervalMinutes"])
         if minutes <= 1 or not enabled:
@@ -434,7 +479,8 @@ class Schedules:
         rows = await db.fetch(
             """SELECT cron,time_zone FROM bot_schedules WHERE bot_id=$1 AND enabled
                AND trigger='time' AND ($2::uuid IS NULL OR id<>$2)""",
-            bot_id, schedule_id,
+            bot_id,
+            schedule_id,
         )
         for row in rows:
             try:
@@ -483,8 +529,13 @@ class Schedules:
             )
             if trigger == "time" and (
                 problem := await self._interval_problem(
-                    db, bot_id, None, (body.cron or "").strip(),
-                    (body.timeZone or "").strip(), body.enabled, now,
+                    db,
+                    bot_id,
+                    None,
+                    (body.cron or "").strip(),
+                    (body.timeZone or "").strip(),
+                    body.enabled,
+                    now,
                 )
             ):
                 raise ScheduleProblem(problem)
@@ -502,7 +553,9 @@ class Schedules:
             signing_secret_id = None
             if auth is not None:
                 if self.vault is None or secret is None:
-                    raise ScheduleProblem("Signed call routines require a configured signing-key vault.")
+                    raise ScheduleProblem(
+                        "Signed call routines require a configured signing-key vault."
+                    )
                 secret = body.callAuth.secret if body.callAuth and body.callAuth.secret else secret
                 signing_secret_id = await self.vault.store(
                     work, access.space_id, access.user_id, "routine_call_signing", secret
@@ -574,14 +627,21 @@ class Schedules:
                 )
             if trigger == "time" and (
                 problem := await self._interval_problem(
-                    db, bot_id, schedule_id, (body.cron or "").strip(),
-                    (body.timeZone or "").strip(), body.enabled, now,
+                    db,
+                    bot_id,
+                    schedule_id,
+                    (body.cron or "").strip(),
+                    (body.timeZone or "").strip(),
+                    body.enabled,
+                    now,
                 )
             ):
                 raise ScheduleProblem(problem)
             if trigger == "call" and auth is not None:
                 stored_auth = _json(
-                    json.dumps(row["call_auth"]) if not isinstance(row["call_auth"], str) else row["call_auth"],
+                    json.dumps(row["call_auth"])
+                    if not isinstance(row["call_auth"], str)
+                    else row["call_auth"],
                     None,
                 )
                 if stored_auth != auth.model_dump(exclude_none=True):
@@ -659,7 +719,9 @@ class Schedules:
             current = await db.fetchrow(
                 """SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2 AND trigger='call'
                    AND owner_user_id=$3 FOR UPDATE""",
-                schedule_id, bot_id, access.user_id,
+                schedule_id,
+                bot_id,
+                access.user_id,
             )
             if not current:
                 return None
@@ -678,18 +740,22 @@ class Schedules:
             if auth is None:
                 await db.execute(
                     "UPDATE bot_schedules SET call_secret_hash=$2 WHERE id=$1",
-                    schedule_id, hashlib.sha256(secret.encode()).digest(),
+                    schedule_id,
+                    hashlib.sha256(secret.encode()).digest(),
                 )
             else:
                 if self.vault is None:
-                    raise ScheduleProblem("Signed call routines require a configured signing-key vault.", 409)
+                    raise ScheduleProblem(
+                        "Signed call routines require a configured signing-key vault.", 409
+                    )
                 old = current["call_signing_secret_id"]
                 new = await self.vault.store(
                     work, access.space_id, access.user_id, "routine_call_signing", secret
                 )
                 await db.execute(
                     "UPDATE bot_schedules SET call_signing_secret_id=$2 WHERE id=$1",
-                    schedule_id, new,
+                    schedule_id,
+                    new,
                 )
                 if old is not None:
                     await db.execute("DELETE FROM secrets WHERE id=$1", old)
@@ -758,11 +824,15 @@ class Schedules:
         return thread, run
 
     async def receive_call(
-        self, call_key: str, supplied_secret: str | None, body: bytes,
+        self,
+        call_key: str,
+        supplied_secret: str | None,
+        body: bytes,
         headers: Mapping[str, str] | None = None,
     ) -> bool:
         if (
-            not self.policy.enabled("AllowCallRoutines") or not 0 < len(call_key) <= 64
+            not self.policy.enabled("AllowCallRoutines")
+            or not 0 < len(call_key) <= 64
             or len(body) > min(int(self.policy.values["MaxCallBodyBytes"]), 16 * 1024 * 1024)
         ):
             return False
@@ -790,33 +860,34 @@ class Schedules:
                 return False
             role = await db.fetchval(
                 "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2",
-                space_id, owner,
+                space_id,
+                owner,
             )
-            bot_status = await db.fetchval("SELECT status FROM bots WHERE id=$1", schedule["bot_id"])
+            bot_status = await db.fetchval(
+                "SELECT status FROM bots WHERE id=$1", schedule["bot_id"]
+            )
             if role is None or bot_status in {None, "removed"}:
                 await db.execute(
                     "UPDATE bot_schedules SET enabled=false,last_outcome=$2 WHERE id=$1",
-                    schedule_id, "owner_left" if role is None else "bot_removed",
+                    schedule_id,
+                    "owner_left" if role is None else "bot_removed",
                 )
                 await work.commit()
                 return False
             if role not in {"admin", "owner"} or bot_status != "active":
                 await db.execute(
                     "UPDATE bot_schedules SET last_outcome=$2,last_run_at=now() WHERE id=$1",
-                    schedule_id, "owner_not_admin" if role not in {"admin", "owner"} else "bot_paused",
+                    schedule_id,
+                    "owner_not_admin" if role not in {"admin", "owner"} else "bot_paused",
                 )
                 await work.commit()
                 return False
-            verified = await self._verify_call(
-                work, schedule, supplied_secret, body, headers or {}
-            )
+            verified = await self._verify_call(work, schedule, supplied_secret, body, headers or {})
             if verified is None:
                 return False
             today, now = datetime.now(UTC).date(), datetime.now(UTC)
             calls_today = schedule["calls_today"] if schedule["calls_day"] == today else 0
-            started_today = (
-                schedule["calls_started_today"] if schedule["calls_day"] == today else 0
-            )
+            started_today = schedule["calls_started_today"] if schedule["calls_day"] == today else 0
             hour_count = (
                 schedule["calls_this_hour"]
                 if schedule["call_hour_started_at"]
@@ -828,7 +899,8 @@ class Schedules:
                 dict[str, object] | None,
                 _json(
                     json.dumps(schedule["event_filter"])
-                    if schedule["event_filter"] is not None and not isinstance(schedule["event_filter"], str)
+                    if schedule["event_filter"] is not None
+                    and not isinstance(schedule["event_filter"], str)
                     else schedule["event_filter"],
                     None,
                 ),
@@ -837,27 +909,37 @@ class Schedules:
                 dict[str, object] | None,
                 _json(
                     json.dumps(schedule["call_auth"])
-                    if schedule["call_auth"] is not None and not isinstance(schedule["call_auth"], str)
+                    if schedule["call_auth"] is not None
+                    and not isinstance(schedule["call_auth"], str)
                     else schedule["call_auth"],
                     None,
                 ),
             )
             if event_filter is not None and not _event_matches(
-                event_filter, verified.event_kind,
+                event_filter,
+                verified.event_kind,
                 cast(str | None, auth.get("repositoryPointer")) if auth else None,
-                cast(str | None, auth.get("labelPointer")) if auth else None, body,
+                cast(str | None, auth.get("labelPointer")) if auth else None,
+                body,
             ):
                 filtered = schedule["calls_filtered_today"] if schedule["calls_day"] == today else 0
                 await db.execute(
                     """UPDATE bot_schedules SET calls_day=$2,calls_today=$3,calls_filtered_today=$4
                        WHERE id=$1""",
-                    schedule_id, today, calls_today + 1, filtered + 1,
+                    schedule_id,
+                    today,
+                    calls_today + 1,
+                    filtered + 1,
                 )
                 await db.execute(
                     """INSERT INTO routine_deliveries(id,space_id,schedule_id,delivery_id,outcome,
                        body_bytes,event_kind) VALUES($1,$2,$3,$4,'filtered',$5,$6)""",
-                    uuid7(), space_id, schedule_id, verified.delivery_id,
-                    len(body), verified.event_kind,
+                    uuid7(),
+                    space_id,
+                    schedule_id,
+                    verified.delivery_id,
+                    len(body),
+                    verified.event_kind,
                 )
                 await work.commit()
                 return True
@@ -904,26 +986,38 @@ class Schedules:
         return accepted
 
     async def _verify_call(
-        self, work: TenantWork, schedule: asyncpg.Record, supplied_secret: str | None,
-        body: bytes, headers: Mapping[str, str],
+        self,
+        work: TenantWork,
+        schedule: asyncpg.Record,
+        supplied_secret: str | None,
+        body: bytes,
+        headers: Mapping[str, str],
     ) -> VerifiedCall | None:
         auth_raw = schedule["call_auth"]
         auth = cast(
             dict[str, object] | None,
             _json(
-                json.dumps(auth_raw) if auth_raw is not None and not isinstance(auth_raw, str) else auth_raw,
+                json.dumps(auth_raw)
+                if auth_raw is not None and not isinstance(auth_raw, str)
+                else auth_raw,
                 None,
             ),
         )
         if auth is None:
             expected = schedule["call_secret_hash"]
             actual = hashlib.sha256((supplied_secret or "").encode()).digest()
-            return VerifiedCall(str(uuid7()), None) if expected is not None and hmac.compare_digest(expected, actual) else None
+            return (
+                VerifiedCall(str(uuid7()), None)
+                if expected is not None and hmac.compare_digest(expected, actual)
+                else None
+            )
         if self.vault is None or schedule["call_signing_secret_id"] is None:
             return None
         try:
             secret = await self.vault.reveal(
-                work, schedule["space_id"], schedule["call_signing_secret_id"],
+                work,
+                schedule["space_id"],
+                schedule["call_signing_secret_id"],
                 "routine_call_signing",
             )
         except ValueError:

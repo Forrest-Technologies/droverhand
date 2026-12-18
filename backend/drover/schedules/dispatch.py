@@ -26,7 +26,9 @@ def _quiet_end(quiet: dict[str, object], now: datetime) -> datetime | None:
     if start == end:
         return None
     local = now.astimezone(selected)
-    inside = local.time() >= start or local.time() < end if start > end else start <= local.time() < end
+    inside = (
+        local.time() >= start or local.time() < end if start > end else start <= local.time() < end
+    )
     if not inside:
         return None
     ends_tomorrow = start > end and local.time() >= start
@@ -97,8 +99,13 @@ class ScheduleDispatcher:
                 await work.commit()
                 return False
             if await Schedules(self.pool, self.policy)._interval_problem(
-                db, schedule["bot_id"], schedule_id, schedule["cron"],
-                schedule["time_zone"], True, now,
+                db,
+                schedule["bot_id"],
+                schedule_id,
+                schedule["cron"],
+                schedule["time_zone"],
+                True,
+                now,
             ):
                 await db.execute(
                     "UPDATE bot_schedules SET enabled=false,next_run_at=NULL WHERE id=$1",
@@ -157,26 +164,38 @@ class InitiativeDispatcher:
         ).begin() as work:
             settings = await work.connection.fetchrow(
                 "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2",
-                bot_id, user_id,
+                bot_id,
+                user_id,
             )
             return bool(
                 settings
-                and await self._may_infer(work.connection, settings, bot_id, user_id, brief, datetime.now(UTC))
+                and await self._may_infer(
+                    work.connection, settings, bot_id, user_id, brief, datetime.now(UTC)
+                )
             )
 
     async def _may_infer(
-        self, db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
-        settings: asyncpg.Record, bot_id: UUID, user_id: UUID,
-        brief: bool, now: datetime,
+        self,
+        db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        settings: asyncpg.Record,
+        bot_id: UUID,
+        user_id: UUID,
+        brief: bool,
+        now: datetime,
     ) -> bool:
         bot = await db.fetchrow("SELECT status,initiative_allowed FROM bots WHERE id=$1", bot_id)
         role = await db.fetchval(
-            "SELECT role FROM memberships WHERE space_id=sys.current_space() AND user_id=$1", user_id
+            "SELECT role FROM memberships WHERE space_id=sys.current_space() AND user_id=$1",
+            user_id,
         )
         if (
-            not bot or bot["status"] != "active" or not bot["initiative_allowed"] or role is None
+            not bot
+            or bot["status"] != "active"
+            or not bot["initiative_allowed"]
+            or role is None
             or settings["level"] == "off"
-            or settings["paused_until"] and settings["paused_until"] > now
+            or settings["paused_until"]
+            and settings["paused_until"] > now
         ):
             return False
         quiet = json.loads(
@@ -187,7 +206,9 @@ class InitiativeDispatcher:
         if _quiet_end(quiet, now) is not None:
             return False
         kinds = json.loads(
-            settings["kinds"] if isinstance(settings["kinds"], str) else json.dumps(settings["kinds"])
+            settings["kinds"]
+            if isinstance(settings["kinds"], str)
+            else json.dumps(settings["kinds"])
         )
         if brief and not kinds.get("morning_brief", True):
             return False
@@ -205,15 +226,19 @@ class InitiativeDispatcher:
             """SELECT coalesce(sum(u.cost),0) cost,coalesce(sum(u.input_tokens+u.output_tokens),0) tokens
                FROM usage_records u JOIN runs r ON r.id=u.run_id
                WHERE u.bot_id=$1 AND r.principal_user_id=$2 AND u.created_at>=$3""",
-            bot_id, user_id, day_start,
+            bot_id,
+            user_id,
+            day_start,
         )
         if spend is None:
             return True
         cost = budget.get("cost")
         tokens = budget.get("tokens")
         return not (
-            cost is not None and Decimal(spend["cost"]) >= Decimal(str(cost))
-            or tokens is not None and int(spend["tokens"]) >= int(tokens)
+            cost is not None
+            and Decimal(spend["cost"]) >= Decimal(str(cost))
+            or tokens is not None
+            and int(spend["tokens"]) >= int(tokens)
         )
 
     async def run_due(self, *, limit: int = 50) -> int:
@@ -296,7 +321,12 @@ class InitiativeDispatcher:
                     """UPDATE bot_initiative SET next_check_at=$3,next_brief_at=$4,
                        last_brief_at=CASE WHEN $5 THEN $6 ELSE last_brief_at END
                        WHERE bot_id=$1 AND audience_user_id=$2""",
-                    bot_id, user_id, next_check, next_brief, holds_brief, now,
+                    bot_id,
+                    user_id,
+                    next_check,
+                    next_brief,
+                    holds_brief,
+                    now,
                 )
                 await work.commit()
                 return False

@@ -142,20 +142,30 @@ def schedule_routes(
             raise Problem(404)
         return [
             RoutineCallPreset(
-                id="standard_webhooks", name="Standard Webhooks",
+                id="standard_webhooks",
+                name="Standard Webhooks",
                 auth=RoutineCallAuth(
-                    preset="standard_webhooks", scheme="hmac_sha256",
-                    signatureHeader="webhook-signature", prefix="v1,", encoding="base64",
-                    signedContent="id.timestamp.body", timestampHeader="webhook-timestamp",
-                    toleranceSeconds=300, deliveryIdHeader="webhook-id",
+                    preset="standard_webhooks",
+                    scheme="hmac_sha256",
+                    signatureHeader="webhook-signature",
+                    prefix="v1,",
+                    encoding="base64",
+                    signedContent="id.timestamp.body",
+                    timestampHeader="webhook-timestamp",
+                    toleranceSeconds=300,
+                    deliveryIdHeader="webhook-id",
                     keyEncoding="whsec_base64",
                 ),
             ),
             RoutineCallPreset(
-                id="custom", name="Custom",
+                id="custom",
+                name="Custom",
                 auth=RoutineCallAuth(
-                    preset="custom", scheme="hmac_sha256", encoding="hex",
-                    signedContent="body", keyEncoding="utf8",
+                    preset="custom",
+                    scheme="hmac_sha256",
+                    encoding="hex",
+                    signedContent="body",
+                    keyEncoding="utf8",
                 ),
             ),
         ]
@@ -327,12 +337,12 @@ def schedule_routes(
             header_values.setdefault(name.decode("latin-1").lower(), []).append(
                 value.decode("latin-1")
             )
-        secrets = [
-            value for value in header_values.get("x-drover-secret", [])
-        ]
+        secrets = [value for value in header_values.get("x-drover-secret", [])]
         supplied = secrets[0] if len(secrets) == 1 else None
         found = await schedules.receive_call(
-            routine_key, supplied, await request.body(),
+            routine_key,
+            supplied,
+            await request.body(),
             {name: values[0] for name, values in header_values.items() if len(values) == 1},
         )
         if not found:
