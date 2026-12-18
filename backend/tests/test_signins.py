@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, cast
@@ -11,10 +13,21 @@ from uuid import uuid4
 
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from drover.data import DatabasePool
 from drover.policy import DEFAULT
 from drover.providers.transport import SecureTransport
+from drover.signins import protocols
+from drover.signins.protocols import (
+    OAuthTokens,
+    ProtocolAttempt,
+    ProtocolOrigins,
+    begin_protocol,
+    finish_protocol,
+    refresh_protocol,
+)
 from drover.signins.runner import ClaudeRunnerClient
 from drover.signins.service import ModelSignIns, _runner_begin, _runner_finish
 from drover.vault import Vault
@@ -112,9 +125,9 @@ async def test_openrouter_attempt_uses_pkce_and_is_caller_scoped() -> None:
     assert started.wait == "return"
     assert query["code_challenge_method"] == ["S256"]
     assert query["callback_url"] == ["http://localhost:1455/auth/callback"]
-    assert service.read(space, uuid4(), started.attempt_id) is None
-    assert not service.cancel(space, uuid4(), started.attempt_id)
-    assert service.cancel(space, user, started.attempt_id)
+    assert await service.read(space, uuid4(), started.attempt_id) is None
+    assert service.cancel(space, uuid4(), started.attempt_id) == "not_found"
+    assert service.cancel(space, user, started.attempt_id) == "not_found"
 
 
 async def test_runner_signin_handoff_and_maf_stream_are_bounded_and_authenticated(
@@ -149,3 +162,215 @@ async def test_runner_signin_handoff_and_maf_stream_are_bounded_and_authenticate
     assert models[0].model_id == "claude-test"
     assert all(item["authorization"] == f"Bearer {secret}" for item in seen)
     assert seen[2]["body"]["content"][1]["text"].startswith('{"turns":')
+
+
+@asynccontextmanager
+async def _oauth_server() -> AsyncIterator[tuple[str, list[dict[str, object]]]]:
+    seen: list[dict[str, object]] = []
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    def encoded(number: int) -> str:
+        size = (number.bit_length() + 7) // 8
+        return base64.urlsafe_b64encode(number.to_bytes(size)).rstrip(b"=").decode()
+
+    async def keys(request: web.Request) -> web.Response:
+        del request
+        numbers = private.public_key().public_numbers()
+        return web.json_response(
+            {
+                "keys": [
+                    {"kid": "test", "kty": "RSA", "n": encoded(numbers.n), "e": encoded(numbers.e)}
+                ]
+            }
+        )
+
+    def id_token() -> str:
+        header = (
+            base64.urlsafe_b64encode(
+                json.dumps({"alg": "RS256", "kid": "test"}, separators=(",", ":")).encode()
+            )
+            .rstrip(b"=")
+            .decode()
+        )
+        payload = (
+            base64.urlsafe_b64encode(
+                json.dumps(
+                    {
+                        "iss": "https://auth.openai.com",
+                        "aud": "app_EMoamEEZ73f0CkXaXp7hrann",
+                        "sub": "person-1",
+                        "email": "person@example.test",
+                        "exp": int(time.time()) + 300,
+                    },
+                    separators=(",", ":"),
+                ).encode()
+            )
+            .rstrip(b"=")
+            .decode()
+        )
+        signature = private.sign(
+            f"{header}.{payload}".encode(), padding.PKCS1v15(), hashes.SHA256()
+        )
+        return f"{header}.{payload}.{base64.urlsafe_b64encode(signature).rstrip(b'=').decode()}"
+
+    async def answer(request: web.Request) -> web.Response:
+        body: object
+        if request.content_type == "application/json":
+            body = await request.json()
+        else:
+            body = dict(await request.post())
+        seen.append({"path": request.path, "body": body})
+        if request.path == "/token":
+            return web.json_response({"api_key": "poe-token", "api_key_expires_in": 60})
+        if request.path == "/oauth2/device/code":
+            return web.json_response(
+                {
+                    "device_code": "x-device",
+                    "user_code": "X-CODE",
+                    "verification_uri": "https://x.ai/activate",
+                    "interval": 2,
+                    "expires_in": 600,
+                }
+            )
+        if request.path == "/login/device/code":
+            return web.json_response(
+                {
+                    "device_code": "gh-device",
+                    "user_code": "GH-CODE",
+                    "verification_uri": "https://github.com/login/device",
+                    "interval": 3,
+                    "expires_in": 600,
+                }
+            )
+        if request.path == "/api/accounts/deviceauth/usercode":
+            return web.json_response(
+                {"device_auth_id": "oa-device", "user_code": "OA-CODE", "interval": "4"}
+            )
+        if request.path == "/api/accounts/deviceauth/token":
+            return web.json_response(
+                {"authorization_code": "oa-auth", "code_verifier": "oa-verifier"}
+            )
+        if request.path in ("/oauth2/token", "/login/oauth/access_token"):
+            return web.json_response(
+                {
+                    "access_token": f"token-{request.path}",
+                    "refresh_token": "refresh",
+                    "expires_in": 3600,
+                }
+            )
+        if request.path == "/oauth/token":
+            payload = (
+                base64.urlsafe_b64encode(
+                    json.dumps(
+                        {"https://api.openai.com/auth.chatgpt_account_id": "account-1"}
+                    ).encode()
+                )
+                .rstrip(b"=")
+                .decode()
+            )
+            return web.json_response(
+                {
+                    "access_token": f"header.{payload}.signature",
+                    "refresh_token": "refresh",
+                    "expires_in": 3600,
+                    "id_token": id_token(),
+                    "scope": "openid chatgpt.tokens.use.direct",
+                }
+            )
+        raise web.HTTPNotFound()
+
+    app = web.Application()
+    app.router.add_get("/.well-known/jwks.json", keys)
+    for path in (
+        "/token",
+        "/oauth2/device/code",
+        "/oauth2/token",
+        "/login/device/code",
+        "/login/oauth/access_token",
+        "/api/accounts/deviceauth/usercode",
+        "/api/accounts/deviceauth/token",
+        "/oauth/token",
+    ):
+        app.router.add_post(path, answer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    server = cast("Any", site._server)
+    assert server is not None
+    origin = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    try:
+        yield origin, seen
+    finally:
+        await runner.cleanup()
+
+
+async def test_offline_oauth_protocols_keep_provider_contracts(
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("DROVER_POE_CLIENT_ID", "poe-client")
+    monkeypatch.setenv("DROVER_COPILOT_CLIENT_ID", "github-client")
+    async with _oauth_server() as (origin, seen):
+        monkeypatch.setattr(
+            protocols,
+            "ORIGINS",
+            ProtocolOrigins(
+                openai_auth=origin,
+                openrouter=origin,
+                poe_auth=origin,
+                poe_api=origin,
+                xai_auth=origin,
+                github=origin,
+                allow_private_network=True,
+            ),
+        )
+        poe = ProtocolAttempt(
+            "poe_signin", "http://localhost:53694/auth/callback", "state", "nonce", "verifier"
+        )
+        poe_step = await begin_protocol(poe)
+        poe_tokens = await finish_protocol(poe, "code=one&state=state")
+
+        xai = ProtocolAttempt("xai_signin", None, "state", "nonce", "verifier")
+        xai_step = await begin_protocol(xai)
+        xai_tokens = await finish_protocol(
+            ProtocolAttempt("xai_signin", None, "state", "nonce", "verifier", xai_step.kept),
+            "",
+        )
+
+        copilot = ProtocolAttempt("copilot_signin", None, "state", "nonce", "verifier")
+        copilot_step = await begin_protocol(copilot)
+        copilot_tokens = await finish_protocol(
+            ProtocolAttempt(
+                "copilot_signin", None, "state", "nonce", "verifier", copilot_step.kept
+            ),
+            "",
+        )
+
+        openai = ProtocolAttempt("openai_signin", None, "state", "nonce", "verifier")
+        openai_step = await begin_protocol(openai)
+        openai_tokens = await finish_protocol(
+            ProtocolAttempt("openai_signin", None, "state", "nonce", "verifier", openai_step.kept),
+            "",
+        )
+        renewed_xai = await refresh_protocol(
+            "xai_signin", OAuthTokens("old", "refresh", details={"account": "same"})
+        )
+
+    assert "code_challenge_method=S256" in poe_step.address
+    assert poe_tokens.access_token == "poe-token"  # noqa: S105
+    assert xai_step.wait == copilot_step.wait == openai_step.wait == "poll"
+    assert xai_tokens.refresh_token == copilot_tokens.refresh_token == "refresh"  # noqa: S105
+    assert openai_tokens.details == {
+        "flow": "code",
+        "account_id": "account-1",
+        "subject": "person-1",
+    }
+    assert renewed_xai.access_token == "token-/oauth2/token"  # noqa: S105
+    assert renewed_xai.details == {"account": "same"}
+    requests = {cast("str", item["path"]): cast("dict[str, str]", item["body"]) for item in seen}
+    first_xai = next(
+        cast("dict[str, str]", item["body"]) for item in seen if item["path"] == "/oauth2/token"
+    )
+    assert first_xai["grant_type"] == "urn:ietf:params:oauth:grant-type:device_code"
+    assert requests["/login/oauth/access_token"]["device_code"] == "gh-device"
+    assert requests["/oauth/token"]["redirect_uri"].endswith("/deviceauth/callback")

@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict
 
 from drover.accounts.routes import Authentication
@@ -38,6 +39,43 @@ def signin_routes(
     else:
         service = ModelSignIns(pool, vault, policy)
     root = "/spaces/{space_id:uuid}/model-connections"
+
+    @router.get(
+        "/model-sign-in/return/{attempt_id:uuid}",
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    async def provider_return(request: Request, attempt_id: UUID) -> HTMLResponse:
+        identity = await auth.identify(request)
+        outcome = await available().finish_from_return(
+            attempt_id,
+            request.url.query,
+            None if identity is None else identity.user_id,
+        )
+        if outcome is None:
+            raise Problem(404)
+        succeeded = outcome.state == "done"
+        title = "Signed in" if succeeded else "Sign-in did not finish"
+        text = (
+            "Signed in. You can close this tab."
+            if succeeded
+            else "Sign-in did not finish. Close this tab and try again in DroverHand."
+        )
+        page = (
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{title}</title></head><body><main><p>{text}</p></main></body></html>"
+        )
+        return HTMLResponse(
+            page,
+            status_code=200 if succeeded else 400,
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     async def access(request: Request, space_id: UUID) -> UUID:
         identity = await auth.require(request)
@@ -94,7 +132,7 @@ def signin_routes(
         space_id: UUID,
         attempt_id: UUID,
     ) -> dict[str, object]:
-        result = available().read(
+        result = await available().read(
             space_id,
             await access(request, space_id),
             attempt_id,
@@ -113,12 +151,17 @@ def signin_routes(
         space_id: UUID,
         attempt_id: UUID,
     ) -> Response:
-        if not available().cancel(
+        result = available().cancel(
             space_id,
             await access(request, space_id),
             attempt_id,
-        ):
+        )
+        if result == "not_found":
             raise Problem(404)
+        if result == "ending":
+            raise Problem(
+                409, "This sign-in already ended or is finishing. Check Models for the result."
+            )
         return Response(status_code=204)
 
     @router.delete(root + "/{connection_id:uuid}/sign-in", status_code=204)

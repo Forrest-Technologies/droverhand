@@ -34,11 +34,15 @@ from drover.projects import project_routes
 from drover.runs.routes import run_routes
 from drover.runs.usage import usage_routes
 from drover.sandbox_secrets import sandbox_secret_routes
+from drover.sandboxes import SandboxProvider, sandbox_routes
+from drover.schedules import schedule_routes
 from drover.schema import MIGRATION_IDS
 from drover.signins import signin_routes
 from drover.spaces import space_routes
 from drover.threads.activity import activity_routes
+from drover.threads.exports import export_routes
 from drover.threads.routes import thread_routes
+from drover.threads.versions import version_routes
 from drover.vault import Vault
 from drover.worker.commands import command_routes
 
@@ -51,6 +55,7 @@ def create_app(
     policy: Policy = DEFAULT,
     vault: Vault | None = None,
     setup_code: str | None = None,
+    sandbox_provider: SandboxProvider | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -89,6 +94,9 @@ def create_app(
     app.include_router(account_routes(auth, setup_code, policy))
     app.include_router(space_routes(auth, pool))
     app.include_router(thread_routes(auth, pool, files, policy))
+    app.include_router(version_routes(auth, pool))
+    app.include_router(export_routes(auth, pool))
+    app.include_router(schedule_routes(auth, pool, policy))
     app.include_router(run_routes(auth, pool))
     app.include_router(command_routes(auth, pool))
     app.include_router(model_routes(auth, pool, vault, policy))
@@ -100,6 +108,7 @@ def create_app(
     app.include_router(activity_routes(auth, pool, policy))
     if vault is not None:
         app.include_router(sandbox_secret_routes(auth, pool, vault, policy))
+        app.include_router(sandbox_routes(auth, pool, vault, sandbox_provider, policy))
     app.include_router(file_routes(auth, pool, files, grants))
     app.include_router(preview_routes(pool, files, grants))
     app.include_router(memory_routes(auth, pool, tickets, policy))

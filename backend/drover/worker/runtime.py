@@ -38,7 +38,8 @@ class Runtime:
             db = work.connection
             run = await claim.lock(work)
             if (
-                run["trigger"] != "message"
+                run["trigger"] not in {"message", "schedule", "initiative"}
+                or (run["trigger"] == "initiative" and not self.policy.enabled("AllowInitiative"))
                 or run["requires_call_approval"]
                 or run["cancel_requested_at"]
             ):

@@ -232,6 +232,67 @@ async def test_durable_send(
         assert side_message.status_code == 202
         assert (await client.delete(side_path)).status_code == 409
         assert await runner.run_one()
+        versions = side_path + "/messages"
+
+        async def visible() -> list[str]:
+            return [item["parts"][0]["text"] for item in (await client.get(versions)).json()]
+
+        original, reply = (await client.get(versions)).json()
+        asked = versions + "/" + original["id"]
+        answered = versions + "/" + reply["id"]
+        assert (await client.put(asked, json={"text": "Blocked"})).status_code == 400
+        assert (await client.put(answered, json={"text": "New", "was": "Wrong"})).status_code == 409
+        assert (await client.put(answered, json={"text": "Changed", "was": "Temporary"})).json()[
+            "edited"
+        ]
+        model = _ScriptedChatClient(
+            [[Content.from_text("Other")], [Content.from_text("Edited response")]]
+        )
+        again = await client.post(answered + "/regenerate")
+        assert again.status_code == 202 and again.json()["message"]["id"] == original["id"]
+        assert await runner.run_one()
+        assert await visible() == ["Ephemeral", "Other"]
+        updated = (await client.get(versions)).json()[-1]
+        assert updated["versions"] == [reply["id"], updated["id"]]
+        assert (await client.post(answered + "/show")).status_code == 204
+        assert await visible() == ["Ephemeral", "Changed"]
+        removed = await client.delete(answered)
+        assert removed.json()["ids"] == [reply["id"]] and removed.json()["undoUntil"]
+        assert await visible() == ["Ephemeral", "Other"]
+        assert (await client.post(answered + "/restore")).status_code == 204
+        assert await visible() == ["Ephemeral", "Changed"]
+        assert (await client.delete(asked)).status_code == 200
+        assert await visible() == ["Changed"]
+        assert (await client.post(asked + "/restore")).status_code == 204
+        assert await visible() == ["Ephemeral", "Changed"]
+        edited = await client.post(asked + "/edit", json={"text": "Revision"})
+        assert edited.status_code == 202 and edited.json()["message"]["id"] != original["id"]
+        assert await runner.run_one()
+        assert await visible() == ["Revision", "Edited response"]
+        assert (await client.post(asked + "/show")).status_code == 204
+        assert await visible() == ["Ephemeral", "Changed"]
+        copied = await client.post(answered + "/fork")
+        assert copied.status_code == 201 and copied.json()["title"] == "Fork of Other"
+        duplicate = copied.headers["location"]
+        clone = (await client.get(duplicate + "/messages")).json()
+        assert [item["parts"][0]["text"] for item in clone] == ["Ephemeral", "Changed"]
+        assert all(item["runId"] is None and item["versions"] is None for item in clone)
+        export = duplicate + "/export"
+        change = duplicate + "/messages/" + clone[-1]["id"]
+        secret = "sk-" + secrets.token_hex(20)
+        untrusted = "![image](https://example.invalid/image) <script>bad</script> " + secret
+        assert (await client.put(change, json={"text": untrusted})).status_code == 200
+        assert (await client.get(export + "?format=bad")).status_code == 400
+        saved = await client.get(export + "?format=json")
+        assert saved.status_code == 200 and secret not in saved.text
+        assert saved.json()["messages"][-1]["text"].endswith("[redacted]")
+        assert saved.json()["messages"][0]["attachments"][0]["name"] == "note.txt"
+        markdown = await client.get(export)
+        assert markdown.headers["content-type"] == "text/markdown; charset=utf-8"
+        assert "attachment" in markdown.headers["content-disposition"]
+        assert "<script>" not in markdown.text and "![image]" not in markdown.text
+        assert "Ephemeral" in markdown.text and secret not in markdown.text
+        assert (await client.delete(duplicate)).status_code == 204
         assert (await client.delete(side_path)).status_code == 204
         assert not stored.exists()
         assert await database.fetchval("SELECT stored_file_bytes FROM spaces") == 0

@@ -1,35 +1,54 @@
 """Tenant-scoped model sign-in attempts and encrypted credential loading."""
 
-import base64
-import hashlib
-import hmac
 import json
 import os
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import aiohttp
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import Policy
-from drover.providers import ProviderClientFactory, ProviderConfig, ProviderError
+from drover.providers import (
+    OpenAIResponsesClient,
+    ProviderClientFactory,
+    ProviderConfig,
+    ProviderError,
+)
 from drover.providers.openai_compatible import OpenAICompatibleChatClient
 from drover.providers.transport import SecureTransport
+from drover.signins.protocols import (
+    OAuthTokens,
+    PollPending,
+    ProtocolAttempt,
+    begin_protocol,
+    finish_protocol,
+    refresh_protocol,
+    revoke_protocol,
+)
+from drover.signins.protocols import SignInKind as OAuthSignInKind
 from drover.signins.runner import ClaudeRunnerClient
 from drover.vault import Vault
 
-SignInKind = Literal["openrouter_signin", "anthropic_signin"]
+SignInKind = Literal[
+    "openai_signin",
+    "anthropic_signin",
+    "openrouter_signin",
+    "poe_signin",
+    "xai_signin",
+    "copilot_signin",
+]
 
 
 @dataclass(frozen=True, slots=True)
 class SignInStart:
     attempt_id: UUID
     address: str
-    wait: Literal["return", "paste"]
+    wait: Literal["return", "paste", "poll"]
     code: str | None = None
 
 
@@ -47,13 +66,17 @@ class _Attempt:
     user_id: UUID
     kind: SignInKind
     address: str
-    wait: Literal["return", "paste"]
+    redirect_uri: str | None
+    wait: Literal["return", "paste", "poll"]
     expires_at: datetime
     state: str = field(repr=False)
+    nonce: str = field(repr=False)
     verifier: str = field(repr=False)
     kept: dict[str, str] = field(default_factory=dict, repr=False)
     result: SignInResult = field(default_factory=lambda: SignInResult("waiting"))
     finishing: bool = False
+    interval_seconds: int = 5
+    next_poll: datetime | None = None
 
 
 class ModelSignIns:
@@ -72,9 +95,26 @@ class ModelSignIns:
     ) -> SignInStart:
         if not self._policy.offers(kind):
             raise ProviderError("That kind of sign-in is not available on this server.")
-        if kind == "anthropic_signin" and self._policy.values["SubscriptionSignIn"] != "Available":
+        if (
+            kind
+            in (
+                "openai_signin",
+                "anthropic_signin",
+                "xai_signin",
+                "copilot_signin",
+            )
+            and self._policy.values["SubscriptionSignIn"] != "Available"
+        ):
             raise ProviderError("Personal plan sign-in needs operator approval.")
-        if kind not in ("openrouter_signin", "anthropic_signin"):
+        supported = (
+            "openai_signin",
+            "anthropic_signin",
+            "openrouter_signin",
+            "poe_signin",
+            "xai_signin",
+            "copilot_signin",
+        )
+        if kind not in supported:
             raise ProviderError("That kind of sign-in is not implemented by this backend.")
         self._expire()
         for attempt_id, earlier in list(self._attempts.items()):
@@ -83,30 +123,50 @@ class ModelSignIns:
                     raise ProviderError("Your earlier sign-in is still finishing.")
                 self._attempts.pop(attempt_id, None)
         checked_kind = cast("SignInKind", kind)
+        attempt_id = uuid4()
+        if kind == "openrouter_signin" and redirect_uri is None:
+            redirect_uri = _server_return(attempt_id)
         attempt = _Attempt(
-            uuid4(),
-            space_id,
-            user_id,
-            checked_kind,
-            redirect_uri or "",
-            "return" if kind == "openrouter_signin" else "paste",
-            datetime.now(UTC) + timedelta(minutes=10),
-            secrets.token_urlsafe(32),
-            secrets.token_urlsafe(48),
+            attempt_id=attempt_id,
+            space_id=space_id,
+            user_id=user_id,
+            kind=checked_kind,
+            address=redirect_uri or "",
+            redirect_uri=redirect_uri,
+            wait="paste" if kind == "anthropic_signin" else "return",
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
+            state=secrets.token_urlsafe(32),
+            nonce=secrets.token_urlsafe(32),
+            verifier=secrets.token_urlsafe(48),
         )
-        if kind == "openrouter_signin":
-            if redirect_uri is None or not _safe_return(redirect_uri):
-                raise ProviderError("Use a loopback return address without a query or fragment.")
-            attempt.address = _openrouter_address(attempt)
-        else:
+        if kind == "openai_signin":
+            attempt.kept.update(await self._earlier_details(space_id, user_id, checked_kind))
+            attempt.kept.setdefault("host_id", f"urn:uuid:{uuid4()}")
+        code: str | None = None
+        if kind == "anthropic_signin":
             profile, address = await _runner_begin()
             attempt.kept["profile"] = profile
             attempt.address = address
+        else:
+            if redirect_uri is not None and not _safe_return(
+                redirect_uri, server_return=_server_return(attempt_id)
+            ):
+                raise ProviderError("Use an allowed return address without a query or fragment.")
+            step = await begin_protocol(_protocol_attempt(attempt))
+            attempt.address = step.address
+            attempt.wait = step.wait
+            attempt.kept.update(step.kept)
+            attempt.interval_seconds = step.interval_seconds
+            attempt.expires_at = datetime.now(UTC) + timedelta(seconds=step.lifetime_seconds)
+            if step.wait == "poll":
+                attempt.next_poll = datetime.now(UTC) + timedelta(seconds=step.interval_seconds)
+            code = step.code
         self._attempts[attempt.attempt_id] = attempt
         return SignInStart(
             attempt.attempt_id,
             attempt.address,
             attempt.wait,
+            code,
         )
 
     async def finish(
@@ -116,53 +176,102 @@ class ModelSignIns:
         attempt_id: UUID,
         answer: str,
     ) -> SignInResult | None:
+        return await self._finish(space_id, user_id, attempt_id, answer, allow_poll=False)
+
+    async def _finish(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        attempt_id: UUID,
+        answer: str,
+        *,
+        allow_poll: bool,
+    ) -> SignInResult | None:
         self._expire()
         attempt = self._attempts.get(attempt_id)
         if attempt is None or attempt.space_id != space_id or attempt.user_id != user_id:
             return None
+        if attempt.wait == "poll" and not allow_poll:
+            return SignInResult(
+                "waiting",
+                problem="This sign-in finishes by itself once you approve it.",
+            )
         if attempt.result.state != "waiting" or attempt.finishing:
             return attempt.result
         attempt.finishing = True
         try:
-            if attempt.kind == "openrouter_signin":
-                access_token = await _openrouter_finish(attempt, answer)
-                details: dict[str, str] = {}
-                label = None
-            else:
+            if attempt.kind == "anthropic_signin":
                 profile = attempt.kept.get("profile", "")
                 await _runner_finish(profile, answer)
-                access_token = profile
-                details = {"profile": profile}
-                label = None
-            connection = await self._store(attempt, access_token, details, label)
+                tokens = OAuthTokens(profile, details={"profile": profile})
+            else:
+                tokens = await finish_protocol(_protocol_attempt(attempt), answer)
+            connection = await self._store(attempt, tokens)
             attempt.result = SignInResult("done", connection)
+        except PollPending as pending:
+            attempt.interval_seconds = max(attempt.interval_seconds, pending.interval_seconds)
+            attempt.next_poll = datetime.now(UTC) + timedelta(seconds=attempt.interval_seconds)
         except ProviderError as failure:
             attempt.result = SignInResult("refused", problem=str(failure))
         finally:
             attempt.finishing = False
-            attempt.expires_at = datetime.now(UTC) + timedelta(minutes=10)
+            if attempt.result.state != "waiting":
+                attempt.expires_at = datetime.now(UTC) + timedelta(minutes=10)
         return attempt.result
 
-    def read(self, space_id: UUID, user_id: UUID, attempt_id: UUID) -> SignInResult | None:
+    async def finish_from_return(
+        self,
+        attempt_id: UUID,
+        answer: str,
+        caller_user_id: UUID | None,
+    ) -> SignInResult | None:
         self._expire()
         attempt = self._attempts.get(attempt_id)
-        return (
-            attempt.result
-            if attempt is not None and attempt.space_id == space_id and attempt.user_id == user_id
-            else None
+        if (
+            attempt is None
+            or attempt.redirect_uri != _server_return(attempt_id)
+            or attempt.result.state != "waiting"
+            or attempt.finishing
+            or (caller_user_id is not None and caller_user_id != attempt.user_id)
+        ):
+            return None
+        return await self._finish(
+            attempt.space_id,
+            attempt.user_id,
+            attempt_id,
+            answer,
+            allow_poll=False,
         )
 
-    def cancel(self, space_id: UUID, user_id: UUID, attempt_id: UUID) -> bool:
+    async def read(self, space_id: UUID, user_id: UUID, attempt_id: UUID) -> SignInResult | None:
+        self._expire()
+        attempt = self._attempts.get(attempt_id)
+        if attempt is None or attempt.space_id != space_id or attempt.user_id != user_id:
+            return None
+        if (
+            attempt.wait == "poll"
+            and attempt.result.state == "waiting"
+            and not attempt.finishing
+            and (attempt.next_poll is None or attempt.next_poll <= datetime.now(UTC))
+        ):
+            return await self._finish(space_id, user_id, attempt_id, "", allow_poll=True)
+        return attempt.result
+
+    def cancel(
+        self, space_id: UUID, user_id: UUID, attempt_id: UUID
+    ) -> Literal["cancelled", "not_found", "ending"]:
         attempt = self._attempts.get(attempt_id)
         if (
             attempt is None
             or attempt.space_id != space_id
             or attempt.user_id != user_id
-            or attempt.finishing
+            or attempt.wait != "poll"
         ):
-            return False
+            return "not_found"
+        if attempt.finishing or attempt.result.state != "waiting":
+            return "ending"
         self._attempts.pop(attempt_id, None)
-        return True
+        return "cancelled"
 
     async def sign_out(self, space_id: UUID, user_id: UUID, connection_id: UUID) -> bool:
         scope = TenantScope(self._pool.raw_pool, TenantContext(space_id, user_id))
@@ -190,6 +299,8 @@ class ModelSignIns:
             profile = _details(tokens).get("profile")
             if profile:
                 await _runner_delete(profile)
+        else:
+            await revoke_protocol(str(found["kind"]), _tokens(tokens))
         async with scope.begin() as work:
             await work.connection.execute(
                 "DELETE FROM model_connection_credentials WHERE id=$1",
@@ -205,15 +316,17 @@ class ModelSignIns:
     async def _store(
         self,
         attempt: _Attempt,
-        access_token: str,
-        details: dict[str, str],
-        account_label: str | None,
+        value: OAuthTokens,
     ) -> UUID:
         tokens = json.dumps(
             {
-                "access_token": access_token,
-                "details": details,
-                "account_label": account_label,
+                "access_token": value.access_token,
+                "refresh_token": value.refresh_token,
+                "expires_at": value.expires_at.isoformat()
+                if value.expires_at is not None
+                else None,
+                "details": value.details,
+                "account_label": value.account_label,
             },
             separators=(",", ":"),
         )
@@ -238,7 +351,7 @@ class ModelSignIns:
                        VALUES($1,$2,$3,$4,NULL,'sign_in','per_user','ready')""",
                     connection,
                     attempt.space_id,
-                    "OpenRouter" if attempt.kind == "openrouter_signin" else "Claude plan",
+                    _display_name(attempt.kind),
                     attempt.kind,
                 )
             old = await work.connection.fetchrow(
@@ -266,7 +379,7 @@ class ModelSignIns:
                     attempt.user_id,
                     connection,
                     secret_id,
-                    account_label,
+                    value.account_label,
                 )
             else:
                 await work.connection.execute(
@@ -275,7 +388,7 @@ class ModelSignIns:
                         WHERE id=$1""",
                     old["id"],
                     secret_id,
-                    account_label,
+                    value.account_label,
                 )
                 await work.connection.execute(
                     "DELETE FROM secrets WHERE id=$1 AND kind='oauth_tokens'",
@@ -283,6 +396,39 @@ class ModelSignIns:
                 )
             await work.commit()
         return cast("UUID", connection)
+
+    async def _earlier_details(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        kind: SignInKind,
+    ) -> dict[str, str]:
+        scope = TenantScope(self._pool.raw_pool, TenantContext(space_id, user_id))
+        async with scope.begin() as work:
+            row = await work.connection.fetchrow(
+                """SELECT s.secret_id
+                     FROM model_connections c
+                     JOIN model_connection_credentials s ON s.model_connection_id=c.id
+                    WHERE c.space_id=$1 AND c.kind=$2 AND s.audience_user_id=$3
+                      AND s.status='active'
+                    ORDER BY s.renewed_at DESC LIMIT 1""",
+                space_id,
+                kind,
+                user_id,
+            )
+            if row is None:
+                return {}
+            raw = await self._vault.reveal(
+                work,
+                space_id,
+                row["secret_id"],
+                "oauth_tokens",
+                audience=user_id,
+            )
+        try:
+            return _details(json.loads(raw))
+        except json.JSONDecodeError:
+            return {}
 
     def _expire(self) -> None:
         now = datetime.now(UTC)
@@ -302,11 +448,11 @@ async def load_signed_in_provider(
     user_id: UUID,
     connection_id: UUID,
     model: str,
-) -> OpenAICompatibleChatClient | ClaudeRunnerClient:
+) -> OpenAICompatibleChatClient | OpenAIResponsesClient | ClaudeRunnerClient:
     scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
     async with scope.begin() as work:
         row = await work.connection.fetchrow(
-            """SELECT c.kind,s.secret_id
+            """SELECT c.kind,s.id credential_id,s.secret_id
                  FROM model_connections c
                  JOIN model_connection_credentials s ON s.model_connection_id=c.id
                 WHERE c.id=$1 AND c.auth_kind='sign_in' AND c.status='ready'
@@ -316,7 +462,16 @@ async def load_signed_in_provider(
         )
         if row is None:
             raise ProviderError("The model sign-in is unavailable.")
-        if row["kind"] == "anthropic_signin" and policy.values["SubscriptionSignIn"] != "Available":
+        if (
+            row["kind"]
+            in (
+                "openai_signin",
+                "anthropic_signin",
+                "xai_signin",
+                "copilot_signin",
+            )
+            and policy.values["SubscriptionSignIn"] != "Available"
+        ):
             raise ProviderError("Personal plan sign-in needs operator approval.")
         raw = await vault.reveal(
             work,
@@ -329,10 +484,28 @@ async def load_signed_in_provider(
         tokens = json.loads(raw)
     except json.JSONDecodeError:
         raise ProviderError("The model sign-in could not be read.") from None
-    access_token = tokens.get("access_token") if isinstance(tokens, dict) else None
-    if not isinstance(access_token, str) or not access_token:
+    current = _tokens(tokens)
+    kind = str(row["kind"])
+    if (
+        current.expires_at is not None
+        and current.expires_at <= datetime.now(UTC)
+        and not current.refresh_token
+    ):
         raise ProviderError("The model sign-in has ended.")
-    if row["kind"] == "openrouter_signin":
+    if kind in ("openai_signin", "xai_signin", "copilot_signin") and (
+        current.expires_at is not None
+        and current.expires_at <= datetime.now(UTC) + timedelta(minutes=5)
+    ):
+        current = await _refresh_tokens(
+            pool,
+            vault,
+            space_id,
+            user_id,
+            cast("UUID", row["credential_id"]),
+            cast("OAuthSignInKind", kind),
+        )
+    access_token = current.access_token
+    if kind == "openrouter_signin":
         return cast(
             "OpenAICompatibleChatClient",
             ProviderClientFactory.create(
@@ -344,9 +517,52 @@ async def load_signed_in_provider(
                 )
             ),
         )
-    if row["kind"] == "anthropic_signin":
+    if kind == "poe_signin":
+        return OpenAICompatibleChatClient(
+            SecureTransport("https://api.poe.com/v1", allow_private_network=False),
+            model,
+            access_token,
+        )
+    if kind == "copilot_signin":
+        return OpenAICompatibleChatClient(
+            SecureTransport(
+                "https://api.individual.githubcopilot.com", allow_private_network=False
+            ),
+            model,
+            access_token,
+            extra_headers={"User-Agent": "DroverHand"},
+        )
+    if kind == "xai_signin":
+        return OpenAIResponsesClient(
+            SecureTransport("https://api.x.ai/v1", allow_private_network=False),
+            model,
+            access_token,
+        )
+    if kind == "openai_signin":
+        if current.details.get("flow") == "code":
+            account = current.details.get("account_id")
+            if account is None:
+                raise ProviderError("The ChatGPT sign-in has no account.")
+            return OpenAIResponsesClient(
+                SecureTransport("https://chatgpt.com/backend-api", allow_private_network=False),
+                model,
+                access_token,
+                responses_path="/codex/responses",
+                models_path="/codex/models",
+                extra_headers={
+                    "chatgpt-account-id": account,
+                    "originator": "drover",
+                    "OpenAI-Beta": "responses=experimental",
+                },
+            )
+        return OpenAIResponsesClient(
+            SecureTransport("https://api.openai.com/v1", allow_private_network=False),
+            model,
+            access_token,
+        )
+    if kind == "anthropic_signin":
         settings = _runner_settings()
-        profile = _details(tokens).get("profile")
+        profile = current.details.get("profile")
         if not profile:
             raise ProviderError("The Claude sign-in has ended.")
         return ClaudeRunnerClient(
@@ -358,54 +574,147 @@ async def load_signed_in_provider(
     raise ProviderError("That model sign-in kind is not implemented.")
 
 
-def _openrouter_address(attempt: _Attempt) -> str:
-    challenge = _base64url(hashlib.sha256(attempt.verifier.encode("ascii")).digest())
-    redirect = urlsplit(attempt.address)
-    if redirect.hostname in ("127.0.0.1", "::1"):
-        redirect = redirect._replace(netloc=f"localhost:{redirect.port}")
-    query = urlencode(
-        {
-            "callback_url": urlunsplit(redirect),
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "state": attempt.state,
-            "key_label": "DroverHand",
-            "expiration": "never",
-        }
+def _protocol_attempt(attempt: _Attempt) -> ProtocolAttempt:
+    return ProtocolAttempt(
+        cast("OAuthSignInKind", attempt.kind),
+        attempt.redirect_uri,
+        attempt.state,
+        attempt.nonce,
+        attempt.verifier,
+        attempt.kept,
     )
-    return f"https://openrouter.ai/auth?{query}"
 
 
-async def _openrouter_finish(attempt: _Attempt, answer: str) -> str:
+def _server_return(attempt_id: UUID) -> str | None:
+    public = os.environ.get("DROVER_PUBLIC_URL", "").strip().rstrip("/")
+    if not public:
+        return None
     try:
-        values = parse_qs(answer.lstrip("?"), strict_parsing=True)
+        parsed = urlsplit(public)
     except ValueError:
-        raise ProviderError("The provider returned a malformed sign-in answer.") from None
-    state = values.get("state", [""])[0]
-    code = values.get("code", [""])[0]
-    if not code or not hmac.compare_digest(state.encode(), attempt.state.encode()):
-        raise ProviderError("The provider refused the sign-in return.")
-    try:
-        async with SecureTransport(
-            "https://openrouter.ai", allow_private_network=False, max_json_bytes=64 * 1024
-        ) as transport:
-            response = await transport.request_json(
-                "POST",
-                "/api/v1/auth/keys",
-                body={
-                    "code": code,
-                    "code_verifier": attempt.verifier,
-                    "code_challenge_method": "S256",
-                },
-            )
-    except (aiohttp.ClientError, OSError, ValueError):
-        raise ProviderError("The provider sign-in service is unavailable.") from None
-    if response.status >= 300:
-        raise ProviderError("The provider refused the sign-in code.")
-    key = response.body.get("key") if isinstance(response.body, dict) else None
-    if not isinstance(key, str) or not key:
-        raise ProviderError("The provider returned a malformed sign-in answer.")
-    return key
+        return None
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    return f"{public}/api/model-sign-in/return/{attempt_id}"
+
+
+def _display_name(kind: SignInKind) -> str:
+    return {
+        "openai_signin": "ChatGPT plan",
+        "anthropic_signin": "Claude plan",
+        "openrouter_signin": "OpenRouter",
+        "poe_signin": "Poe",
+        "xai_signin": "Grok plan",
+        "copilot_signin": "GitHub Copilot",
+    }[kind]
+
+
+def _tokens(value: object) -> OAuthTokens:
+    if not isinstance(value, dict):
+        raise ProviderError("The model sign-in could not be read.")
+    access = value.get("access_token")
+    refresh = value.get("refresh_token")
+    expires = value.get("expires_at")
+    label = value.get("account_label")
+    if not isinstance(access, str) or not access:
+        raise ProviderError("The model sign-in has ended.")
+    if refresh is not None and not isinstance(refresh, str):
+        raise ProviderError("The model sign-in could not be read.")
+    if label is not None and not isinstance(label, str):
+        raise ProviderError("The model sign-in could not be read.")
+    expires_at: datetime | None = None
+    if expires is not None:
+        if not isinstance(expires, str):
+            raise ProviderError("The model sign-in could not be read.")
+        try:
+            expires_at = datetime.fromisoformat(expires)
+        except ValueError:
+            raise ProviderError("The model sign-in could not be read.") from None
+        if expires_at.tzinfo is None:
+            raise ProviderError("The model sign-in could not be read.")
+    return OAuthTokens(access, refresh, expires_at, _details(value), label)
+
+
+def _tokens_json(value: OAuthTokens) -> str:
+    return json.dumps(
+        {
+            "access_token": value.access_token,
+            "refresh_token": value.refresh_token,
+            "expires_at": value.expires_at.isoformat() if value.expires_at is not None else None,
+            "details": value.details,
+            "account_label": value.account_label,
+        },
+        separators=(",", ":"),
+    )
+
+
+async def _refresh_tokens(
+    pool: DatabasePool,
+    vault: Vault,
+    space_id: UUID,
+    user_id: UUID,
+    credential_id: UUID,
+    kind: OAuthSignInKind,
+) -> OAuthTokens:
+    scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
+    async with scope.begin() as work:
+        row = await work.connection.fetchrow(
+            """SELECT secret_id
+                 FROM model_connection_credentials
+                WHERE id=$1 AND audience_user_id=$2 AND status='active'
+                FOR UPDATE""",
+            credential_id,
+            user_id,
+        )
+        if row is None:
+            raise ProviderError("The model sign-in is unavailable.")
+        old_secret_id = cast("UUID", row["secret_id"])
+        raw = await vault.reveal(
+            work,
+            space_id,
+            old_secret_id,
+            "oauth_tokens",
+            audience=user_id,
+        )
+        try:
+            current = _tokens(json.loads(raw))
+        except json.JSONDecodeError:
+            raise ProviderError("The model sign-in could not be read.") from None
+        if current.expires_at is None or current.expires_at > datetime.now(UTC) + timedelta(
+            minutes=5
+        ):
+            return current
+        value = await refresh_protocol(kind, current)
+        secret_id = await vault.store(
+            work,
+            space_id,
+            user_id,
+            "oauth_tokens",
+            _tokens_json(value),
+            private=True,
+        )
+        await work.connection.execute(
+            """UPDATE model_connection_credentials
+                  SET secret_id=$3,account_label=$4,status='active',renewed_at=now()
+                WHERE id=$1 AND secret_id=$2 AND audience_user_id=$5""",
+            credential_id,
+            old_secret_id,
+            secret_id,
+            value.account_label,
+            user_id,
+        )
+        await work.connection.execute(
+            "DELETE FROM secrets WHERE id=$1 AND kind='oauth_tokens'", old_secret_id
+        )
+        await work.commit()
+    return value
 
 
 async def _runner_begin() -> tuple[str, str]:
@@ -481,13 +790,17 @@ def _runner_headers(secret: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
 
 
-def _safe_return(value: str) -> bool:
+def _safe_return(value: str, *, server_return: str | None) -> bool:
     try:
         parsed = urlsplit(value)
-        return (
+        loopback = (
             parsed.scheme == "http"
             and parsed.hostname in ("localhost", "127.0.0.1", "::1")
             and parsed.port is not None
+        )
+        server = server_return is not None and value == server_return
+        return (
+            (loopback or server)
             and parsed.username is None
             and not parsed.query
             and not parsed.fragment
@@ -516,7 +829,3 @@ def _details(tokens: object) -> dict[str, str]:
         for key, value in tokens["details"].items()
         if isinstance(key, str) and isinstance(value, str)
     }
-
-
-def _base64url(value: bytes) -> str:
-    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")

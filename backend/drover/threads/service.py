@@ -426,7 +426,25 @@ class Threads:
                 )
             )
             counts = await reactions(work, [r["id"] for r in rows], self.user)
-            return [message_view(r) | {"reactions": counts.get(r["id"])} for r in rows], earlier
+            parents = [r["parent_id"] for r in rows if r["parent_id"]]
+            siblings = await db.fetch(
+                """SELECT parent_id,array_agg(id ORDER BY created_at,id) AS versions
+                FROM messages WHERE thread_id=$1 AND position IS NOT NULL AND deleted_at IS NULL
+                AND (parent_id=ANY($2::uuid[]) OR ($3 AND parent_id IS NULL))
+                GROUP BY parent_id HAVING count(*)>1""",
+                thread,
+                parents,
+                any(not r["parent_id"] for r in rows),
+            )
+            versions = {s["parent_id"]: s["versions"] for s in siblings}
+            return [
+                message_view(r)
+                | {
+                    "reactions": counts.get(r["id"]),
+                    "versions": versions.get(r["parent_id"]) if r["position"] is not None else None,
+                }
+                for r in rows
+            ], earlier
 
     async def seen(self, thread: UUID) -> None:
         async with self.scope.begin() as work:

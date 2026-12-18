@@ -13,6 +13,7 @@ from drover.accounts.credentials import hash_password
 from drover.data import DatabasePool
 from drover.policy import DEFAULT
 from drover.providers import ProviderError
+from drover.signins.protocols import OAuthTokens
 from drover.signins.service import ModelSignIns, _Attempt, load_signed_in_provider
 from drover.vault import Vault
 
@@ -46,22 +47,22 @@ async def test_signed_in_provider_is_private_encrypted_and_removable(
     vault = Vault([secrets.token_bytes(32)])
     service = ModelSignIns(app_pool, vault, DEFAULT)
     attempt = _Attempt(
-        uuid4(),
-        space,
-        user,
-        "openrouter_signin",
-        "http://localhost:1455/auth/callback",
-        "return",
-        datetime.now(UTC) + timedelta(minutes=10),
-        "state",
-        "verifier",
+        attempt_id=uuid4(),
+        space_id=space,
+        user_id=user,
+        kind="openrouter_signin",
+        address="https://openrouter.ai/auth",
+        redirect_uri="http://localhost:1455/auth/callback",
+        wait="return",
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+        state="state",
+        nonce="nonce",
+        verifier="verifier",
     )
 
     connection = await service._store(
         attempt,
-        "private-provider-token",
-        {},
-        "Person",
+        OAuthTokens("private-provider-token", account_label="Person"),
     )
 
     ciphertext = await database.fetchval(

@@ -146,6 +146,22 @@ class SecureTransport:
             allow_redirects=False,
         )
 
+    def stream_form(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: dict[str, str] | None = None,
+        form: dict[str, str],
+    ) -> aiohttp.client._RequestContextManager:
+        return self._session.request(
+            method,
+            self.url(path),
+            headers=headers,
+            data=form,
+            allow_redirects=False,
+        )
+
     def url(self, path: str) -> str:
         if not path.startswith("/") or path.startswith("//"):
             raise ValueError("Provider paths must be absolute paths on the configured origin.")

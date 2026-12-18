@@ -1,0 +1,272 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+from drover.memory.contracts import PlanEntryBody
+
+
+def _uuid(value: object) -> object:
+    return UUID(value) if isinstance(value, str) else value
+
+
+def _datetime(value: object) -> object:
+    return datetime.fromisoformat(value) if isinstance(value, str) else value
+
+
+WireUuid = Annotated[UUID, BeforeValidator(_uuid)]
+WireDatetime = Annotated[datetime, BeforeValidator(_datetime)]
+
+
+class WireModel(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class RoutineCallAuthRequest(WireModel):
+    secret: str | None = None
+    preset: str | None = None
+    scheme: str | None = None
+    signatureHeader: str | None = None
+    prefix: str | None = None
+    encoding: str | None = None
+    signedContent: str | None = None
+    timestampHeader: str | None = None
+    toleranceSeconds: int | None = None
+    deliveryIdHeader: str | None = None
+    eventHeader: str | None = None
+    repositoryPointer: str | None = None
+    labelPointer: str | None = None
+    keyEncoding: str | None = None
+
+
+class RoutineCallAuth(WireModel):
+    preset: str | None = None
+    scheme: str | None = None
+    signatureHeader: str | None = None
+    prefix: str | None = None
+    encoding: str | None = None
+    signedContent: str | None = None
+    timestampHeader: str | None = None
+    toleranceSeconds: int | None = None
+    deliveryIdHeader: str | None = None
+    eventHeader: str | None = None
+    repositoryPointer: str | None = None
+    labelPointer: str | None = None
+    keyEncoding: str | None = None
+
+
+class EventField(WireModel):
+    pointer: str
+    values: list[str | None]
+
+
+class RoutineEventFilter(WireModel):
+    kinds: list[str | None] | None = None
+    repositories: list[str | None] | None = None
+    labels: list[str | None] | None = None
+    fields: list[EventField] | None = None
+    contains: list[str | None] | None = None
+
+
+class BotScheduleBody(WireModel):
+    cron: str | None
+    timeZone: str | None
+    prompt: str | None
+    threadMode: str | None
+    enabled: bool
+    trigger: str | None = None
+    callAuth: RoutineCallAuthRequest | None = None
+    eventFilter: RoutineEventFilter | None = None
+    maxCallsPerDay: int | None = None
+    clearMaxCallsPerDay: bool = False
+
+
+class RoutineCallRefusal(WireModel):
+    at: WireDatetime
+    reason: str
+
+
+class BotScheduleResponse(WireModel):
+    id: WireUuid
+    botId: WireUuid
+    ownerUserId: WireUuid
+    cron: str
+    timeZone: str
+    prompt: str
+    threadMode: str
+    enabled: bool
+    nextRunAt: WireDatetime | None
+    lastRunId: WireUuid | None = None
+    lastRunAt: WireDatetime | None = None
+    lastOutcome: str | None = None
+    lastThreadId: WireUuid | None = None
+    lastReason: str | None = None
+    trigger: str = "time"
+    callPath: str | None = None
+    callsDay: date | None = None
+    callsToday: int = 0
+    callsRefusedToday: int = 0
+    callSecret: str | None = None
+    callAuth: RoutineCallAuth | None = None
+    eventFilter: RoutineEventFilter | None = None
+    acceptingCalls: bool = True
+    maxCallsPerDay: int | None = None
+    callsADayCap: int | None = None
+    callsStartedToday: int = 0
+    callsFilteredToday: int = 0
+    callsRepeatedToday: int = 0
+    lastRefusal: RoutineCallRefusal | None = None
+
+
+class ScheduleCheckBody(WireModel):
+    cron: str | None
+    timeZone: str | None
+    scheduleId: WireUuid | None = None
+    enabled: bool | None = None
+
+
+class ScheduleCheckResponse(WireModel):
+    problem: str | None
+    next: list[WireDatetime]
+
+
+class SchedulePage(WireModel):
+    schedules: list[BotScheduleResponse]
+    next: WireUuid | None
+
+
+class ScheduleRunOnceResponse(WireModel):
+    threadId: WireUuid
+    runId: WireUuid | None
+
+
+class RoutineOptionsResponse(WireModel):
+    allowCalls: bool
+    maxCallBodyBytes: int | None
+    maxCallsPerHour: int | None
+    callsADayCap: int | None = None
+
+
+class ScheduleAcceptingCallsBody(WireModel):
+    acceptingCalls: bool
+
+
+class SpaceRoutineCallLimitBody(WireModel):
+    maxCallsPerDay: int | None
+
+
+class RoutineDeliveryResponse(WireModel):
+    id: WireUuid
+    receivedAt: WireDatetime
+    eventKind: str | None
+    deliveryId: str | None
+    outcome: str
+    reason: str | None
+    bodyBytes: int
+    runId: WireUuid | None
+    repeatCount: int
+    lastRepeatedAt: WireDatetime | None
+
+
+class RoutineDeliveryCursor(WireModel):
+    receivedAt: WireDatetime
+    id: WireUuid
+
+
+class RoutineDeliveryPage(WireModel):
+    deliveries: list[RoutineDeliveryResponse]
+    retentionDays: int
+    next: RoutineDeliveryCursor | None
+
+
+class QuietHoursBody(WireModel):
+    start: str
+    end: str
+    timeZone: str
+
+
+class DailyBudgetBody(WireModel):
+    cost: Decimal | None = None
+    tokens: int | None = None
+
+
+class InitiativeKindsBody(WireModel):
+    morningBrief: bool = True
+    headsUp: bool = True
+    readyDraft: bool = True
+
+
+class InitiativeSpendBody(WireModel):
+    cost: Decimal | None
+    currency: str
+    inputTokens: int
+    outputTokens: int
+    hasUnpricedCalls: bool
+
+
+class FeedChoiceBody(WireModel):
+    toolId: WireUuid
+    name: str
+    connection: str
+    selected: bool
+
+
+class BotInitiativeResponse(WireModel):
+    botAllowed: bool
+    deploymentAllowed: bool
+    level: str
+    sources: list[str]
+    quietHours: QuietHoursBody
+    briefTime: str
+    dailyBudget: DailyBudgetBody
+    budgetSpent: bool
+    spend: InitiativeSpendBody
+    actAfterUntrusted: str
+    mutedTopics: list[str]
+    kinds: InitiativeKindsBody
+    dreamApply: str
+    plan: list[PlanEntryBody]
+    nextCheckAt: WireDatetime | None = None
+    nextBriefAt: WireDatetime | None = None
+    pausedUntil: WireDatetime | None = None
+    lastPassAt: WireDatetime | None = None
+    changeFeeds: list[FeedChoiceBody] | None = None
+    lastBriefAt: WireDatetime | None = None
+    lastBriefSent: bool | None = None
+
+
+class UpdateInitiativeRequest(WireModel):
+    level: str | None
+    sources: list[str | None] | None
+    quietHours: QuietHoursBody | None
+    briefTime: str | None
+    dailyBudget: DailyBudgetBody | None
+    actAfterUntrusted: str | None
+    mutedTopics: list[str | None] | None
+    kinds: InitiativeKindsBody | None
+    dreamApply: str | None
+    changeFeeds: list[WireUuid] | None = None
+
+
+class PauseInitiativeRequest(WireModel):
+    paused: bool
+    timeZone: str | None = None
+
+
+class TimeZoneChoice(WireModel):
+    id: str
+    offsetMinutes: int
+
+
+class RoutineCallPreset(WireModel):
+    id: str
+    name: str
+    auth: RoutineCallAuth
+
+
+class CallBody(WireModel):
+    body: bytes = Field(repr=False)

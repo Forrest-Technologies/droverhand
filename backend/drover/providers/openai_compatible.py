@@ -53,11 +53,14 @@ class OpenAICompatibleChatClient(
         transport: SecureTransport,
         model: str,
         api_key: str | None,
+        *,
+        extra_headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__()
         self._transport = transport
         self._model = model
         self._api_key = api_key
+        self._extra_headers = dict(extra_headers or {})
 
     def _inner_get_response(
         self,
@@ -191,7 +194,11 @@ class OpenAICompatibleChatClient(
         await self.aclose()
 
     def _headers(self) -> dict[str, str]:
-        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            **self._extra_headers,
+        }
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         return headers

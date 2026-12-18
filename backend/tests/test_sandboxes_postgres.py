@@ -1,0 +1,303 @@
+from __future__ import annotations
+
+import os
+import secrets
+from collections.abc import AsyncIterator, Mapping
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+import httpx
+from cryptography.fernet import Fernet
+from fastapi import FastAPI
+
+from drover.accounts.credentials import Identity, Tickets
+from drover.accounts.routes import Authentication
+from drover.accounts.service import Accounts
+from drover.data import DatabasePool
+from drover.http import Problem, problem_reply
+from drover.policy import DEFAULT
+from drover.sandboxes import sandbox_routes
+from drover.sandboxes.protocol import (
+    Capabilities,
+    Command,
+    Handle,
+    Output,
+    Picture,
+    SecretPayload,
+    Spec,
+)
+from drover.vault import Vault
+
+
+class SyntheticProvider:
+    kind = "synthetic"
+    capabilities = Capabilities(
+        desktop=True,
+        networks=frozenset({"off", "allowlist"}),
+        cpu_at_create=True,
+        memory_at_create=True,
+    )
+
+    def __init__(self) -> None:
+        self.created: list[Spec] = []
+        self.commands: list[Command] = []
+        self.inputs: list[Mapping[str, object]] = []
+        self.destroyed: list[str] = []
+        self.paused: set[str] = set()
+        self.token = "synthetic-access-token"  # noqa: S105 - inert test credential
+        self.secret_submissions: list[tuple[int, int, bool]] = []
+
+    async def create(self, spec: Spec) -> Handle:
+        self.created.append(spec)
+        return Handle(
+            "provider-" + spec.idempotency_key.hex,
+            spec.space_id,
+            spec.group_id,
+            self.token,
+        )
+
+    async def pause(self, handle: Handle) -> None:
+        self.paused.add(handle.provider_id)
+
+    async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
+        assert idle_seconds > 0
+        self.paused.discard(handle.provider_id)
+        return handle
+
+    async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
+        assert idle_seconds > 0
+        return handle
+
+    async def destroy(self, handle: Handle) -> None:
+        self.destroyed.append(handle.provider_id)
+
+    async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+        assert handle.access_token == self.token
+        self.commands.append(command)
+        yield Output("stdout", b"hello " + self.token.encode())
+        yield Output("stderr", b"warning")
+        yield Output("exit", exit_code=7)
+
+    async def screen(self, handle: Handle) -> Picture:
+        assert handle.access_token == self.token
+        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
+        return Picture(png, 2, 3)
+
+    async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+        assert handle.access_token == self.token
+        self.inputs.append(action)
+
+    async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
+        assert handle.access_token == self.token
+        assert payload.value == "one-time-value"
+        self.secret_submissions.append((payload.x, payload.y, payload.submit))
+
+
+async def _seed(
+    database: asyncpg.Connection[Any], pool: DatabasePool
+) -> tuple[Identity, Identity, UUID, UUID]:
+    accounts = Accounts(pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@example.test", "Owner", secrets.token_urlsafe(24)
+    )
+    member = await accounts.register(
+        f"{uuid4()}@example.test", "Member", secrets.token_urlsafe(24), None
+    )
+    space = await database.fetchval(
+        "SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+        uuid4(),
+        space,
+        member.user_id,
+    )
+    connection, bot = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO model_connections
+        (id,space_id,name,kind,auth_kind,credential_scope,status)
+        VALUES($1,$2,'Sandbox','openai_compatible','none','space','ready')""",
+        connection,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO bots(id,space_id,name,handle,description_for_bots,instructions,
+        model_connection_id,model,sandbox_policy,sandbox_settings,status,depth,created_by_user_id)
+        VALUES($1,$2,'Sandbox','sandbox','','',$3,'model','private',
+        '{"network":"off","desktop":true,"idleTimeoutMinutes":5,"size":"custom",
+          "cpu":2,"memoryMb":512}'::jsonb,'active',0,$4)""",
+        bot,
+        space,
+        connection,
+        owner.user_id,
+    )
+    await database.execute(
+        "INSERT INTO bot_ancestors(space_id,descendant_bot_id,ancestor_bot_id,distance) VALUES($1,$2,$2,0)",
+        space,
+        bot,
+    )
+    return owner, member, space, bot
+
+
+def _app(
+    pool: DatabasePool, tickets: Tickets, vault: Vault, provider: SyntheticProvider
+) -> FastAPI:
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        sandbox_routes(Authentication(Accounts(pool), tickets), pool, vault, provider, DEFAULT)
+    )
+    return app
+
+
+def _client(app: FastAPI, tickets: Tickets, identity: Identity) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="https://localhost",
+        headers={"authorization": "Bearer " + tickets.issue("access", identity)},
+    )
+
+
+async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, member, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    vault = Vault([os.urandom(32)])
+    provider = SyntheticProvider()
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox"
+    async with (
+        _client(app, tickets, owner) as owner_client,
+        _client(app, tickets, member) as member_client,
+    ):
+        initial = await owner_client.get(path)
+        assert initial.status_code == 200
+        assert initial.json()["state"] == "none"
+        assert initial.json()["hasSandbox"] is True
+        assert (await member_client.get(path)).status_code == 403
+
+        ran = await owner_client.post(path + "/commands", json={"command": "printf hello"})
+        assert ran.status_code == 200, ran.text
+        assert ran.json() == {
+            "exitStatus": 7,
+            "stdout": "hello [secret]",
+            "stderr": "warning",
+            "truncated": False,
+            "timedOut": False,
+            "newSandbox": True,
+        }
+        assert len(provider.created) == 1
+        assert provider.created[0].cpu == 2 and provider.created[0].memory_mb == 512
+        assert provider.commands[0].program == "/bin/bash"
+        assert provider.commands[0].arguments == ("-l", "-c", "printf hello")
+        assert provider.token not in ran.text and "provider-" not in ran.text
+
+        sandbox_id = await database.fetchval(
+            "SELECT id FROM sandboxes WHERE owner_bot_id=$1 AND state='running'", bot
+        )
+        thread, run, tool, call = uuid4(), uuid4(), uuid4(), uuid4()
+        await database.execute(
+            """INSERT INTO threads
+            (id,space_id,audience_user_id,bot_id,owner_user_id,origin)
+            VALUES($1,$2,$3,$4,$3,'chat')""",
+            thread,
+            space,
+            owner.user_id,
+            bot,
+        )
+        await database.execute(
+            """INSERT INTO runs
+            (id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,depth,
+             status,status_reason,tainted,attempt,last_event_seq)
+            VALUES($1,$2,$3,$4,$5,'message',$1,0,'waiting','awaiting_takeover',false,0,0)""",
+            run,
+            space,
+            thread,
+            bot,
+            owner.user_id,
+        )
+        await database.execute(
+            """INSERT INTO tools
+            (id,space_id,source_kind,name,title,description,input_schema,definition_hash,
+             sensitivity,state,first_seen_at,last_seen_at)
+            VALUES($1,$2,'builtin','computer.ask_secret','Secret','Secret','{}','ask-secret',
+             'write','available',now(),now())""",
+            tool,
+            space,
+        )
+        await database.execute(
+            """INSERT INTO tool_calls
+            (id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,arguments,
+             status,is_error,sandbox_id,secret_window_id,secret_window_title,secret_origin)
+            VALUES($1,$2,$3,$4,$5,$6,'computer.ask_secret',$7::jsonb,
+             'pending_approval',false,$8,'window-1','Sign in','https://example.test')""",
+            call,
+            space,
+            owner.user_id,
+            run,
+            thread,
+            tool,
+            '{"label":"API key","x":20,"y":30,"submit":true}',
+            sandbox_id,
+        )
+        card = await owner_client.post(path + "/secret-input/card", json={"toolCallId": str(call)})
+        assert card.status_code == 200, card.text
+        assert card.json()["label"] == "API key"
+        assert card.json()["windowTitle"] == "Sign in"
+        assert card.json()["screenshot"]
+        submitted = await owner_client.post(
+            path + "/secret-input",
+            json={
+                "toolCallId": str(call),
+                "value": "one-time-value",
+                "x": 21,
+                "y": 31,
+            },
+        )
+        assert submitted.status_code == 204, submitted.text
+        assert provider.secret_submissions == [(21, 31, True)]
+        saved_call = await database.fetchrow(
+            "SELECT status,result::text result FROM tool_calls WHERE id=$1", call
+        )
+        assert saved_call is not None and saved_call["status"] == "completed"
+        assert saved_call["result"] == '{"typed": true}'
+        assert (
+            await owner_client.post(
+                path + "/secret-input",
+                json={"toolCallId": str(call), "value": "one-time-value", "x": 21, "y": 31},
+            )
+        ).status_code == 409
+
+        paused = await owner_client.post(path + "/pause")
+        assert paused.json()["state"] == "paused"
+        asleep = await owner_client.post(path + "/screen?wake=false")
+        assert asleep.status_code == 409
+        screen = await owner_client.post(path + "/screen")
+        assert screen.status_code == 200 and screen.headers["content-type"] == "image/png"
+        assert screen.headers["cache-control"] == "no-store"
+
+        clicked = await owner_client.post(path + "/input", json={"kind": "click", "x": 2, "y": 3})
+        assert clicked.status_code == 204
+        assert provider.inputs == [{"kind": "click", "x": 2, "y": 3, "twice": False}]
+        assert (await owner_client.post(path + "/restart")).status_code == 200
+        off = await owner_client.post(path + "/turn-off")
+        assert off.status_code == 200 and off.json()["state"] == "none"
+        assert len(provider.destroyed) == 1
+
+    sandbox = await database.fetchrow(
+        "SELECT state,access_secret_id,provider_sandbox_id FROM sandboxes WHERE owner_bot_id=$1",
+        bot,
+    )
+    assert sandbox is not None and sandbox["state"] == "destroyed"
+    assert sandbox["access_secret_id"] is None
+    audit = await database.fetchval(
+        "SELECT string_agg(data::text,'') FROM audit_log WHERE target_kind='sandbox'"
+    )
+    assert "printf hello" not in audit
+    assert provider.token not in audit
+    assert "one-time-value" not in audit
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM run_events WHERE data::text LIKE '%one-time-value%')"
+    )
