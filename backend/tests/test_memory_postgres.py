@@ -315,3 +315,44 @@ async def test_plan_crud_is_person_scoped_and_preserves_tainted_history(
     assert kept is not None
     assert kept.source == "tool:browser"
     assert kept.sourceRef == "message-7"
+
+
+async def test_forget_retry_claim_and_outage(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from drover.memory.retry import ForgetRetry
+
+    seed = await _seed(database, app_pool)
+    request = uuid4()
+    await database.execute(
+        """INSERT INTO memory_forget_requests(id,space_id,kind,person_id)
+            VALUES($1,$2,'person',$3)""",
+        request,
+        seed.space_id,
+        seed.owner_id,
+    )
+    calls: list[UUID] = []
+
+    class Provider:
+        timeout = 5
+
+        async def forget(self, space: UUID, person: UUID, thread: UUID | None) -> None:
+            assert space == seed.space_id and person == seed.owner_id and thread is None
+            calls.append(person)
+            if len(calls) == 1:
+                raise OSError
+
+    retry = ForgetRetry(app_pool, Provider())
+    assert await retry.sweep() == 0
+    assert await retry.sweep() == 0
+    assert calls == [seed.owner_id]
+    await database.execute(
+        "UPDATE memory_forget_requests SET attempted_at=now()-interval '31 minutes' WHERE id=$1",
+        request,
+    )
+    assert sum(await asyncio.gather(retry.sweep(), retry.sweep())) == 1
+    assert calls == [seed.owner_id] * 2
+    assert (
+        await database.fetchval("SELECT count(*) FROM memory_forget_requests WHERE id=$1", request)
+        == 0
+    )

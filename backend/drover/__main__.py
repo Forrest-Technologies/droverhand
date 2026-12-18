@@ -11,11 +11,17 @@ import uvicorn
 from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.config import Database, runtime_database, secret, ticket_keys
-from drover.data import DatabasePool, inspect_database_role, require_safe_runtime_role
+from drover.data import (
+    DatabasePool,
+    inspect_database_role,
+    migration_readiness_problem,
+    read_migration_state,
+    require_safe_runtime_role,
+)
 from drover.policy import Policy
 from drover.push.channel import Channel
 from drover.sandboxes import docker_provider_from_environment
-from drover.schema import initialize
+from drover.schema import MIGRATION_IDS, initialize
 from drover.vault import Vault
 from drover.worker.host import serve
 from drover.worker.runtime import Runtime
@@ -38,6 +44,15 @@ async def run() -> int:
     try:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
+            try:
+                state = await read_migration_state(connection, MIGRATION_IDS[-1])
+                problem = migration_readiness_problem(state)
+            except (asyncpg.PostgresError, OSError):
+                problem = "The database migration state could not be checked."
+            if problem:
+                sys.stderr.write(problem + "\n")
+                if args.worker:
+                    return 1
         if args.worker:
             await serve(Runtime(pool, Vault.load(), policy))
             return 0

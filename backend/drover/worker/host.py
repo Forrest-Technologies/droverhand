@@ -9,6 +9,8 @@ import asyncpg
 
 from drover.files.cleanup import UploadCleanup
 from drover.files.settings import FileSettings
+from drover.memory.honcho import Honcho
+from drover.memory.retry import ForgetRetry
 from drover.push.channel import Channel
 from drover.push.jobs import PushQueue
 from drover.sandboxes import SandboxSweeper, docker_provider_from_environment
@@ -35,6 +37,11 @@ async def serve(runtime: Runtime) -> None:
         if provider:
             resources.push_async_callback(provider.close)
             await provider.check()
+        memory = Honcho.load(runtime.policy)
+        if memory:
+            resources.push_async_callback(memory.transport.aclose)
+            retry = ForgetRetry(runtime.pool, memory)
+            tasks.create_task(periodic(retry.sweep, 3600), name="memory-forget")
         channel = Channel.load()
         push = PushQueue(runtime.pool, channel) if channel else None
         if push:
