@@ -1,0 +1,815 @@
+"""Tenant-fenced MCP connection storage, catalog refresh, and invocation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from typing import Literal, cast
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+import asyncpg
+from pydantic import BaseModel, ConfigDict, Field
+
+from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError
+from drover.policy import Policy
+from drover.vault import Vault
+
+_SHARED = UUID(int=0)
+AuthKind = Literal["none", "header", "oauth"]
+Trust = Literal["trusted", "untrusted"]
+ProtocolMode = Literal["automatic", "stateless_only", "session_only"]
+
+
+class ConnectionBody(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    name: str | None
+    url: str | None
+    authKind: AuthKind = "none"
+    headerName: str | None = None
+    headerValue: str | None = Field(default=None, repr=False)
+    trust: Trust = "untrusted"
+    protocolMode: ProtocolMode = "automatic"
+    clientId: str | None = None
+    clientSecret: str | None = Field(default=None, repr=False)
+    signInScope: Literal["space", "per_user"] = "per_user"
+    issuer: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class McpRefresh:
+    connection: dict[str, object]
+    tools: tuple[dict[str, object], ...]
+    problem: str | None
+    added: int = 0
+    changed: int = 0
+    missing: int = 0
+    grants_for_review: int = 0
+
+
+class McpConnections:
+    def __init__(self, pool: DatabasePool, vault: Vault, policy: Policy) -> None:
+        self._pool = pool
+        self._vault = vault
+        self._policy = policy
+
+    async def create(
+        self,
+        space: UUID,
+        user: UUID,
+        body: ConnectionBody,
+        *,
+        install_id: UUID | None = None,
+        settings: dict[str, str] | None = None,
+    ) -> McpRefresh:
+        name, url = _validate(body, self._policy)
+        identifier = uuid4()
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            slug = await _free_slug(work.connection, name)
+            oauth = (
+                {
+                    "clientId": body.clientId.strip(),
+                    "issuer": body.issuer.strip(),
+                }
+                if body.authKind == "oauth" and body.clientId and body.issuer
+                else None
+            )
+            if oauth is not None and body.clientSecret:
+                oauth["clientSecretId"] = str(
+                    await self._vault.store(
+                        work, space, user, "oauth_client_secret", body.clientSecret
+                    )
+                )
+            await work.connection.execute(
+                """INSERT INTO tool_connections
+                   (id,space_id,name,slug,url,transport,auth_kind,credential_scope,oauth,
+                    trust,status,protocol_mode)
+                   VALUES($1,$2,$3,$4,$5,'streamable_http',$6,$7,$8::jsonb,$9,'pending',$10)""",
+                identifier,
+                space,
+                name,
+                slug,
+                url,
+                body.authKind,
+                body.signInScope if body.authKind == "oauth" else "space",
+                json.dumps(oauth) if oauth is not None else None,
+                body.trust,
+                body.protocolMode,
+            )
+            if body.authKind == "header":
+                secret = await self._vault.store(
+                    work,
+                    space,
+                    user,
+                    "tool_header",
+                    json.dumps({"name": body.headerName, "value": body.headerValue}),
+                )
+                await work.connection.execute(
+                    """INSERT INTO tool_connection_credentials
+                       (id,space_id,audience_user_id,tool_connection_id,secret_id,status)
+                       VALUES($1,$2,$3,$4,$5,'active')""",
+                    uuid4(),
+                    space,
+                    _SHARED,
+                    identifier,
+                    secret,
+                )
+            if install_id is not None:
+                linked = await work.connection.fetchval(
+                    """UPDATE extension_installs
+                          SET tool_connection_id=$2,settings=$3::jsonb
+                        WHERE id=$1 AND tool_connection_id IS NULL RETURNING id""",
+                    install_id,
+                    identifier,
+                    json.dumps(settings or {}),
+                )
+                if linked is None:
+                    raise ValueError("The extension is missing or already connected.")
+            await work.commit()
+        if body.authKind == "oauth":
+            return McpRefresh(
+                await self.get(space, user, identifier),
+                (),
+                "Sign in to this connection to list its tools.",
+            )
+        return await self.refresh(space, user, identifier)
+
+    async def get(self, space: UUID, user: UUID, connection_id: UUID) -> dict[str, object]:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await work.connection.fetchrow(
+                "SELECT * FROM tool_connections WHERE id=$1", connection_id
+            )
+            if row is None:
+                raise LookupError("Tool connection not found.")
+            return _connection_view(row)
+
+    async def list_connections(self, space: UUID, user: UUID) -> list[dict[str, object]]:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            rows = await work.connection.fetch("SELECT * FROM tool_connections ORDER BY name,id")
+            return [_connection_view(row) for row in rows]
+
+    async def list_tools(
+        self, space: UUID, user: UUID, connection_id: UUID
+    ) -> list[dict[str, object]]:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            if not await work.connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM tool_connections WHERE id=$1)", connection_id
+            ):
+                raise LookupError("Tool connection not found.")
+            rows = await work.connection.fetch(
+                "SELECT * FROM tools WHERE tool_connection_id=$1 ORDER BY name,id", connection_id
+            )
+            return [_tool_view(row, connection_id) for row in rows]
+
+    async def refresh(self, space: UUID, user: UUID, connection_id: UUID) -> McpRefresh:
+        try:
+            endpoint = await self.resolve(space, user, connection_id)
+            async with McpClient(endpoint) as client:
+                listed = await client.list_tools()
+                protocol = client.protocol
+        except LookupError:
+            raise
+        except (McpError, ValueError):
+            await self._record_failure(space, user, connection_id)
+            connection = await self.get(space, user, connection_id)
+            return McpRefresh(
+                connection,
+                tuple(await self.list_tools(space, user, connection_id)),
+                "The tool server could not list its tools safely.",
+            )
+        added, changed, missing, reviews = await self._record_listing(
+            space, user, connection_id, listed, protocol
+        )
+        return McpRefresh(
+            await self.get(space, user, connection_id),
+            tuple(await self.list_tools(space, user, connection_id)),
+            None,
+            added,
+            changed,
+            missing,
+            reviews,
+        )
+
+    async def resolve(self, space: UUID, user: UUID, connection_id: UUID) -> McpEndpoint:
+        if not self._policy.enabled("AllowToolConnections"):
+            raise McpError("Tool connections are turned off on this server.")
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await work.connection.fetchrow(
+                "SELECT * FROM tool_connections WHERE id=$1", connection_id
+            )
+            if row is None:
+                raise LookupError("Tool connection not found.")
+            headers: dict[str, str] = {}
+            auth_kind = cast(str, row["auth_kind"])
+            if auth_kind != "none":
+                audience = _SHARED if row["credential_scope"] == "space" else user
+                credential = await work.connection.fetchrow(
+                    """SELECT id,secret_id FROM tool_connection_credentials
+                        WHERE tool_connection_id=$1 AND audience_user_id=$2 AND status='active'""",
+                    connection_id,
+                    audience,
+                )
+                if credential is None:
+                    raise McpError("This connection needs a working credential.")
+                kind = "tool_header" if auth_kind == "header" else "oauth_tokens"
+                secret = await self._vault.reveal(
+                    work, space, credential["secret_id"], kind, audience=audience
+                )
+                value = json.loads(secret)
+                if auth_kind == "header":
+                    headers[cast(str, value["name"])] = cast(str, value["value"])
+                else:
+                    headers["authorization"] = f"Bearer {value['access_token']}"
+            return McpEndpoint(
+                connection_id,
+                cast(str, row["url"]),
+                headers,
+                self._policy.enabled("AllowPrivateAddresses"),
+                _policy_int(self._policy, "MaxToolResponseBytes"),
+                _policy_int(self._policy, "MaxToolsPerConnection"),
+            )
+
+    async def invoke(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        tool_name: str,
+        arguments: dict[str, object],
+    ) -> dict[str, object]:
+        endpoint = await self.resolve(space, user, connection_id)
+        async with McpClient(endpoint) as client:
+            return await client.call_tool(tool_name, arguments)
+
+    async def update(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        *,
+        trust: Trust | None,
+        protocol_mode: ProtocolMode | None,
+    ) -> dict[str, object]:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await work.connection.fetchrow(
+                """UPDATE tool_connections SET trust=COALESCE($2,trust),
+                       protocol_mode=COALESCE($3,protocol_mode)
+                     WHERE id=$1 RETURNING *""",
+                connection_id,
+                trust,
+                protocol_mode,
+            )
+            if row is None:
+                raise LookupError("Tool connection not found.")
+            await work.commit()
+            return _connection_view(row)
+
+    async def replace_header(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        name: str | None,
+        value: str | None,
+    ) -> dict[str, object]:
+        if not _valid_header(name) or not value or len(value) > 4096:
+            raise ValueError("Give the connection a safe header name and value.")
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await work.connection.fetchrow(
+                "SELECT * FROM tool_connections WHERE id=$1 AND auth_kind='header' FOR UPDATE",
+                connection_id,
+            )
+            if row is None:
+                raise LookupError("Header connection not found.")
+            old = await work.connection.fetchrow(
+                """SELECT id,secret_id FROM tool_connection_credentials
+                    WHERE tool_connection_id=$1 AND audience_user_id=$2 FOR UPDATE""",
+                connection_id,
+                _SHARED,
+            )
+            secret = await self._vault.store(
+                work,
+                space,
+                user,
+                "tool_header",
+                json.dumps({"name": name, "value": value}),
+            )
+            if old is None:
+                await work.connection.execute(
+                    """INSERT INTO tool_connection_credentials
+                       (id,space_id,audience_user_id,tool_connection_id,secret_id,status)
+                       VALUES($1,$2,$3,$4,$5,'active')""",
+                    uuid4(),
+                    space,
+                    _SHARED,
+                    connection_id,
+                    secret,
+                )
+            else:
+                await work.connection.execute(
+                    """UPDATE tool_connection_credentials SET secret_id=$2,status='active'
+                        WHERE id=$1""",
+                    old["id"],
+                    secret,
+                )
+                await work.connection.execute("DELETE FROM secrets WHERE id=$1", old["secret_id"])
+            await work.commit()
+            return _connection_view(row)
+
+    async def confirm_review(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        tool_id: UUID,
+        definition_hash: str,
+    ) -> dict[str, object]:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await work.connection.fetchrow(
+                """SELECT * FROM tools WHERE id=$1 AND tool_connection_id=$2 FOR UPDATE""",
+                tool_id,
+                connection_id,
+            )
+            if row is None:
+                raise LookupError("Tool not found.")
+            if row["definition_hash"] != definition_hash:
+                raise FileExistsError("The tool changed again.")
+            await work.connection.execute(
+                "UPDATE tool_grants SET review_state='current' WHERE tool_id=$1", tool_id
+            )
+            updated = await work.connection.fetchrow(
+                "UPDATE tools SET reviewed_definition=NULL WHERE id=$1 RETURNING *", tool_id
+            )
+            await work.commit()
+            if updated is None:
+                raise RuntimeError("The reviewed tool disappeared.")
+            return _tool_view(updated, connection_id)
+
+    async def remove(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        *,
+        install_id: UUID | None = None,
+    ) -> bool:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            connection = await work.connection.fetchrow(
+                "SELECT oauth FROM tool_connections WHERE id=$1", connection_id
+            )
+            if connection is None:
+                return False
+            if install_id is None and await work.connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM extension_installs WHERE tool_connection_id=$1)",
+                connection_id,
+            ):
+                raise ValueError("Remove the extension that owns this tool connection.")
+            if install_id is not None:
+                removed_install = await work.connection.fetchval(
+                    """DELETE FROM extension_installs
+                        WHERE id=$1 AND tool_connection_id=$2 RETURNING id""",
+                    install_id,
+                    connection_id,
+                )
+                if removed_install is None:
+                    raise ValueError("The extension does not own this tool connection.")
+            secret_ids = await work.connection.fetch(
+                "SELECT secret_id FROM tool_connection_credentials WHERE tool_connection_id=$1",
+                connection_id,
+            )
+            oauth = connection["oauth"]
+            if isinstance(oauth, str):
+                oauth = json.loads(oauth)
+            client_secret_id = (
+                UUID(oauth["clientSecretId"])
+                if isinstance(oauth, dict) and isinstance(oauth.get("clientSecretId"), str)
+                else None
+            )
+            tool_ids = await work.connection.fetch(
+                "SELECT id FROM tools WHERE tool_connection_id=$1", connection_id
+            )
+            await work.connection.execute(
+                "DELETE FROM tool_grants WHERE tool_id=ANY($1::uuid[])",
+                [row["id"] for row in tool_ids],
+            )
+            await work.connection.execute(
+                "DELETE FROM tools WHERE tool_connection_id=$1", connection_id
+            )
+            await work.connection.execute(
+                "DELETE FROM tool_connection_credentials WHERE tool_connection_id=$1", connection_id
+            )
+            await work.connection.execute(
+                "DELETE FROM oauth_flows WHERE tool_connection_id=$1", connection_id
+            )
+            await work.connection.execute("DELETE FROM tool_connections WHERE id=$1", connection_id)
+            for secret in secret_ids:
+                await work.connection.execute(
+                    "DELETE FROM secrets WHERE id=$1", secret["secret_id"]
+                )
+            if client_secret_id is not None:
+                await work.connection.execute("DELETE FROM secrets WHERE id=$1", client_secret_id)
+            await work.commit()
+            return True
+
+    async def sign_out(self, space: UUID, user: UUID, connection_id: UUID) -> bool:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await work.connection.fetchrow(
+                "SELECT credential_scope FROM tool_connections WHERE id=$1 AND auth_kind='oauth'",
+                connection_id,
+            )
+            if row is None:
+                return False
+            audience = _SHARED if row["credential_scope"] == "space" else user
+            credential = await work.connection.fetchrow(
+                """DELETE FROM tool_connection_credentials
+                    WHERE tool_connection_id=$1 AND audience_user_id=$2 RETURNING secret_id""",
+                connection_id,
+                audience,
+            )
+            if credential is None:
+                return False
+            await work.connection.execute(
+                "DELETE FROM secrets WHERE id=$1", credential["secret_id"]
+            )
+            await work.commit()
+            return True
+
+    async def oauth_configuration(
+        self, space: UUID, user: UUID, connection_id: UUID
+    ) -> tuple[dict[str, object], UUID]:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await work.connection.fetchrow(
+                """SELECT oauth,credential_scope,url FROM tool_connections
+                    WHERE id=$1 AND auth_kind='oauth'""",
+                connection_id,
+            )
+            if row is None:
+                raise LookupError("OAuth connection not found.")
+            oauth = row["oauth"]
+            if isinstance(oauth, str):
+                oauth = json.loads(oauth)
+            config = dict(oauth) if isinstance(oauth, dict) else {}
+            config["resource"] = row["url"]
+            audience = _SHARED if row["credential_scope"] == "space" else user
+            return config, audience
+
+    async def store_oauth_client(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        config: dict[str, object],
+        client_secret: str | None,
+    ) -> None:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            if client_secret is not None:
+                config["clientSecretId"] = str(
+                    await self._vault.store(work, space, user, "oauth_client_secret", client_secret)
+                )
+            changed = await work.connection.execute(
+                "UPDATE tool_connections SET oauth=$2::jsonb WHERE id=$1 AND auth_kind='oauth'",
+                connection_id,
+                json.dumps(config),
+            )
+            if changed == "UPDATE 0":
+                raise LookupError("OAuth connection not found.")
+            await work.commit()
+
+    async def store_oauth_tokens(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        audience: UUID,
+        tokens: dict[str, object],
+    ) -> None:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            old = await work.connection.fetchrow(
+                """SELECT id,secret_id FROM tool_connection_credentials
+                    WHERE tool_connection_id=$1 AND audience_user_id=$2 FOR UPDATE""",
+                connection_id,
+                audience,
+            )
+            secret = await self._vault.store(
+                work,
+                space,
+                user,
+                "oauth_tokens",
+                json.dumps(tokens, separators=(",", ":")),
+                private=audience != _SHARED,
+            )
+            if old is None:
+                await work.connection.execute(
+                    """INSERT INTO tool_connection_credentials
+                       (id,space_id,audience_user_id,tool_connection_id,secret_id,status)
+                       VALUES($1,$2,$3,$4,$5,'active')""",
+                    uuid4(),
+                    space,
+                    audience,
+                    connection_id,
+                    secret,
+                )
+            else:
+                await work.connection.execute(
+                    """UPDATE tool_connection_credentials SET secret_id=$2,status='active'
+                        WHERE id=$1""",
+                    old["id"],
+                    secret,
+                )
+                await work.connection.execute("DELETE FROM secrets WHERE id=$1", old["secret_id"])
+            await work.commit()
+
+    async def reveal_oauth_client_secret(self, space: UUID, user: UUID, secret_id: UUID) -> str:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            return await self._vault.reveal(
+                work, space, secret_id, "oauth_client_secret", audience=_SHARED
+            )
+
+    async def put_oauth_flow(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        state_hash: str,
+    ) -> None:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            await work.connection.execute(
+                "DELETE FROM oauth_flows WHERE tool_connection_id=$1 AND audience_user_id=$2",
+                connection_id,
+                user,
+            )
+            await work.connection.execute(
+                """INSERT INTO oauth_flows
+                   (state_hash,space_id,audience_user_id,tool_connection_id,expires_at)
+                   VALUES($1,$2,$3,$4,now()+interval '10 minutes')""",
+                state_hash,
+                space,
+                user,
+                connection_id,
+            )
+            await work.commit()
+
+    async def take_oauth_flow(
+        self, space: UUID, user: UUID, connection_id: UUID, state_hash: str
+    ) -> bool:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            found = await work.connection.fetchval(
+                """DELETE FROM oauth_flows
+                    WHERE state_hash=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+                      AND expires_at>now() RETURNING true""",
+                state_hash,
+                connection_id,
+                user,
+            )
+            await work.commit()
+            return bool(found)
+
+    async def _record_failure(self, space: UUID, user: UUID, connection_id: UUID) -> None:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            await work.connection.execute(
+                """UPDATE tool_connections SET status='failed',
+                       last_error='The tool server could not list its tools safely.' WHERE id=$1""",
+                connection_id,
+            )
+            await work.commit()
+
+    async def _record_listing(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        listed: list[ListedTool],
+        protocol: str,
+    ) -> tuple[int, int, int, int]:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            connection = await work.connection.fetchrow(
+                "SELECT credential_scope FROM tool_connections WHERE id=$1 FOR UPDATE",
+                connection_id,
+            )
+            if connection is None:
+                raise LookupError("Tool connection not found.")
+            rows = await work.connection.fetch(
+                "SELECT * FROM tools WHERE tool_connection_id=$1 FOR UPDATE", connection_id
+            )
+            existing = {cast(str, row["name"]): row for row in rows}
+            seen: set[str] = set()
+            added = changed = reviews = 0
+            for tool in listed:
+                if tool.name in seen:
+                    continue
+                seen.add(tool.name)
+                definition = _definition(tool)
+                digest = hashlib.sha256(definition.encode()).hexdigest().upper()
+                row = existing.get(tool.name)
+                if row is None:
+                    added += 1
+                    await work.connection.execute(
+                        """INSERT INTO tools
+                           (id,space_id,source_kind,tool_connection_id,name,title,description,
+                            input_schema,annotations,definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+                           VALUES($1,$2,'mcp',$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,'write','available',now(),now())""",
+                        uuid4(),
+                        space,
+                        connection_id,
+                        tool.name,
+                        tool.title,
+                        tool.description,
+                        json.dumps(tool.input_schema),
+                        json.dumps(tool.annotations) if tool.annotations is not None else None,
+                        digest,
+                    )
+                else:
+                    if row["definition_hash"] != digest:
+                        changed += 1
+                        granted = await work.connection.fetchval(
+                            "SELECT EXISTS(SELECT 1 FROM tool_grants WHERE tool_id=$1)", row["id"]
+                        )
+                        if granted:
+                            reviews += int(
+                                await work.connection.fetchval(
+                                    """WITH changed AS (
+                                           UPDATE tool_grants SET review_state='needs_review'
+                                            WHERE tool_id=$1 AND review_state<>'needs_review' RETURNING 1)
+                                       SELECT count(*) FROM changed""",
+                                    row["id"],
+                                )
+                            )
+                            if row["reviewed_definition"] is None:
+                                await work.connection.execute(
+                                    "UPDATE tools SET reviewed_definition=$2::jsonb WHERE id=$1",
+                                    row["id"],
+                                    json.dumps(
+                                        {
+                                            "title": row["title"],
+                                            "description": row["description"],
+                                            "inputSchema": json.dumps(
+                                                row["input_schema"], separators=(",", ":")
+                                            ),
+                                        }
+                                    ),
+                                )
+                    await work.connection.execute(
+                        """UPDATE tools SET title=$2,description=$3,input_schema=$4::jsonb,
+                               annotations=$5::jsonb,definition_hash=$6,state='available',last_seen_at=now()
+                             WHERE id=$1""",
+                        row["id"],
+                        tool.title,
+                        tool.description,
+                        json.dumps(tool.input_schema),
+                        json.dumps(tool.annotations) if tool.annotations is not None else None,
+                        digest,
+                    )
+            missing = 0
+            if connection["credential_scope"] == "space":
+                missing = int(
+                    await work.connection.fetchval(
+                        """WITH changed AS (
+                               UPDATE tools SET state='missing'
+                                WHERE tool_connection_id=$1 AND state='available' AND NOT(name=ANY($2::text[]))
+                                RETURNING 1)
+                           SELECT count(*) FROM changed""",
+                        connection_id,
+                        list(seen),
+                    )
+                )
+            await work.connection.execute(
+                """UPDATE tool_connections SET status='ready',negotiated_protocol=$2,
+                       last_listed_at=now(),last_error=NULL WHERE id=$1""",
+                connection_id,
+                f"session-based {protocol}"[:64],
+            )
+            await work.commit()
+            return added, changed, missing, reviews
+
+
+def _validate(body: ConnectionBody, policy: Policy) -> tuple[str, str]:
+    if not policy.enabled("AllowToolConnections"):
+        raise ValueError("Tool connections are turned off on this server.")
+    name = (body.name or "").strip()
+    url = (body.url or "").strip()
+    parsed = urlsplit(url)
+    if not name or len(name) > 200:
+        raise ValueError("Give the tool connection a name of up to 200 characters.")
+    if len(url) > 2048 or parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Give the tool connection an http or https address.")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError(
+            "The tool connection address cannot contain credentials, query, or fragment."
+        )
+    if body.authKind == "header" and (
+        not _valid_header(body.headerName) or not body.headerValue or len(body.headerValue) > 4096
+    ):
+        raise ValueError("Give the connection a safe header name and value.")
+    if body.authKind == "oauth" and bool(body.clientId) != bool(body.issuer):
+        raise ValueError("A fixed OAuth client needs both a client id and issuer.")
+    if (
+        body.authKind != "none"
+        and parsed.scheme != "https"
+        and not policy.enabled("AllowPrivateAddresses")
+    ):
+        raise ValueError("A credentialed connection must use https.")
+    return name, url
+
+
+def _valid_header(value: str | None) -> bool:
+    reserved = {
+        "accept",
+        "connection",
+        "content-length",
+        "content-type",
+        "cookie",
+        "expect",
+        "forwarded",
+        "host",
+        "last-event-id",
+        "mcp-protocol-version",
+        "mcp-session-id",
+        "origin",
+        "proxy-authorization",
+        "te",
+        "transfer-encoding",
+        "true-client-ip",
+        "upgrade",
+        "user-agent",
+        "via",
+        "x-real-ip",
+    }
+    return bool(
+        value
+        and len(value) <= 100
+        and re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", value)
+        and value.lower() not in reserved
+        and not value.lower().startswith("x-forwarded-")
+    )
+
+
+async def _free_slug(
+    connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record], name: str
+) -> str:
+    db = connection
+    root = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:24] or "tools"
+    for index in range(1000):
+        slug = root if index == 0 else f"{root[: 23 - len(str(index))]}_{index}"
+        if not await db.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM tool_connections WHERE slug=$1)", slug
+        ):
+            return slug
+    raise ValueError("No free tool connection name is available.")
+
+
+def _definition(tool: ListedTool) -> str:
+    return json.dumps(
+        [tool.name, tool.title, tool.description, tool.input_schema, tool.annotations],
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _connection_view(row: asyncpg.Record) -> dict[str, object]:
+    item = dict(row)
+    oauth = item["oauth"]
+    if isinstance(oauth, str):
+        oauth = json.loads(oauth)
+    return {
+        "id": item["id"],
+        "name": item["name"],
+        "slug": item["slug"],
+        "url": item["url"],
+        "authKind": item["auth_kind"],
+        "trust": item["trust"],
+        "protocolMode": item["protocol_mode"],
+        "status": item["status"],
+        "negotiatedProtocol": item["negotiated_protocol"],
+        "lastListedAt": item["last_listed_at"],
+        "lastError": item["last_error"],
+        "signInScope": item["credential_scope"],
+        "signIn": None,
+        "issuer": oauth.get("issuer") if isinstance(oauth, dict) else None,
+    }
+
+
+def _tool_view(row: asyncpg.Record, connection_id: UUID) -> dict[str, object]:
+    item = dict(row)
+    return {
+        "id": item["id"],
+        "connectionId": connection_id,
+        "name": item["name"],
+        "modelName": item["name"],
+        "title": item["title"],
+        "description": item["description"],
+        "sensitivity": item["sensitivity"],
+        "state": item["state"],
+        "lastSeenAt": item["last_seen_at"],
+        "inputSchema": json.dumps(item["input_schema"], separators=(",", ":")),
+        "definitionHash": item["definition_hash"],
+        "needsReview": item["reviewed_definition"] is not None,
+        "reviewed": item["reviewed_definition"],
+    }
+
+
+def _policy_int(policy: Policy, name: str) -> int:
+    value = policy.values[name]
+    return 2_147_483_647 if value == "No limit" else int(value)
