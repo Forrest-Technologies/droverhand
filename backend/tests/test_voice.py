@@ -1,10 +1,12 @@
 import asyncio
 import base64
+import json
 import os
+import secrets
 import tempfile
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI
@@ -16,6 +18,7 @@ from drover.policy import DEFAULT
 from drover.providers import ProviderConfig
 from drover.vault import Vault
 from drover.voice import CellularQueue, cellular_routes, voice_routes
+from drover.voice import providers as voice_provider_module
 from drover.voice.calls import _CallTranscript
 from drover.voice.contracts import CellularPoll
 from drover.voice.protocols import (
@@ -26,9 +29,13 @@ from drover.voice.protocols import (
     PhoneCallTurn,
     PhoneProvider,
     PlacedPhoneCall,
+    SpeechRequest,
+    VoiceOption,
 )
 from drover.voice.providers import (
     BlandPhoneProvider,
+    ConnectionSpeechProvider,
+    VoiceProviderError,
     VoiceProviders,
     _Http,
     voice_providers_from_environment,
@@ -123,6 +130,120 @@ def test_environment_factory_is_import_safe_without_speech_configuration() -> No
     providers = voice_providers_from_environment(lambda _: None)
     assert providers.speech is None
     assert [provider.kind for provider in providers.phone] == ["bland"]
+
+
+class _SpeechContent:
+    def __init__(self, *chunks: bytes) -> None:
+        self._chunks = chunks
+
+    async def iter_chunked(self, size: int) -> AsyncIterator[bytes]:
+        del size
+        for chunk in self._chunks:
+            yield chunk
+
+
+class _SpeechResponse:
+    def __init__(self, status: int, *chunks: bytes) -> None:
+        self.status = status
+        self.content = _SpeechContent(*chunks)
+
+
+class _SpeechRequestContext:
+    def __init__(self, response: _SpeechResponse) -> None:
+        self._response = response
+
+    async def __aenter__(self) -> _SpeechResponse:
+        return self._response
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+
+class _SpeechHttp:
+    def __init__(self, responses: list[_SpeechResponse], transcript: object) -> None:
+        self.responses = responses
+        self.transcript = transcript
+        self.requests: list[tuple[str, str, dict[str, object]]] = []
+        self.closed = False
+
+    def open(self, method: str, path: str, **values: object) -> _SpeechRequestContext:
+        self.requests.append((method, path, values))
+        return _SpeechRequestContext(self.responses.pop(0))
+
+    async def json(self, method: str, path: str, **values: object) -> tuple[int, object]:
+        self.requests.append((method, path, values))
+        return 200, self.transcript
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+async def test_connection_speech_adapter_uses_bounded_offline_transport(
+    monkeypatch: Any,
+) -> None:
+    key = secrets.token_urlsafe(24)
+    provider = ConnectionSpeechProvider(
+        ProviderConfig(
+            "openai_compatible",
+            "speech-model",
+            "https://speech.example.test/v1",
+            key,
+        )
+    )
+    http = _SpeechHttp(
+        [
+            _SpeechResponse(
+                200,
+                json.dumps(
+                    {
+                        "voices": [
+                            {"id": "voice-one", "name": "Voice one"},
+                            {"id": "voice-one", "name": "Duplicate"},
+                            {"id": "bad\nvoice"},
+                        ]
+                    }
+                ).encode(),
+            ),
+            _SpeechResponse(200, b"audio-one", b"audio-two"),
+        ],
+        {"text": " heard words "},
+    )
+    provider._http = cast(_Http, http)
+
+    assert await provider.voices("speech-model") == (VoiceOption("voice-one", "Voice one"),)
+    assert await provider.transcribe(b"audio", "audio/wav", "speech-model") == "heard words"
+    spoken = [
+        chunk
+        async for chunk in provider.speak(
+            SpeechRequest("speech-model", "voice-one", "wav", "Read this")
+        )
+    ]
+    assert spoken == [b"audio-one", b"audio-two"]
+    assert [request[:2] for request in http.requests] == [
+        ("GET", "audio/voices"),
+        ("POST", "audio/transcriptions"),
+        ("POST", "audio/speech"),
+    ]
+    for _, _, values in http.requests:
+        headers = values.get("headers")
+        assert isinstance(headers, dict)
+        assert headers.get("Authorization") == f"Bearer {key}"
+
+    monkeypatch.setattr(voice_provider_module, "_MAX_AUDIO", 4)
+    http.responses.append(_SpeechResponse(200, b"abc", b"de"))
+    try:
+        _ = [
+            chunk
+            async for chunk in provider.speak(
+                SpeechRequest("speech-model", "voice-one", "wav", "Read this")
+            )
+        ]
+    except VoiceProviderError as error:
+        assert "too much audio" in str(error)
+    else:
+        raise AssertionError("oversized speech audio should fail closed")
+    await provider.close()
+    assert http.closed
 
 
 class _Resolver:

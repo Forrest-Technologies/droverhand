@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass
+from typing import TypeGuard
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import aiohttp
 
+from drover.providers import ProviderConfig
 from drover.providers.transport import ValidatedResolver
 from drover.voice.protocols import (
     LiveCallProvider,
@@ -25,6 +28,53 @@ from drover.voice.protocols import (
 
 _MAX_JSON = 4 * 1024 * 1024
 _MAX_AUDIO = 64 * 1024 * 1024
+_HOSTED_SPEECH = (
+    "alloy",
+    "ash",
+    "ballad",
+    "coral",
+    "echo",
+    "fable",
+    "nova",
+    "onyx",
+    "sage",
+    "shimmer",
+    "verse",
+    "marin",
+    "cedar",
+)
+_LEGACY_SPEECH = ("alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer")
+_KOKORO = (
+    "af_heart",
+    "af_bella",
+    "af_nicole",
+    "af_aoede",
+    "af_kore",
+    "af_sarah",
+    "af_nova",
+    "af_sky",
+    "af_alloy",
+    "af_jessica",
+    "af_river",
+    "am_michael",
+    "am_fenrir",
+    "am_puck",
+    "am_echo",
+    "am_eric",
+    "am_liam",
+    "am_onyx",
+    "am_adam",
+    "bf_emma",
+    "bf_isabella",
+    "bf_alice",
+    "bf_lily",
+    "bm_george",
+    "bm_fable",
+    "bm_lewis",
+    "bm_daniel",
+)
+_ORPHEUS = ("autumn", "diana", "hannah", "austin", "daniel", "troy")
+_GROK = ("eve", "ara", "leo", "rex", "sal")
 
 
 class VoiceProviderError(RuntimeError):
@@ -183,6 +233,93 @@ class OperatorSpeechProvider:
         for client in (self._speech, self._transcription):
             if client is not None:
                 await client.close()
+
+
+class ConnectionSpeechProvider:
+    def __init__(self, config: ProviderConfig) -> None:
+        if config.kind not in {"openai", "openai_compatible"}:
+            raise VoiceProviderError(
+                "This server has no speech adapter for that connection.", status=409
+            )
+        address = "https://api.openai.com/v1/" if config.kind == "openai" else config.base_url
+        if address is None:
+            raise VoiceProviderError("The speech connection has no address.", status=409)
+        self._http = _Http(address, allow_private=config.allow_private_network)
+        self._key = config.api_key
+        self._address = address
+
+    async def voices(self, model: str) -> tuple[VoiceOption, ...]:
+        headers = _provider_headers(self._key)
+        try:
+            async with self._http.open("GET", "audio/voices", headers=headers) as response:
+                if response.status in {404, 405, 501}:
+                    await _bounded(response, _MAX_JSON)
+                    return _known_speech_voices(self._address, model)
+                body = await _bounded(response, 1024 * 1024)
+                if response.status >= 400:
+                    raise _provider_status(response.status)
+        except VoiceProviderError:
+            raise
+        except (aiohttp.ClientError, OSError, TimeoutError) as error:
+            raise VoiceProviderError("The voice provider could not be reached.") from error
+        try:
+            value = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise VoiceProviderError("The voice provider returned an invalid answer.") from error
+        listed = _read_voices(value)
+        return listed or _known_speech_voices(self._address, model)
+
+    async def transcribe(self, audio: bytes, media_type: str, model: str) -> str:
+        form = aiohttp.FormData()
+        form.add_field("model", model)
+        form.add_field("response_format", "json")
+        form.add_field("file", audio, filename=_audio_name(media_type), content_type=media_type)
+        status, value = await self._http.json(
+            "POST",
+            "audio/transcriptions",
+            headers=_provider_headers(self._key),
+            data=form,
+        )
+        if status >= 400:
+            raise _provider_status(status)
+        text = value.get("text") if isinstance(value, dict) else None
+        if not isinstance(text, str) or len(text) > 1_000_000:
+            raise VoiceProviderError("The transcription provider returned an invalid answer.")
+        return text.strip()
+
+    async def speak(self, request: SpeechRequest) -> AsyncGenerator[bytes]:
+        total = 0
+        try:
+            async with self._http.open(
+                "POST",
+                "audio/speech",
+                headers=_provider_headers(self._key),
+                json_body={
+                    "model": request.model,
+                    "voice": request.voice,
+                    "input": request.text,
+                    "response_format": request.format,
+                },
+            ) as response:
+                if response.status >= 400:
+                    await _bounded(response, _MAX_JSON)
+                    raise _provider_status(response.status)
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    total += len(chunk)
+                    if total > _MAX_AUDIO:
+                        raise VoiceProviderError("The speech provider returned too much audio.")
+                    yield chunk
+        except VoiceProviderError:
+            raise
+        except (aiohttp.ClientError, OSError, TimeoutError) as error:
+            raise VoiceProviderError("The speech provider could not be reached.") from error
+
+    async def live_sample(self, model: str, voice: str | None) -> bytes:
+        del model, voice
+        raise VoiceProviderError("No live voice provider is configured.", status=409)
+
+    async def close(self) -> None:
+        await self._http.close()
 
 
 class SimliHttpProvider:
@@ -416,6 +553,90 @@ def _name(value: str | None, label: str) -> str:
 def _optional(value: str | None) -> str | None:
     text = value.strip() if value else ""
     return text or None
+
+
+def _provider_headers(key: str | None) -> dict[str, str] | None:
+    return {"Authorization": f"Bearer {key}"} if key else None
+
+
+def _provider_status(status: int) -> VoiceProviderError:
+    if status in {401, 403}:
+        return VoiceProviderError("The voice provider rejected the connection key.")
+    if status == 429:
+        return VoiceProviderError("The voice provider is limiting requests. Try again later.")
+    return VoiceProviderError("The voice provider refused the request.")
+
+
+def _read_voices(value: object) -> tuple[VoiceOption, ...]:
+    if isinstance(value, dict):
+        raw = value.get("voices")
+        if not isinstance(raw, list):
+            raw = value.get("data")
+    else:
+        raw = value
+    if not isinstance(raw, list):
+        return ()
+    voices: list[VoiceOption] = []
+    seen: set[str] = set()
+    for item in raw:
+        identifier: object
+        name: object
+        if isinstance(item, str):
+            identifier, name = item, item
+        elif isinstance(item, dict):
+            identifier = item.get("id") or item.get("voice_id") or item.get("name")
+            name = item.get("name")
+        else:
+            continue
+        if not _safe_voice_field(identifier) or identifier in seen:
+            continue
+        shown = name if _safe_voice_field(name) else identifier
+        voices.append(VoiceOption(identifier, shown))
+        seen.add(identifier)
+        if len(voices) == 2_000:
+            break
+    return tuple(voices)
+
+
+def _safe_voice_field(value: object) -> TypeGuard[str]:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 200
+        and not any(unicodedata.category(character) == "Cc" for character in value)
+    )
+
+
+def _known_speech_voices(address: str, model: str) -> tuple[VoiceOption, ...]:
+    values: tuple[str, ...]
+    name = model.casefold()
+    host = (urlsplit(address).hostname or "").casefold()
+    if host.endswith("x.ai") or name.startswith("grok"):
+        values = _GROK
+    elif "kokoro" in name:
+        values = _KOKORO
+    elif "orpheus" in name:
+        values = _ORPHEUS
+    elif host == "api.openai.com" and (name == "tts-1" or name.startswith("tts-1-")):
+        values = _LEGACY_SPEECH
+    elif name.startswith("tts-") or "-tts" in name:
+        values = _HOSTED_SPEECH
+    else:
+        values = ()
+    return tuple(VoiceOption(value, value) for value in values)
+
+
+def _audio_name(media_type: str) -> str:
+    return {
+        "audio/wav": "speech.wav",
+        "audio/x-wav": "speech.wav",
+        "audio/wave": "speech.wav",
+        "audio/mpeg": "speech.mp3",
+        "audio/mp3": "speech.mp3",
+        "audio/mp4": "speech.m4a",
+        "audio/m4a": "speech.m4a",
+        "audio/x-m4a": "speech.m4a",
+        "audio/ogg": "speech.ogg",
+    }.get(media_type, "speech.webm")
 
 
 def _bland_status(status: int) -> None:

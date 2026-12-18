@@ -12,10 +12,17 @@ from uuid import UUID
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
+from drover.models.discovery import provider_config
 from drover.policy import Policy
+from drover.providers import ProviderError
+from drover.vault import Vault
 from drover.voice.contracts import LiveSampleRequest, VoiceChoice, VoiceSettingsRequest
-from drover.voice.protocols import LiveCallProvider, SpeechRequest
-from drover.voice.providers import OperatorSpeechProvider, VoiceProviderError
+from drover.voice.protocols import LiveCallProvider, SpeechProvider, SpeechRequest
+from drover.voice.providers import (
+    ConnectionSpeechProvider,
+    OperatorSpeechProvider,
+    VoiceProviderError,
+)
 
 _AUDIO_TYPES = frozenset(
     {
@@ -55,11 +62,13 @@ class VoiceService:
     def __init__(
         self,
         pool: DatabasePool,
+        vault: Vault,
         policy: Policy,
         speech: OperatorSpeechProvider | None,
         realtime: LiveCallProvider | None,
     ) -> None:
         self._pool = pool
+        self._vault = vault
         self._policy = policy
         self._speech = speech
         self._realtime = realtime
@@ -146,9 +155,20 @@ class VoiceService:
         )
         if candidate is None:
             raise Problem(404, "That model is not marked for speech in this space.")
-        if not candidate.server or self._speech is None:
-            raise Problem(409, "This model's speech adapter is not available on this server.")
-        return [{"id": item.id, "name": item.name} for item in await self._speech.voices(name)]
+        provider, owned = await self._speech_provider(
+            space,
+            user,
+            candidate,
+            "text_to_speech",
+            "speech",
+        )
+        try:
+            return [{"id": item.id, "name": item.name} for item in await provider.voices(name)]
+        except VoiceProviderError as error:
+            raise Problem(error.status, str(error)) from error
+        finally:
+            if owned:
+                await provider.close()
 
     async def transcribe(
         self, space: UUID, user: UUID, audio: bytes, media_type: str | None
@@ -162,11 +182,20 @@ class VoiceService:
         if len(audio) > maximum:
             raise Problem(413, f"A recording may be at most {maximum} bytes.")
         candidate, _ = await self._selected(space, user, "listen")
-        provider = self._server_provider(candidate, "transcription")
+        provider, owned = await self._speech_provider(
+            space,
+            user,
+            candidate,
+            "speech_to_text",
+            "transcription",
+        )
         try:
             return await provider.transcribe(audio, content_type, candidate.model)
         except VoiceProviderError as error:
             raise Problem(error.status, str(error)) from error
+        finally:
+            if owned:
+                await provider.close()
 
     async def prepare_speech(
         self,
@@ -182,7 +211,11 @@ class VoiceService:
     ) -> tuple[str, AsyncIterator[bytes]]:
         if (message_id is None) == (text is None):
             raise Problem(400, "Give a message or text to read aloud, but not both.")
-        words = text if text is not None else await self._message_text(space, user, message_id)
+        if message_id is not None and (connection_id is not None or model is not None):
+            raise Problem(400, "A model to try reads sample text, named with its connection.")
+        words = (
+            text.strip() if text is not None else await self._message_text(space, user, message_id)
+        )
         if not words or not words.strip():
             raise Problem(400, "Give text to read aloud.")
         maximum = _limit(self._policy.values["MaxReadAloudCharacters"])
@@ -209,15 +242,44 @@ class VoiceService:
         else:
             candidate, chosen_voice = await self._selected(space, user, "speak")
             voice = voice or chosen_voice
-        provider = self._server_provider(candidate, "speech")
-        request = SpeechRequest(candidate.model, _voice(voice), output, words)
+        spoken = _voice(voice)
+        provider, owned = await self._speech_provider(
+            space,
+            user,
+            candidate,
+            "text_to_speech",
+            "speech",
+        )
+        if spoken is None:
+            try:
+                choices = await provider.voices(candidate.model)
+            except VoiceProviderError as error:
+                if owned:
+                    await provider.close()
+                raise Problem(error.status, str(error)) from error
+            spoken = choices[0].id if choices else None
+        if spoken is None:
+            if owned:
+                await provider.close()
+            raise Problem(
+                409, "This speech model lists no voices. Choose a voice in the voice settings."
+            )
+        request = SpeechRequest(candidate.model, spoken, output, words)
         stream = provider.speak(request)
         try:
             first = await anext(stream)
         except StopAsyncIteration as error:
+            if owned:
+                await provider.close()
             raise Problem(502, "The speech provider returned no audio.") from error
         except VoiceProviderError as error:
+            if owned:
+                await provider.close()
             raise Problem(error.status, str(error)) from error
+        except BaseException:
+            if owned:
+                await provider.close()
+            raise
 
         async def started() -> AsyncIterator[bytes]:
             yield first
@@ -226,6 +288,8 @@ class VoiceService:
                     yield chunk
             finally:
                 await stream.aclose()
+                if owned:
+                    await provider.close()
 
         return media_type, started()
 
@@ -262,18 +326,65 @@ class VoiceService:
     async def _selected(self, space: UUID, user: UUID, slot: str) -> tuple[Candidate, str | None]:
         candidates, settings = await self._load(space, user)
         choice = settings.get(slot)
-        selected = _find(candidates[slot], choice) if isinstance(choice, dict) else None
-        if selected is None:
-            selected = candidates[slot][0] if candidates[slot] else None
+        explicit = _find(candidates[slot], choice) if isinstance(choice, dict) else None
+        selected = explicit or next(
+            (
+                candidate
+                for candidate in candidates[slot]
+                if candidate.status not in {"failed", "disabled"}
+            ),
+            None,
+        )
         if selected is None:
             raise Problem(409, f"No model is available for {slot} in this space.")
-        voice = choice.get("voice") if isinstance(choice, dict) and selected else None
+        voice = choice.get("voice") if isinstance(choice, dict) and explicit is not None else None
         return selected, voice if isinstance(voice, str) else selected.default_voice
 
-    def _server_provider(self, candidate: Candidate, label: str) -> OperatorSpeechProvider:
-        if not candidate.server or self._speech is None:
-            raise Problem(409, f"This model's {label} adapter is not available on this server.")
-        return self._speech
+    async def _speech_provider(
+        self,
+        space: UUID,
+        user: UUID,
+        candidate: Candidate,
+        capability: str,
+        label: str,
+    ) -> tuple[SpeechProvider, bool]:
+        if candidate.server:
+            if self._speech is None:
+                raise Problem(409, f"This model's {label} adapter is not available on this server.")
+            return self._speech, False
+        if candidate.connection_id is None or candidate.kind not in {
+            "openai",
+            "openai_compatible",
+        }:
+            raise Problem(409, "This server has no speech adapter for that connection.")
+        async with self._scope(space, user).begin() as work:
+            row = await work.connection.fetchrow(
+                """SELECT c.* FROM model_connections c
+                JOIN model_catalog m ON m.model_connection_id=c.id
+                WHERE c.id=$1 AND m.model=$2 AND m.state='available'
+                  AND coalesce((m.operator_capabilities->>$3)::boolean,
+                               (m.capabilities->>$3)::boolean,false)""",
+                candidate.connection_id,
+                candidate.model,
+                capability,
+            )
+            if row is None:
+                raise Problem(409, "That speech model is no longer available.")
+            try:
+                config = await provider_config(
+                    work,
+                    space,
+                    row,
+                    self._vault,
+                    candidate.model,
+                    self._policy,
+                )
+            except (ProviderError, ValueError) as error:
+                raise Problem(409, f"This model's {label} connection is not ready.") from error
+        try:
+            return ConnectionSpeechProvider(config), True
+        except VoiceProviderError as error:
+            raise Problem(error.status, str(error)) from error
 
     async def _load(
         self, space: UUID, user: UUID

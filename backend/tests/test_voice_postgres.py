@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import AsyncGenerator, AsyncIterator
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -18,10 +19,12 @@ from drover.accounts.service import Accounts
 from drover.connectors.auth import ConnectorAuthentication, ConnectorIdentity
 from drover.connectors.contracts import PairConnectorRequest
 from drover.connectors.service import Connectors
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantContext, TenantScope, tenant_scope_is_open
 from drover.http import Boundary, Problem, problem_reply
 from drover.policy import DEFAULT
+from drover.providers import ProviderConfig
 from drover.vault import Vault
+from drover.voice import service as voice_service_module
 from drover.voice.cellular import CellularQueue, cellular_routes
 from drover.voice.protocols import (
     CellularOffer,
@@ -79,6 +82,37 @@ class SyntheticSpeech(OperatorSpeechProvider):
 
     async def close(self) -> None:
         return None
+
+
+class SyntheticConnectionSpeech:
+    instances: ClassVar[list[SyntheticConnectionSpeech]] = []
+
+    def __init__(self, config: ProviderConfig) -> None:
+        assert not tenant_scope_is_open()
+        self.config = config
+        self.transcriptions: list[tuple[bytes, str, str]] = []
+        self.speeches: list[SpeechRequest] = []
+        self.closed = False
+        self.instances.append(self)
+
+    async def voices(self, model: str) -> tuple[VoiceOption, ...]:
+        assert model == "speech-model"
+        return (VoiceOption("voice-one", "Voice one"), VoiceOption("voice-two", "Voice two"))
+
+    async def transcribe(self, audio: bytes, media_type: str, model: str) -> str:
+        self.transcriptions.append((audio, media_type, model))
+        return "connected words"
+
+    async def speak(self, request: SpeechRequest) -> AsyncGenerator[bytes]:
+        self.speeches.append(request)
+        yield b"connected-first"
+        yield b"-second"
+
+    async def live_sample(self, model: str, voice: str | None) -> bytes:
+        raise AssertionError((model, voice))
+
+    async def close(self) -> None:
+        self.closed = True
 
 
 class SyntheticRealtime:
@@ -178,7 +212,7 @@ def _app(
 
 async def _seed(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
-) -> tuple[Identity, Identity, UUID, UUID]:
+) -> tuple[Identity, Identity, UUID, UUID, UUID]:
     accounts = Accounts(app_pool)
     owner = await accounts.create_first(f"{uuid4()}@voice.test", "Owner", secrets.token_urlsafe(24))
     member = await accounts.register(
@@ -195,6 +229,7 @@ async def _seed(
         member.user_id,
     )
     connection = uuid4()
+    speech = uuid4()
     failed = uuid4()
     await database.executemany(
         """INSERT INTO model_connections
@@ -202,6 +237,7 @@ async def _seed(
         VALUES($1,$2,$3,'gemini','none','space',$4,NULL)""",
         [
             (connection, space, "Realtime", "ready"),
+            (speech, space, "Speech", "ready"),
             (failed, space, "Unavailable", "failed"),
         ],
     )
@@ -225,14 +261,50 @@ async def _seed(
         space,
         failed,
     )
-    return owner, member, space, connection
+    await database.execute(
+        """UPDATE model_connections
+        SET kind='openai_compatible',base_url='https://speech.example.test/v1'
+        WHERE id=$1""",
+        speech,
+    )
+    await database.execute(
+        """INSERT INTO model_catalog
+        (space_id,model_connection_id,model,display_name,state,capabilities,
+         operator_capabilities,last_seen_at)
+        VALUES($1,$2,'speech-model','Speech','available','{}',
+               '{"speech_to_text":true,"text_to_speech":true}',now())""",
+        space,
+        speech,
+    )
+    return owner, member, space, connection, speech
 
 
 async def test_voice_http_settings_options_and_provider_calls(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    owner, member, space, connection = await _seed(database, app_pool)
+    owner, member, space, connection, speech_connection = await _seed(database, app_pool)
     vault = Vault([secrets.token_bytes(32)])
+    connection_key = secrets.token_urlsafe(32)
+    async with TenantScope(app_pool.raw_pool, TenantContext(space, owner.user_id)).begin() as work:
+        secret = await vault.store(
+            work,
+            space,
+            owner.user_id,
+            "model_key",
+            connection_key,
+        )
+        await work.connection.execute(
+            "UPDATE model_connections SET auth_kind='api_key',secret_id=$2 WHERE id=$1",
+            speech_connection,
+            secret,
+        )
+        await work.commit()
+    SyntheticConnectionSpeech.instances.clear()
+    monkeypatch.setattr(
+        voice_service_module,
+        "ConnectionSpeechProvider",
+        SyntheticConnectionSpeech,
+    )
     speech = SyntheticSpeech()
     realtime = SyntheticRealtime()
     providers = VoiceProviders(
@@ -261,15 +333,17 @@ async def test_voice_http_settings_options_and_provider_calls(
             "failed-live",
         ]
         assert body["listen"]["selected"] == {
-            "connectionId": None,
-            "connectionName": "This server",
-            "model": "server-stt",
+            "connectionId": str(speech_connection),
+            "connectionName": "Speech",
+            "model": "speech-model",
             "voice": None,
-            "isServer": True,
+            "isServer": False,
             "isPrivateAddress": False,
             "automatic": True,
         }
-        assert body["speak"]["selected"]["voice"] == "heart"
+        assert body["speak"]["selected"]["model"] == "speech-model"
+        assert body["speak"]["selected"]["voice"] is None
+        assert body["speak"]["sources"][-1]["connectionName"] == "This server"
         assert body["cellular"]["selected"] is None
         assert [source["model"] for source in body["cellular"]["sources"]] == ["gemini-live"]
 
@@ -278,9 +352,14 @@ async def test_voice_http_settings_options_and_provider_calls(
             "model": "gemini-live",
             "voice": "Kore",
         }
+        speech_selected = {
+            "connectionId": str(speech_connection),
+            "model": "speech-model",
+            "voice": "voice-one",
+        }
         saved = await client.put(
             f"{path}/settings",
-            json={"listen": None, "speak": None, "live": selected},
+            json={"listen": speech_selected, "speak": speech_selected, "live": selected},
         )
         assert saved.status_code == 200
         assert (
@@ -309,12 +388,20 @@ async def test_voice_http_settings_options_and_provider_calls(
             {"id": "Kore", "name": "Kore"},
             {"id": "Aoede", "name": "Aoede"},
         ]
+        connected_voices = await client.get(
+            f"{path}/voices",
+            params={"connectionId": str(speech_connection), "model": "speech-model"},
+        )
+        assert connected_voices.json() == [
+            {"id": "voice-one", "name": "Voice one"},
+            {"id": "voice-two", "name": "Voice two"},
+        ]
 
         transcript = await client.post(
             f"{path}/transcribe", content=b"audio", headers={"content-type": "audio/wav"}
         )
-        assert transcript.json() == {"text": "heard words"}
-        assert speech.transcriptions == [(b"audio", "audio/wav", "server-stt")]
+        assert transcript.json() == {"text": "connected words"}
+        assert speech.transcriptions == []
         assert (
             await client.post(
                 f"{path}/transcribe", content=b"not audio", headers={"content-type": "text/plain"}
@@ -326,10 +413,10 @@ async def test_voice_http_settings_options_and_provider_calls(
             json={"text": "Read this", "voice": "heart", "format": "wav"},
         )
         assert spoken.status_code == 200
-        assert spoken.content == b"firstsecond"
+        assert spoken.content == b"connected-first-second"
         assert spoken.headers["content-type"] == "audio/wav"
         assert spoken.headers["cache-control"] == "no-store"
-        assert speech.speeches[0].voice == "heart"
+        assert speech.speeches == []
         assert (
             await client.post(
                 f"{path}/speak",
@@ -351,6 +438,52 @@ async def test_voice_http_settings_options_and_provider_calls(
             (space, owner.user_id, connection, "gemini-live", "Kore"),
             (space, owner.user_id, connection, "gemini-live", "Kore"),
         ]
+        assert SyntheticConnectionSpeech.instances
+        assert all(
+            provider.config.api_key == connection_key
+            for provider in SyntheticConnectionSpeech.instances
+        )
+        assert all(
+            connection_key not in repr(provider.config)
+            for provider in SyntheticConnectionSpeech.instances
+        )
+        assert all(provider.closed for provider in SyntheticConnectionSpeech.instances)
+        assert any(provider.transcriptions for provider in SyntheticConnectionSpeech.instances)
+        assert any(provider.speeches for provider in SyntheticConnectionSpeech.instances)
+
+        before_disable = len(SyntheticConnectionSpeech.instances)
+        await database.execute(
+            "UPDATE model_connections SET secret_id=NULL WHERE id=$1", speech_connection
+        )
+        assert (
+            await client.post(
+                f"{path}/transcribe", content=b"audio", headers={"content-type": "audio/wav"}
+            )
+        ).status_code == 409
+        assert len(SyntheticConnectionSpeech.instances) == before_disable
+
+        await database.execute(
+            "UPDATE model_connections SET secret_id=$2 WHERE id=$1", speech_connection, secret
+        )
+        await database.execute(
+            "UPDATE model_connections SET status='disabled' WHERE id=$1", speech_connection
+        )
+        assert (
+            await client.post(
+                f"{path}/transcribe", content=b"audio", headers={"content-type": "audio/wav"}
+            )
+        ).status_code == 409
+        assert len(SyntheticConnectionSpeech.instances) == before_disable
+        reset = await client.put(
+            f"{path}/settings",
+            json={"listen": None, "speak": None, "live": selected},
+        )
+        assert reset.status_code == 200
+        server_transcript = await client.post(
+            f"{path}/transcribe", content=b"server", headers={"content-type": "audio/wav"}
+        )
+        assert server_transcript.json() == {"text": "heard words"}
+        assert speech.transcriptions == [(b"server", "audio/wav", "server-stt")]
 
         await database.execute(
             "UPDATE model_connections SET status='disabled' WHERE id=$1", connection
@@ -364,7 +497,7 @@ async def test_voice_http_settings_options_and_provider_calls(
 async def test_avatar_http_keys_are_validated_encrypted_and_disconnected(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
-    owner, member, space, _ = await _seed(database, app_pool)
+    owner, member, space, _, _ = await _seed(database, app_pool)
     vault = Vault([secrets.token_bytes(32)])
     simli = SyntheticSimli()
     talking = SyntheticTalkingAvatar()
@@ -423,7 +556,7 @@ async def test_avatar_http_keys_are_validated_encrypted_and_disconnected(
 async def test_cellular_http_poll_offer_and_readiness_require_current_connector(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
-    owner, _, space, connection = await _seed(database, app_pool)
+    owner, _, space, connection, _ = await _seed(database, app_pool)
     tickets = Tickets([Fernet.generate_key()])
     service = Connectors(app_pool, DEFAULT)
     pairing = await service.create_pairing(space, owner.user_id)
@@ -466,6 +599,7 @@ async def test_cellular_http_poll_offer_and_readiness_require_current_connector(
             "expiresAt": offer.expires_at,
         }
         assert (await client.get(f"{path}/call", headers=headers)).status_code == 426
+        assert (await client.get(f"{path}/media", headers=headers)).status_code == 426
         assert (
             await client.get(f"{path}/offer", headers=headers | {"origin": "https://evil.test"})
         ).status_code == 403
