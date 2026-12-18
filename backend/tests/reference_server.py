@@ -519,6 +519,7 @@ async def compare_attention(
     assert same_response(await dotnet.get(target), await py.get(target), 200)
     await compare_secret_cancellation(database, dotnet, py, space, run)
     await compare_computer_decisions(database, dotnet, py, space, run)
+    await compare_waiting(database, dotnet, py, space, run)
 
 
 async def compare_secret_cancellation(
@@ -829,3 +830,70 @@ async def compare_computer_decisions(
             await database.execute(
                 "DELETE FROM connector_thread_approvals WHERE connector_id=$1", device
             )
+
+
+async def compare_waiting(
+    database: asyncpg.Connection[asyncpg.Record],
+    dotnet: httpx.AsyncClient,
+    py: httpx.AsyncClient,
+    space: str,
+    run: UUID,
+) -> None:
+    """Read tied wait timestamps across the page boundary, including legacy null arguments."""
+    await database.execute("UPDATE runs SET waiting_since=now() WHERE id=$1", run)
+    message = uuid4()
+    expected = "a" * 199 + "🌻"
+    await database.execute(
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts)
+           SELECT $1,space_id,principal_user_id,thread_id,1,'user',principal_user_id,$3::jsonb
+           FROM runs WHERE id=$2""",
+        message,
+        run,
+        json.dumps(
+            [
+                {"type": "text", "text": "  "},
+                {"type": "text", "text": "\n " + expected + "extra\nignored"},
+            ]
+        ),
+    )
+    await database.execute("UPDATE runs SET trigger_message_id=$1 WHERE id=$2", message, run)
+    identifiers = sorted(uuid4() for _ in range(31))
+    await database.execute(
+        """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,
+               tool_name,arguments,status,is_error)
+           SELECT item.id,r.space_id,r.principal_user_id,r.id,r.thread_id,t.id,
+               t.name, CASE WHEN item.n=31 THEN 'null'::jsonb ELSE jsonb_build_object('number',item.n) END,
+               'pending_approval',false
+           FROM runs r CROSS JOIN unnest($2::uuid[]) WITH ORDINALITY item(id,n)
+           JOIN tools t ON t.name=CASE WHEN item.n=1 THEN 'computer.ask_secret' ELSE 'local.run' END
+           WHERE r.id=$1 AND t.space_id=r.space_id AND t.source_kind='builtin'""",
+        run,
+        identifiers,
+    )
+    path = space + "/runs/waiting"
+    first, second = await dotnet.get(path), await py.get(path)
+    assert same_response(first, second, 200), differences(first.json(), second.json())
+    page = first.json()
+    assert len(page["calls"]) == 30 and page["calls"][0]["kind"] == "secret"
+    assert page["next"].endswith("." + identifiers[29].hex)
+    for cursor in (page["next"], "0." + UUID(int=0).hex):
+        first, second = (
+            await dotnet.get(path, params={"after": cursor}),
+            await py.get(path, params={"after": cursor}),
+        )
+        assert same_response(first, second, 200), differences(first.json(), second.json())
+        if cursor == page["next"]:
+            assert first.json()["next"] is None
+            assert [entry["id"] for entry in first.json()["calls"]] == [str(identifiers[-1])]
+        else:
+            assert equal(first.json(), page)
+    for suffix in ("?after=invalid", "?after=3155378976000000000." + identifiers[0].hex):
+        assert same_response(await dotnet.get(path + suffix), await py.get(path + suffix), 400)
+    for query in ("?waitingForMe=true", "?outcome=waiting&started=message"):
+        path = space + "/runs" + query
+        first, second = await dotnet.get(path), await py.get(path)
+        assert same_response(first, second, 200), differences(first.json(), second.json())
+        assert any(
+            entry["id"] == str(run) and entry["waitingForCaller"] and entry["asked"] == expected
+            for entry in first.json()["runs"]
+        )

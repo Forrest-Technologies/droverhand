@@ -120,7 +120,9 @@ async def _seed(database: asyncpg.Connection[Any], *, status: str = "completed")
         seed.space_id,
         seed.user_id,
         seed.thread_id,
-        json.dumps([{"type": "text", "text": "Please run this\nignored"}]),
+        json.dumps(
+            [{"type": "text", "text": "  "}, {"type": "text", "text": "Please run this\nignored"}]
+        ),
     )
     await database.execute(
         """
@@ -319,6 +321,9 @@ async def test_waiting_calls_keep_typed_takeover_contract(
     assert waiting.calls[0].kind == "takeover"
     assert waiting.calls[0].arguments == '{"reason": "help"}'
     assert waiting.next is None
+    await database.execute("UPDATE tool_calls SET arguments='null'::jsonb WHERE id=$1", call_id)
+    legacy = await Runs(app_pool).waiting(seed.space_id, seed.user_id, True, None)
+    assert legacy.calls[0].arguments == "{}"
 
 
 async def test_postgres_notifications_are_bounded_wakeups(

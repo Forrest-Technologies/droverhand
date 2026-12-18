@@ -110,10 +110,11 @@ def _asked(parts: str | None) -> str | None:
         if (
             isinstance(part, dict)
             and part.get("type") == "text"
-            and isinstance(part.get("text"), str)
+            and isinstance(text := part.get("text"), str)
         ):
-            lines = [line.strip() for line in part["text"].splitlines() if line.strip()]
-            return lines[0][:200] if lines else None
+            for line in text.split("\n"):
+                if stripped := line.strip():
+                    return stripped[:200]
     return None
 
 
@@ -372,7 +373,7 @@ class Runs:
             botName=row["bot_name"],
             toolName=tool,
             toolTitle=row["title"],
-            arguments=row["arguments"] or "{}",
+            arguments="{}" if row["arguments"] in (None, "null") else row["arguments"],
             kind=kind,
             since=row["since"],
         )
