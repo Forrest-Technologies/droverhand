@@ -146,8 +146,20 @@ class Governor:
             (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM bot_initiative i
                 WHERE i.bot_id=b.id AND i.audience_user_id=$2 AND i.level='off')) AS plans,
             NOT EXISTS (SELECT 1 FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id
-                WHERE a.descendant_bot_id=b.id AND x.tool_id=t.id AND x.review_state<>'current') AS reviewed
-            FROM effective_grants($1) g JOIN tools t ON t.id=g.tool_id
+                WHERE a.descendant_bot_id=b.id AND x.tool_id=g.tool_id AND x.review_state<>'current') AS reviewed
+            FROM effective_grants($1) g
+            JOIN tools granted ON granted.id=g.tool_id AND granted.source_kind='builtin'
+              AND granted.state='available' AND granted.name<>'local.pilot'
+            JOIN tools t ON t.id=granted.id OR (
+                granted.name='local.look' AND t.name='local.pilot' AND t.space_id=granted.space_id
+                AND EXISTS(SELECT 1 FROM spaces s JOIN decision_connections d ON d.space_id=s.id
+                    WHERE s.id=t.space_id AND d.status='ready'
+                      AND s.settings->>'fast_computer_use'='true')
+                AND EXISTS(SELECT 1 FROM connectors c WHERE c.space_id=t.space_id
+                    AND c.audience_user_id=$2 AND c.screen IS NOT NULL
+                    AND c.paired_at IS NOT NULL AND c.last_seen_at>now()-interval '60 seconds'
+                    AND (NOT c.only_chosen_bots OR EXISTS(SELECT 1 FROM connector_bots cb
+                         WHERE cb.connector_id=c.id AND cb.bot_id=$1))))
             JOIN bots b ON b.id=$1 AND b.status='active' AND b.space_id=t.space_id
             JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$2
             JOIN threads h ON h.id=$3 AND h.bot_id=b.id
@@ -221,6 +233,12 @@ class Governor:
                 current = "ask"
             grant = Grant(row["id"], tool, "ask" if ask or tool.name == "crew.change" else current)
             grants[grant.model_name] = grant
+        # The internal pilot follows the live read-screen grant, including its approval level.
+        if "local_pilot" in grants:
+            look = grants.get("local_look")
+            pilot = grants["local_pilot"]
+            if look is None or look.effect != "allow" or pilot.effect != "allow":
+                del grants["local_pilot"]
         if self.policy.enabled("AllowToolConnections"):
             for key, label, tool, granted in await connected(work, c):
                 force = (

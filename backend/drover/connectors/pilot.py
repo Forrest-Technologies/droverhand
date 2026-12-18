@@ -7,7 +7,7 @@ import json
 import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol, cast
 from uuid import UUID
 
@@ -23,9 +23,10 @@ from drover.connectors.pilot_plan import (
     PilotStep,
 )
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
-from drover.decisions.client import Failure, best, choice, probability
+from drover.decisions.client import KINDS, Failure, best, choice, probability
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
+from drover.files.model_images import fit_for_model
 from drover.http import Problem
 from drover.policy import Policy
 from drover.redaction import redact
@@ -73,12 +74,14 @@ class PreparedPilot:
     context: PilotContext
     plan: PilotPlan
     computer: PilotComputer
+    picture_revision: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class PilotScreen:
     tree: str
     note: str | None = None
+    picture: bytes | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,7 +415,7 @@ class LocalPilot:
             seconds_limit=_limit(self._policy.values["MaxPilotSeconds"]),
         )
         rows = await work.connection.fetch(
-            """SELECT c.id,c.name,c.platform,c.screen,b.name bot_name
+            """SELECT c.id,c.name,c.platform,c.screen,b.name bot_name, d.kind,d.xmin::text revision
                  FROM tool_calls tc
                  JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
                  JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
@@ -422,7 +425,9 @@ class LocalPilot:
                  JOIN decision_connections d ON d.space_id=s.id AND d.status='ready'
                  JOIN connectors c ON c.space_id=r.space_id
                     AND c.audience_user_id=r.principal_user_id
-                 JOIN effective_grants(r.bot_id) own ON own.tool_id=tc.tool_id
+                 JOIN tools sight ON sight.space_id=r.space_id AND sight.source_kind='builtin'
+                  AND sight.name='local.look' AND sight.state='available'
+                 JOIN effective_grants(r.bot_id) own ON own.tool_id=sight.id
                 WHERE tc.id=$1 AND tc.run_id=$2 AND tc.tool_name='local.pilot'
                   AND tc.status='running' AND tc.cleared_at IS NULL
                   AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
@@ -433,7 +438,7 @@ class LocalPilot:
                   AND root.status='running' AND root.cancel_requested_at IS NULL
                   AND root.lease_owner=$6 AND root.attempt=$7
                   AND root.lease_expires_at>clock_timestamp()
-                  AND own.effect IN ('ask','allow')
+                  AND own.effect='allow'
                   AND coalesce((s.settings->>'fast_computer_use')::boolean,false)
                   AND c.paired_at IS NOT NULL AND c.last_seen_at>now()-interval '60 seconds'
                   AND (NOT $9 OR c.allow_routines) AND (NOT $10 OR c.allow_shared)
@@ -478,6 +483,9 @@ class LocalPilot:
             PilotComputer(
                 selected["id"], selected["name"], selected["platform"], selected["bot_name"]
             ),
+            selected["revision"]
+            if selected["kind"] in KINDS and KINDS[selected["kind"]].picture_wire
+            else None,
         )
 
     async def invoke(self, prepared: PreparedPilot) -> ToolOutcome:
@@ -488,10 +496,11 @@ class LocalPilot:
             prepared.context.space,
             prepared.context.user,
         )
+        authority = _DatabaseAuthority(self._pool, prepared, self._policy, decisions)
         runner = PilotRunner(
-            _DatabaseAuthority(self._pool, prepared, self._policy, decisions),
-            _BrokerTransport(self._broker, prepared),
-            _SystemOneDecider(decisions),
+            authority,
+            _BrokerTransport(self._broker, prepared, authority),
+            _SystemOneDecider(decisions, authority, prepared.picture_revision),
         )
         try:
             result = await runner.run(prepared.plan)
@@ -624,16 +633,38 @@ class _DatabaseAuthority:
 
 
 class _BrokerTransport:
-    def __init__(self, broker: ConnectorBroker, prepared: PreparedPilot) -> None:
+    def __init__(
+        self,
+        broker: ConnectorBroker,
+        prepared: PreparedPilot,
+        authority: PilotAuthority | None = None,
+    ) -> None:
+        self._authority = authority
         self._broker = broker
         self._prepared = prepared
 
     async def read(self, window: str) -> PilotScreen:
         computer = self._prepared.computer
         context = self._prepared.context
+        picture = False
+        if self._authority is not None:
+            if (
+                await self._authority.check("local.look", {"window": window, "treeOnly": True})
+                != "allow"
+            ):
+                raise OSError("Screen reading is not authorized.")
+            picture = bool(
+                self._prepared.picture_revision
+                and await self._authority.check("local.look", {"window": window}) == "allow"
+            )
         if computer.platform == "browser":
             request: dict[str, object] = {
-                "action": "read",
+                "action": "pilot",
+                "picture": picture,
+                "steps": [],
+                "settleMs": 0,
+                "side": 1024,
+                "quality": 80,
                 "tab": _tab(window),
                 "bot": computer.bot_name,
                 "botId": str(context.bot),
@@ -646,15 +677,25 @@ class _BrokerTransport:
                 "run": context.run.hex,
                 "conversation": context.thread.hex,
                 "window": window,
-                "treeOnly": True,
+                "treeOnly": not picture,
                 "bot": computer.bot_name,
             }
+            if picture:
+                request.update(side=1024, quality=80)
             kind = "screen_look"
         answer = await self._job(kind, request)
         value = answer.result if isinstance(answer.result, dict) else {}
-        if answer.is_error or not isinstance(value.get("tree"), str):
-            raise OSError("The computer did not return a screen tree.")
-        return PilotScreen(value["tree"][:_MAX_TREE], _note(value))
+        if answer.is_error:
+            raise OSError("The computer refused a screen read.")
+        tree = value.get("tree")
+        frame = None
+        if picture and answer.picture:
+            fitted = await asyncio.to_thread(fit_for_model, answer.picture)
+            if fitted and fitted[1] in {"image/png", "image/jpeg"}:
+                frame = fitted[0]
+        if not isinstance(tree, str) and frame is None:
+            raise OSError("The computer did not return a readable screen.")
+        return PilotScreen(tree[:_MAX_TREE] if isinstance(tree, str) else "", _note(value), frame)
 
     async def act(self, window: str, action: PilotAction) -> PilotActionResult:
         return await self.batch(window, (action,))
@@ -733,8 +774,12 @@ class _BrokerTransport:
 
 
 class _SystemOneDecider:
-    def __init__(self, decisions: Decisions) -> None:
+    def __init__(
+        self, decisions: Decisions, authority: PilotAuthority, revision: str | None
+    ) -> None:
         self._decisions = decisions
+        self._authority = authority
+        self._revision = revision
 
     async def review(
         self, plan: PilotPlan, step: PilotStep, action: PilotAction, screen: PilotScreen
@@ -829,8 +874,16 @@ class _SystemOneDecider:
         *,
         action: str = "",
     ) -> dict[str, object]:
+        if screen.picture is not None and (
+            not self._revision
+            or await self._authority.interrupted()
+            or await self._authority.check("local.look", {"window": plan.window}) != "allow"
+        ):
+            raise Failure("screen access changed")
         snapshot = await self._decisions.snapshot()
-        if snapshot is None:
+        if snapshot is None or (
+            screen.picture is not None and snapshot[0]["revision"] != self._revision
+        ):
             raise Failure("decision model unavailable")
         return await snapshot[1].ask(
             {
@@ -841,6 +894,7 @@ class _SystemOneDecider:
                 "screen": redact(screen.tree)[:_MAX_TREE],
             },
             questions,
+            picture=screen.picture,
         )
 
 
@@ -858,7 +912,9 @@ async def _authority_effect(work: TenantWork, context: PilotContext, tool: str) 
              JOIN tools action ON action.space_id=r.space_id AND action.name=$8
                  AND action.state='available'
              JOIN effective_grants(r.bot_id) target ON target.tool_id=action.id
-             JOIN effective_grants(r.bot_id) own ON own.tool_id=tc.tool_id
+             JOIN tools sight ON sight.space_id=r.space_id AND sight.source_kind='builtin'
+                  AND sight.name='local.look' AND sight.state='available'
+                 JOIN effective_grants(r.bot_id) own ON own.tool_id=sight.id
             WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
               AND tc.cleared_at IS NULL AND tc.tool_name='local.pilot'
               AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
@@ -868,7 +924,7 @@ async def _authority_effect(work: TenantWork, context: PilotContext, tool: str) 
               AND root.status='running' AND root.cancel_requested_at IS NULL
               AND root.lease_owner=$6 AND root.attempt=$7
               AND root.lease_expires_at>clock_timestamp()
-              AND own.effect IN ('ask','allow')
+              AND own.effect='allow'
               AND coalesce((s.settings->>'fast_computer_use')::boolean,false)""",
         context.tool_call,
         context.run,

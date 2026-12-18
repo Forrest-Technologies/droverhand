@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 from test_connectors_postgres import _paired, _seed
 
 from drover.accounts.credentials import Tickets
+from drover.catalog import builtins
 from drover.connectors.broker import ConnectorBroker
 from drover.connectors.contracts import ConnectorJobResultRequest
 from drover.connectors.pilot import (
@@ -24,19 +25,41 @@ from drover.connectors.previews import ScreenPreviews
 from drover.data import DatabasePool
 from drover.decisions.service import Decisions
 from drover.policy import DEFAULT
+from drover.worker.ledger import Claim
+from drover.worker.tools import Governor
 
 
 async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
     seed = await _seed(database)
+    pilot_id = uuid4()
+    definitions = {t.name: t.definitionHash for t in builtins()}
     await database.execute(
-        "UPDATE tools SET name='local.pilot',sensitivity='critical' WHERE id=$1", seed.tool
+        """UPDATE tools SET name='local.look',definition_hash=$2 WHERE id=$1""",
+        seed.tool,
+        definitions["local.look"],
     )
     await database.execute(
-        """UPDATE tool_calls SET tool_name='local.pilot',status='running'
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+           definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+           VALUES($1,$2,'builtin','local.pilot','Pilot','Pilot','{}',
+           $3,'critical','available',now(),now())""",
+        pilot_id,
+        seed.space,
+        definitions["local.pilot"],
+    )
+    await database.execute(
+        """UPDATE tool_calls SET tool_name='local.pilot',tool_id=$2,status='running'
              WHERE id=$1""",
         seed.call,
+        pilot_id,
+    )
+    await database.execute(
+        """INSERT INTO decision_connections (id,space_id,kind,model,status)
+            VALUES($1,$2,'typesafe','test','ready')""",
+        uuid4(),
+        seed.space,
     )
     await database.execute(
         """UPDATE runs SET status='running',status_reason=NULL,lease_owner='worker-1',
@@ -44,6 +67,19 @@ async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
         seed.run,
     )
     paired, _ = await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
+    claim = Claim(
+        seed.run, seed.space, seed.owner, "worker-1", 1, seed.thread, seed.bot, seed.owner
+    )
+    governor = Governor(app_pool, claim)
+    async with claim.begin(app_pool) as work:
+        assert "local_pilot" not in await governor.grants(work)
+    await database.execute(
+        """UPDATE spaces SET settings='{"fast_computer_use":true}' WHERE id=$1""", seed.space
+    )
+    async with claim.begin(app_pool) as work:
+        grants = await governor.grants(work)
+        assert grants["local_pilot"].id == pilot_id
+        assert grants["local_pilot"].effect == grants["local_look"].effect
     worker_previews = ScreenPreviews()
     api_previews = ScreenPreviews()
     worker_broker = ConnectorBroker(app_pool, worker_previews)
@@ -135,6 +171,12 @@ async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
         Decisions(app_pool, DEFAULT, None, seed.space, seed.owner),
     )
     assert await authority.interrupted() is None
+    await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", seed.tool)
+    async with claim.begin(app_pool) as work:
+        assert "local_pilot" not in await governor.grants(work)
+        assert not await api_broker._authorized(
+            work.connection, seed.call, paired.identity.connector_id, False
+        )
     await database.execute(
         """INSERT INTO messages(id,space_id,audience_user_id,thread_id,role,author_user_id,
              parts,steers) VALUES($1,$2,$3,$4,'user',$3,'[]'::jsonb,true)""",

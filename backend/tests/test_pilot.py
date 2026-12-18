@@ -481,3 +481,58 @@ async def test_connector_queue_wire_matches_screen_and_browser_pilot_contracts()
     assert browser_request["action"] == "pilot"
     assert browser_request["tab"] == 9
     assert browser_request["botId"] == str(context.bot)
+
+
+async def test_picture_requires_both_screen_permissions_and_unchanged_provider() -> None:
+    from io import BytesIO
+    from unittest.mock import AsyncMock
+
+    import pytest
+    from PIL import Image
+
+    from drover.connectors.pilot import _SystemOneDecider
+    from drover.decisions.client import Failure
+
+    buffer = BytesIO()
+    Image.new("RGB", (30, 20), "green").save(buffer, format="PNG")
+    image = buffer.getvalue()
+
+    class Pictures(_FixtureBroker):
+        async def wait_result(
+            self, space_id: UUID, user_id: UUID, job_id: UUID, *, timeout_seconds: float
+        ) -> JobResult:
+            return JobResult({"tree": "[next] Continue"}, False, False, picture=image)
+
+    class OnlyTree(_Authority):
+        async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
+            return "allow" if arguments.get("treeOnly") else "refuse"
+
+    broker = Pictures()
+    plan = _plan(routine=False)
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "owner", 1
+    )
+    prepared = PreparedPilot(context, plan, PilotComputer(uuid4(), "Office", "linux", "Bot"), "1")
+    gate = _Authority()
+    transport = _BrokerTransport(cast(ConnectorBroker, broker), prepared, gate)
+    picture = await transport.read(plan.window)
+    assert picture.picture == image and "PNG" not in repr(picture)
+    assert isinstance(broker.request, dict) and broker.request["treeOnly"] is False
+    denied = _BrokerTransport(cast(ConnectorBroker, broker), prepared, OnlyTree())
+    assert (await denied.read(plan.window)).picture is None
+    assert broker.request["treeOnly"] is True
+    decisions = AsyncMock()
+    model = AsyncMock()
+    model.ask.return_value = {}
+    decisions.snapshot.return_value = ({"revision": "2"}, model)
+    decider = _SystemOneDecider(decisions, gate, "1")
+    with pytest.raises(Failure):
+        await decider.complete(plan, plan.steps[0], picture)
+    model.ask.assert_not_awaited()
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    await decider.complete(plan, plan.steps[0], picture)
+    assert model.ask.await_args.kwargs["picture"] == image
+    gate.interruptions.append("steered")
+    with pytest.raises(Failure):
+        await decider.complete(plan, plan.steps[0], picture)
+    model.ask.assert_awaited_once()
