@@ -1,16 +1,25 @@
-import type { Activity, Bot, History, Message } from './client.ts'
+import type { Activity, Bot, History, Message, Signal, Thread } from './client.ts'
+import { createLocalStore, type LocalScope } from './localScope.ts'
+import { builtinThemes } from './palette.ts'
+import { ApiError } from './http.ts'
 import { createSession, type ClientOptions } from './session.ts'
-import { followRun, type RunEnvelope } from './sse.ts'
+import { followRun, followSignals, type RunEnvelope } from './sse.ts'
 import {
     activityOf,
+    appearanceBody,
     applyRunEvent,
     liveRun,
     messagePageLimit,
+    projectAppearance,
     projectBots,
     projectHistory,
     projectMessage,
     projectPerson,
+    projectSpaceThemes,
     projectThread,
+    projectThreads,
+    type AccountAppearance,
+    type SpaceThemeFile,
 } from './view.ts'
 
 export type WatchEnd = { status: string; reason?: string }
@@ -24,6 +33,7 @@ export type SendInput = {
 
 export function createDroverClient(options: ClientOptions & { sleep?: (ms: number, signal: AbortSignal) => Promise<void> }) {
     const session = createSession(options)
+    const local = createLocalStore(options.store)
     const subscriptions = new Map<number, AbortController>()
     session.onReset(() => {
         for (const controller of subscriptions.values()) controller.abort()
@@ -40,12 +50,23 @@ export function createDroverClient(options: ClientOptions & { sleep?: (ms: numbe
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
         origin: () => session.origin,
-        signIn: async (email: string, password: string) => projectPerson(await session.signIn(email, password)),
+        signIn: async (email: string, password: string) => {
+            const previous = session.person
+            const current = session.origin
+            const signed = await session.signIn(email, password)
+            if (current && previous && previous.userId !== signed.userId) await local.forget(current, previous.userId)
+            return projectPerson(signed)
+        },
         restore: async () => {
             const signed = await session.restore()
             return signed ? projectPerson(signed) : null
         },
-        signOut: () => session.signOut(),
+        signOut: async () => {
+            const current = session.origin
+            const userId = session.person?.userId
+            await session.signOut()
+            if (current && userId) await local.forget(current, userId)
+        },
         subscribe(id: number): AbortSignal {
             const previous = subscriptions.get(id)
             if (previous) previous.abort()
@@ -59,22 +80,48 @@ export function createDroverClient(options: ClientOptions & { sleep?: (ms: numbe
             subscriptions.delete(id)
             controller.abort()
         },
+        themes: () => builtinThemes(),
+        async appearance(): Promise<AccountAppearance | null> {
+            try {
+                const result = await session.request('GET', '/api/account/appearance')
+                return projectAppearance(result.value)
+            } catch (error) {
+                if (error instanceof ApiError && error.status === 404) return null
+                throw error
+            }
+        },
+        async setAppearance(value: AccountAppearance): Promise<AccountAppearance> {
+            const body = appearanceBody(value)
+            await session.request('PUT', '/api/account/appearance', body)
+            return body
+        },
+        async listSpaceThemes(): Promise<SpaceThemeFile[]> {
+            const result = await session.request('GET', spacePath('/themes'))
+            return projectSpaceThemes(result.value)
+        },
         async listBots(): Promise<Bot[]> {
             const result = await session.request('GET', spacePath('/bots'))
             return projectBots(result.value)
+        },
+        async listThreads(): Promise<Thread[]> {
+            const result = await session.request('GET', spacePath('/threads'))
+            return projectThreads(result.value)
         },
         async openMainThread(botId: string) {
             const result = await session.request('PUT', spacePath(`/bots/${encodeURIComponent(botId)}/main-thread`))
             return projectThread(result.value)
         },
-        async history(threadId: string, cursor: { before?: string; around?: string } = {}): Promise<History> {
-            if (cursor.before && cursor.around) throw new Error('Ask for a page by one of before and around.')
+        async history(threadId: string, cursor: { before?: string; around?: string; from?: string } = {}): Promise<History> {
+            const chosen = [cursor.before, cursor.around, cursor.from].filter((item) => item)
+            if (chosen.length > 1) throw new Error('Ask for a page by one of before, around, and from.')
             const root = spacePath(`/threads/${encodeURIComponent(threadId)}`)
             const query = cursor.around
                 ? `?around=${encodeURIComponent(cursor.around)}`
-                : cursor.before
-                  ? `?before=${encodeURIComponent(cursor.before)}&limit=${messagePageLimit}`
-                  : `?limit=${messagePageLimit}`
+                : cursor.from
+                  ? `?from=${encodeURIComponent(cursor.from)}`
+                  : cursor.before
+                    ? `?before=${encodeURIComponent(cursor.before)}&limit=${messagePageLimit}`
+                    : `?limit=${messagePageLimit}`
             const [thread, page] = await Promise.all([
                 session.request('GET', root),
                 session.request('GET', `${root}/messages/page${query}`),
@@ -93,6 +140,15 @@ export function createDroverClient(options: ClientOptions & { sleep?: (ms: numbe
             const sent = record as { message?: unknown; run?: { id?: unknown } }
             if (!sent.run || typeof sent.run.id !== 'string') throw new Error('The server’s message could not be read.')
             return { message: projectMessage(sent.message, session.person?.userId ?? ''), run: sent.run.id }
+        },
+        async markSeen(threadId: string): Promise<void> {
+            await session.request('PUT', spacePath(`/threads/${encodeURIComponent(threadId)}/seen`))
+        },
+        readLocal(threadId: string, kind: string) {
+            return local.read(localScope(threadId), kind)
+        },
+        writeLocal(threadId: string, kind: string, text: string) {
+            return local.write(localScope(threadId), kind, text)
         },
         async cancelRun(runId: string): Promise<{ status: string }> {
             const result = await session.request('POST', spacePath(`/runs/${encodeURIComponent(runId)}/cancel`))
@@ -143,5 +199,31 @@ export function createDroverClient(options: ClientOptions & { sleep?: (ms: numbe
                 release()
             }
         },
+        async watchSignals(signal: AbortSignal, onSignal: (signal: Signal) => void): Promise<void> {
+            let release = () => {}
+            try {
+                await followSignals({
+                    signal,
+                    sleep: options.sleep,
+                    onSignal,
+                    async open(streamSignal) {
+                        release()
+                        const opened = await session.openStream(spacePath('/stream'), null, streamSignal)
+                        release = opened.release
+                        return opened.response
+                    },
+                })
+            } finally {
+                release()
+            }
+        },
+    }
+
+    function localScope(threadId: string): LocalScope {
+        const current = session.origin
+        const person = session.person
+        const space = session.spaceId
+        if (!current || !person || !space) throw new Error('Choose an account and a space first.')
+        return { origin: current, userId: person.userId, spaceId: space, threadId }
     }
 }

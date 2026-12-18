@@ -314,11 +314,13 @@ export function createSession(options: ClientOptions) {
             await forget(current)
             if (origin === current) dropScope()
         },
-        async openStream(path: string, lastSeq: number, signal: AbortSignal) {
+        async openStream(path: string, lastSeq: number | null, signal: AbortSignal) {
             const current = origin
             if (!current) throw new Error('Choose a server first.')
             const bearer = await authorization(current)
             changed(current)
+            const headers: Record<string, string> = {}
+            if (typeof lastSeq === 'number') headers['Last-Event-ID'] = String(lastSeq)
             return openHttp({
                 origin: current,
                 path,
@@ -327,7 +329,7 @@ export function createSession(options: ClientOptions) {
                 cookie: options.mode === 'device' && !bearer ? jar.header(current) : null,
                 credentials: options.mode === 'browser' ? 'include' : 'omit',
                 accept: 'text/event-stream',
-                headers: { 'Last-Event-ID': String(lastSeq) },
+                headers,
                 fetch: fetchImpl,
                 timeoutMs,
                 signal,

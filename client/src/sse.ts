@@ -46,6 +46,26 @@ export function readEnvelope(frame: SseFrame): RunEnvelope | null {
     return { seq, runId, type, data, createdAt }
 }
 
+export type LiveSignal = { kind: string; threadId?: string; messageId?: string }
+
+/** A signal frame is one hint. Comments and malformed payloads are ignored. There is no replay cursor. */
+export function readSignal(frame: SseFrame): LiveSignal | null {
+    let value: unknown
+    try {
+        value = JSON.parse(frame.data) as unknown
+    } catch {
+        return null
+    }
+    if (!value || typeof value !== 'object') return null
+    const record = value as Record<string, unknown>
+    const kind = typeof record.kind === 'string' && record.kind ? record.kind : frame.event
+    if (!kind) return null
+    const signal: LiveSignal = { kind }
+    if (typeof record.threadId === 'string' && record.threadId) signal.threadId = record.threadId
+    if (typeof record.messageId === 'string' && record.messageId) signal.messageId = record.messageId
+    return signal
+}
+
 export function isTerminal(type: string): boolean {
     return terminal.has(type)
 }
@@ -139,10 +159,78 @@ export async function followRun(options: FollowRun): Promise<{ status: string; r
     throw abortError(options.signal)
 }
 
+export type FollowSignals = {
+    signal: AbortSignal
+    open: (signal: AbortSignal) => Promise<FetchResponse>
+    onSignal: (signal: LiveSignal) => void
+    sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+}
+
+/**
+ * Reads the space signal stream until the caller aborts it. A dropped connection has no cursor:
+ * the next open starts fresh, and the caller hears `reconnected` so it can fetch again.
+ * A refusal is not retried.
+ */
+export async function followSignals(options: FollowSignals): Promise<void> {
+    const sleep = options.sleep ?? delay
+    let attempt = 0
+    try {
+        while (!options.signal.aborted) {
+            let response: FetchResponse
+            try {
+                response = await options.open(options.signal)
+            } catch (error) {
+                if (isAbort(error) || options.signal.aborted) return
+                if (!isRetryable(error)) throw error
+                options.onSignal({ kind: 'reconnected' })
+                await sleep(backoffDelay(attempt), options.signal)
+                attempt += 1
+                continue
+            }
+            try {
+                await readFrames(response, options.signal, (frame) => {
+                    const signal = readSignal(frame)
+                    if (!signal) return false
+                    attempt = 0
+                    options.onSignal(signal)
+                    return false
+                })
+            } catch (error) {
+                if (isAbort(error) || options.signal.aborted) return
+                if (error instanceof ApiError && !isRetryable(error)) throw error
+                if (error instanceof Error && error.message === 'This host cannot read a text stream.') throw error
+                options.onSignal({ kind: 'reconnected' })
+                await sleep(backoffDelay(attempt), options.signal)
+                attempt += 1
+                continue
+            }
+            if (options.signal.aborted) return
+            options.onSignal({ kind: 'reconnected' })
+            await sleep(backoffDelay(attempt), options.signal)
+            attempt += 1
+        }
+    } catch (error) {
+        if (isAbort(error) || options.signal.aborted) return
+        throw error
+    }
+}
+
 async function readBody(
     response: FetchResponse,
     signal: AbortSignal,
     onEvent: (event: RunEnvelope) => boolean,
+): Promise<void> {
+    await readFrames(response, signal, (frame) => {
+        const event = readEnvelope(frame)
+        if (!event) return false
+        return onEvent(event)
+    })
+}
+
+async function readFrames(
+    response: FetchResponse,
+    signal: AbortSignal,
+    onFrame: (frame: SseFrame) => boolean,
 ): Promise<void> {
     if (!response.body?.getReader) throw new Error('This host cannot read a text stream.')
     const reader = response.body.getReader()
@@ -157,9 +245,7 @@ async function readBody(
             const taken = takeFrames(buffer)
             buffer = taken.rest
             for (const frame of taken.frames) {
-                const event = readEnvelope(frame)
-                if (!event) continue
-                stop = onEvent(event)
+                stop = onFrame(frame)
                 if (stop) break
             }
         }
