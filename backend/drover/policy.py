@@ -96,6 +96,7 @@ _ACTIVE = {
     "MaxFilesPerMessage",
     "MaxGeneratedLookOptions",
     "MaxGitAccountsPerSpace",
+    "MaxJudgedChecksPerRun",
     "MaxJudgedRuleSeconds",
     "MaxMemoryCharactersPerPerson",
     "MaxMemoryNoteCharacters",

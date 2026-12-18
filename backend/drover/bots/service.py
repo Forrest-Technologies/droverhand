@@ -805,10 +805,22 @@ class Bots:
                 else _json(row["run_limits"])
             )
             from drover.bots.defaults import Defaults
+            from drover.limits import UNLIMITED, Limits
 
-            raw_defaults = await work.connection.fetchval(
-                "SELECT settings->'bot_defaults' FROM spaces WHERE id=$1", access.space_id
+            configuration = await work.connection.fetchrow(
+                "SELECT settings, settings->'bot_defaults' FROM spaces WHERE id=$1", access.space_id
             )
+            if not configuration:
+                raise BotProblem("Space not found.", 404)
+            settings, raw_defaults = configuration
+            if request.runLimits and request.runLimits.maxJudgedChecks is not None:
+                maximum = Limits.resolve(self.policy, settings).judged
+                if not 0 <= request.runLimits.maxJudgedChecks <= maximum:
+                    raise BotProblem(
+                        "The limit on rule checks is a whole number of 0 or more."
+                        if maximum == UNLIMITED
+                        else f"The limit on rule checks is a whole number from 0 to {maximum}, the most this space allows."
+                    )
             defaults = Defaults.model_validate(_api_json(raw_defaults, {}))
             if (
                 memory_settings.get("enabled")

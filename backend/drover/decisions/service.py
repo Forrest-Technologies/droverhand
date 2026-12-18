@@ -15,6 +15,7 @@ from drover.ids import uuid7
 from drover.policy import Policy
 from drover.providers.transport import _validate_base_url
 from drover.vault import Vault
+from drover.worker.ledger import Claim
 
 
 class Key(BaseModel):
@@ -38,8 +39,18 @@ def _key(value: str | None) -> str:
 
 class Decisions:
     def __init__(
-        self, pool: DatabasePool, policy: Policy, vault: Vault | None, space: UUID, user: UUID
+        self,
+        pool: DatabasePool,
+        policy: Policy,
+        vault: Vault | None,
+        space: UUID,
+        user: UUID,
+        *,
+        claim: Claim | None = None,
     ) -> None:
+        if claim and (claim.space != space or claim.user != user):
+            raise ValueError("Decision principal mismatch")
+        self.claim = claim
         self.policy, self.vault, self.space, self.user = policy, vault, space, user
         self.scope = TenantScope(pool.raw_pool, TenantContext(space, user))
         self.offered = {

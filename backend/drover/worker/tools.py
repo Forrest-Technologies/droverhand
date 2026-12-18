@@ -735,7 +735,7 @@ class Governor:
         )
         scores = None
         if not result.is_error and self.service and rules.judgments_due(subject):
-            scores = await judgments(self.service, rules, subject)
+            scores = await judgments(self.service, rules, subject, tool_call=call)
         async with c.begin(self.pool) as work:
             db = work.connection
             await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread)

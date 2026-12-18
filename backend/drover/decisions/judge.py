@@ -3,8 +3,10 @@
 import asyncio
 import json
 from dataclasses import replace
+from time import monotonic
 from uuid import UUID
 
+from drover.decisions.checks import record, reserve
 from drover.decisions.client import Failure, best, choice, probability
 from drover.decisions.service import Decisions
 from drover.redaction import redact
@@ -72,6 +74,7 @@ async def judgments(
     rules: RuleSet,
     subject: RuleSubject,
     *,
+    tool_call: UUID | None = None,
     person: str = "",
     evidence: str = "",
 ) -> dict[UUID, float | None]:
@@ -88,9 +91,6 @@ async def judgments(
         if decision.effect in {"stop", "block", "ask"}:
             return {}
         subject = replace(subject, text=decision.redacted_text, json=decision.redacted_json)
-    current = await service.snapshot()
-    if not current:
-        return {}
     action = subject.text or ""
     if subject.tool_name:
         action = json.dumps(
@@ -105,6 +105,10 @@ async def judgments(
     blocking = {r.id for r in rules.rules if r.effect == "block"}
     for start in range(0, len(due), 32):
         batch = due[start : start + 32]
+        current = await service.snapshot()
+        if not current or not await reserve(service, current[0]):
+            await record(service, batch, subject.checkpoint, tool_call, None, 0, 0, {}, {})
+            continue
         questions: list[dict[str, object]] = []
         for item in batch:
             rule = redact(item.statement)
@@ -120,14 +124,21 @@ async def judgments(
                     },
                 ]
             )
+        started = monotonic()
+        tokens = 0
+        raw: dict[UUID, float | None] = {}
         try:
             async with asyncio.timeout(service.policy.limit("MaxJudgedRuleSeconds")):
-                answer = await current[1].ask(state, questions)
+                checked = await current[1].ask_metered(state, questions)
+                answer = checked.answers
+                tokens = checked.input_tokens
         except (Failure, TimeoutError):
-            return {}
+            answer = {}
+        elapsed = int((monotonic() - started) * 1000)
         for i, item in enumerate(batch):
             applies = probability(answer.get(f"q{2 * i + 1}"))
             met = probability(answer.get(f"q{2 * i + 2}"))
+            raw[item.rule_id] = applies
             if applies is None or met is None:
                 out[item.rule_id] = None
             elif (
@@ -139,4 +150,7 @@ async def judgments(
                 out[item.rule_id] = 0.0
             else:
                 out[item.rule_id] = applies
+        await record(
+            service, batch, subject.checkpoint, tool_call, current[0], tokens, elapsed, out, raw
+        )
     return out

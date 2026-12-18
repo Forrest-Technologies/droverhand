@@ -55,7 +55,9 @@ class Runtime:
 
     async def execute(self, claim: Claim) -> AsyncIterator[AgentEvent]:
         self.suggestions.screen_later(claim.space, claim.user, claim.run)
-        service = Decisions(self.pool, self.policy, self.vault, claim.space, claim.user)
+        service = Decisions(
+            self.pool, self.policy, self.vault, claim.space, claim.user, claim=claim
+        )
         governor = Governor(
             self.pool, claim, self.policy, service, self._run_child, sandbox=self.sandbox
         )

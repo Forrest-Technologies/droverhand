@@ -30,6 +30,7 @@ class Limits:
     delegations: int
     unmetered: int
     cents: int
+    judged: int = UNLIMITED
 
     @classmethod
     def resolve(cls, policy: Policy, space: str, bot: str = "{}") -> "Limits":
@@ -61,6 +62,10 @@ class Limits:
             ),
             ceiling("MaxUnmeteredModelCallsPerRun", "max_unmetered_model_calls_per_run"),
             ceiling("MaxDelegationTreeCostCents", "max_delegation_tree_cost_cents"),
+            _lower(
+                ceiling("MaxJudgedChecksPerRun", "max_judged_checks_per_run"),
+                limits.get("max_judged_checks"),
+            ),
         )
 
 
