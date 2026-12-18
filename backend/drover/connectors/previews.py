@@ -14,6 +14,7 @@ PREVIEW_SECONDS = 10 * 60
 class _Picture:
     content: bytes
     expires: float
+    job: UUID | None
 
 
 class ScreenPreviews:
@@ -23,7 +24,15 @@ class ScreenPreviews:
         self._pictures: OrderedDict[tuple[UUID, UUID, UUID], _Picture] = OrderedDict()
         self._bytes = 0
 
-    def keep(self, space_id: UUID, user_id: UUID, call_id: UUID, content: bytes) -> bool:
+    def keep(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        call_id: UUID,
+        content: bytes,
+        *,
+        job: UUID | None = None,
+    ) -> bool:
         if not content or len(content) > MAX_PICTURE_BYTES:
             return False
         self._expire()
@@ -36,15 +45,17 @@ class ScreenPreviews:
             self._bytes -= len(evicted.content)
         if self._bytes + len(content) > MAX_TOTAL_BYTES:
             return False
-        self._pictures[key] = _Picture(content, monotonic() + PREVIEW_SECONDS)
+        self._pictures[key] = _Picture(content, monotonic() + PREVIEW_SECONDS, job)
         self._bytes += len(content)
         return True
 
-    def read(self, space_id: UUID, user_id: UUID, call_id: UUID) -> bytes | None:
+    def read(
+        self, space_id: UUID, user_id: UUID, call_id: UUID, *, job: UUID | None = None
+    ) -> bytes | None:
         self._expire()
         key = (space_id, user_id, call_id)
         picture = self._pictures.get(key)
-        if picture is None:
+        if picture is None or (job is not None and job != picture.job):
             return None
         self._pictures.move_to_end(key)
         return picture.content

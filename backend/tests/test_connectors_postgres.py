@@ -4,11 +4,14 @@ import asyncio
 import base64
 import json
 from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -28,6 +31,7 @@ from drover.connectors.contracts import (
     PairConnectorRequest,
 )
 from drover.connectors.execution import ConnectorCall, ConnectorExecution
+from drover.connectors.pictures import receive_picture, serve_pictures
 from drover.connectors.service import Connectors, PairedConnector
 from drover.data import DatabasePool
 from drover.http import Problem
@@ -309,7 +313,7 @@ async def test_pair_state_grants_revocation_and_abuse_are_tenant_safe(
 
 
 async def test_job_lease_reclaim_result_preview_and_cross_user_denial(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed = await _seed(database)
     tickets = Tickets([Fernet.generate_key()])
@@ -363,6 +367,12 @@ async def test_job_lease_reclaim_result_preview_and_cross_user_denial(
             json={"claimId": str(second_claim)},
         )
         assert alive.status_code == 200 and alive.json() == {"cancel": False}
+        output = await client.post(
+            f"/api/connector/jobs/{job_id}/output",
+            headers=headers,
+            json={"claimId": str(second_claim), "stream": "stdout", "text": "ready"},
+        )
+        assert output.status_code == 204
         png = b"\x89PNG\r\n\x1a\n" + b"preview"
         result = await client.post(
             f"/api/connector/jobs/{job_id}/result",
@@ -381,8 +391,24 @@ async def test_job_lease_reclaim_result_preview_and_cross_user_denial(
     assert result.status_code == 204
     assert preview.content == png
     assert preview.headers["cache-control"] == "private, no-store"
-    stored = await producer.wait_result(seed.space, seed.owner, job_id, timeout_seconds=0)
+    raw = await database.fetchval("SELECT result::text FROM connector_jobs WHERE id=$1", job_id)
+    assert base64.b64encode(png).decode() not in raw
+    with TemporaryDirectory() as directory:
+        socket = Path(directory) / "p"
+        monkeypatch.setenv("DROVER_PICTURE_SOCKET", str(socket))
+        async with serve_pictures(previews):
+            assert await receive_picture(seed.space, seed.other, seed.call, job_id) is None
+            assert await receive_picture(uuid4(), seed.owner, seed.call, job_id) is None
+            assert await receive_picture(seed.space, seed.owner, uuid4(), job_id) is None
+            assert await receive_picture(seed.space, seed.owner, seed.call, uuid4()) is None
+            stored = await producer.wait_result(seed.space, seed.owner, job_id, timeout_seconds=0)
+            assert stored and stored.picture == png and "preview" not in repr(stored)
+            previews.keep(seed.space, seed.owner, seed.call, b"next", job=uuid4())
+            assert await receive_picture(seed.space, seed.owner, seed.call, job_id) is None
+            previews.keep(seed.space, seed.owner, seed.call, png)
+        assert not socket.exists()
     assert stored is not None and stored.result == {"width": 1, "height": 1}
+    assert stored.output == (("stdout", "ready"),)
     assert await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", job_id) == 0
 
     other_app = _app(

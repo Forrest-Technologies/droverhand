@@ -4,7 +4,7 @@ import asyncio
 import json
 import posixpath
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -17,6 +17,7 @@ from drover.connectors.contracts import (
     ConnectorJobOutputRequest,
     ConnectorJobResultRequest,
 )
+from drover.connectors.pictures import receive_picture
 from drover.connectors.previews import MAX_PICTURE_BYTES, ScreenPreviews
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
@@ -151,6 +152,7 @@ class JobResult:
     is_error: bool
     truncated: bool
     output: tuple[tuple[str, str], ...] = ()
+    picture: bytes | None = field(default=None, repr=False)
 
 
 class ConnectorBroker:
@@ -366,6 +368,7 @@ class ConnectorBroker:
                 "isError": request.isError,
                 "truncated": truncated,
                 "output": output,
+                "hasPicture": request.picture is not None,
             }
             await work.connection.execute(
                 """UPDATE connector_jobs SET status='done',result=$1::jsonb,lease_expires_at=NULL
@@ -375,11 +378,15 @@ class ConnectorBroker:
             )
             await self._touch(work.connection, identity.connector_id, datetime.now(UTC))
             await work.commit()
+            if request.picture is not None:
+                self._previews.keep(
+                    identity.space_id,
+                    identity.user_id,
+                    job["tool_call_id"],
+                    request.picture,
+                    job=job_id,
+                )
         self._clear_output(job_id)
-        if request.picture is not None:
-            self._previews.keep(
-                identity.space_id, identity.user_id, job["tool_call_id"], request.picture
-            )
         await self._wake()
 
     async def wait_result(
@@ -396,7 +403,7 @@ class ConnectorBroker:
                 generation = self._generation
                 async with self._scope(space_id, user_id).begin() as work:
                     row = await work.connection.fetchrow(
-                        "SELECT status,result::text result FROM connector_jobs WHERE id=$1 FOR UPDATE",
+                        "SELECT status,tool_call_id,result::text result FROM connector_jobs WHERE id=$1 FOR UPDATE",
                         job_id,
                     )
                     if row is not None and row["status"] == "done":
@@ -404,19 +411,26 @@ class ConnectorBroker:
                         await work.connection.execute(
                             "DELETE FROM connector_jobs WHERE id=$1", job_id
                         )
-                        await work.commit()
-                        output = tuple(
-                            (str(item[0]), str(item[1]))
-                            for item in value.get("output", ())
-                            if isinstance(item, list) and len(item) == 2
-                        )
-                        return JobResult(
-                            value["result"],
-                            value["isError"],
-                            value.get("truncated", False),
-                            output,
-                        )
                     await work.commit()
+                if row is not None and row["status"] == "done":
+                    output = tuple(
+                        (str(item[0]), str(item[1]))
+                        for item in value.get("output", ())
+                        if isinstance(item, list) and len(item) == 2
+                    )
+                    picture = None
+                    if value.get("hasPicture") and not value["isError"]:
+                        call = row["tool_call_id"]
+                        picture = self._previews.read(space_id, user_id, call, job=job_id)
+                        if picture is None:
+                            picture = await receive_picture(space_id, user_id, call, job_id)
+                    return JobResult(
+                        value["result"],
+                        value["isError"],
+                        value.get("truncated", False),
+                        output,
+                        picture,
+                    )
                 if row is None:
                     return None
                 remaining = deadline - asyncio.get_running_loop().time()
@@ -519,7 +533,14 @@ class ConnectorBroker:
                       root.status root_status,root.cancel_requested_at root_cancel_requested_at,
                       r.lease_owner,r.lease_expires_at,
                       EXISTS(SELECT 1 FROM effective_grants(r.bot_id) g
-                              WHERE g.tool_id=c.tool_id AND g.effect IN ('ask','allow')) tool_allowed,
+                               JOIN tools t ON t.id=g.tool_id AND t.space_id=r.space_id
+                              WHERE CASE WHEN c.tool_name='local.pilot' THEN
+                                  t.name='local.look' AND t.source_kind='builtin' AND t.state='available'
+                                  AND g.effect='allow' AND EXISTS(
+                                    SELECT 1 FROM spaces s JOIN decision_connections d ON d.space_id=s.id
+                                    WHERE s.id=r.space_id AND d.status='ready'
+                                      AND s.settings->>'fast_computer_use'='true')
+                                ELSE g.tool_id=c.tool_id AND g.effect IN ('ask','allow') END) tool_allowed,
                       CASE WHEN NOT $3 THEN true ELSE EXISTS(
                         SELECT 1 FROM connector_bots cb
                          WHERE cb.connector_id=$2 AND cb.bot_id=r.bot_id) END bot_allowed

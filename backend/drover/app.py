@@ -22,6 +22,7 @@ from drover.bots.defaults import default_routes
 from drover.bots.looks import look_routes
 from drover.connectors import ScreenPreviews, connector_routes
 from drover.connectors.auth import ConnectorAuthentication
+from drover.connectors.pictures import serve_pictures
 from drover.data import (
     DatabasePool,
     MigrationVerdict,
@@ -81,6 +82,7 @@ def create_app(
     sandbox_provider: SandboxProvider | None = None,
 ) -> FastAPI:
     scheduler = SchedulerStatus()
+    previews = ScreenPreviews()
     cellular = CellularQueue(policy)
     socket_path = os.getenv("DROVER_CELLULAR_SOCKET")
     relay = (
@@ -98,7 +100,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
-            async with database_lifetime():
+            async with database_lifetime(), serve_pictures(previews):
                 if relay:
                     await relay.start()
                 try:
@@ -171,7 +173,7 @@ def create_app(
         )
     )
     app.include_router(push_routes(auth, pool, policy, push))
-    app.include_router(connector_routes(auth, pool, tickets, policy, previews=ScreenPreviews()))
+    app.include_router(connector_routes(auth, pool, tickets, policy, previews=previews))
     app.include_router(space_routes(auth, pool))
     app.include_router(thread_routes(auth, pool, files, policy))
     app.include_router(version_routes(auth, pool))
