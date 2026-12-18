@@ -464,10 +464,6 @@ class Schedules:
             expected = schedule["call_secret_hash"]
             actual = hashlib.sha256((supplied_secret or "").encode()).digest()
             if expected is None or not hmac.compare_digest(expected, actual):
-                await self._refusal(
-                    db, schedule, len(body), "refused", "The call secret was not accepted."
-                )
-                await work.commit()
                 return False
             today, now = datetime.now(UTC).date(), datetime.now(UTC)
             calls_today = schedule["calls_today"] if schedule["calls_day"] == today else 0

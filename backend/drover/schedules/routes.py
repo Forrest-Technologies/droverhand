@@ -112,7 +112,7 @@ def schedule_routes(
         request: Request, space_id: UUID, bot_id: UUID, body: ScheduleCheckBody
     ) -> ScheduleCheckResponse:
         del bot_id
-        await access(request, space_id, admin=True, hidden=True)
+        await access(request, space_id, admin=True)
         return await schedules.check(body)
 
     @router.get(
@@ -135,7 +135,7 @@ def schedule_routes(
     )
     async def presets(request: Request, space_id: UUID, bot_id: UUID) -> list[RoutineCallPreset]:
         del bot_id
-        await access(request, space_id, admin=True)
+        await access(request, space_id, admin=True, hidden=True)
         return []
 
     @router.put(

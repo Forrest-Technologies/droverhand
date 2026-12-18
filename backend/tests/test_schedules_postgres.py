@@ -107,12 +107,24 @@ async def test_schedule_crud_run_once_and_call_secret(
         ),
     )
     assert call is not None and call.callSecret and call.callPath
+    assert not await service.receive_call(
+        call.callPath.rsplit("/", 1)[-1], "wrong", b'{"ok":false}'
+    )
     assert await service.receive_call(
         call.callPath.rsplit("/", 1)[-1], call.callSecret, b'{"ok":true}'
     )
     deliveries = await service.deliveries(access, call.id, None, None)
     assert deliveries is not None
     assert deliveries.deliveries[0].outcome == "started"
+    call_run = await database.fetchrow(
+        """SELECT r.tainted,r.requires_call_approval,m.parts::text parts
+           FROM runs r JOIN messages m ON m.id=r.trigger_message_id WHERE r.id=$1""",
+        deliveries.deliveries[0].runId,
+    )
+    assert call_run is not None
+    assert call_run["tainted"] and call_run["requires_call_approval"]
+    assert '"type": "text"' in call_run["parts"]
+    assert '"type": "call_body"' in call_run["parts"]
     reread = await service.list_bot(access, bot_id)
     assert reread is not None
     assert next(item for item in reread if item.id == call.id).callSecret is None
