@@ -362,9 +362,12 @@ class Bots:
 
             handle = await self._free_handle(work.connection, name)
             memory = {"enabled": bool(defaults.get("memory_enabled", False))}
-            sandbox_policy = str(defaults.get("sandbox_policy", "none"))
+            from drover.bots.defaults import Defaults
+
+            initial = Defaults.from_storage(json.dumps(defaults))
+            sandbox_policy = initial.sandboxPolicy
             sandbox = {
-                "network": defaults.get("sandbox_network", "off"),
+                "network": initial.sandboxNetwork,
                 "desktop": bool(defaults.get("sandbox_desktop", False)),
             }
             run_limits = {
@@ -829,7 +832,7 @@ class Bots:
                         if maximum == UNLIMITED
                         else f"The limit on rule checks is a whole number from 0 to {maximum}, the most this space allows."
                     )
-            defaults = Defaults.model_validate(_api_json(raw_defaults, {}))
+            defaults = Defaults.from_storage(raw_defaults)
             if (
                 memory_settings.get("enabled")
                 and not defaults.memoryChangeable

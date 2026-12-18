@@ -91,3 +91,23 @@ async def test_stale_defaults(database: asyncpg.Connection, app_pool: DatabasePo
         imported = await client.post(bots + "/import", json=contents)
         assert imported.status_code == 201 and imported.json()["status"] == "paused"
         assert (await client.get(imported.headers["location"] + "/export")).json() == file
+
+
+def test_space_settings_keep_numeric_sandbox_enums_separate_from_wire_names() -> None:
+    from drover.bots.defaults import Defaults
+
+    for mode, name in enumerate(("none", "private", "subtree")):
+        for number, network in ((0, "off"), (2, "open")):
+            legacy = {"sandbox_policy": mode, "sandbox_network": number}
+            defaults = Defaults.from_storage(json.dumps(legacy))
+            assert defaults.sandboxPolicy == name
+            assert defaults.sandboxNetwork == network
+            persisted = json.loads(defaults.stored())
+            assert persisted["sandbox_policy"] == mode
+            assert persisted["sandbox_network"] == number
+            assert (
+                Defaults.from_storage(
+                    json.dumps({"sandbox_policy": name, "sandbox_network": network})
+                )
+                == defaults
+            )

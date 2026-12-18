@@ -41,6 +41,22 @@ class Defaults(WireModel):
     maxDelegations: int | None = Field(None, ge=0, le=2147483647)
     limitsChangeable: bool = True
 
+    @classmethod
+    def from_storage(cls, raw: str | None) -> "Defaults":
+        # SpaceMapping persists numeric enums. Bot columns and HTTP use names.
+        values = _api_json(raw, {})
+        for key, choices in (("sandboxPolicy", _POLICIES), ("sandboxNetwork", _NETWORKS)):
+            value = values.get(key)
+            if type(value) is int and 0 <= value < len(choices):
+                values[key] = choices[value]
+        return cls.model_validate(values)
+
+    def stored(self) -> str:
+        values = self.model_dump(mode="json")
+        values["sandboxPolicy"] = _POLICIES.index(self.sandboxPolicy)
+        values["sandboxNetwork"] = _NETWORKS.index(self.sandboxNetwork)
+        return _stored(values)
+
     def sandbox(self, mode: str, network: str, desktop: bool) -> tuple[str, str, bool]:
         if not self.sandboxChangeable:
             mode = min(mode, self.sandboxPolicy, key=_POLICIES.index)
@@ -255,7 +271,7 @@ def default_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> 
                 space,
             )
             stored = json.loads(raw).get("bot_defaults") or {}
-            d = proposed or Defaults.model_validate(_api_json(json.dumps(stored), {}))
+            d = proposed or Defaults.from_storage(json.dumps(stored))
             if setting is None:
                 return view(d)
             if setting not in _SETTINGS and not (setting == "lock" and proposed):
@@ -288,7 +304,7 @@ def default_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> 
                 await db.execute(
                     """UPDATE spaces SET settings=jsonb_set(settings,'{bot_defaults}',$2::jsonb) WHERE id=$1""",
                     space,
-                    _stored(d.model_dump(mode="json")),
+                    d.stored(),
                 )
             await db.execute(
                 """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
