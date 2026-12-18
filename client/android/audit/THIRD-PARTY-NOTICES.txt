@@ -218,6 +218,6 @@ runtime packages. That check does not replace the native inventory.
 
 - Maintainer decisions on every pending item in RELEASE-REVIEW.md
 - Notices packaged with the APK or shown in the app
-- A release application id, signing, and a working assembleRelease
+- Upload signing after the component reviews
 - A regenerated inventory after any React Native, Hermes, Fresco, or
   OkHttp change

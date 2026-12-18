@@ -55,6 +55,9 @@ cat > "$INIT" << 'EOF'
 allprojects {
   afterEvaluate {
     if (name == "app") {
+      if (gradle.startParameter.taskNames.contains(':app:bundleRelease') && android.buildTypes.release.signingConfig != null) {
+        throw new GradleException("Run this audit without upload signing configured.")
+      }
       tasks.register("printReleaseRuntimeArtifacts") {
         doLast {
           def config = configurations.getByName("releaseRuntimeClasspath")
@@ -213,49 +216,42 @@ print("This check grants no license approval.")
 PY
 
 if [[ "$PACKAGE_RELEASE" -eq 1 ]]; then
-  echo "Packaging unsigned release APK (lint vital skipped; assembleRelease currently fails)..."
+  echo "Checking unsigned APK and Play bundle with release lint enabled..."
   (
     cd "$ANDROID"
-    ./gradlew :app:packageRelease --offline \
-      -x lintVitalAnalyzeRelease \
-      -x lintVitalReportRelease \
-      -x lintVitalRelease \
-      -x generateReleaseLintVitalReportModel
+    ./gradlew :app:assembleRelease :app:bundleRelease --offline -I "$INIT" \
+      -Pdrover.versionCode=1 -Pdrover.versionName=0.1.0
+    python3 tools/verify-release.py app/build/outputs/bundle/release/app-release.aab \
+      --app-build app/build --require-unsigned --version-code 1 --version-name 0.1.0
   )
-  APK="$ANDROID/app/build/outputs/apk/release/app-release-unsigned.apk"
-  if [[ ! -f "$APK" ]]; then
-    echo "Unsigned release APK was not produced." >&2
-    exit 1
-  fi
-  python3 - "$APK" "$AUDIT" << 'PY'
-import hashlib, sys, zipfile
+  outputs="$ANDROID/app/build/outputs"
+  python3 - "$AUDIT" "$outputs/apk/release/app-release-unsigned.apk" "$outputs/bundle/release/app-release.aab" << 'PY'
+import hashlib, re, sys, zipfile
 from pathlib import Path
-apk = Path(sys.argv[1])
-audit = Path(sys.argv[2])
+
 expected = {}
-for line in (audit / "native-arm64.sha256").read_text().splitlines():
+for line in (Path(sys.argv[1]) / "native-arm64.sha256").read_text().splitlines():
     sha, name = line.split()
     expected[name] = sha
-with zipfile.ZipFile(apk) as z:
-    names = z.namelist()
-    if "classes.dex" not in names:
-        raise SystemExit("APK is missing classes.dex")
-    dex = z.read("classes.dex")
-    if b"Lbolts/Task;" not in dex:
-        raise SystemExit("APK classes.dex does not contain bolts.Task")
-    if "okhttp3/internal/publicsuffix/NOTICE" not in names:
-        raise SystemExit("APK is missing OkHttp public-suffix NOTICE")
-    if "okhttp3/internal/publicsuffix/publicsuffixes.gz" not in names:
-        raise SystemExit("APK is missing publicsuffixes.gz")
-    if any(n.startswith("META-INF/") and n.endswith((".SF", ".RSA", ".DSA")) for n in names):
-        raise SystemExit("APK appears signed; this audit expects an unsigned package")
-    actual = {}
-    for name in names:
-        if name.startswith("lib/arm64-v8a/") and name.endswith(".so"):
-            actual[Path(name).name] = hashlib.sha256(z.read(name)).hexdigest()
-    if actual != expected:
-        raise SystemExit(f"APK arm64 JNI hashes drifted.\n expected {expected}\n actual {actual}")
-print(f"Unsigned APK {apk.name} SHA-256 {hashlib.sha256(apk.read_bytes()).hexdigest()}")
-print("APK contains bolts.Task, OkHttp MPL data, and the recorded arm64 JNI libraries.")
+
+for package in map(Path, sys.argv[2:]):
+    bundle = package.suffix == ".aab"
+    prefix = "base/" if bundle else ""
+    resources = "base/root/" if bundle else ""
+    dex = "base/dex/" if bundle else ""
+    with zipfile.ZipFile(package) as z:
+        names = z.namelist()
+        if not any(b"Lbolts/Task;" in z.read(n) for n in names if re.fullmatch(dex + r"classes[0-9]*\.dex", n)):
+            raise SystemExit(f"{package.name} lacks a bolts.Task reference")
+        for file in ("NOTICE", "publicsuffixes.gz"):
+            if resources + "okhttp3/internal/publicsuffix/" + file not in names:
+                raise SystemExit(f"{package.name} lacks OkHttp {file}")
+        if any(n.startswith("META-INF/") and n.endswith((".SF", ".RSA", ".DSA", ".EC")) for n in names):
+            raise SystemExit(f"{package.name} appears signed")
+        actual = {Path(n).name: hashlib.sha256(z.read(n)).hexdigest() for n in names
+                  if n.startswith(prefix + "lib/arm64-v8a/") and n.endswith(".so")}
+        if actual != expected:
+            raise SystemExit(f"{package.name} arm64 JNI hashes drifted: {actual}")
+    print(f"{package.name} contains the recorded dependencies. SHA-256 {hashlib.sha256(package.read_bytes()).hexdigest()}")
 PY
 fi

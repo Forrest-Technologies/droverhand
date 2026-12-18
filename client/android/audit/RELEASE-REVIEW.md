@@ -2,7 +2,7 @@
 
 **Decision requested.** Maintainers need a recorded review of every component that would ship in an Android release of the shared React host before any distribution. This document grants no approval, no allowlist change, and no exception.
 
-Scope: `client/android` `:app` `releaseRuntimeClasspath` and the unsigned release APK that the current project can package. Debug and release resolve the same 91 external modules. Release uses the `-release` AARs of `react-android` 0.88.2 and `hermes-android` 260318099.0.5. The existing license task inspects only the debug classpaths.
+Scope: `client/android` `:app` `releaseRuntimeClasspath` and the unsigned release APK and Play bundle. Debug and release resolve the same 91 external modules. Release uses the `-release` AARs of `react-android` 0.88.2 and `hermes-android` 260318099.0.5. The existing license task inspects only the debug classpaths.
 
 Evidence date: 2026-12-18. JDK 21. Hashes are in this directory.
 
@@ -20,11 +20,9 @@ These block a distributable Android release of this host. None of them is waived
 
 5. **Fresco JPEG transcoder.** `libnative-imagetranscoder.so` embeds libjpeg-turbo 2.1.5.1. That library carries IJG and BSD-style terms. IJG is not on the allowlist. The Fresco POM reports MIT only.
 
-6. **`assembleRelease` fails.** `./gradlew :app:assembleRelease` stops at `generateReleaseLintVitalReportModel` because that task uses `app/build/generated/drover-js-assets` without depending on `bundleAndroidFixtureJs`. An unsigned APK can be packaged by skipping the lint-vital tasks. That is an audit workaround, not a release fix. This review does not edit `build.gradle.kts`.
+6. **Upload signing.** Release packaging supports an external upload key. The audit requires unsigned artifacts.
 
-7. **The release identity is still the development host.** The packaged APK uses application id `com.forresttechnologies.drover.client.dev`, version name `0.1.0-react-dev`, and label `DroverHand (React Dev)`. There is no release signing config. The APK produced here is `app-release-unsigned.apk`.
-
-8. **Notices are not in the APK.** The unsigned APK contains one AndroidX LICENSE file, the OkHttp public-suffix NOTICE, and no React Native, Hermes, Fresco, Bolts, Boost, LLVH, dtoa, or libjpeg-turbo notices.
+7. **Notices are not in the APK.** The unsigned APK contains one AndroidX LICENSE file, the OkHttp public-suffix NOTICE, and no React Native, Hermes, Fresco, Bolts, Boost, LLVH, dtoa, or libjpeg-turbo notices.
 
 9. **POM licenses are not the shipped terms.** Every resolved release module has a POM license that normalizes to Apache-2.0, MIT, or BSD. That is not enough. Bolts PATENTS, OkHttp MPL data, and the native libraries above are invisible to `verifyAndroidDependencyLicenses`.
 
@@ -47,7 +45,7 @@ Release AAR hashes:
 | `bolts-tasks-1.4.0.jar` | `9bc51e3eca853a9df2fbac62c2317db2c9ea619b95b5531c30440243daaccee2` |
 | `okhttp-4.9.2.jar` | `3b2ee1b768c1df28c30d2fe6b38dda4d2c519210e30ca3d27950618c563c92de` |
 
-The unsigned APK built for this audit, after skipping lint vital, had SHA-256 `60dced75726b19b1790125f11893249d3ac8b667978c019df3f2e74d6367988e` and embedded JS bundle SHA-256 `78cdfc91d4d078d267dfdb710eb90142e2cccfd78c05aa03c8f527382fb1b574`. The arm64 JNI libraries in that APK match the release AAR JNI libraries byte for byte ([native-arm64.sha256](native-arm64.sha256)). Gradle reported that it could not strip those libraries again and packaged them as they were.
+The unsigned APK and Play bundle built with release lint enabled for `ai.droverhand.client` version 0.1.0 (1). Both contained a Bolts Task reference and the OkHttp public-suffix data and notice. Their arm64 library hashes matched [native-arm64.sha256](native-arm64.sha256).
 
 Shipped native libraries, all four ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`):
 
@@ -105,7 +103,7 @@ These are options for maintainers. None of them is implemented here.
 
 4. **LLVM exception, Dragonbox, dtoa, ZIP, IJG, MPL.** Review each term on its own. MPL-2.0 on the Public Suffix List is file-level copyleft; a review would still need the NOTICE and the unmodified data file. Replacing OkHttp's public-suffix data is possible in principle and is a runtime change this audit does not make.
 
-5. **Stay on the debug host.** The current application id, unsigned release output, and failed `assembleRelease` already keep this tree off a store path. That is the safe default until the reviews above are done.
+5. **Keep testing locally.** Resolve the component reviews and include the required notices before uploading to Play.
 
 ## What this audit did not do
 

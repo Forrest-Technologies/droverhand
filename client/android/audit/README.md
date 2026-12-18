@@ -2,7 +2,7 @@
 
 This directory holds the Android release-readiness audit for the shared React host in `client/android`. It records evidence for [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). It grants no license approval, no policy exception, and no permission to distribute an APK.
 
-The current host is still a development build: application id `com.forresttechnologies.drover.client.dev`, version `0.1.0-react-dev`. Nothing in this directory changes Gradle files, the license allowlist, or runtime code.
+The release package is `ai.droverhand.client`. Debug retains `com.forresttechnologies.drover.client.dev`.
 
 ## What to read
 
@@ -25,6 +25,6 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 client/android/audit/check-release-audit.sh
 ```
 
-Add `--package-release` to also produce and inspect an unsigned release APK. That path skips the release lint-vital tasks, because `./gradlew :app:assembleRelease` currently fails on an undeclared dependency from `generateReleaseLintVitalReportModel` to the generated JS assets. The check does not sign, install, or publish anything.
+Run with `--package-release` and no upload signing configured to build and inspect the unsigned APK and Play bundle at version 0.1.0 (1). Release lint remains enabled. A passing check confirms the recorded dependencies are present, including those pending review.
 
 The existing Gradle task `./gradlew :app:verifyAndroidDependencyLicenses` still inspects only `debugRuntimeClasspath` and `debugUnitTestRuntimeClasspath`. This audit checks the release classpath separately and does not change that task.
