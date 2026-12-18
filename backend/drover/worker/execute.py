@@ -18,6 +18,7 @@ from drover.agents.events import (
     ToolCallRequested,
     UsageRecorded,
 )
+from drover.agents.governance import ChildWaiting
 from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.data import DatabasePool, TenantWork
 from drover.limits import RunLimit, Selection
@@ -134,10 +135,11 @@ class Runner:
                 },
             )
             previous = await work.connection.fetchrow(
-                """SELECT type,data FROM run_events WHERE root_run_id=$1 AND run_id=$1
+                """SELECT type,data FROM run_events WHERE root_run_id=$2 AND run_id=$1
                    AND type IN ('step.started','step.discarded','message.completed')
                    ORDER BY seq DESC LIMIT 1""",
                 claim.run,
+                claim.root or claim.run,
             )
             if previous and previous["type"] == "step.started":
                 await append(work, claim, "step.discarded", json.loads(previous["data"]))
@@ -177,6 +179,8 @@ class Runner:
             raise RuntimeError("Runtime ended without a terminal event")
         except LeaseLost:
             raise
+        except ChildWaiting:
+            await self._finish(claim, step, "waiting", "awaiting_approval")
         except RunLimit as error:
             await self._finish(claim, step, "failed", str(error))
         except (ValueError, RuntimeError, OSError):
@@ -346,7 +350,14 @@ class Runner:
             await work.connection.execute(
                 "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
             )
-            if status != "waiting":
+            if status in {"failed", "cancelled"} and not claim.root:
+                await work.connection.execute(
+                    """UPDATE runs SET status='cancelled',finished_at=now(),lease_owner=NULL,
+                  lease_expires_at=NULL,cancel_requested_at=coalesce(cancel_requested_at,now()) WHERE root_run_id=$1 AND id<>$1
+                  AND status IN ('queued','running','waiting')""",
+                    claim.run,
+                )
+            if status != "waiting" and not claim.root:
                 await queue_next(self.pool, work, claim)
             await notify(work, claim, "approval.waiting" if status == "waiting" else "run.finished")
             await work.commit()

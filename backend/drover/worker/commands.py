@@ -39,7 +39,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
             run = await db.fetchrow(
-                """SELECT r.* FROM runs r JOIN tool_calls c ON c.run_id=r.id
+                """SELECT r.*,child.id AS acting_run FROM runs r JOIN runs child ON child.root_run_id=r.id JOIN tool_calls c ON c.run_id=child.id
                    JOIN threads t ON t.id=c.thread_id WHERE c.id=$1 FOR UPDATE OF r""",
                 call_id,
             )
@@ -61,9 +61,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 "principal_user_id"
             ] != user:
                 raise Problem(403)
-            if (source != "mcp" and call["tool_name"] not in ENABLED) or run["id"] != run[
-                "root_run_id"
-            ]:
+            if source != "mcp" and call["tool_name"] not in ENABLED:
                 raise Problem(409, "This call needs its own decision handler.")
             reason = (body.reason or "").strip()[:1000]
             declined = "The person declined this call." + (
@@ -84,7 +82,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             )
             await db.execute(
                 """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-                   VALUES($1,$2,$3,$2,$4,$5,$6,$7)""",
+                   VALUES($1,$2,$3,$8,$4,$5,$6,$7)""",
                 space_id,
                 run["id"],
                 seq,
@@ -92,6 +90,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 call["audience_user_id"],
                 "tool.approved" if body.approved else "tool.denied",
                 json.dumps({"toolCallId": str(call_id), "decidedByUserId": str(user)}),
+                run["acting_run"],
             )
             await db.execute("SELECT pg_notify($1,$2)", RUN_CHANNEL, run["id"].hex)
             await db.execute("SELECT pg_notify('drover_runs','')")

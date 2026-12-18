@@ -51,6 +51,10 @@ class ToolOutcome:
     is_error: bool = False
 
 
+class ChildWaiting(RuntimeError):
+    """A delegated agent must resume from its approved checkpoint."""
+
+
 class ToolGovernor(Protocol):
     async def decide(self, request: ToolCallRequest) -> ToolCallDecision: ...
 
@@ -132,6 +136,8 @@ class ToolGate(FunctionMiddleware):
         self._effective_requests[call_id] = request
         try:
             outcome = await self._governor.invoke(request)
+        except ChildWaiting:
+            raise
         except Exception:  # noqa: BLE001 -- the provider boundary must redact unknown failures.
             context.result = _error("The tool failed.")
             return

@@ -1,6 +1,7 @@
 """Resolve effective grants and bind each approval to one exact call and run."""
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
@@ -17,7 +18,7 @@ from drover.agents import (
     ToolDefinition,
     ToolOutcome,
 )
-from drover.agents.governance import JsonValue
+from drover.agents.governance import ChildWaiting, JsonValue
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
 from drover.data import DatabasePool, TenantWork
@@ -31,7 +32,9 @@ from drover.rules.store import RuleStore
 from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
 from drover.rules.types import Rule, RuleDecision, RuleSubject, ToolKind
 from drover.voice.tools import PhoneToolError
+from drover.worker import delegation
 from drover.worker.conversations import conversation
+from drover.worker.crew import crew_change
 from drover.worker.guardrails import enabled, tool_rule
 from drover.worker.ledger import Claim, append
 from drover.worker.notes import NAMES, notes
@@ -43,6 +46,8 @@ from drover.worker.routines import ROUTINES, routine
 ENABLED = (
     NAMES
     | EXTERNAL
+    | delegation.NAMES
+    | {"crew.add", "crew.change", "crew.remove"}
     | ROUTINES
     | set(RULE_TOOL_NAMES)
     | {
@@ -102,8 +107,10 @@ class Governor:
         claim: Claim,
         policy: Policy = DEFAULT,
         service: Decisions | None = None,
+        run_child: Callable[[Claim], Awaitable[None]] | None = None,
     ) -> None:
         self.service = service
+        self.run_child = run_child
         self.scores: dict[str, tuple[str, str, tuple[Rule, ...], dict[UUID, float | None]]] = {}
         self.pool = pool
         self.claim = claim
@@ -165,7 +172,11 @@ class Governor:
                 continue
             if tool.name == "web.fetch" and not self.policy.enabled("AllowWebTools"):
                 continue
-            if tool.name == "crew.list" and not self.policy.enabled("AllowBotsBuildingBots"):
+            if tool.name.startswith("crew.") and not self.policy.enabled("AllowBotsBuildingBots"):
+                continue
+            if tool.name == "message_bot" and not self.policy.enabled("AllowBotMessaging"):
+                continue
+            if c.root and tool.name in {"conversation.reply_to", "conversation.show"}:
                 continue
             current = effect(
                 tool,
@@ -176,7 +187,7 @@ class Governor:
                 or run["tainted"]
                 or run["trigger"] == "initiative",
             )
-            grant = Grant(row["id"], tool, "ask" if ask else current)
+            grant = Grant(row["id"], tool, "ask" if ask or tool.name == "crew.change" else current)
             grants[grant.model_name] = grant
         if self.policy.enabled("AllowToolConnections"):
             for key, label, tool, granted in await connected(work, c):
@@ -402,6 +413,16 @@ class Governor:
                     "arguments": dict(request.arguments),
                 },
             )
+            if not grant.remote_name and grant.tool.name in delegation.NAMES:
+                if not self.run_child:
+                    return refused
+                child = await delegation.begin(work, c, self.policy, row["id"], request)
+                if isinstance(child, ToolOutcome):
+                    return await self._complete(work, row["id"], request, child)
+                await work.commit()
+                await work.close()
+                await self.run_child(child)
+                return await self.report(grant, request, row["id"], child)
             if grant.remote_name or grant.tool.name in EXTERNAL:
                 remote = Remote(
                     self.pool, self.policy, self.service.vault if self.service else None
@@ -439,6 +460,10 @@ class Governor:
                 result = await choose(work, c, dict(request.arguments))
             elif grant.tool.name == "crew.list":
                 result = await crew(work, c)
+            elif grant.tool.name.startswith("crew."):
+                result = await crew_change(
+                    work, self.pool, c, self.policy, grant.tool.name, dict(request.arguments)
+                )
             elif grant.tool.name.startswith("plan."):
                 result = await plan(work, c, self.policy, request, source)
             elif grant.tool.name in ROUTINES:
@@ -467,8 +492,129 @@ class Governor:
                 result = ToolOutcome(cast("JsonValue", outcome.redacted_json), result.is_error)
             return await self._complete(work, row["id"], request, result)
 
+    async def report(
+        self, grant: Grant, request: ToolCallRequest, call: UUID, child: Claim
+    ) -> ToolOutcome:
+        c = self.claim
+        async with c.begin(self.pool) as work:
+            await c.lock(work)
+            row = await work.connection.fetchrow(
+                """SELECT r.status,r.tainted,b.name,
+                (SELECT parts FROM messages WHERE run_id=r.id AND role='assistant' AND NOT withheld
+                 AND deleted_at IS NULL AND shelved_at IS NULL ORDER BY position DESC LIMIT 1) AS parts
+                FROM runs r JOIN bots b ON b.id=r.bot_id WHERE r.id=$1 AND r.parent_run_id=$2 AND r.parent_tool_call_id=$3""",
+                child.run,
+                c.run,
+                call,
+            )
+            if not row or row["status"] in {"running", "queued"}:
+                raise RuntimeError("Child did not settle")
+            if row["status"] == "waiting":
+                raise ChildWaiting()
+            text = "".join(
+                p["text"] for p in json.loads(row["parts"] or "[]") if p["type"] == "text"
+            )
+            result = (
+                ToolOutcome(text or f"{row['name']} finished without an answer.")
+                if row["status"] == "completed"
+                else ToolOutcome(
+                    {
+                        "error": f"{row['name']} could not finish the task.",
+                        "outcome": row["status"],
+                    },
+                    True,
+                )
+            )
+        return await self._external(
+            grant,
+            request,
+            call,
+            result,
+            bool(row["tainted"]),
+            child=child,
+            child_status=row["status"],
+        )
+
+    async def resume_children(self) -> None:
+        if not self.run_child:
+            return
+        c = self.claim
+        while True:
+            async with c.begin(self.pool) as work:
+                await c.lock(work)
+                db = work.connection
+                rec = await db.fetchrow(
+                    """SELECT tc.*,r.status AS child_status,r.bot_id,r.thread_id AS child_thread
+                    FROM tool_calls tc JOIN runs r ON r.id=tc.child_run_id AND r.parent_run_id=tc.run_id
+                    WHERE tc.run_id=$1 AND tc.status='running' AND tc.cleared_at IS NULL
+                    ORDER BY tc.id LIMIT 1 FOR UPDATE OF tc,r""",
+                    c.run,
+                )
+                if rec is None:
+                    return
+                child = Claim(
+                    rec["child_run_id"],
+                    c.space,
+                    c.user,
+                    c.owner,
+                    c.attempt,
+                    rec["child_thread"],
+                    rec["bot_id"],
+                    c.audience,
+                    c.root or c.run,
+                )
+                tool = _CATALOG[rec["tool_name"]]
+                grant = (await self.grants(work)).get(tool.name)
+                request = ToolCallRequest(
+                    str(c.run),
+                    rec["model_call_id"],
+                    str(rec["tool_id"]),
+                    tool.name,
+                    json.loads(rec["arguments"]),
+                    bool(rec["decided_at"]),
+                )
+                if (
+                    not grant
+                    or grant.id != rec["tool_id"]
+                    or grant.tool.definitionHash != rec["tool_definition_hash"]
+                    or grant.effect == "ask"
+                    and not request.approved
+                ):
+                    await db.execute(
+                        "UPDATE runs SET status='cancelled',finished_at=now() WHERE id=$1 AND status IN ('running','waiting')",
+                        child.run,
+                    )
+                    await self._complete(
+                        work,
+                        rec["id"],
+                        request,
+                        ToolOutcome({"error": "This delegation is no longer authorized."}, True),
+                    )
+                    continue
+                active = rec["child_status"] in {"waiting", "running"}
+                if active:
+                    await db.execute(
+                        """UPDATE runs SET status='running',status_reason=NULL,lease_owner=$2,attempt=$3,
+                        lease_expires_at=now()+interval '45 seconds' WHERE id=$1""",
+                        child.run,
+                        c.owner,
+                        c.attempt,
+                    )
+                await work.commit()
+            if active:
+                await self.run_child(child)
+            await self.report(grant, request, rec["id"], child)
+
     async def _external(
-        self, grant: Grant, request: ToolCallRequest, call: UUID, result: ToolOutcome, taints: bool
+        self,
+        grant: Grant,
+        request: ToolCallRequest,
+        call: UUID,
+        result: ToolOutcome,
+        taints: bool,
+        *,
+        child: Claim | None = None,
+        child_status: str | None = None,
     ) -> ToolOutcome:
         c = self.claim
         async with c.begin(self.pool) as work:
@@ -511,6 +657,20 @@ class Governor:
                         result = ToolOutcome({"error": "Stopped by a rule."}, True)
                 if taints and not result.is_error:
                     await db.execute("UPDATE runs SET tainted=true WHERE id=$1", c.run)
+            if child:
+                await append(
+                    work,
+                    c,
+                    "delegation.completed",
+                    {
+                        "toolCallId": call,
+                        "childRunId": child.run,
+                        "childBotId": child.bot,
+                        "outcome": child_status,
+                        "summary": str(result.result)[:500],
+                        "handoffMessageId": None,
+                    },
+                )
             return await self._complete(work, call, request, result)
 
     async def _complete(

@@ -41,12 +41,18 @@ class Runtime:
         self.vault = vault
         self.policy = policy
 
+    async def _run_child(self, claim: Claim) -> None:
+        await Runner(self.pool, self.execute, self.policy).run(claim)
+
     async def execute(self, claim: Claim) -> AsyncIterator[AgentEvent]:
+        service = Decisions(self.pool, self.policy, self.vault, claim.space, claim.user)
+        governor = Governor(self.pool, claim, self.policy, service, self._run_child)
+        await governor.resume_children()
         async with claim.begin(self.pool) as work:
             db = work.connection
             run = await claim.lock(work)
             if (
-                run["trigger"] not in {"message", "schedule", "initiative"}
+                run["trigger"] not in {"message", "schedule", "initiative", "delegation"}
                 or (run["trigger"] == "initiative" and not self.policy.enabled("AllowInitiative"))
                 or run["cancel_requested_at"]
             ):
@@ -104,9 +110,7 @@ class Runtime:
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
-        service = Decisions(self.pool, self.policy, self.vault, claim.space, claim.user)
         messages.extend(await guarded_history(rules, list(history), counts, service))
-        governor = Governor(self.pool, claim, self.policy, service)
         tools, approvals = await governor.prepare()
         request = RunRequest(
             str(claim.run),

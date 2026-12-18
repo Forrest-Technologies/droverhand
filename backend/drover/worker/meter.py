@@ -57,7 +57,11 @@ class Meter(ChatMiddleware):
                 raise RunLimit("token_limit")
             if made - usage.get("metered_calls", 0) >= limits.unmetered and made:
                 raise RunLimit("unmetered_limit")
-            if Decimal(usage.get("cost", 0)) * 100 >= limits.cents:
+            tree_cost = await db.fetchval(
+                "SELECT coalesce(sum((usage->>'cost')::numeric),0) FROM runs WHERE root_run_id=$1",
+                run["root_run_id"],
+            )
+            if Decimal(tree_cost) * 100 >= limits.cents:
                 raise RunLimit("cost_limit")
             await db.execute(
                 "UPDATE runs SET usage=usage||jsonb_build_object('model_calls',$2::int) WHERE id=$1",

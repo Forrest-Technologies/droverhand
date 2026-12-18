@@ -24,11 +24,22 @@ class Claim:
     thread: UUID
     bot: UUID
     audience: UUID
+    root: UUID | None = None
 
     def begin(self, pool: DatabasePool) -> TenantWork:
         return TenantScope(pool.raw_pool, TenantContext(self.space, self.user)).begin()
 
     async def lock(self, work: TenantWork) -> asyncpg.Record:
+        if self.root and not await work.connection.fetchval(
+            """SELECT true FROM runs WHERE id=$1 AND status='running'
+            AND lease_owner=$2 AND attempt=$3 AND principal_user_id=$4 AND lease_expires_at>clock_timestamp()
+            AND cancel_requested_at IS NULL FOR UPDATE""",
+            self.root,
+            self.owner,
+            self.attempt,
+            self.user,
+        ):
+            raise LeaseLost()
         row = await work.connection.fetchrow(
             """SELECT * FROM runs WHERE id=$1 AND lease_owner=$2 AND attempt=$3 AND status='running'
                AND lease_expires_at>clock_timestamp() AND principal_user_id=$4 FOR UPDATE""",
@@ -82,11 +93,13 @@ async def claim_next(pool: DatabasePool) -> Claim | None:
 
 
 async def append(work: TenantWork, claim: Claim, kind: str, data: dict[str, object]) -> None:
+    if claim.root:
+        await claim.lock(work)
     seq = await work.connection.fetchval(
         """UPDATE runs SET last_event_seq=last_event_seq+1
            WHERE id=$1 AND status='running' AND lease_owner=$2 AND attempt=$3
            AND lease_expires_at>clock_timestamp() RETURNING last_event_seq""",
-        claim.run,
+        claim.root or claim.run,
         claim.owner,
         claim.attempt,
     )
@@ -94,7 +107,7 @@ async def append(work: TenantWork, claim: Claim, kind: str, data: dict[str, obje
         raise LeaseLost()
     await work.connection.execute(
         """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-           VALUES($1,$2,$3,$2,$4,$5,$6,$7)""",
+           VALUES($1,$8,$3,$2,$4,$5,$6,$7)""",
         claim.space,
         claim.run,
         seq,
@@ -102,8 +115,11 @@ async def append(work: TenantWork, claim: Claim, kind: str, data: dict[str, obje
         claim.audience,
         kind,
         json.dumps(data, default=str, allow_nan=False),
+        claim.root or claim.run,
     )
-    await work.connection.execute("SELECT pg_notify($1,$2)", RUN_CHANNEL, claim.run.hex)
+    await work.connection.execute(
+        "SELECT pg_notify($1,$2)", RUN_CHANNEL, (claim.root or claim.run).hex
+    )
 
 
 async def notify(work: TenantWork, claim: Claim, kind: str) -> None:
