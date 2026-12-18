@@ -1,0 +1,57 @@
+import React, { useEffect, useState } from 'react'
+import { View } from 'react-native'
+import { copyText } from './bridge'
+import { Button, T, s } from './ui'
+import { useTheme } from './theme'
+
+export default function Copy({
+    text,
+    code = false,
+    disabled = false,
+    label,
+}: {
+    text: string
+    label?: string
+    code?: boolean
+    disabled?: boolean
+}) {
+    const c = useTheme()
+    const [state, show] = useState<'writing' | 'copied' | 'denied'>()
+    useEffect(() => {
+        if (state !== 'copied') return
+        const timer = setTimeout(() => show(undefined), 2200)
+        return () => clearTimeout(timer)
+    }, [state])
+    async function copy() {
+        show('writing')
+        try {
+            await copyText(text)
+            show('copied')
+        } catch {
+            show('denied')
+        }
+    }
+    return (
+        <View style={[s.row, { flexWrap: 'wrap' }]}>
+            <Button
+                title={label ?? (code ? 'Copy code' : 'Copy message')}
+                disabled={disabled || state === 'writing'}
+                press={copy}
+            />
+            {state === 'copied' && (
+                <View accessibilityLiveRegion="polite">
+                    <T kind="sub" color={c.live}>
+                        Copied
+                    </T>
+                </View>
+            )}
+            {state === 'denied' && (
+                <View accessibilityRole="alert" style={{ flexShrink: 1 }}>
+                    <T kind="sub" color={c.error}>
+                        Can’t copy here. Select the text to copy it manually.
+                    </T>
+                </View>
+            )}
+        </View>
+    )
+}

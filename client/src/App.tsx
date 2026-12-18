@@ -1,0 +1,796 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+    AppState,
+    ActivityIndicator,
+    FlatList,
+    Platform,
+    SafeAreaView,
+    ScrollView,
+    StatusBar,
+    Text,
+    TextInput,
+    View,
+    useColorScheme,
+    useWindowDimensions,
+} from 'react-native'
+import { changes } from './signals'
+import {
+    nextSubscription,
+    type Signal,
+    call,
+    failure,
+    type Bot,
+    type Connection,
+    type Person,
+    type Project,
+    type Request,
+    type Space,
+    type Thread,
+} from './client'
+import AppearancePanel, { type StyleProps } from './AppearancePanel'
+import { Theme, palette, useTheme, initial, type Appearance, type Choice } from './theme'
+import { Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
+import Crew from './Crew'
+import { charactersFor } from './poses'
+import Preferences from './Preferences'
+import Usage from './Usage'
+import { ChatDisplay, useChatDisplay } from './ChatDisplay'
+import Connections from './Connections'
+import ProjectView from './ProjectView'
+import type { ReadingPosition } from './reading'
+import Chat from './Chat'
+import Inbox from './Inbox'
+import SideChats from './SideChats'
+
+const choices = ['Chats', 'Projects', 'Crew', 'Connections', 'Settings'] as const
+type Tab = (typeof choices)[number]
+
+export default function App({ sessionChanged = false }: { sessionChanged?: boolean } = {}) {
+    const scheme = useColorScheme()
+    const [catalog, setCatalog] = useState<Choice[]>([])
+    const [appearance, choose] = useState<Appearance>(initial),
+        [saved, committed] = useState<Appearance>()
+    const [appearanceError, setAppearanceError] = useState('')
+    useEffect(() => {
+        call<Choice[]>('themes')
+            .then(setCatalog)
+            .catch(() => setAppearanceError('Couldn’t load themes.'))
+    }, [])
+    const c = useMemo(
+        () => palette(appearance, catalog, scheme === 'light'),
+        [appearance, catalog, scheme],
+    )
+    const styles = { catalog, appearance, saved, choose, committed, appearanceError }
+    const [person, setPerson] = useState<Person>()
+    const [address, setAddress] = useState('')
+    const [busy, setBusy] = useState(true),
+        [error, setError] = useState('')
+    const [space, setSpace] = useState<Space>()
+    useEffect(() => {
+        setAppearanceError('')
+        choose(initial)
+        committed(undefined)
+        if (!person || !person.spaces.length) return
+        let active = true
+        call<Appearance | null>('appearance', { account: person.account, space: person.spaces[0].id })
+            .then((value) => {
+                if (active) {
+                    choose(value ?? initial)
+                    committed(value ?? initial)
+                }
+            })
+            .catch(() => {
+                if (active)
+                    setAppearanceError(
+                        'Couldn’t read your account settings. Changes stay on this device.',
+                    )
+            })
+        return () => {
+            active = false
+        }
+    }, [person])
+    function enter(account: Person) {
+        setPerson(account)
+        setSpace(account.spaces[0])
+        setError('')
+    }
+    useEffect(() => {
+        call<string | null>('address')
+            .then(async (value) => {
+                if (!value) return
+                setAddress(value)
+                if (sessionChanged) {
+                    setError('Your session changed in another tab. Sign in again to continue.')
+                    return
+                }
+                const previous = await call<Person | null>('resume', { address: value })
+                if (previous) enter(previous)
+            })
+            .catch((e) => setError(failure(e)))
+            .finally(() => setBusy(false))
+    }, [])
+    async function logout() {
+        await call('logout')
+        setSpace(undefined)
+        setPerson(undefined)
+    }
+    return (
+        <Theme.Provider value={c}>
+            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
+                <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
+                {busy ? (
+                    <View style={[s.fill, s.center]}>
+                        <ActivityIndicator color={c.intent} />
+                        <T>Opening DroverHand…</T>
+                    </View>
+                ) : !person ? (
+                    <Login {...{ enter, address, setAddress, error, setError }} />
+                ) : !space ? (
+                    <View style={s.page}>
+                        <T kind="title">No spaces available</T>
+                        <T>Ask a space administrator to invite you.</T>
+                        <Button
+                            title="Sign out"
+                            press={() => logout().catch((e) => setError(failure(e)))}
+                        />
+                        {!!error && <Problem text={error} />}
+                    </View>
+                ) : (
+                    <Workspace
+                        key={person.account + space.id}
+                        {...{ space, person, setSpace, logout, address, styles }}
+                    />
+                )}
+            </SafeAreaView>
+        </Theme.Provider>
+    )
+}
+function Login({
+    address,
+    setAddress,
+    enter,
+    error,
+    setError,
+}: {
+    address: string
+    setAddress: (t: string) => void
+    enter: (p: Person) => void
+    error: string
+    setError: (s: string) => void
+}) {
+    const c = useTheme()
+    const [compact, setCompact] = useState(false)
+    const emailInput = React.useRef<React.ComponentRef<typeof TextInput>>(null),
+        passwordInput = React.useRef<React.ComponentRef<typeof TextInput>>(null)
+    const [email, setEmail] = useState(''),
+        [password, setPassword] = useState(''),
+        [busy, setBusy] = useState(false)
+    const ok = !!address.trim() && !!email.trim() && !!password && !busy
+    async function login() {
+        if (!ok) return
+        setError('')
+        setBusy(true)
+        try {
+            const url = address.trim().replace(/\/+$/, '')
+            const origin = url.includes('://') ? url : 'https://' + url
+            setAddress(origin)
+            const response = await call<Person & { problem?: string }>('login', {
+                address: origin,
+                email,
+                password,
+            })
+            if (response.problem) setError(response.problem)
+            else enter(response)
+        } catch (e) {
+            setError(failure(e))
+        } finally {
+            setPassword('')
+            setBusy(false)
+        }
+    }
+    return (
+        <View style={s.fill} onLayout={(event) => setCompact(event.nativeEvent.layout.height < 646)}>
+            <ScrollView
+                contentContainerStyle={{
+                    flexGrow: 1,
+                    justifyContent: 'center',
+                    paddingHorizontal: 22,
+                    paddingVertical: compact ? 12 : 22,
+                }}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="interactive"
+            >
+                <View
+                    style={{ maxWidth: 404, width: '100%', alignSelf: 'center', gap: compact ? 10 : 15 }}
+                >
+                    <View
+                        style={[
+                            s.center,
+                            {
+                                flexDirection: compact ? 'row' : 'column',
+                                paddingVertical: compact ? 0 : 8,
+                                gap: 10,
+                            },
+                        ]}
+                    >
+                        <Face full={!compact} size={compact ? 37 : 96} working={busy} />
+                        <T kind={compact ? 'name' : 'title'}>DroverHand</T>
+                    </View>
+                    {Platform.OS === 'web' ? (
+                        <T kind="sub" one center>
+                            {address}
+                        </T>
+                    ) : (
+                        <View style={{ gap: 6 }}>
+                            <T kind="name">Server</T>
+                            <Input
+                                label="Server address"
+                                returnKeyType="next"
+                                submitBehavior="submit"
+                                onSubmitEditing={() => emailInput.current?.focus()}
+                                placeholder="https://"
+                                keyboardType="url"
+                                textContentType="URL"
+                                autoCorrect={false}
+                                autoCapitalize="none"
+                                value={address}
+                                onChangeText={setAddress}
+                                editable={!busy}
+                            />
+                        </View>
+                    )}
+                    <View style={{ gap: 6 }}>
+                        <T kind="name">Email</T>
+                        <Input
+                            label="Email address"
+                            ref={emailInput}
+                            returnKeyType="next"
+                            submitBehavior="submit"
+                            onSubmitEditing={() => passwordInput.current?.focus()}
+                            keyboardType="email-address"
+                            textContentType="username"
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            value={email}
+                            onChangeText={setEmail}
+                            editable={!busy}
+                        />
+                    </View>
+                    <View style={{ gap: 6 }}>
+                        <T kind="name">Password</T>
+                        <Input
+                            label="Password"
+                            ref={passwordInput}
+                            textContentType="password"
+                            secureTextEntry
+                            returnKeyType="go"
+                            value={password}
+                            onChangeText={setPassword}
+                            onSubmitEditing={login}
+                            editable={!busy}
+                        />
+                    </View>
+                    {!!error && <Problem text={error} />}
+                    <Button
+                        primary
+                        title={busy ? 'Signing in…' : 'Sign in'}
+                        disabled={!ok}
+                        press={login}
+                    />
+                    <T kind="sub" center color={c.sub}>
+                        Only sign in to a server you trust.
+                    </T>
+                </View>
+            </ScrollView>
+        </View>
+    )
+}
+
+type WorkspaceProps = {
+    person: Person
+    space: Space
+    setSpace: (v: Space) => void
+    logout: () => Promise<void>
+    address: string
+    styles: StyleProps
+}
+function Workspace({ person, space, setSpace, logout, address, styles }: WorkspaceProps) {
+    const c = useTheme(),
+        { width, fontScale } = useWindowDimensions(),
+        wide = width >= 800
+    const request = useCallback<Request>(
+        (action, args, onEvent) =>
+            call(action, { ...args, space: space.id, account: person.account }, onEvent),
+        [person.account, space.id],
+    )
+    const display = useChatDisplay(request)
+    const places = useMemo(() => new Map<string, ReadingPosition>(), [request])
+    const pictures = useMemo(() => {
+        const cache = new Map<string, Promise<string | null>>()
+        return (file: string) => {
+            if (!cache.has(file)) {
+                if (cache.size >= 24) cache.delete(cache.keys().next().value!)
+                cache.set(
+                    file,
+                    request<string | null>('picture', { file }).catch(() => {
+                        cache.delete(file)
+                        return null
+                    }),
+                )
+            }
+            return cache.get(file)!
+        }
+    }, [request])
+    const [warn, setWarn] = useState(person.sessionOnly)
+    const [tab, setTab] = useState<Tab>('Chats'),
+        [bots, setBots] = useState<Bot[]>([]),
+        [thread, setThread] = useState<Thread>()
+    const [recent, setRecent] = useState<Thread[]>([]),
+        [focus, setFocus] = useState<string>(),
+        [error, setError] = useState(''),
+        [loading, setLoading] = useState(false)
+    const [projects, setProjects] = useState<Project[]>([])
+    const [project, setProject] = useState<Project>()
+    const [short, setShort] = useState(false)
+    const [name, setName] = useState(''),
+        [creating, setCreating] = useState(false)
+    const [configuring, configure] = useState<Bot>()
+    const [revision, setRevision] = useState(0)
+    const [picker, setPicker] = useState<Bot>()
+    const serial = React.useRef(0)
+    function work<T>(task: () => Promise<T>, accept: (result: T) => void) {
+        const mine = ++serial.current
+        setError('')
+        setLoading(true)
+        task()
+            .then((value) => {
+                if (serial.current === mine) accept(value)
+            })
+            .catch((e) => {
+                if (serial.current === mine) setError(failure(e))
+            })
+            .finally(() => {
+                if (serial.current === mine) setLoading(false)
+            })
+    }
+    function load(next: Tab) {
+        configure(undefined)
+        setTab(next)
+        setError('')
+        setThread(undefined)
+        setPicker(undefined)
+        setProject(undefined)
+        setCreating(false)
+        setName('')
+        setFocus(undefined)
+        ++serial.current
+        setLoading(false)
+        if (next === 'Crew') work<Bot[]>(() => request('bots'), setBots)
+        if (next === 'Chats')
+            work(
+                () => Promise.all([request<Bot[]>('bots'), request<Thread[]>('inbox')]),
+                ([crew, list]) => {
+                    setBots(crew)
+                    setRecent(list)
+                    if (wide && list.length) {
+                        const latest = list.reduce((prev, v) =>
+                            Date.parse(v.lastActivityAt) > Date.parse(prev.lastActivityAt) ? v : prev,
+                        )
+                        show(latest)
+                    }
+                },
+            )
+        if (next === 'Projects') work<Project[]>(() => request('projects'), setProjects)
+    }
+    useEffect(() => {
+        load('Chats')
+        return () => {
+            ++serial.current
+        }
+    }, [])
+    const [change, setChange] = useState(() => changes([]))
+    const readNumber = React.useRef(0)
+    const receive = React.useEffectEvent((batch: Signal[]) => {
+        const delta = changes(batch, thread?.id)
+        if (delta.history || delta.reactions.length) setChange(delta)
+        if (!delta.inbox) return
+        const number = ++readNumber.current
+        const revision = serial.current
+        request<Thread[]>('inbox')
+            .then((list) => {
+                if (number === readNumber.current && revision === serial.current) setRecent(list)
+            })
+            .catch(() => {
+                if (number === readNumber.current && revision === serial.current)
+                    setError('Chat activity may be out of date. Refresh Chats to check.')
+            })
+    })
+    const watching = tab === 'Chats' || wide
+    useEffect(() => {
+        if (!watching) return
+        let subscription: number | undefined
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let batch: Signal[] = []
+        function stop() {
+            ++readNumber.current
+            if (timer !== undefined) clearTimeout(timer)
+            timer = undefined
+            batch = []
+            if (subscription !== undefined) {
+                request('unwatch', { subscription }).catch(() => {})
+                subscription = undefined
+            }
+        }
+        function start(resuming = false) {
+            if (subscription !== undefined) return
+            const id = nextSubscription()
+            subscription = id
+            request('signals', { subscription: id }, (signal) => {
+                if (subscription !== id || !('kind' in signal)) return
+                if (batch.length >= 64) batch = [{ kind: 'reconnected' }]
+                else batch.push(signal)
+                if (timer === undefined)
+                    timer = setTimeout(() => {
+                        const pending = batch
+                        batch = []
+                        timer = undefined
+                        if (subscription === id) receive(pending)
+                    }, 180)
+            }).catch((e) => {
+                if (subscription === id) setError(failure(e))
+            })
+            if (resuming) receive([{ kind: 'reconnected' }])
+        }
+        if (AppState.currentState !== 'background') start()
+        const observer = AppState.addEventListener('change', (next) => {
+            if (next === 'background') stop()
+            else if (next === 'active') start(true)
+        })
+        return () => {
+            observer.remove()
+            stop()
+        }
+    }, [request, watching])
+    const bot = bots.find((b) => b.id === thread?.botId)
+    function show(t: Thread, focus?: string) {
+        setCreating(false)
+        setName('')
+        setFocus(focus)
+        setThread(t)
+        setTab('Chats')
+        setPicker(undefined)
+        setProject(undefined)
+        setError('')
+    }
+    function open(b: Bot) {
+        if (b.status === 'paused') {
+            work<Thread[]>(
+                () => request('inbox'),
+                (list) => {
+                    setRecent(list)
+                    const main = list.find((t) => t.botId === b.id && t.isMain)
+                    if (main) show(main)
+                    else side(b)
+                },
+            )
+            return
+        }
+        work<Thread>(() => request('open', { bot: b.id }), show)
+    }
+    function side(b: Bot) {
+        setThread(undefined)
+        setPicker(b)
+        setName('')
+        setCreating(false)
+        setTab('Chats')
+        ++serial.current
+        setLoading(false)
+        setError('')
+        setRevision((v) => v + 1)
+    }
+    const canManage = space.role === 'owner' || space.role === 'admin'
+    function explore(p: Project) {
+        setProject(p)
+        setCreating(false)
+        setName('')
+    }
+    function closeName() {
+        if (loading) return
+        setCreating(false)
+        setName('')
+        setError('')
+    }
+    function create() {
+        if (!creating || !name.trim() || loading) return
+        if (picker) work<Thread>(() => request('create', { bot: picker.id, name: name.trim() }), show)
+        else
+            work<Project>(
+                () => request('createProject', { name: name.trim() }),
+                (p) => {
+                    setProjects([p, ...projects])
+                    setCreating(false)
+                    setName('')
+                },
+            )
+    }
+    const characters = useMemo(() => charactersFor(bots), [bots])
+    const beforeLeave = React.useRef<((leave: () => void) => void) | null>(null)
+    function navigate(leave: () => void) {
+        if (beforeLeave.current) beforeLeave.current(leave)
+        else leave()
+    }
+    const rows = (
+        <Inbox
+            {...{ bots, request, loading, wide }}
+            open={(bot) => navigate(() => open(bot))}
+            show={(thread, focus) => navigate(() => show(thread, focus))}
+            threads={recent}
+            current={tab === 'Chats' ? thread : undefined}
+        />
+    )
+    function updated(t: Thread) {
+        setThread(t)
+        setRecent((rows) => [t, ...rows.filter((row) => row.id !== t.id)])
+    }
+    const nav = choices.map((t) => (
+        <Button
+            key={t}
+            active={tab === t}
+            title={t}
+            press={() => navigate(() => load(t))}
+            style={
+                wide
+                    ? { flexDirection: 'row', justifyContent: 'flex-start', gap: 14 }
+                    : {
+                          flex: width / fontScale < 480 && tab === t ? 1.65 : 1,
+                          paddingHorizontal: 1,
+                          minHeight: 56,
+                      }
+            }
+        >
+            <Icon name={t} color={tab === t ? c.intent : c.sub} size={22} />
+            {(wide || width / fontScale >= 480 || (tab === t && width / fontScale >= 305)) && (
+                <Text
+                    numberOfLines={1}
+                    style={{
+                        fontSize: wide ? 16 : 12,
+                        fontWeight: '600',
+                        color: tab === t ? c.intent : c.sub,
+                    }}
+                >
+                    {t}
+                </Text>
+            )}
+        </Button>
+    ))
+    const title = picker?.name ?? tab
+    const head = (
+        <View style={[s.bar, { borderColor: c.line }]}>
+            {!picker && tab === 'Chats' && <Face size={43} />}
+            {picker && <Button icon="‹" title="Go back" press={() => load(tab)} />}
+            <View style={s.fill}>
+                <T one kind={picker ? 'name' : 'title'}>
+                    {title}
+                </T>
+                <T one kind="sub">
+                    {space.name}
+                </T>
+            </View>
+            {!picker && tab === 'Projects' && canManage && (
+                <Button title="New" disabled={loading} press={() => setCreating(true)} />
+            )}
+            {tab !== 'Settings' && (
+                <Button icon="↻" title="Refresh" press={() => (picker ? side(picker) : load(tab))} />
+            )}
+        </View>
+    )
+    const form = (
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
+            <View style={s.row}>
+                <View style={s.fill}>
+                    <T kind="name">{picker ? 'New side chat' : 'New project'}</T>
+                    <T kind="sub" one>
+                        {picker?.name ?? space.name}
+                    </T>
+                </View>
+                <Button disabled={loading} title="Cancel" press={closeName} />
+            </View>
+            <View style={[s.row, { flexWrap: 'wrap' }]}>
+                <Input
+                    autoFocus
+                    returnKeyType="go"
+                    style={{ flexGrow: 1, flexBasis: 156 }}
+                    label={picker ? 'Chat title' : 'Project name'}
+                    value={name}
+                    editable={!loading}
+                    onChangeText={setName}
+                    onSubmitEditing={create}
+                    onKeyPress={(event) => {
+                        const key = event.nativeEvent as { key: string; isComposing?: boolean }
+                        if (key.key === 'Escape' && !key.isComposing) closeName()
+                    }}
+                />
+                <Button title="Create" primary disabled={loading || !name.trim()} press={create} />
+            </View>
+        </ScrollView>
+    )
+    const detail = picker ? (
+        <SideChats
+            hasMain={recent.some((t) => t.botId === picker.id && t.isMain)}
+            configure={
+                canManage
+                    ? () => {
+                          load('Crew')
+                          configure(picker)
+                      }
+                    : undefined
+            }
+            create={() => setCreating(true)}
+            key={revision}
+            bot={picker}
+            scope={person.account + space.id}
+            request={request}
+            show={show}
+            open={() => open(picker)}
+            deleted={(id) => {
+                places.delete(id)
+                setRecent((rows) => rows.filter((t) => t.id !== id))
+            }}
+        />
+    ) : tab === 'Projects' ? (
+        <FlatList
+            data={projects}
+            contentContainerStyle={s.inset}
+            keyExtractor={(p) => p.id}
+            renderItem={({ item: p }) => (
+                <Row title={p.name} detail={p.description} icon="▱" press={() => explore(p)} />
+            )}
+            ListEmptyComponent={
+                !loading && !error ? <T>Create a project to group related chats.</T> : undefined
+            }
+        />
+    ) : tab === 'Crew' ? (
+        <Crew
+            beforeLeave={beforeLeave}
+            manage={canManage}
+            configuring={configuring}
+            space={space.name}
+            {...{ bots, request, open, loading }}
+            reload={() => load('Crew')}
+            connections={() => navigate(() => load('Connections'))}
+        />
+    ) : tab === 'Settings' ? (
+        <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={s.page}>
+            <T kind="title">{person.displayName}</T>
+            <T one kind="mono">
+                {address}
+            </T>
+            <T kind="name">Current space</T>
+            {person.spaces.map((v) => (
+                <Row
+                    key={v.id}
+                    title={v.name}
+                    detail={v.role}
+                    active={space.id === v.id}
+                    press={() => setSpace(v)}
+                />
+            ))}
+            {person.sessionOnly && (
+                <T kind="sub">
+                    Keychain is unavailable in this build. Sign in again after quitting. Unsent drafts
+                    last until sign-out or quit.
+                </T>
+            )}
+            <Usage request={request} manage={canManage} bots={bots} show={show} />
+            <Preferences
+                request={request}
+                manage={canManage}
+                space={space.name}
+                connections={() => load('Connections')}
+            />
+            <ChatDisplay {...display} />
+            <AppearancePanel {...styles} request={request} />
+            <Button title="Sign out" disabled={loading} press={() => work(logout, () => {})} />
+        </ScrollView>
+    ) : !wide ? (
+        <View style={[s.fill, s.inset]}>{rows}</View>
+    ) : (
+        <View style={[s.fill, s.center, s.inset]}>
+            <Face full size={112} />
+            <T kind="title">Choose a chat</T>
+            <T kind="sub">Select a bot from your crew.</T>
+        </View>
+    )
+    return (
+        <Characters.Provider value={characters}>
+            <Pictures.Provider value={pictures}>
+                <View
+                    onLayout={(e) => setShort(e.nativeEvent.layout.height < 460)}
+                    style={[s.fill, wide && { flexDirection: 'row' }]}
+                >
+                    {wide && (
+                        <View style={[s.rail, { backgroundColor: c.panel, borderColor: c.line }]}>
+                            <View style={[s.row, { padding: 10 }]}>
+                                <Face size={40} />
+                                <T kind="name">DroverHand</T>
+                            </View>
+                            {nav}
+                            <View style={{ height: 8 }} />
+                            {rows}
+                        </View>
+                    )}
+                    <View style={s.fill}>
+                        {loading && <ActivityIndicator accessibilityLabel="Loading" color={c.intent} />}
+                        {!!error && <Problem text={error} />}
+                        {warn && !creating && (
+                            <View
+                                style={[
+                                    s.row,
+                                    {
+                                        paddingHorizontal: 12,
+                                        paddingVertical: 6,
+                                        backgroundColor: c.panel,
+                                    },
+                                ]}
+                            >
+                                <View style={s.fill}>
+                                    <T kind="sub">
+                                        This build keeps sign-in and drafts only until you sign out or
+                                        quit.
+                                    </T>
+                                </View>
+                                <Button title="Dismiss" icon="×" press={() => setWarn(false)} />
+                            </View>
+                        )}
+                        {creating ? (
+                            form
+                        ) : tab === 'Connections' ? (
+                            <Connections request={request} space={space.name} manage={canManage} />
+                        ) : project && tab === 'Projects' ? (
+                            <ProjectView
+                                short={short}
+                                beforeLeave={beforeLeave}
+                                crewPage={() => load('Crew')}
+                                project={project}
+                                manage={canManage}
+                                request={request}
+                                back={() => load('Projects')}
+                                show={(thread, crew) => {
+                                    setBots(crew)
+                                    show(thread)
+                                    updated(thread)
+                                }}
+                            />
+                        ) : thread && tab === 'Chats' ? (
+                            <Chat
+                                reloadBots={() => work<Bot[]>(() => request('bots'), setBots)}
+                                prefs={display.value}
+                                change={change}
+                                forked={(made) => {
+                                    show(made)
+                                    updated(made)
+                                }}
+                                places={places}
+                                scope={person.account + space.id}
+                                key={thread.id + (focus || '')}
+                                {...{ thread, bot, request, focus, updated }}
+                                back={() => load('Chats')}
+                                details={() => bot && side(bot)}
+                            />
+                        ) : (
+                            <>
+                                {tab !== 'Crew' && head}
+                                {detail}
+                            </>
+                        )}
+                    </View>
+                    {!wide && !thread && !creating && !(short && project && tab === 'Projects') && (
+                        <View style={[s.row, { gap: 2, padding: 4, backgroundColor: c.panel }]}>
+                            {nav}
+                        </View>
+                    )}
+                </View>
+            </Pictures.Provider>
+        </Characters.Provider>
+    )
+}

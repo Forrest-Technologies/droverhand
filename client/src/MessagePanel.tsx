@@ -1,0 +1,298 @@
+import React, { useState } from 'react'
+import { ActivityIndicator, ScrollView, View } from 'react-native'
+import { failure, type Message, type Thread, type Request, type Reaction } from './client'
+import Copy from './Copy'
+import { canCopy, actions, reactions, type Removed } from './messageActions'
+import { Button, Input, Problem, Row, T, s } from './ui'
+import { RunDetail } from './Runs'
+import { useTheme } from './theme'
+
+type Props = {
+    removed: (result: Removed) => void
+    forked: (thread: Thread) => void
+    message: Message
+    messages: Message[]
+    thread: string
+    run?: string
+    request: Request
+    close: () => void
+    replace: (item: Message) => void
+    changed: (newRun?: string) => void
+}
+type Mode = 'remove' | 'rewrite' | 'resend' | 'regenerate'
+export default function MessagePanel({
+    message: m,
+    messages,
+    removed,
+    forked,
+    thread,
+    run,
+    request,
+    close,
+    replace,
+    changed,
+}: Props) {
+    const c = useTheme(),
+        [inspect, open] = useState(false)
+    const [mode, setMode] = useState<Mode>()
+    const [text, setText] = useState(m.text)
+    const [error, setError] = useState(''),
+        [busy, setBusy] = useState(false)
+    const available = actions(m, messages, run)
+    const title = m.pending ? 'Remove from queue' : m.role === 'user' ? 'Delete message' : 'Delete reply'
+    const updating = mode === 'rewrite'
+    async function act(
+        action: Mode | 'fork' | 'showVersion' | 'steerQueued' | 'react',
+        target?: string,
+    ) {
+        if (busy) return
+        setBusy(true)
+        setError('')
+        const base = { thread, message: m.id }
+        try {
+            if (action === 'remove') {
+                removed(await request<Removed>('removeTurn', base))
+            } else if (action === 'fork') {
+                forked(await request<Thread>('fork', base))
+            } else if (action === 'react') {
+                const reactions = await request<Reaction[]>(action, {
+                    ...base,
+                    reaction: target,
+                    remove: !!m.reactions?.find((item) => item.key === target)?.mine,
+                })
+                replace({ ...m, reactions })
+            } else if (action === 'rewrite' || action === 'steerQueued') {
+                replace(await request<Message>(action, { ...base, text, run, was: m.text }))
+            } else if (action === 'showVersion') {
+                await request(action, { thread, message: target })
+                changed()
+            } else {
+                const id = await request<string>(action, { ...base, text })
+                changed(id)
+            }
+        } catch (e) {
+            setError(failure(e))
+        } finally {
+            setBusy(false)
+        }
+    }
+    if (inspect && m.runId)
+        return <RunDetail id={m.runId} request={request} close={() => open(false)} retried={changed} />
+    return (
+        <View style={s.fill}>
+            <View style={[s.bar, { borderColor: c.line }]}>
+                <Button
+                    title={mode ? 'Back to message' : 'Close message'}
+                    icon="‹"
+                    disabled={busy}
+                    press={() => (mode ? (setMode(undefined), setError('')) : close())}
+                />
+                <View style={s.fill}>
+                    <T kind="name">
+                        {mode === 'remove'
+                            ? title
+                            : mode === 'regenerate'
+                              ? 'Another reply'
+                              : mode
+                                ? 'Edit message'
+                                : 'Message'}
+                    </T>
+                </View>
+                {busy && <ActivityIndicator color={c.live} />}
+            </View>
+            <ScrollView
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{
+                    padding: 16,
+                    gap: 10,
+                    width: '100%',
+                    maxWidth: 640,
+                    alignSelf: 'center',
+                }}
+            >
+                {!!error && <Problem text={error} />}
+                {mode === 'remove' ? (
+                    <>
+                        <T>
+                            {m.pending
+                                ? 'This removes the queued message immediately. You can’t undo this.'
+                                : m.role === 'user'
+                                  ? 'Delete this message from the conversation? You can undo it briefly before the conversation changes.'
+                                  : 'Delete the reply and its run messages? You can undo it briefly before the conversation changes.'}
+                        </T>
+                        {!available.remove && (
+                            <T color={c.error}>This message cannot be removed right now.</T>
+                        )}
+                        <Button
+                            title={title}
+                            disabled={busy || !available.remove}
+                            style={{ backgroundColor: c.panel }}
+                            press={() => act('remove')}
+                        >
+                            <T kind="name" color={c.error}>
+                                {title}
+                            </T>
+                        </Button>
+                        {!!m.text && <T select>{m.text}</T>}
+                        {m.files.map((f) => (
+                            <T one key={f.id} kind="sub">
+                                {f.name}
+                            </T>
+                        ))}
+                    </>
+                ) : mode ? (
+                    <>
+                        {mode === 'regenerate' ? (
+                            <T select>{m.text}</T>
+                        ) : (
+                            <Input
+                                label="Message text"
+                                multiline
+                                autoFocus
+                                value={text}
+                                onChangeText={setText}
+                                style={{ minHeight: 110, maxHeight: 210, textAlignVertical: 'top' }}
+                            />
+                        )}
+                        <T kind="sub">
+                            {updating
+                                ? m.pending
+                                    ? 'Update the queued message before it runs.'
+                                    : 'This replaces the reply in place. The original wording won’t be kept.'
+                                : 'This starts a new run. The current conversation from this point stays available as an earlier version.'}
+                        </T>
+                        {!available[mode] && (
+                            <T color={c.error}>
+                                This action is no longer available. Reopen the message.
+                            </T>
+                        )}
+                        <Button
+                            title={
+                                updating
+                                    ? 'Save changes'
+                                    : mode === 'regenerate'
+                                      ? 'Generate another reply'
+                                      : 'Send new version'
+                            }
+                            primary
+                            disabled={
+                                busy ||
+                                !available[mode] ||
+                                (mode !== 'regenerate' && (!text.trim() || text === m.text))
+                            }
+                            press={() => act(mode)}
+                        />
+                    </>
+                ) : (
+                    <>
+                        <T kind="sub">{m.fullTime}</T>
+                        {!!m.model && (
+                            <T kind="sub" one>
+                                {m.model}
+                            </T>
+                        )}
+                        {canCopy(m) && <Copy key={m.id} text={m.text} disabled={busy} />}
+                        {available.react && (
+                            <View
+                                style={[
+                                    s.row,
+                                    { flexWrap: 'wrap', justifyContent: 'space-between', gap: 0 },
+                                ]}
+                            >
+                                {reactions.map(([key, name, icon]) => {
+                                    const current = m.reactions?.find((v) => v.key === key)
+                                    return (
+                                        <Button
+                                            key={key}
+                                            active={!!current?.mine}
+                                            disabled={busy}
+                                            title={current?.mine ? 'Remove ' + name + ' reaction' : name}
+                                            press={() => act('react', key)}
+                                            style={{ paddingHorizontal: 4 }}
+                                        >
+                                            <T>
+                                                {icon}
+                                                {current?.count ? ' ' + current.count : ''}
+                                            </T>
+                                        </Button>
+                                    )
+                                })}
+                            </View>
+                        )}
+                        {!!m.runId && (
+                            <Row
+                                title="Run details"
+                                detail="Status, tokens and tool activity"
+                                press={busy ? undefined : () => open(true)}
+                            />
+                        )}
+                        {available.steer && (
+                            <Row
+                                title="Steer with this message"
+                                detail="Join the current run at its next step"
+                                press={busy ? undefined : () => act('steerQueued')}
+                            />
+                        )}
+                        {available.resend && (
+                            <Row
+                                title="Edit and resend"
+                                detail="Keep this version and start a new run"
+                                press={busy ? undefined : () => setMode('resend')}
+                            />
+                        )}
+                        {available.fork && (
+                            <Row
+                                title="Branch from here"
+                                detail="Copy through this message to a private chat"
+                                press={busy ? undefined : () => act('fork')}
+                            />
+                        )}
+                        {available.regenerate && (
+                            <Row
+                                title="Ask for another reply"
+                                detail="Keep this reply as an earlier version"
+                                press={busy ? undefined : () => setMode('regenerate')}
+                            />
+                        )}
+                        {available.rewrite && (
+                            <Row
+                                title={m.pending ? 'Edit queued message' : 'Edit reply in place'}
+                                press={busy ? undefined : () => setMode('rewrite')}
+                            />
+                        )}
+                        {available.remove && (
+                            <Button
+                                title={title}
+                                disabled={busy}
+                                style={{ alignSelf: 'flex-start' }}
+                                press={() => setMode('remove')}
+                            >
+                                <T color={c.error}>{title}</T>
+                            </Button>
+                        )}
+                        {!!m.versions && m.versions.length > 1 && available.number > 0 && (
+                            <View style={[s.row, { justifyContent: 'space-between', flexWrap: 'wrap' }]}>
+                                <Button
+                                    title="Previous version"
+                                    icon="‹"
+                                    disabled={busy || !available.previous}
+                                    press={() => act('showVersion', available.previous)}
+                                />
+                                <T kind="name">
+                                    Version {available.number} of {m.versions.length}
+                                </T>
+                                <Button
+                                    title="Next version"
+                                    icon="›"
+                                    disabled={busy || !available.next}
+                                    press={() => act('showVersion', available.next)}
+                                />
+                            </View>
+                        )}
+                        {!!m.text && <T select>{m.text}</T>}
+                    </>
+                )}
+            </ScrollView>
+        </View>
+    )
+}

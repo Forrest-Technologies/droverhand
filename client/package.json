@@ -1,0 +1,22 @@
+{
+  "name": "drover-live",
+  "private": true,
+  "dependencies": {
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  },
+  "version": "0.1.0",
+  "devDependencies": {
+    "@react-native/babel-preset": "0.88.2",
+    "@react-native/metro-config": "0.88.2",
+    "@types/react": "19.3.4",
+    "metro": "0.87.4",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "test": "node --test tests/*.mjs",
+    "typecheck": "tsc --noEmit",
+    "bundle": "node bundle.cjs",
+    "check": "npm run typecheck && npm test && npm run bundle -- ios && npm run bundle -- android"
+  }
+}
