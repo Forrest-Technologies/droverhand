@@ -2,14 +2,75 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+from typing import cast
 from uuid import uuid4
 
+import pytest
+
+from drover.egress.directory import EgressDirectory
 from drover.egress.head import ProxyRequestHead
-from drover.egress.policy import NetworkPolicy, destination_refusal, host_matches
+from drover.egress.policy import EgressGrant, NetworkPolicy, destination_refusal, host_matches
+from drover.egress.proxy import EgressProxy
 from drover.egress.settings import BrokerSettings
 from drover.egress.tokens import EgressTokens
 from drover.egress.usage import EgressUsage
+from drover.policy import DEFAULT
+
+
+class _Writer:
+    def __init__(self, *, drain: asyncio.Event | None = None) -> None:
+        self.data = bytearray()
+        self.closed = False
+        self.eof = False
+        self._drain = drain
+
+    def write(self, value: bytes) -> None:
+        self.data.extend(value)
+
+    async def drain(self) -> None:
+        if self._drain is not None:
+            await self._drain.wait()
+
+    def can_write_eof(self) -> bool:
+        return True
+
+    def write_eof(self) -> None:
+        self.eof = True
+
+    def close(self) -> None:
+        self.closed = True
+
+    async def wait_closed(self) -> None:
+        return None
+
+    def get_extra_info(self, name: str) -> object:
+        return ("synthetic", 1) if name == "peername" else None
+
+
+class _Directory:
+    def __init__(self, value: EgressGrant | None) -> None:
+        self.value = value
+        self.calls = 0
+
+    async def find(self, sandbox: object, token: str) -> EgressGrant | None:
+        del sandbox, token
+        self.calls += 1
+        return self.value
+
+
+def _proxy(
+    directory: _Directory | None = None,
+    *,
+    usage: EgressUsage | None = None,
+) -> EgressProxy:
+    return EgressProxy(
+        cast("EgressDirectory", directory or _Directory(None)),
+        BrokerSettings(idle_seconds=1, revalidate_seconds=1),
+        DEFAULT,
+        usage,
+    )
 
 
 def test_token_is_exactly_bound_tamper_safe_and_key_rotatable() -> None:
@@ -43,7 +104,7 @@ def test_proxy_head_requires_basic_sandbox_identity_and_sanitizes_forwarding() -
     assert head is not None
     assert head.credentials() == (sandbox, "opaque-token")
     assert head.destination() == ("example.test", 80)
-    forwarded = head.forwarded_head()
+    forwarded = head.forwarded_head("example.test", 80)
     assert forwarded.startswith(b"GET /path?q=1 HTTP/1.1\r\n")
     assert b"Proxy-Authorization" not in forwarded
     assert b"Proxy-Connection" not in forwarded
@@ -53,6 +114,110 @@ def test_proxy_head_requires_basic_sandbox_identity_and_sanitizes_forwarding() -
     origin = ProxyRequestHead.parse(b"GET /origin HTTP/1.1\r\nHost: example.test")
     assert origin is not None and origin.destination() is None
     assert ProxyRequestHead.parse(b"GET http://bad.test/ HTTP/1.1\r\nBad\0: x") is None
+
+
+def test_host_and_framing_are_unambiguous() -> None:
+    duplicate = ProxyRequestHead.parse(
+        b"POST http://example.test/ HTTP/1.1\r\nHost: example.test\r\nHost: evil.test"
+    )
+    mismatch = ProxyRequestHead.parse(b"GET http://example.test/ HTTP/1.1\r\nHost: evil.test")
+    malformed = ProxyRequestHead.parse(
+        b"GET http://user@example.test/ HTTP/1.1\r\nHost: example.test"
+    )
+    assert duplicate is not None and duplicate.destination() is None
+    assert mismatch is not None and mismatch.destination() is None
+    assert malformed is not None and malformed.destination() is None
+
+    for raw in (
+        b"POST http://example.test/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1",
+        b"POST http://example.test/ HTTP/1.1\r\nTransfer-Encoding: chunked",
+        b"POST http://example.test/ HTTP/1.1\r\nContent-Length: +1",
+        b"POST http://example.test/ HTTP/1.1\r\nConnection: ,",
+        b"POST http://example.test/ HTTP/1.1\r\nExpect: 100-continue",
+        b"GET http://example.test/ HTTP/1.1\r\nUpgrade: websocket",
+        b"POST http://example.test/ HTTP/1.1\r\nConnection: content-length\r\nContent-Length: 1",
+    ):
+        head = ProxyRequestHead.parse(raw)
+        assert head is not None
+        with pytest.raises(ValueError):
+            head.body_length()
+
+
+async def test_plain_body_is_exact_and_pipeline_is_not_forwarded() -> None:
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"BODYGET http://evil.test/ HTTP/1.1\r\n\r\n")
+    writer = _Writer()
+    sent, complete = await _proxy()._send_body(
+        reader,
+        cast("asyncio.StreamWriter", writer),
+        uuid4(),
+        4,
+        1024,
+    )
+    assert complete and sent == 4
+    assert writer.data == b"BODY"
+    assert await reader.read(3) == b"GET"
+
+
+async def test_upstream_eof_stops_tunnel_and_revocation_stops_response() -> None:
+    sandbox, space = uuid4(), uuid4()
+    grant = EgressGrant(space, sandbox, NetworkPolicy("open"))
+    directory = _Directory(grant)
+    proxy = _proxy(directory)
+    client_reader = asyncio.StreamReader()
+    upstream_reader = asyncio.StreamReader()
+    upstream_reader.feed_data(b"answer")
+    upstream_reader.feed_eof()
+    client_writer, upstream_writer = _Writer(), _Writer()
+    result = await proxy._relay_tunnel(
+        client_reader,
+        cast("asyncio.StreamWriter", client_writer),
+        upstream_reader,
+        cast("asyncio.StreamWriter", upstream_writer),
+        grant,
+        "token",
+        "example.test",
+        443,
+        1024,
+    )
+    assert result == (0, 6, "ok")
+    assert client_writer.data == b"answer"
+
+    directory.value = None
+    hanging = asyncio.StreamReader()
+    count, outcome = await proxy._relay_response(
+        cast("asyncio.StreamWriter", _Writer()),
+        hanging,
+        grant,
+        "token",
+        "example.test",
+        443,
+        1024,
+    )
+    assert count == 0 and outcome == "revoked"
+    assert directory.calls >= 1
+
+
+async def test_quota_slow_drain_and_failure_peers_are_bounded() -> None:
+    sandbox = uuid4()
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"12345")
+    reader.feed_eof()
+    writer = _Writer()
+    counts = [0, 0]
+    proxy = _proxy()
+    assert (
+        await proxy._copy(reader, cast("asyncio.StreamWriter", writer), sandbox, 5, counts, 0)
+        == "limit"
+    )
+    assert not writer.data
+
+    with pytest.raises(TimeoutError):
+        await proxy._drain(cast("asyncio.StreamWriter", _Writer(drain=asyncio.Event())))
+
+    for number in range(5000):
+        proxy._failed(f"peer-{number}")
+    assert len(proxy._failures) == 4096
 
 
 def test_allowlist_is_boundary_safe_and_ports_are_enforced() -> None:
@@ -93,3 +258,5 @@ def test_settings_reject_unsafe_or_malformed_limits() -> None:
         pass
     else:
         raise AssertionError("Malformed egress ports were accepted.")
+    with pytest.raises(ValueError):
+        BrokerSettings(revalidate_seconds=61)

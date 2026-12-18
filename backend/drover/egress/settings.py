@@ -12,6 +12,7 @@ class BrokerSettings:
     host: str = "0.0.0.0"  # noqa: S104 - dedicated broker listener is container-reachable
     idle_seconds: int = 120
     connect_seconds: int = 15
+    revalidate_seconds: int = 15
     sign_in_failures_per_minute: int = 20
     allowed_ports: frozenset[int] = frozenset({80, 443, 8080, 8443})
     certificate_path: str | None = None
@@ -22,6 +23,7 @@ class BrokerSettings:
             not 1 <= self.port <= 65535
             or self.idle_seconds < 1
             or self.connect_seconds < 1
+            or not 1 <= self.revalidate_seconds <= 60
             or self.sign_in_failures_per_minute < 1
             or not self.allowed_ports
             or any(not 1 <= port <= 65535 for port in self.allowed_ports)
@@ -44,6 +46,7 @@ class BrokerSettings:
             host=environment.get("DROVER_EGRESS_HOST", "0.0.0.0"),  # noqa: S104
             idle_seconds=_integer(environment, "DROVER_EGRESS_IDLE_SECONDS", 120),
             connect_seconds=_integer(environment, "DROVER_EGRESS_CONNECT_SECONDS", 15),
+            revalidate_seconds=_integer(environment, "DROVER_EGRESS_REVALIDATE_SECONDS", 15),
             sign_in_failures_per_minute=_integer(
                 environment, "DROVER_EGRESS_SIGN_IN_FAILURES_PER_MINUTE", 20
             ),
