@@ -61,13 +61,15 @@ async def test_durable_send(
             threads = await client.get(target)
             assert threads.status_code == 200 and threads.json()[0]["id"] == thread
         message_id = UUID(first.json()["message"]["id"])
-        await database.execute(
-            """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id)
-             VALUES ($1,$2,$3) ON CONFLICT DO NOTHING""",
+        enrolled = await database.fetchrow(
+            """SELECT level, next_check_at, updated_at FROM bot_initiative
+               WHERE space_id=$1 AND bot_id=$2 AND audience_user_id=$3""",
             space,
             bot,
             account.user_id,
         )
+        assert enrolled and enrolled["level"] == "draft"
+        assert (enrolled["next_check_at"] - enrolled["updated_at"]).total_seconds() == 900
         await database.execute(
             """INSERT INTO initiative_outreach(id,space_id,bot_id,audience_user_id,
              kind,text,fingerprint,state,message_id) VALUES ($1,$2,$3,$4,'idea','Coffee   break','a','sent',$5)""",
@@ -627,3 +629,35 @@ async def test_attention_tracks_open_approvals_and_preserves_seen_failure(
         }
         assert item["lastRunTiming"] is not None
         assert (await threads.list_threads())[0]["lastRunTiming"] is None
+
+
+async def test_first_turn_respects_initiative_policy_bot_and_existing_choice(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from test_connectors_postgres import _seed
+
+    from drover.policy import DEFAULT, Policy
+    from drover.threads.service import Threads
+
+    seed = await _seed(database)
+    service = Threads(app_pool, seed.space, seed.owner)
+
+    async def start(policy: Policy = DEFAULT) -> None:
+        thread = (await service.create(seed.bot, main=False))["id"]
+        assert isinstance(thread, UUID)
+        await service.send(thread, "Start", True, policy=policy)
+
+    await start(Policy.resolve(overrides={"AllowInitiative": "false"}))
+    await database.execute("UPDATE bots SET initiative_allowed=false WHERE id=$1", seed.bot)
+    await start()
+    assert not await database.fetchval("SELECT true FROM bot_initiative")
+    await database.execute("UPDATE bots SET initiative_allowed=true WHERE id=$1", seed.bot)
+    await start(Policy.resolve(overrides={"InitiativeCheckMinutes": "40"}))
+    assert await database.fetchval(
+        "SELECT next_check_at=updated_at+interval '40 minutes' FROM bot_initiative"
+    )
+    await database.execute("UPDATE bot_initiative SET level='off',next_check_at=NULL")
+    await start()
+    assert await database.fetchval(
+        "SELECT level='off' AND next_check_at IS NULL FROM bot_initiative"
+    )

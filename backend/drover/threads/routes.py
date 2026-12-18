@@ -145,6 +145,7 @@ def thread_routes(
             thread_id,
             body.text or "",
             body.whenBusy != "queue",
+            policy=policy,
             settings=settings,
             files=body.fileIds or [],
             quote=body.quote,

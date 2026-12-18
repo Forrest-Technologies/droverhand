@@ -11,6 +11,7 @@ from drover.files import FileSettings, attach_message_files
 from drover.files.service import FileAttachmentError
 from drover.http import Problem
 from drover.ids import uuid7
+from drover.policy import DEFAULT, Policy
 from drover.rules.suggestions import briefs as suggestion_briefs
 from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
@@ -565,6 +566,7 @@ class Threads:
         text: str,
         steer: bool,
         *,
+        policy: Policy = DEFAULT,
         settings: FileSettings | None = None,
         files: list[UUID] | None = None,
         quote: Quote | None = None,
@@ -652,6 +654,21 @@ class Threads:
                         400, "The bot cannot open this attachment in this conversation."
                     ) from exc
             run = active["id"] if active else await self.queue(work, row, message)
+            if (
+                not active
+                and row["audience_user_id"] == self.user
+                and policy.enabled("AllowInitiative")
+            ):
+                # A first private turn enrolls this person once. Never reset a pause or opt-out.
+                await db.execute(
+                    """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,next_check_at)
+                       SELECT space_id,id,$2,now()+make_interval(mins=>$3)
+                       FROM bots WHERE id=$1 AND initiative_allowed
+                       ON CONFLICT(space_id,bot_id,audience_user_id) DO NOTHING""",
+                    row["bot_id"],
+                    self.user,
+                    policy.limit("InitiativeCheckMinutes"),
+                )
             await db.execute(
                 """UPDATE threads SET last_activity_at=clock_timestamp(),
                 title=CASE WHEN is_main OR $2 THEN title ELSE coalesce(title,$3) END WHERE id=$1""",
