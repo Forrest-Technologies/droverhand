@@ -30,6 +30,10 @@ def sandbox_routes(
 ) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots/{bot_id:uuid}/sandbox")
 
+    # Bound work per API instance. Reserve a separate lane for releases so
+    # a burst of moves cannot consume every slot needed to lift a button.
+    in_flight: dict[tuple[UUID, bool], int] = {}
+
     async def runtime(request: Request, space: UUID) -> SandboxRuntime:
         identity = await auth.require(request)
         if await require_space(pool, identity, space) not in {"owner", "admin"}:
@@ -145,7 +149,22 @@ def sandbox_routes(
     async def send_input(
         request: Request, space_id: UUID, bot_id: UUID, body: SandboxInput
     ) -> None:
-        await answer((await runtime(request, space_id)).input(bot_id, body, operator=True))
+        current = await runtime(request, space_id)
+        key = (space_id, body.kind == "up")
+        count = in_flight.get(key, 0)
+        if count >= 4:
+            raise Problem(
+                409,
+                "Too much input is under way for this space's sandboxes right now, "
+                "so this was not sent. Try again soon.",
+            )
+        in_flight[key] = count + 1
+        try:
+            await answer(current.input(bot_id, body, operator=True))
+        finally:
+            in_flight[key] -= 1
+            if not in_flight[key]:
+                del in_flight[key]
 
     @router.post("/commands")
     async def command(

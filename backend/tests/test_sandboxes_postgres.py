@@ -552,3 +552,43 @@ async def test_handback_drains_screen_and_rejects_queued_input(
         assert [action["kind"] for action in provider.inputs] == ["down", "release_held"]
         assert (await client.post(path, json={"done": True})).status_code == 409
         assert len(provider.inputs) == 2
+
+
+async def test_operator_input_reserves_release_capacity_and_recovers_after_cancellation(
+    database: asyncpg.Connection, app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from drover.sandboxes.contracts import SandboxInput
+
+    owner, _, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, Vault([os.urandom(32)]), SyntheticProvider())
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/input"
+    entered: asyncio.Queue[str] = asyncio.Queue()
+    resume = asyncio.Event()
+
+    async def block(
+        self: SandboxRuntime, bot_id: UUID, body: SandboxInput, *, operator: bool = False
+    ) -> None:
+        assert operator
+        entered.put_nowait(body.kind)
+        await resume.wait()
+
+    monkeypatch.setattr(SandboxRuntime, "input", block)
+    async with (
+        _client(app, tickets, owner) as client,
+        asyncio.timeout(15),
+        asyncio.TaskGroup() as tg,
+    ):
+        for kind in ("move", "up"):
+            body = {"kind": kind, "x": 4, "y": 5}
+            tasks = [tg.create_task(client.post(path, json=body)) for _ in range(4)]
+            for _ in tasks:
+                assert await entered.get() == kind
+            refused = await client.post(path, json=body)
+            assert refused.status_code == 409
+            assert refused.json()["title"].startswith("Too much input")
+            tasks[0].cancel()
+            await asyncio.gather(tasks[0], return_exceptions=True)
+            tg.create_task(client.post(path, json=body))
+            assert await entered.get() == kind
+        resume.set()
