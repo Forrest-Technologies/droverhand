@@ -27,6 +27,7 @@ from drover.threads.service import message_view
 from drover.worker.delivery import place, queue_next
 from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify
 from drover.worker.meter import MeteredUsage
+from drover.worker.replies import selected_quote
 from drover.worker.tools import Governor
 
 type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
@@ -280,7 +281,7 @@ class Runner:
             claim.thread,
             claim.bot,
             claim.run,
-            json.dumps(step.parts),
+            json.dumps([*await selected_quote(work, claim), *step.parts]),
         )
         if row is None:
             raise LeaseLost()

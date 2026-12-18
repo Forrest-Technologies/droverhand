@@ -14,6 +14,7 @@ from drover.ids import uuid7
 from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import publish_user_signal
+from drover.threads.cards import Answer, answer_text
 from drover.threads.parts import Quote, Reference, assemble
 
 _FIELDS = """
@@ -88,6 +89,7 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
             "bot_mention",
             "thread_reference",
             "call_body",
+            "answer",
         }:
             continue
         part: dict[str, object] = dict.fromkeys(
@@ -147,6 +149,14 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
                 "threadId": item["thread_id"],
                 "title": item["title"],
                 "cut": item.get("cut", False),
+            }
+        elif kind == "answer":
+            part["answer"] = {
+                "toolCallId": item["tool_call_id"],
+                "choices": item.get("choices"),
+                "text": item.get("text"),
+                "values": item.get("values"),
+                "otherFields": item.get("other_fields"),
             }
         elif kind == "quote":
             part.update(
@@ -505,13 +515,18 @@ class Threads:
         settings: FileSettings | None = None,
         files: list[UUID] | None = None,
         quote: Quote | None = None,
+        answer: Answer | None = None,
         refs: list[Reference] | None = None,
     ) -> tuple[UUID, dict[str, object]]:
         if files and (not settings or len(files) > settings.max_files_per_message):
             raise Problem(400, "Attach up to 10 files.")
         if files and len(files) != len(set(files)):
             raise Problem(400, "The same file is attached twice.")
-        if (not text.strip() and not files and not refs) or len(text.encode("utf-16-le")) > 200000:
+        if answer is not None and (text or files or refs or quote):
+            raise Problem(400, "Send a card answer by itself.")
+        if (not text.strip() and not files and not refs and answer is None) or len(
+            text.encode("utf-16-le")
+        ) > 200000:
             raise Problem(400, "Write a message of up to 100000 characters.")
         async with self.scope.begin() as work:
             db = work.connection
@@ -541,7 +556,22 @@ class Threads:
                 and active["principal_user_id"] == self.user
                 and not active["cancel_requested_at"]
             )
+            if answer:
+                text = await answer_text(work, thread, self.user, answer)
+                if not text.strip() or len(text.encode("utf-16-le")) > 200000:
+                    raise Problem(400, "Write a message of up to 100000 characters.")
             parts = await assemble(work, row, self.user, text, refs or [], quote, files or [])
+            if answer:
+                parts.append(
+                    {
+                        "type": "answer",
+                        "tool_call_id": str(answer.toolCallId),
+                        "choices": answer.choices,
+                        "text": answer.text,
+                        "values": answer.values,
+                        "other_fields": answer.otherFields,
+                    }
+                )
             message = uuid7()
             stored = await db.fetchrow(
                 """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,

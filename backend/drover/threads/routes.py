@@ -12,6 +12,7 @@ from drover.files import FileSettings
 from drover.http import Problem
 from drover.policy import Policy
 from drover.spaces import require_space
+from drover.threads.cards import Answer
 from drover.threads.deletion import delete_side_chat
 from drover.threads.outreach import Dismiss, Feedback, respond
 from drover.threads.parts import Quote, Reference
@@ -29,7 +30,7 @@ class SendMessage(BaseModel):
     text: str | None = None
     whenBusy: str | None = None
     fileIds: list[UUID] | None = None
-    answer: dict[str, object] | None = None
+    answer: Answer | None = None
     references: list[Reference] | None = None
     quote: Quote | None = None
 
@@ -140,8 +141,6 @@ def thread_routes(
         threads = await service(request, space_id)
         if body.whenBusy not in {None, "steer", "queue"}:
             raise Problem(400, "whenBusy is 'steer' or 'queue'.")
-        if body.answer is not None:
-            raise Problem(400, "The message contains unsupported parts.")
         run, view = await threads.send(
             thread_id,
             body.text or "",
@@ -149,6 +148,7 @@ def thread_routes(
             settings=settings,
             files=body.fileIds or [],
             quote=body.quote,
+            answer=body.answer,
             refs=body.references or [],
         )
         response.headers["location"] = f"/api/spaces/{space_id}/runs/{run}"

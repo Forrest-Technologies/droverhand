@@ -37,6 +37,7 @@ from drover.worker.ledger import Claim, append
 from drover.worker.notes import NAMES, notes
 from drover.worker.plans import crew, plan
 from drover.worker.remote import EXTERNAL, LOCAL, SCREEN, Remote, connected
+from drover.worker.replies import choose, show
 from drover.worker.routines import ROUTINES, routine
 
 ENABLED = (
@@ -46,6 +47,8 @@ ENABLED = (
     | set(RULE_TOOL_NAMES)
     | {
         "conversation.search",
+        "conversation.show",
+        "conversation.reply_to",
         "conversation.read",
         "time.now",
         "crew.list",
@@ -430,6 +433,10 @@ class Governor:
                 result = read_time(request.arguments.get("time_zone"))
             elif grant.tool.name in {"conversation.read", "conversation.search"}:
                 result = await conversation(work, c, request, source)
+            elif grant.tool.name == "conversation.show":
+                result = await show(work, c, self.policy, dict(request.arguments))
+            elif grant.tool.name == "conversation.reply_to":
+                result = await choose(work, c, dict(request.arguments))
             elif grant.tool.name == "crew.list":
                 result = await crew(work, c)
             elif grant.tool.name.startswith("plan."):
