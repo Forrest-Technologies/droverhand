@@ -29,13 +29,9 @@ from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
 from drover.runs.contracts import RunSummary
 from drover.runs.repository import Runs
+from drover.runs.screen import HANDOVERS, release_screen
 from drover.runs.signals import RUN_CHANNEL
 from drover.spaces import require_space
-
-_HANDOVERS = frozenset({"computer.handover", "computer_handover"})
-_HOLDS_SCREEN = frozenset(
-    {"computer.handover", "computer_handover", "computer.ask_secret", "computer_ask_secret"}
-)
 
 
 def connector_routes(
@@ -240,7 +236,7 @@ def connector_routes(
                 else run["principal_user_id"] != user_id
             ):
                 raise Problem(403)
-            if call["tool_name"] not in _HANDOVERS:
+            if call["tool_name"] not in HANDOVERS:
                 raise Problem(409, "This call is not a screen handover.")
             if (
                 root["status"] != "waiting"
@@ -278,17 +274,7 @@ def connector_routes(
                     body.done,
                     call_id,
                 )
-                still_holds = await work.connection.fetchval(
-                    """SELECT EXISTS(SELECT 1 FROM tool_calls WHERE run_id=$1 AND id<>$2
-                         AND status='pending_approval' AND tool_name=ANY($3::text[]))""",
-                    run["id"],
-                    call_id,
-                    list(_HOLDS_SCREEN),
-                )
-                if not still_holds and run["status_reason"] == "awaiting_takeover":
-                    await work.connection.execute(
-                        "UPDATE runs SET status_reason='awaiting_approval' WHERE id=$1", run["id"]
-                    )
+                await release_screen(work, run["id"], call_id)
                 sequence = await work.connection.fetchval(
                     "UPDATE runs SET last_event_seq=last_event_seq+1 WHERE id=$1 RETURNING last_event_seq",
                     root["id"],

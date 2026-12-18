@@ -7,12 +7,13 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
 
 from drover.accounts.routes import Authentication
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
+from drover.ids import uuid7
 from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import Runs
-from drover.runs.signals import RUN_CHANNEL, publish_user_signal
-from drover.spaces import require_space
+from drover.runs.screen import HANDOVERS, SECRET_REQUESTS, release_screen
+from drover.runs.signals import RUN_CHANNEL, USER_CHANNEL, publish_user_signal
 from drover.threads.service import HANDOFF_READ_ONLY, Threads
 from drover.worker.cancellation import request_cancel
 from drover.worker.tools import ENABLED
@@ -21,6 +22,17 @@ from drover.worker.tools import ENABLED
 class Decision(BaseModel):
     approved: StrictBool
     reason: str | None = None
+
+
+async def _role(work: TenantWork, space: UUID, user: UUID) -> str:
+    role = await work.connection.fetchval(
+        "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
+        space,
+        user,
+    )
+    if not isinstance(role, str) or role not in {"owner", "admin", "member"}:
+        raise Problem(404)
+    return role
 
 
 def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
@@ -35,17 +47,28 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     @router.post("/tool-calls/{call_id:uuid}/decision")
     async def decide(request: Request, space_id: UUID, call_id: UUID, body: Decision) -> RunSummary:
         identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        if not space_id.int:
+            raise Problem(404)
         user = identity.user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
+            role = await _role(work, space_id, user)
             run = await db.fetchrow(
-                """SELECT r.*,child.id AS acting_run FROM runs r JOIN runs child ON child.root_run_id=r.id JOIN tool_calls c ON c.run_id=child.id
-                   JOIN threads t ON t.id=c.thread_id WHERE c.id=$1 FOR UPDATE OF r""",
+                """SELECT r.*,child.id AS acting_run,child.bot_id AS acting_bot,
+                          child.principal_user_id AS acting_user
+                   FROM runs r JOIN runs child ON child.root_run_id=r.id
+                   JOIN tool_calls c ON c.run_id=child.id JOIN threads t ON t.id=c.thread_id
+                   WHERE c.id=$1 FOR UPDATE OF r""",
                 call_id,
             )
             if not run:
                 raise Problem(404)
+            # Serialize with subtree cancellation before locking the approval.
+            if run["acting_run"] != run["id"] and not await db.fetchval(
+                "SELECT true FROM runs WHERE id=$1 AND cancel_requested_at IS NULL FOR UPDATE",
+                run["acting_run"],
+            ):
+                raise Problem(409, "This call is no longer waiting for an answer.")
             call = await db.fetchrow("SELECT * FROM tool_calls WHERE id=$1 FOR UPDATE", call_id)
             if not call:
                 raise Problem(404)
@@ -58,28 +81,51 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             ):
                 raise Problem(409, "This call is no longer waiting for an answer.")
             source = await db.fetchval("SELECT source_kind FROM tools WHERE id=$1", call["tool_id"])
-            if (source == "mcp" or call["tool_name"].startswith("local.")) and run[
-                "principal_user_id"
+            name = call["tool_name"]
+            secret = name in SECRET_REQUESTS
+            if (secret or source == "mcp" or name.startswith("local.")) and run[
+                "acting_user"
             ] != user:
                 raise Problem(403)
-            if source != "mcp" and (
-                call["tool_name"] not in ENABLED
-                or call["tool_name"] in {"computer.ask_secret", "computer.handover"}
-            ):
+            if name in HANDOVERS or (secret and body.approved):
+                raise Problem(
+                    409,
+                    "This call asks a person to take over the screen. Answer it with done or could not.",
+                )
+            if not secret and source != "mcp" and name not in ENABLED:
                 raise Problem(409, "This call needs its own decision handler.")
-            reason = (body.reason or "").strip()[:1000]
-            declined = "The person declined this call." + (
-                " They said: " + reason if reason else ""
-            )
+            result = None
+            if secret:
+                # Only the dedicated secret endpoint can type. Never retain free text here.
+                result = json.dumps({"typed": False, "note": "The person cancelled."})
+            elif not body.approved:
+                reason = (body.reason or "").strip()[:1000]
+                declined = "The person declined this call." + (
+                    " They said: " + reason if reason else ""
+                )
+                result = json.dumps({"error": declined})
             await db.execute(
                 """UPDATE tool_calls SET status=CASE WHEN $1 THEN 'approved' ELSE 'denied' END,
-                   decided_by_user_id=$2,decided_at=now(),is_error=NOT $1,
+                   decided_by_user_id=$2,decided_at=now(),is_error=$5,
                    result=$3,finished_at=CASE WHEN NOT $1 THEN now() END WHERE id=$4""",
                 body.approved,
                 user,
-                None if body.approved else json.dumps({"error": declined}),
+                result,
                 call_id,
+                not body.approved and not secret,
             )
+            if secret:
+                await release_screen(work, run["acting_run"], call_id)
+                await db.execute(
+                    """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                    VALUES($1,$2,'user',$3,'sandbox.secret_input','bot',$4,
+                       jsonb_build_object('tool_call_id',$5::uuid,'outcome','cancelled'))""",
+                    uuid7(),
+                    space_id,
+                    user,
+                    run["acting_bot"],
+                    call_id,
+                )
             seq = await db.fetchval(
                 "UPDATE runs SET last_event_seq=last_event_seq+1 WHERE id=$1 RETURNING last_event_seq",
                 run["id"],
@@ -98,22 +144,31 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             )
             await db.execute("SELECT pg_notify($1,$2)", RUN_CHANNEL, run["id"].hex)
             await db.execute("SELECT pg_notify('drover_runs','')")
+            await db.execute(
+                "SELECT pg_notify($1,$2)",
+                USER_CHANNEL,
+                json.dumps(
+                    {
+                        "kind": "thread.changed",
+                        "spaceId": space_id.hex,
+                        "userId": run["principal_user_id"].hex,
+                        "threadId": str(run["thread_id"]),
+                        "runId": str(run["id"]),
+                    }
+                ),
+            )
             await work.commit()
         return await summary(space_id, user, run["id"])
 
     @router.post("/runs/{run_id:uuid}/cancel")
     async def cancel(request: Request, space_id: UUID, run_id: UUID) -> RunSummary:
         identity = await auth.require(request)
+        if not space_id.int:
+            raise Problem(404)
         user = identity.user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
-            role = await db.fetchval(
-                "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
-                space_id,
-                user,
-            )
-            if not role:
-                raise Problem(404)
+            role = await _role(work, space_id, user)
             # Same lock order as Runner._finish.
             thread = await db.fetchval(
                 "SELECT t.id FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t",
@@ -137,10 +192,12 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         request: Request, response: Response, space_id: UUID, run_id: UUID
     ) -> RunSummary:
         identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        if not space_id.int:
+            raise Problem(404)
         threads = Threads(pool, space_id, identity.user_id)
         async with threads.scope.begin() as work:
             db = work.connection
+            await _role(work, space_id, identity.user_id)
             row = await db.fetchrow(
                 """SELECT t.*,r.principal_user_id,r.status run_status,r.parent_run_id,r.trigger_message_id
                 FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t""",

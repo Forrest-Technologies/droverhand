@@ -242,3 +242,56 @@ async def test_cancelling_one_branch_spares_root_and_sibling_then_root_ends_tree
     assert [event["reason"] for event in events] == ["cancelled_by_user"] + [
         "cancelled_by_parent"
     ] * 3
+
+
+@pytest.mark.parametrize("name", ["computer.ask_secret", "computer_ask_secret"])
+async def test_declining_secret_never_records_reason_or_approves_typing(
+    database: asyncpg.Connection, app_pool: DatabasePool, name: str
+) -> None:
+    from test_connectors_postgres import _seed
+
+    from drover.http import Problem, problem_reply
+    from drover.runs.signals import Notifications
+
+    seed = await _seed(database)
+    await database.execute("UPDATE tool_calls SET tool_name=$1 WHERE id=$2", name, seed.call)
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        command_routes(FixedAuthentication(Identity(seed.owner, uuid4(), "owner")), app_pool)
+    )
+    path = f"/api/spaces/{seed.space}/tool-calls/{seed.call}/decision"
+    async with (
+        Notifications(app_pool).user(seed.space, seed.owner) as signals,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://test"
+        ) as client,
+    ):
+        assert (await client.post(path, json={"approved": True})).status_code == 409
+        decision = await client.post(path, json={"approved": False, "reason": "never persist this"})
+        assert decision.status_code == 200
+        assert decision.json()["statusReason"] == "awaiting_approval"
+        signal = await asyncio.wait_for(signals.get(), 3)
+        assert (signal.kind, signal.threadId, signal.runId) == (
+            "thread.changed",
+            seed.thread,
+            seed.run,
+        )
+        assert (await client.post(path, json={"approved": False})).status_code == 409
+    assert await database.fetchval(
+        """SELECT status='denied' AND NOT is_error AND finished_at IS NOT NULL
+           AND result='{"typed":false,"note":"The person cancelled."}'::jsonb
+           FROM tool_calls WHERE id=$1""",
+        seed.call,
+    )
+    assert (
+        await database.fetchval(
+            """SELECT count(*) FROM audit_log WHERE action='sandbox.secret_input' AND actor_id=$1
+           AND target_id=$2 AND data=jsonb_build_object('tool_call_id',$3::uuid,'outcome','cancelled')""",
+            seed.owner,
+            seed.bot,
+            seed.call,
+        )
+        == 1
+    )
+    assert await database.fetchval("SELECT array_agg(type) FROM run_events") == ["tool.denied"]
