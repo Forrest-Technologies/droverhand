@@ -107,6 +107,9 @@ async def reference(directory: Path, database: str) -> AsyncIterator[str]:
         "DOTNET_ROOT": str(dotnet.parent),
         "PATH": os.defpath,
         "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        # This isolated server harness needs no mobile workload resolution.
+        "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "1",
+        "MSBuildEnableWorkloadResolver": "false",
     }
     build = await asyncio.create_subprocess_exec(
         str(dotnet),
@@ -293,6 +296,7 @@ async def test_reference_contracts(
             await compare_writes(dotnet, py, f"/api/spaces/{space}", str(bot))
             await compare_projects(dotnet, py, f"/api/spaces/{space}/projects", str(bot))
             await compare_messages(dotnet, py, f"/api/spaces/{space}", str(bot))
+            await compare_retries(database, dotnet, py, f"/api/spaces/{space}", str(bot))
             await compare_attention(database, dotnet, py, f"/api/spaces/{space}", str(bot))
 
 
@@ -652,3 +656,47 @@ async def compare_cancellation(
         assert resumed.status_code == 200 and resumed.text.count("data: ") == 1
         padded = await client.get(events, headers={"Last-Event-ID": "0" * 32 + "1"})
         assert padded.content == resumed.content
+
+
+async def compare_retries(
+    database: asyncpg.Connection[asyncpg.Record],
+    dotnet: httpx.AsyncClient,
+    py: httpx.AsyncClient,
+    space: str,
+    bot: str,
+) -> None:
+    from uuid import UUID
+
+    created = await py.post(f"{space}/bots/{bot}/threads", json={})
+    assert created.status_code == 201
+    messages = created.headers["location"] + "/messages"
+    sent = await py.post(messages, json={"text": "Retry after retention"})
+    assert sent.status_code == 202
+    original = current = sent.headers["location"]
+    for writer in (dotnet, py):
+        run = UUID(current.rsplit("/", 1)[1])
+        await database.execute(
+            "UPDATE runs SET status='failed',finished_at=now(),status_reason='token_limit' WHERE id=$1",
+            run,
+        )
+        await database.execute("DELETE FROM run_events WHERE root_run_id=$1", run)
+        retried = await writer.post(current + "/retry")
+        assert retried.status_code == 202, (writer is py, retried.status_code)
+        current = retried.headers["location"]
+        assert current == space + "/runs/" + retried.json()["id"]
+        assert UUID(retried.json()["id"]).version == 7
+        first, second = await dotnet.get(current), await py.get(current)
+        assert same_response(first, second, 200)
+        body = retried.json()
+        assert body["lastEventSeq"] == (0 if writer is dotnet else 1)
+        body["lastEventSeq"] = 1
+        assert equal(body, first.json()), differences(body, first.json())
+    conflict = original + "/retry"
+    a, b = await dotnet.post(conflict), await py.post(conflict)
+    assert same_response(a, b, 409), (a.json(), b.json())
+    await database.execute(
+        "UPDATE threads SET origin='delegation' WHERE id=$1", UUID(created.json()["id"])
+    )
+    for path, payload in ((conflict, None), (messages, {"text": "Read only"})):
+        first, second = await dotnet.post(path, json=payload), await py.post(path, json=payload)
+        assert same_response(first, second, 409), (first.json(), second.json())

@@ -13,7 +13,7 @@ from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import RUN_CHANNEL, publish_user_signal
 from drover.spaces import require_space
-from drover.threads.service import Threads
+from drover.threads.service import HANDOFF_READ_ONLY, Threads
 from drover.worker.cancellation import request_cancel
 from drover.worker.tools import ENABLED
 
@@ -149,17 +149,19 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             if not row:
                 raise Problem(404)
             if row["origin"] in {"delegation", "initiative"} or row["parent_run_id"]:
-                raise Problem(409, "This conversation is read-only.")
+                raise Problem(409, HANDOFF_READ_ONLY)
             if row["principal_user_id"] != identity.user_id:
                 raise Problem(403)
             eligible = await db.fetchval(
                 """SELECT EXISTS (SELECT 1 FROM messages WHERE id=$2 AND thread_id=$1)
-                AND NOT EXISTS(SELECT 1 FROM runs WHERE thread_id=$1 AND status IN ('running','queued','waiting'))
-                AND (SELECT root_run_id FROM run_events WHERE thread_id=$1 AND type='run.queued'
-                     ORDER BY created_at DESC,root_run_id DESC LIMIT 1)=$3""",
+                AND NOT EXISTS(SELECT 1 FROM runs WHERE thread_id=$1 AND parent_run_id IS NULL
+                               AND status IN ('running','queued','waiting'))
+                AND (SELECT id FROM runs WHERE thread_id=$1 AND principal_user_id=$4
+                     AND parent_run_id IS NULL ORDER BY id DESC LIMIT 1)=$3""",
                 row["id"],
                 row["trigger_message_id"],
                 run_id,
+                identity.user_id,
             )
             if row["run_status"] != "failed" or not eligible:
                 raise Problem(

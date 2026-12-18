@@ -12,7 +12,7 @@ from drover.policy import Policy
 from drover.runs.contracts import RunEvent, UserSignal
 from drover.runs.signals import publish_user_signal
 from drover.spaces import require_space
-from drover.threads.service import Threads
+from drover.threads.service import HANDOFF_READ_ONLY, Threads
 
 _TOOLS = [
     "tool.requested",
@@ -125,7 +125,7 @@ async def context(service: Threads, thread: UUID, *, clear: bool) -> dict[str, o
         if row["owner_user_id"] != service.user:
             raise Problem(403)
         if row["origin"] in {"delegation", "initiative"}:
-            raise Problem(409, "This conversation is read-only.")
+            raise Problem(409, HANDOFF_READ_ONLY)
         if await db.fetchval(
             "SELECT true FROM runs WHERE thread_id=$1 AND status IN ('queued','running','waiting')",
             thread,

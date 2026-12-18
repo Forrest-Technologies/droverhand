@@ -20,6 +20,11 @@ from drover.threads.cards import Answer, answer_text
 from drover.threads.parts import Quote, Reference, assemble
 from drover.timestamps import format_offset
 
+HANDOFF_READ_ONLY = (
+    "This is a bot's work on a task another bot handed over, so it is read-only. "
+    "To change the work, send your message in the conversation where the task was given."
+)
+
 _FIELDS = """
 SELECT t.*, active.id active_id, recent.id finished_id, recent.status finished_status,
        recent.started_at, recent.finished_at, mine.status mine_status, mine.finished_at mine_finished,
@@ -288,7 +293,7 @@ class Threads:
             if found["author_user_id"] != self.user:
                 raise Problem(403)
             if origin in {"delegation", "initiative"}:
-                raise Problem(409, "This conversation is read-only.")
+                raise Problem(409, HANDOFF_READ_ONLY)
             if found["withheld"] or any(
                 found[k] is not None
                 for k in ("position", "run_id", "schedule_id", "mark", "shelved_at", "deleted_at")
@@ -589,7 +594,7 @@ class Threads:
             if not row:
                 raise Problem(404)
             if row["origin"] in {"delegation", "initiative"}:
-                raise Problem(409, "This conversation is read-only.")
+                raise Problem(409, HANDOFF_READ_ONLY)
             active = await db.fetchrow(
                 """SELECT id, principal_user_id, cancel_requested_at FROM runs WHERE thread_id=$1
                    AND parent_run_id IS NULL AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",

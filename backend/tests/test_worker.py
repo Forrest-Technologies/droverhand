@@ -231,6 +231,10 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         location = failed.headers["location"]
         assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
         assert (await client.get(location)).json()["status"] == "failed"
+        # Retention can discard queue events while the failed run remains retryable.
+        await database.execute(
+            "DELETE FROM run_events WHERE root_run_id=$1", UUID(location.rsplit("/", 1)[1])
+        )
         attempts = await asyncio.gather(*(client.post(location + "/retry") for _ in range(2)))
         assert sorted(attempt.status_code for attempt in attempts) == [202, 409]
         assert await database.fetchval("SELECT count(*) FROM runs WHERE status='queued'") == 1

@@ -20,12 +20,8 @@ from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import publish_user_signal
 from drover.spaces import require_space
-from drover.threads.service import Threads, message_view
+from drover.threads.service import HANDOFF_READ_ONLY, Threads, message_view
 
-_READ_ONLY = (
-    "This is a bot's work on a task another bot handed over, so it is read-only. "
-    "To change the work, send your message in the conversation where the task was given."
-)
 _INVALID = "Write a message of up to 100000 characters."
 
 
@@ -418,7 +414,7 @@ def version_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             if not row or not msg:
                 raise Problem(404)
             if row["origin"] in {"delegation", "initiative"}:
-                raise Problem(409, _READ_ONLY)
+                raise Problem(409, HANDOFF_READ_ONLY)
             current = Branch(service, work, row, msg, msg["moment"])
             yield current
             await work.commit()
