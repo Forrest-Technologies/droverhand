@@ -1,15 +1,19 @@
 from collections.abc import Mapping
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from drover.connectors.broker import ConnectorBroker, JobResult
 from drover.connectors.pilot import (
     PilotAction,
     PilotActionResult,
+    PilotComputer,
     PilotContext,
     PilotPermission,
     PilotRunner,
     PilotScreen,
+    PreparedPilot,
     _authority_effect,
+    _BrokerTransport,
     _candidates,
     _exact_action,
 )
@@ -18,14 +22,31 @@ from drover.data import TenantWork
 
 
 class _Authority:
-    def __init__(self, effects: Mapping[str, PilotPermission] | None = None) -> None:
+    def __init__(
+        self,
+        effects: Mapping[str, PilotPermission] | None = None,
+        interruptions: list[str | None] | None = None,
+    ) -> None:
         self.effects = effects or {}
         self.checked: list[str] = []
+        self.batches = 0
+        self.interruptions = interruptions or []
 
     async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
         del arguments
         self.checked.append(tool)
         return self.effects.get(tool, "allow")
+
+    async def check_batch(self, actions: tuple[PilotAction, ...]) -> PilotPermission:
+        self.batches += 1
+        for action in actions:
+            permission = await self.check(action.tool, action.step)
+            if permission != "allow":
+                return permission
+        return "allow"
+
+    async def interrupted(self) -> str | None:
+        return self.interruptions.pop(0) if self.interruptions else None
 
 
 class _Transport:
@@ -40,13 +61,21 @@ class _Transport:
     async def act(self, window: str, action: PilotAction) -> PilotActionResult:
         assert window == "window-1"
         self.acted.append(action)
-        return PilotActionResult(True, self.screen)
+        return PilotActionResult(True, self.screen, ran=1)
+
+    async def batch(self, window: str, actions: tuple[PilotAction, ...]) -> PilotActionResult:
+        assert window == "window-1"
+        self.acted.extend(actions)
+        return PilotActionResult(True, self.screen, ran=len(actions))
 
 
 class _Decider:
-    def __init__(self, *, reviewed: bool = True, completed: bool = True) -> None:
+    def __init__(
+        self, *, reviewed: bool = True, completed: bool = True, watching: bool = True
+    ) -> None:
         self.reviewed = reviewed
         self.completed = completed
+        self.watching = watching
         self.review_calls = 0
 
     async def review(
@@ -75,6 +104,12 @@ class _Decider:
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         del plan, step, screen, collect
         return ("kept",), ("unsure",)
+
+    async def watch(
+        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, actions: int
+    ) -> bool:
+        del plan, step, screen, actions
+        return self.watching
 
 
 def _plan(*, routine: bool = True, expect: str | None = None) -> PilotPlan:
@@ -139,6 +174,87 @@ async def test_routine_exact_step_runs_under_fresh_grants_without_model_review()
     assert [action.tool for action in transport.acted] == ["local.click"]
     assert authority.checked == ["local.click"]
     assert decider.review_calls == 0
+
+
+async def test_exact_batch_is_authorized_as_a_batch_before_one_dispatch() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "move twice",
+            "steps": [
+                {"intent": "First", "do": "tap", "on": "One", "routine": True},
+                {"intent": "Second", "do": "tap", "on": "Two", "routine": True},
+            ],
+        }
+    )
+    authority = _Authority()
+    transport = _Transport()
+
+    result = await PilotRunner(authority, transport, _Decider()).run(plan)
+
+    assert result["reason"] == "done"
+    assert result["actions"] == 2
+    assert authority.batches == 1
+    assert len(transport.acted) == 2
+
+
+async def test_steering_stops_before_dispatch_and_watcher_can_return_control() -> None:
+    steered_transport = _Transport()
+    steered = await PilotRunner(
+        _Authority(interruptions=["steered"]), steered_transport, _Decider()
+    ).run(_plan())
+    assert steered["reason"] == "steered"
+    assert steered_transport.acted == []
+
+    watched = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "four moves",
+            "steps": [
+                {"intent": str(index), "do": "tap", "on": str(index), "routine": True}
+                for index in range(4)
+            ],
+        }
+    )
+    stopped = await PilotRunner(_Authority(), _Transport(), _Decider(watching=False)).run(watched)
+    assert stopped["reason"] == "needs_planner"
+    assert stopped["actions"] == 4
+
+
+class _RecoveryTransport(_Transport):
+    def __init__(self) -> None:
+        super().__init__()
+        self.answers = [False, True, True]
+
+    async def act(self, window: str, action: PilotAction) -> PilotActionResult:
+        assert window == "window-1"
+        self.acted.append(action)
+        return PilotActionResult(self.answers.pop(0), self.screen, ran=1)
+
+
+async def test_planned_recovery_runs_once_then_retries_original_step() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "move ahead",
+            "steps": [
+                {
+                    "intent": "Open the next view",
+                    "do": "tap",
+                    "on": "Continue",
+                    "routine": True,
+                    "recovery": "Close the overlay",
+                }
+            ],
+        }
+    )
+    transport = _RecoveryTransport()
+
+    result = await PilotRunner(_Authority(), transport, _Decider()).run(plan)
+
+    assert result["reason"] == "done"
+    assert result["actions"] == 3
+    assert len(transport.acted) == 3
 
 
 async def test_nonroutine_and_ask_effect_stop_before_external_action() -> None:
@@ -288,3 +404,80 @@ async def test_action_authority_fails_closed_on_reassignment_or_cancellation() -
         await _authority_effect(cast(TenantWork, _AuthorityWork(None)), context, "local.click")
         == "refuse"
     )
+
+
+class _FixtureBroker:
+    def __init__(self) -> None:
+        self.kind = ""
+        self.request: object = None
+
+    async def queue(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        connector_id: UUID,
+        tool_call_id: UUID,
+        kind: str,
+        request: object,
+        *,
+        bot_id: UUID | None = None,
+        unattended: bool = False,
+        shared: bool = False,
+    ) -> UUID:
+        del space_id, user_id, connector_id, tool_call_id, bot_id, unattended, shared
+        self.kind = kind
+        self.request = request
+        return uuid4()
+
+    async def wait_result(
+        self, space_id: UUID, user_id: UUID, job_id: UUID, *, timeout_seconds: float
+    ) -> JobResult:
+        del space_id, user_id, job_id, timeout_seconds
+        steps = cast(dict[str, object], self.request)["steps"]
+        return JobResult(
+            {"ran": len(cast(list[object], steps)), "stop": "done", "tree": "[ok] Done"},
+            False,
+            False,
+        )
+
+
+async def test_connector_queue_wire_matches_screen_and_browser_pilot_contracts() -> None:
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 1
+    )
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "two actions",
+            "steps": [
+                {"intent": "one", "do": "tap", "on": "One", "routine": True},
+                {"intent": "two", "do": "wait", "ms": 10, "routine": True},
+            ],
+        }
+    )
+    actions = tuple(_exact_action(step) for step in plan.steps)
+    fixture = _FixtureBroker()
+    prepared = PreparedPilot(context, plan, PilotComputer(uuid4(), "Mac", "macos", "Helper"))
+    result = await _BrokerTransport(cast(ConnectorBroker, fixture), prepared).batch(
+        "window-1", actions
+    )
+    request = cast(dict[str, object], fixture.request)
+    assert result.done and result.ran == 2
+    assert fixture.kind == "screen_click"
+    assert request["run"] == context.run.hex
+    assert request["conversation"] == context.thread.hex
+    assert request["window"] == "window-1"
+    assert cast(list[dict[str, object]], request["steps"])[0]["do"] == "click"
+
+    browser = _FixtureBroker()
+    browser_prepared = PreparedPilot(
+        context, plan, PilotComputer(uuid4(), "Browser", "browser", "Helper")
+    )
+    await _BrokerTransport(cast(ConnectorBroker, browser), browser_prepared).batch(
+        "browser:9", actions
+    )
+    browser_request = cast(dict[str, object], browser.request)
+    assert browser.kind == "browser"
+    assert browser_request["action"] == "pilot"
+    assert browser_request["tab"] == 9
+    assert browser_request["botId"] == str(context.bot)
