@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -21,6 +21,7 @@ from drover.spaces import require_space
 from drover.voice.protocols import LiveCallInput, LiveCallProvider
 from drover.voice.providers import VoiceProviderError
 from drover.voice.realtime import RealtimeCallProvider
+from drover.voice.video import OpenFace, Video
 
 _CHECK_SECONDS = 15.0
 _MAX_AUDIO_FRAME = 1024 * 1024
@@ -56,7 +57,10 @@ class _CallTranscript:
 
 
 def call_routes(
-    auth: Authentication, pool: DatabasePool, provider: LiveCallProvider | None
+    auth: Authentication,
+    pool: DatabasePool,
+    provider: LiveCallProvider | None,
+    face_for: Callable[[UUID, UUID, UUID, UUID], OpenFace] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/threads/{thread_id:uuid}")
 
@@ -93,6 +97,23 @@ def call_routes(
         model: str | None = None
 
         accepted = asyncio.Event()
+        writes = asyncio.Lock()
+
+        async def send_frame(value: bytes | dict[str, object]) -> None:
+            async with writes, asyncio.timeout(5):
+                if isinstance(value, bytes):
+                    await websocket.send_bytes(value)
+                else:
+                    await websocket.send_text(json.dumps(value, separators=(",", ":")))
+
+        video = Video(
+            face_for(space_id, access.identity.user_id, thread_id, access.bot)
+            if face_for
+            else None,
+            send_frame,
+            binary=websocket.query_params.getlist("vf") == ["bin"],
+            acks=websocket.query_params.getlist("va") == ["1"],
+        )
 
         async def incoming() -> AsyncIterator[LiveCallInput]:
             await accepted.wait()
@@ -112,7 +133,8 @@ def call_routes(
                 value = json.loads(text)
                 if not isinstance(value, dict):
                     raise TypeError("command frame")
-                yield value
+                if not await video.command(value):
+                    yield value
 
         async def stream(source: LiveCallProvider) -> None:
             nonlocal model
@@ -127,10 +149,13 @@ def call_routes(
                         await websocket.accept()
                         accepted.set()
                         started = True
+                        if websocket.query_params.getlist("avatar") == ["1"]:
+                            video.start()
                     if isinstance(frame, bytes):
                         if len(frame) > _MAX_AUDIO_FRAME:
                             raise ValueError("provider audio frame")
-                        await websocket.send_bytes(frame)
+                        await send_frame(frame)
+                        video.observe(frame)
                         continue
                     model_value = frame.get("model")
                     if frame.get("type") == "ready" and isinstance(model_value, str):
@@ -149,9 +174,13 @@ def call_routes(
                     encoded = json.dumps(frame, separators=(",", ":"), ensure_ascii=True)
                     if len(encoded) > _MAX_COMMAND:
                         raise ValueError("provider command frame")
-                    await websocket.send_text(encoded)
+                    async with writes, asyncio.timeout(5):
+                        await websocket.send_text(encoded)
+                    video.observe(frame)
+                await video.stop()
                 await websocket.close(code=1000 if started else 1013)
             finally:
+                await video.stop()
                 if hasattr(events, "aclose"):
                     await events.aclose()
 

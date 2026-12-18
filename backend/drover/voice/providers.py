@@ -16,6 +16,7 @@ import aiohttp
 
 from drover.providers import ProviderConfig
 from drover.providers.transport import ValidatedResolver
+from drover.voice.avatar_signaling import Peer
 from drover.voice.protocols import (
     LiveCallProvider,
     PhoneCallDetails,
@@ -488,6 +489,7 @@ class VoiceProviders:
     talking_avatar: TalkingAvatarHttpProvider | None
     phone: tuple[BlandPhoneProvider, ...]
     realtime: LiveCallProvider | None = None
+    avatar_peer: Callable[[], Peer] | None = None
 
     async def close(self) -> None:
         items = (self.speech, self.simli, self.talking_avatar, *self.phone)

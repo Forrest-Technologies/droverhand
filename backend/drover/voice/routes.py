@@ -12,6 +12,7 @@ from drover.policy import Policy
 from drover.spaces import require_space
 from drover.vault import Vault
 from drover.voice.avatars import avatar_routes
+from drover.voice.call_faces import CallFaces
 from drover.voice.calls import call_routes
 from drover.voice.contracts import (
     CellularVoiceRequest,
@@ -118,7 +119,8 @@ def voice_routes(
         )
 
     router.include_router(voice)
-    router.include_router(call_routes(auth, pool, providers.realtime))
+    faces = CallFaces(pool, vault, policy, providers.avatar_peer)
+    router.include_router(call_routes(auth, pool, providers.realtime, faces.for_call))
     router.include_router(
         avatar_routes(
             auth,
