@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError
+from drover.mcp.names import names as model_names
 from drover.policy import Policy
 from drover.vault import Vault
 
@@ -155,14 +156,20 @@ class McpConnections:
         self, space: UUID, user: UUID, connection_id: UUID
     ) -> list[dict[str, object]]:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
-            if not await work.connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM tool_connections WHERE id=$1)", connection_id
-            ):
+            slug = await work.connection.fetchval(
+                "SELECT slug FROM tool_connections WHERE id=$1", connection_id
+            )
+            if not slug:
                 raise LookupError("Tool connection not found.")
             rows = await work.connection.fetch(
-                "SELECT * FROM tools WHERE tool_connection_id=$1 ORDER BY name,id", connection_id
+                'SELECT * FROM tools WHERE tool_connection_id=$1 ORDER BY first_seen_at,name COLLATE "C"',
+                connection_id,
             )
-            return [_tool_view(row, connection_id) for row in rows]
+            labels = model_names((r["id"], slug, r["name"]) for r in rows)
+            return [
+                _tool_view(row, connection_id, labels[row["id"]])
+                for row in sorted(rows, key=lambda r: r["name"])
+            ]
 
     async def refresh(self, space: UUID, user: UUID, connection_id: UUID) -> McpRefresh:
         try:
@@ -346,7 +353,11 @@ class McpConnections:
             await work.commit()
             if updated is None:
                 raise RuntimeError("The reviewed tool disappeared.")
-            return _tool_view(updated, connection_id)
+        return next(
+            item
+            for item in await self.list_tools(space, user, connection_id)
+            if item["id"] == tool_id
+        )
 
     async def remove(
         self,
@@ -791,19 +802,19 @@ def _connection_view(row: asyncpg.Record) -> dict[str, object]:
     }
 
 
-def _tool_view(row: asyncpg.Record, connection_id: UUID) -> dict[str, object]:
+def _tool_view(row: asyncpg.Record, connection_id: UUID, label: str) -> dict[str, object]:
     item = dict(row)
     return {
         "id": item["id"],
         "connectionId": connection_id,
         "name": item["name"],
-        "modelName": item["name"],
+        "modelName": label,
         "title": item["title"],
         "description": item["description"],
         "sensitivity": item["sensitivity"],
         "state": item["state"],
         "lastSeenAt": item["last_seen_at"],
-        "inputSchema": json.dumps(item["input_schema"], separators=(",", ":")),
+        "inputSchema": item["input_schema"],
         "definitionHash": item["definition_hash"],
         "needsReview": item["reviewed_definition"] is not None,
         "reviewed": item["reviewed_definition"],

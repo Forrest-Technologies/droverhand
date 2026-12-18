@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from dataclasses import dataclass
@@ -17,7 +18,14 @@ from drover.accounts.credentials import Identity, Tickets
 from drover.accounts.routes import Authentication
 from drover.connectors import ConnectorBroker, ScreenPreviews, connector_routes
 from drover.connectors.auth import ConnectorAuthentication
-from drover.connectors.contracts import PairConnectorRequest
+from drover.connectors.contracts import (
+    ConnectorBotsRequest,
+    ConnectorJobOutputRequest,
+    ConnectorJobResultRequest,
+    ConnectorStateRequest,
+    PairConnectorRequest,
+)
+from drover.connectors.execution import ConnectorCall, ConnectorExecution
 from drover.connectors.service import Connectors, PairedConnector
 from drover.data import DatabasePool
 from drover.http import Problem
@@ -89,12 +97,27 @@ async def _seed(database: asyncpg.Connection[Any]) -> Seed:
         seed.owner,
     )
     await database.execute(
+        """INSERT INTO bot_ancestors(space_id,descendant_bot_id,ancestor_bot_id,distance)
+           VALUES($1,$2,$2,0)""",
+        seed.space,
+        seed.bot,
+    )
+    await database.execute(
         """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
            definition_hash,sensitivity,state,first_seen_at,last_seen_at)
            VALUES($1,$2,'builtin','computer.handover','Hand over','Waits for a person.','{}',
            'handover','write','available',now(),now())""",
         seed.tool,
         seed.space,
+    )
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,
+                                    granted_by_user_id,is_direct)
+           VALUES($1,$2,$3,'allow','current',$4,true)""",
+        seed.space,
+        seed.bot,
+        seed.tool,
+        seed.owner,
     )
     await database.execute(
         """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,last_activity_at)
@@ -279,6 +302,12 @@ async def test_job_lease_reclaim_result_preview_and_cross_user_denial(
     paired, issued = await _paired(app_pool, tickets, seed)
     identity = paired.identity
     token = issued["accessToken"]
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
     job_id = await producer.queue(
         seed.space,
         seed.owner,
@@ -374,12 +403,16 @@ async def test_fast_use_and_handback_require_authority_and_settle_once(
         transport=httpx.ASGITransport(app=other_app), base_url="https://test"
     ) as member:
         refused = await member.put(path, json={"enabled": True})
+        takeover = handback.replace("/handback", "/takeover")
+        assert (await member.post(takeover)).status_code in {403, 404}
         hidden = await member.post(handback, json={"done": True})
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=owner_app), base_url="https://test"
     ) as owner:
         enabled = await owner.put(path, json={"enabled": True})
+        assert (await owner.post(takeover)).status_code == 200
         settled = await owner.post(handback, json={"done": False, "note": "Could not sign in"})
+        assert (await owner.post(takeover)).status_code == 409
         replay = await owner.post(handback, json={"done": True})
 
     assert refused.status_code == 403
@@ -398,3 +431,281 @@ async def test_fast_use_and_handback_require_authority_and_settle_once(
         await database.fetchval("SELECT count(*) FROM run_events WHERE root_run_id=$1", seed.run)
         == 1
     )
+
+
+async def test_job_output_is_entry_bounded_and_timeout_clears_all_buffers(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    tickets = Tickets([Fernet.generate_key()])
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    paired, _ = await _paired(app_pool, tickets, seed)
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
+    job = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "true", "timeoutSeconds": 1},
+        bot_id=seed.bot,
+    )
+    claimed = await broker.claim(paired.identity, wait_seconds=0)
+    assert claimed is not None
+
+    for _ in range(300):
+        await broker.output(
+            paired.identity,
+            job,
+            ConnectorJobOutputRequest(claimId=claimed.claimId, stream="stdout", text=""),
+        )
+    assert broker.take_output(job) == ([], False)
+
+    for _ in range(300):
+        await broker.output(
+            paired.identity,
+            job,
+            ConnectorJobOutputRequest(claimId=claimed.claimId, stream="stdout", text="x"),
+        )
+    output, truncated = broker.take_output(job)
+    assert len(output) <= 256
+    assert truncated
+    assert broker.take_output(job) == ([], False)
+
+    await broker.output(
+        paired.identity,
+        job,
+        ConnectorJobOutputRequest(claimId=claimed.claimId, stream="stderr", text="last"),
+    )
+    assert await broker.wait_result(seed.space, seed.owner, job, timeout_seconds=0) is None
+    assert broker.take_output(job) == ([], False)
+
+
+async def test_bot_grant_revocation_invalidates_fresh_and_expired_jobs(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    tickets = Tickets([Fernet.generate_key()])
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    paired, _ = await _paired(app_pool, tickets, seed)
+    service = Connectors(app_pool, DEFAULT)
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
+    allowed = ConnectorBotsRequest(onlyChosenBots=True, botIds=[seed.bot])
+    revoked = ConnectorBotsRequest(onlyChosenBots=True, botIds=[])
+    await service.set_bots(seed.space, seed.owner, paired.identity.connector_id, allowed)
+
+    fresh = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "true", "timeoutSeconds": 1},
+        bot_id=seed.bot,
+    )
+    await service.set_bots(seed.space, seed.owner, paired.identity.connector_id, revoked)
+    assert await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", fresh) == 0
+    assert await broker.claim(paired.identity, wait_seconds=0) is None
+
+    await service.set_bots(seed.space, seed.owner, paired.identity.connector_id, allowed)
+    expired = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "true", "timeoutSeconds": 1},
+        bot_id=seed.bot,
+    )
+    assignment = await broker.claim(paired.identity, wait_seconds=0)
+    assert assignment is not None and assignment.id == expired
+    await database.execute(
+        "UPDATE connector_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+        expired,
+    )
+    await service.set_bots(seed.space, seed.owner, paired.identity.connector_id, revoked)
+    assert await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", expired) == 0
+    assert await broker.claim(paired.identity, wait_seconds=0) is None
+
+
+async def test_claim_and_renewal_recheck_call_and_run_authority(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    tickets = Tickets([Fernet.generate_key()])
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    paired, _ = await _paired(app_pool, tickets, seed)
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
+    stale = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "true", "timeoutSeconds": 1},
+        bot_id=seed.bot,
+    )
+    await database.execute("UPDATE tool_calls SET status='completed' WHERE id=$1", seed.call)
+    assert await broker.claim(paired.identity, wait_seconds=0) is None
+    assert await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", stale) == 0
+
+    await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
+    active = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "true", "timeoutSeconds": 1},
+        bot_id=seed.bot,
+    )
+    assignment = await broker.claim(paired.identity, wait_seconds=0)
+    assert assignment is not None and assignment.id == active
+    await database.execute("UPDATE runs SET cancel_requested_at=now() WHERE id=$1", seed.run)
+    assert await broker.heartbeat(paired.identity, active, assignment.claimId)
+    assert await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", active) == 0
+
+    await database.execute("UPDATE runs SET cancel_requested_at=NULL WHERE id=$1", seed.run)
+    revoked = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "true", "timeoutSeconds": 1},
+        bot_id=seed.bot,
+    )
+    revoked_assignment = await broker.claim(paired.identity, wait_seconds=0)
+    assert revoked_assignment is not None
+    await database.execute(
+        "DELETE FROM tool_grants WHERE bot_id=$1 AND tool_id=$2", seed.bot, seed.tool
+    )
+    assert await broker.heartbeat(
+        paired.identity, revoked, revoked_assignment.claimId
+    )
+    assert await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", revoked) == 0
+
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,
+                                    granted_by_user_id,is_direct)
+           VALUES($1,$2,$3,'allow','current',$4,true)""",
+        seed.space,
+        seed.bot,
+        seed.tool,
+        seed.owner,
+    )
+    expired_lease = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "true", "timeoutSeconds": 1},
+        bot_id=seed.bot,
+    )
+    await database.execute(
+        "UPDATE runs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", seed.run
+    )
+    assert await broker.claim(paired.identity, wait_seconds=0) is None
+    assert (
+        await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", expired_lease)
+        == 0
+    )
+
+
+async def test_authorized_local_call_runs_through_broker_without_holding_database(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    tickets = Tickets([Fernet.generate_key()])
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    paired, _ = await _paired(app_pool, tickets, seed)
+    await Connectors(app_pool, DEFAULT).update_state(
+        paired.identity,
+        ConnectorStateRequest(
+            folders=[{"name": "Work", "path": "/work"}],
+            agents=["codex"],
+            version="1.1",
+            allowRoutines=False,
+            allowShared=False,
+            screen={"width": 1280, "height": 720, "platform": "macos"},
+        ),
+    )
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tools SET name='local.run' WHERE id=$1", seed.tool)
+    await database.execute(
+        "UPDATE tool_calls SET status='running',tool_name='local.run' WHERE id=$1", seed.call
+    )
+    execution = ConnectorExecution(app_pool, broker)
+    pending = asyncio.create_task(
+        execution.execute(
+            ConnectorCall(
+                space_id=seed.space,
+                user_id=seed.owner,
+                audience_user_id=seed.owner,
+                run_id=seed.run,
+                thread_id=seed.thread,
+                bot_id=seed.bot,
+                tool_call_id=seed.call,
+                tool_name="local.run",
+                arguments={"command": "printf hello", "computer": "Mac mini"},
+            )
+        )
+    )
+    for _ in range(100):
+        if await database.fetchval("SELECT count(*) FROM connector_jobs"):
+            break
+        await asyncio.sleep(0.01)
+    assignment = await broker.claim(paired.identity, wait_seconds=2)
+    assert assignment is not None
+    assert assignment.kind == "run"
+    assert assignment.request == {
+        "command": "printf hello",
+        "folder": None,
+        "timeoutSeconds": 60,
+    }
+    await broker.output(
+        paired.identity,
+        assignment.id,
+        ConnectorJobOutputRequest(
+            claimId=assignment.claimId,
+            stream="stdout",
+            text="hello",
+        ),
+    )
+    await broker.result(
+        paired.identity,
+        assignment.id,
+        ConnectorJobResultRequest(
+            claimId=assignment.claimId,
+            result={"exitCode": 0, "timedOut": False, "platform": "macos"},
+        ),
+    )
+    outcome = await pending
+    assert not outcome.is_error
+    assert outcome.result == {
+        "computer": "Mac mini",
+        "exit_code": 0,
+        "stdout": "hello",
+        "stderr": "",
+        "platform": "macos",
+    }

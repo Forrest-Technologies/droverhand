@@ -271,6 +271,14 @@ class Connectors:
                 request.onlyChosenBots,
                 connector_id,
             )
+            if request.onlyChosenBots:
+                await work.connection.execute(
+                    """DELETE FROM connector_jobs j USING tool_calls c,runs r
+                        WHERE j.connector_id=$1 AND j.tool_call_id=c.id AND c.run_id=r.id
+                          AND NOT (r.bot_id=ANY($2::uuid[]))""",
+                    connector_id,
+                    list(wanted),
+                )
             await work.commit()
         summaries = await self.list_paired(space_id, user_id)
         return next(item for item in summaries if item.id == connector_id)

@@ -1,6 +1,14 @@
 """MCP server connection, discovery, catalog, and invocation APIs."""
 
 from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError
+from drover.mcp.execution import (
+    GovernedMcp,
+    McpAuthorizationError,
+    McpCallStamp,
+    McpInvocationResult,
+    McpRunContext,
+    PreparedMcpInvocation,
+)
 from drover.mcp.oauth import (
     OAuthAttempt,
     OAuthMetadata,
@@ -15,14 +23,20 @@ from drover.mcp.service import ConnectionBody, McpConnections, McpRefresh
 
 __all__ = [
     "ConnectionBody",
+    "GovernedMcp",
     "ListedTool",
+    "McpAuthorizationError",
+    "McpCallStamp",
     "McpClient",
     "McpConnections",
     "McpEndpoint",
     "McpError",
+    "McpInvocationResult",
     "McpRefresh",
+    "McpRunContext",
     "OAuthAttempt",
     "OAuthMetadata",
+    "PreparedMcpInvocation",
     "RegisteredClient",
     "begin_oauth",
     "discover_oauth",

@@ -1,0 +1,327 @@
+"""Fail-closed MCP execution for an already-recorded worker tool call."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import cast
+from uuid import UUID
+
+from drover.data import TenantWork
+from drover.mcp.client import McpClient, McpEndpoint
+from drover.policy import Policy
+from drover.vault import Vault
+
+_MAX_ARGUMENT_BYTES = 64 * 1024
+_REDACTED = "[redacted]"
+_SHARED = UUID(int=0)
+
+
+class McpAuthorizationError(RuntimeError):
+    """The current worker call is no longer authorized to reach an MCP server."""
+
+
+@dataclass(frozen=True, slots=True)
+class McpRunContext:
+    run_id: UUID
+    bot_id: UUID
+    thread_id: UUID
+    space_id: UUID
+    user_id: UUID
+    lease_owner: str
+    attempt: int
+
+
+@dataclass(frozen=True, slots=True)
+class McpCallStamp:
+    tool_call_id: UUID
+    tool_id: UUID
+    tool_name: str
+    definition_hash: str
+    arguments: dict[str, object] = field(repr=False)
+    approved: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedMcpInvocation:
+    tool_call_id: UUID
+    tool_name: str
+    endpoint: McpEndpoint = field(repr=False)
+    arguments: dict[str, object] = field(repr=False)
+    secrets: tuple[str, ...] = field(repr=False)
+    taints_run: bool
+
+
+@dataclass(frozen=True, slots=True)
+class McpInvocationResult:
+    result: dict[str, object]
+    is_error: bool
+    taints_run: bool
+
+
+class GovernedMcp:
+    """Resolve authority in a tenant transaction, then invoke outside that transaction."""
+
+    def __init__(self, vault: Vault, policy: Policy) -> None:
+        self._vault = vault
+        self._policy = policy
+
+    async def prepare(
+        self,
+        work: TenantWork,
+        context: McpRunContext,
+        stamp: McpCallStamp,
+    ) -> PreparedMcpInvocation:
+        if not self._policy.enabled("AllowToolConnections"):
+            raise McpAuthorizationError("This tool call is no longer authorized.")
+        arguments = _encode_arguments(stamp.arguments)
+        bound_arguments = cast(dict[str, object], json.loads(arguments))
+        row = await work.connection.fetchrow(
+            """SELECT t.name,t.definition_hash,t.sensitivity,t.state,t.reviewed_definition,
+                      t.annotations,c.id AS connection_id,c.url,c.auth_kind,c.credential_scope,
+                      c.status,c.trust,
+                      g.effect,r.tainted,r.requires_call_approval,tc.status AS call_status,
+                      tc.approval_request_id,tc.decided_at,tc.cleared_at,s.settings,
+                      NOT EXISTS (
+                        SELECT 1 FROM tool_grants review
+                        JOIN bot_ancestors ancestor ON ancestor.ancestor_bot_id=review.bot_id
+                         AND ancestor.space_id=review.space_id
+                        WHERE ancestor.descendant_bot_id=$2 AND review.tool_id=t.id
+                          AND review.review_state<>'current') AS reviewed
+                 FROM tool_calls tc
+                 JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
+                 JOIN threads h ON h.id=r.thread_id AND h.bot_id=r.bot_id
+                 JOIN bots b ON b.id=r.bot_id AND b.space_id=r.space_id AND b.status='active'
+                 JOIN memberships m ON m.space_id=r.space_id AND m.user_id=r.principal_user_id
+                 JOIN spaces s ON s.id=r.space_id
+                 JOIN tools t ON t.id=tc.tool_id AND t.space_id=tc.space_id
+                 JOIN tool_connections c ON c.id=t.tool_connection_id AND c.space_id=t.space_id
+                 JOIN effective_grants($2) g ON g.tool_id=t.id
+                WHERE tc.id=$1 AND tc.run_id=$3 AND tc.thread_id=$4
+                  AND tc.tool_id=$5 AND tc.tool_name=$6 AND tc.tool_definition_hash=$7
+                  AND tc.arguments=$8::jsonb AND tc.audience_user_id=h.audience_user_id
+                  AND t.source_kind='mcp'
+                  AND r.bot_id=$2 AND r.space_id=$9 AND r.principal_user_id=$10
+                  AND r.status='running' AND r.lease_owner=$11 AND r.attempt=$12
+                  AND r.lease_expires_at>clock_timestamp() AND r.cancel_requested_at IS NULL
+                FOR UPDATE OF tc,r""",
+            stamp.tool_call_id,
+            context.bot_id,
+            context.run_id,
+            context.thread_id,
+            stamp.tool_id,
+            stamp.tool_name,
+            stamp.definition_hash,
+            arguments,
+            context.space_id,
+            context.user_id,
+            context.lease_owner,
+            context.attempt,
+        )
+        if row is None or not _authorized(row, stamp):
+            raise McpAuthorizationError("This tool call is no longer authorized.")
+        endpoint, secrets = await self._resolve_endpoint(work, context, row)
+        return PreparedMcpInvocation(
+            stamp.tool_call_id,
+            cast(str, row["name"]),
+            endpoint,
+            bound_arguments,
+            secrets,
+            row["trust"] == "untrusted",
+        )
+
+    async def invoke(self, prepared: PreparedMcpInvocation) -> McpInvocationResult:
+        async with McpClient(prepared.endpoint) as client:
+            value = await client.call_tool(prepared.tool_name, prepared.arguments)
+        scrubbed = _scrub(value, prepared.secrets)
+        if not isinstance(scrubbed, dict):
+            raise TypeError("The tool server returned an invalid result.")
+        result = cast(dict[str, object], scrubbed)
+        return McpInvocationResult(
+            result,
+            result.get("isError") is True,
+            prepared.taints_run,
+        )
+
+    async def _resolve_endpoint(
+        self,
+        work: TenantWork,
+        context: McpRunContext,
+        row: object,
+    ) -> tuple[McpEndpoint, tuple[str, ...]]:
+        item = cast(dict[str, object], row)
+        headers: dict[str, str] = {}
+        secrets: list[str] = []
+        auth_kind = cast(str, item["auth_kind"])
+        if auth_kind != "none":
+            audience = _SHARED if item["credential_scope"] == "space" else context.user_id
+            credential = await work.connection.fetchrow(
+                """SELECT secret_id FROM tool_connection_credentials
+                    WHERE tool_connection_id=$1 AND audience_user_id=$2 AND status='active'""",
+                item["connection_id"],
+                audience,
+            )
+            if credential is None:
+                raise McpAuthorizationError("This tool call is no longer authorized.")
+            kind = "tool_header" if auth_kind == "header" else "oauth_tokens"
+            try:
+                secret = await self._vault.reveal(
+                    work,
+                    context.space_id,
+                    credential["secret_id"],
+                    kind,
+                    audience=audience,
+                )
+                value = json.loads(secret)
+                if not isinstance(value, dict):
+                    raise TypeError
+                if auth_kind == "header":
+                    name, token = value.get("name"), value.get("value")
+                    if not _valid_secret_header(name, token):
+                        raise ValueError
+                    headers[cast(str, name)] = cast(str, token)
+                    secrets.append(cast(str, token))
+                else:
+                    token = value.get("access_token")
+                    if (
+                        not isinstance(token, str)
+                        or not token
+                        or len(token) > 32_768
+                        or "\r" in token
+                        or "\n" in token
+                    ):
+                        raise ValueError
+                    headers["authorization"] = f"Bearer {token}"
+                    secrets.append(token)
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError) as failure:
+                raise McpAuthorizationError("This tool call is no longer authorized.") from failure
+        settings = _object(item["settings"])
+        allow_private = self._policy.enabled("AllowPrivateAddresses") and (
+            settings.get("allow_private_addresses") is not False
+        )
+        return (
+            McpEndpoint(
+                cast(UUID, item["connection_id"]),
+                cast(str, item["url"]),
+                headers,
+                allow_private,
+                _policy_int(self._policy, "MaxToolResponseBytes"),
+                _policy_int(self._policy, "MaxToolsPerConnection"),
+            ),
+            tuple(secrets),
+        )
+
+
+def _authorized(row: object, stamp: McpCallStamp) -> bool:
+    item = cast(dict[str, object], row)
+    approved = (
+        stamp.approved
+        and item["call_status"] == "approved"
+        and item["approval_request_id"] is not None
+        and item["decided_at"] is not None
+        and item["cleared_at"] is None
+    )
+    approval_needed = (
+        item["effect"] == "ask"
+        or item["requires_call_approval"] is True
+        or (item["tainted"] is True and _sensitivity(item) != "read")
+    )
+    return bool(
+        item["name"] == stamp.tool_name
+        and item["definition_hash"] == stamp.definition_hash
+        and item["state"] == "available"
+        and item["status"] == "ready"
+        and item["effect"] in {"ask", "allow"}
+        and item["reviewed"] is True
+        and item["reviewed_definition"] is None
+        and (approved if approval_needed or stamp.approved else item["call_status"] == "running")
+    )
+
+
+def _sensitivity(item: dict[str, object]) -> object:
+    annotations = _object(item["annotations"])
+    if (
+        item["trust"] == "trusted"
+        and item["reviewed_definition"] is None
+        and annotations.get("readOnlyHint") is True
+        and annotations.get("destructiveHint") is not True
+    ):
+        return "read"
+    return item["sensitivity"]
+
+
+def _encode_arguments(arguments: dict[str, object]) -> str:
+    try:
+        encoded = json.dumps(arguments, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as failure:
+        raise McpAuthorizationError("This tool call has invalid arguments.") from failure
+    if len(encoded.encode("utf-8")) > _MAX_ARGUMENT_BYTES:
+        raise McpAuthorizationError("This tool call has invalid arguments.")
+    return encoded
+
+
+def _valid_secret_header(name: object, value: object) -> bool:
+    reserved = {
+        "accept",
+        "connection",
+        "content-length",
+        "content-type",
+        "cookie",
+        "expect",
+        "forwarded",
+        "host",
+        "last-event-id",
+        "mcp-protocol-version",
+        "mcp-session-id",
+        "origin",
+        "proxy-authorization",
+        "te",
+        "transfer-encoding",
+        "true-client-ip",
+        "upgrade",
+        "user-agent",
+        "via",
+        "x-real-ip",
+    }
+    if not isinstance(name, str) or not isinstance(value, str):
+        return False
+    lowered = name.lower()
+    return bool(
+        0 < len(name) <= 100
+        and re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name)
+        and lowered not in reserved
+        and not lowered.startswith("x-forwarded-")
+        and 0 < len(value) <= 4096
+        and "\r" not in value
+        and "\n" not in value
+    )
+
+
+def _object(value: object) -> dict[str, object]:
+    if isinstance(value, str):
+        parsed = json.loads(value)
+        return cast(dict[str, object], parsed) if isinstance(parsed, dict) else {}
+    return cast(dict[str, object], value) if isinstance(value, dict) else {}
+
+
+def _scrub(value: object, secrets: tuple[str, ...]) -> object:
+    if isinstance(value, str):
+        found = value
+        for secret in secrets:
+            if secret:
+                found = found.replace(secret, _REDACTED)
+        return found
+    if isinstance(value, list):
+        return [_scrub(item, secrets) for item in value]
+    if isinstance(value, dict):
+        return {
+            cast(str, _scrub(str(key), secrets)): _scrub(item, secrets)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _policy_int(policy: Policy, name: str) -> int:
+    value = policy.values[name]
+    return 2_147_483_647 if value == "No limit" else int(value)
