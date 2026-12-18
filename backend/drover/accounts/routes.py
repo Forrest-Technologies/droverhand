@@ -1,0 +1,201 @@
+"""Cookie and bearer schemes share server-side session revocation."""
+
+import hmac
+import secrets
+from uuid import UUID
+
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, ConfigDict, SecretStr
+
+from drover.accounts.credentials import LIFETIME, Identity, Tickets
+from drover.accounts.service import Accounts
+from drover.http import Problem
+
+_SESSION = "__Host-Drover.Session"
+_BROWSER = "__Host-Drover.Known"
+_ANTIFORGERY = "__Host-Drover.Antiforgery"
+_ANONYMOUS = UUID(int=0)
+
+
+class SignIn(BaseModel):
+    model_config = ConfigDict(strict=True)
+    email: str
+    password: SecretStr
+
+
+class Setup(SignIn):
+    displayName: str
+    setupCode: SecretStr | None = None
+
+
+class PasswordChange(BaseModel):
+    currentPassword: SecretStr
+    newPassword: SecretStr
+
+
+class Reset(BaseModel):
+    email: str
+    code: SecretStr
+    newPassword: SecretStr
+
+
+class Refresh(BaseModel):
+    refreshToken: SecretStr
+
+
+class Authentication:
+    def __init__(self, accounts: Accounts, tickets: Tickets) -> None:
+        self.accounts = accounts
+        self.tickets = tickets
+
+    async def identify(self, request: Request, *, cookie_only: bool = False) -> Identity | None:
+        authorization = request.headers.get("authorization", "")
+        if not cookie_only and authorization.lower().startswith("bearer "):
+            identity = self.tickets.read("access", authorization[7:])
+            if not identity or not await self.accounts.current(identity):
+                raise Problem(401)
+            return identity
+        identity = self.tickets.read("session", request.cookies.get(_SESSION))
+        if identity and not await self.accounts.current(identity, renew=True):
+            identity = None
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            proof = self.tickets.read("csrf", request.headers.get("x-xsrf-token"))
+            browser = request.cookies.get(_ANTIFORGERY, "")
+            if (
+                not proof
+                or not browser
+                or not browser.isascii()
+                or not hmac.compare_digest(proof.stamp, browser)
+                or proof.user_id != (identity.user_id if identity else _ANONYMOUS)
+                or proof.session_id != (identity.session_id if identity else _ANONYMOUS)
+            ):
+                raise Problem(400, "The antiforgery token is missing or invalid.")
+        return identity
+
+    async def require(self, request: Request) -> Identity:
+        identity = await self.identify(request)
+        if not identity:
+            raise Problem(401)
+        return identity
+
+    def antiforgery(self, response: Response, identity: Identity | None) -> None:
+        browser = secrets.token_urlsafe(32)
+        proof = Identity(
+            identity.user_id if identity else _ANONYMOUS,
+            identity.session_id if identity else _ANONYMOUS,
+            browser,
+        )
+        response.set_cookie(_ANTIFORGERY, browser, secure=True, httponly=True, samesite="strict")
+        response.set_cookie(
+            "XSRF-TOKEN", self.tickets.issue("csrf", proof), secure=True, samesite="strict"
+        )
+
+    def cookies(self, response: Response, identity: Identity) -> None:
+        response.set_cookie(
+            _SESSION,
+            self.tickets.issue("session", identity),
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+        response.set_cookie(
+            _BROWSER,
+            self.tickets.issue("browser", identity),
+            secure=True,
+            httponly=True,
+            samesite="strict",
+            max_age=LIFETIME["browser"],
+        )
+        self.antiforgery(response, identity)
+
+    def native(self, identity: Identity) -> dict[str, object]:
+        return {
+            "tokenType": "Bearer",
+            "accessToken": self.tickets.issue("access", identity),
+            "expiresIn": LIFETIME["access"],
+            "refreshToken": self.tickets.issue("refresh", identity),
+        }
+
+
+def account_routes(auth: Authentication, setup_code: str | None) -> APIRouter:
+    router = APIRouter(prefix="/api")
+
+    @router.get("/antiforgery", status_code=204)
+    async def antiforgery(request: Request, response: Response) -> None:
+        auth.antiforgery(response, await auth.identify(request))
+
+    @router.get("/setup")
+    async def setup() -> dict[str, bool]:
+        if not await auth.accounts.setup_open():
+            raise Problem(404)
+        return {"requiresCode": True}
+
+    @router.post("/setup", status_code=201)
+    async def create(request: Request, response: Response, body: Setup) -> dict[str, object]:
+        await auth.identify(request, cookie_only=True)
+        if not await auth.accounts.setup_open():
+            raise Problem(404)
+        candidate = body.setupCode.get_secret_value() if body.setupCode else ""
+        if not setup_code or not hmac.compare_digest(
+            candidate.replace("-", "").strip().upper().encode(), setup_code.encode()
+        ):
+            raise Problem(403, "The setup code is required.")
+        identity = await auth.accounts.create_first(
+            body.email, body.displayName, body.password.get_secret_value()
+        )
+        auth.cookies(response, identity)
+        response.headers["location"] = "/api/session"
+        return await auth.accounts.session(identity)
+
+    @router.post("/sign-in")
+    async def sign_in(request: Request, response: Response, body: SignIn) -> dict[str, object]:
+        await auth.identify(request, cookie_only=True)
+        identity = await auth.accounts.sign_in(
+            body.email,
+            body.password.get_secret_value(),
+            auth.tickets.read("browser", request.cookies.get(_BROWSER)),
+        )
+        if not identity:
+            raise Problem(401, "The email or password is not right.")
+        auth.cookies(response, identity)
+        return await auth.accounts.session(identity)
+
+    @router.get("/session")
+    async def session(request: Request) -> dict[str, object]:
+        return await auth.accounts.session(await auth.require(request))
+
+    @router.post("/sign-out", status_code=204)
+    async def sign_out(request: Request, response: Response) -> None:
+        await auth.accounts.end(await auth.require(request))
+        response.delete_cookie(_SESSION, secure=True, httponly=True)
+
+    @router.post("/native/session")
+    async def native(request: Request) -> dict[str, object]:
+        identity = await auth.identify(request, cookie_only=True)
+        if not identity:
+            raise Problem(401)
+        return auth.native(identity)
+
+    @router.post("/native/refresh")
+    async def refresh(body: Refresh) -> dict[str, object]:
+        identity = auth.tickets.read("refresh", body.refreshToken.get_secret_value())
+        if not identity or not await auth.accounts.current(identity, renew=True):
+            raise Problem(401)
+        return auth.native(identity)
+
+    @router.post("/account/password", status_code=204)
+    async def change_password(request: Request, response: Response, body: PasswordChange) -> None:
+        identity = await auth.require(request)
+        renewed = await auth.accounts.change_password(
+            identity, body.currentPassword.get_secret_value(), body.newPassword.get_secret_value()
+        )
+        auth.cookies(response, renewed)
+
+    @router.post("/password-reset", status_code=204)
+    async def reset_password(request: Request, body: Reset) -> None:
+        await auth.identify(request)
+        await auth.accounts.redeem_reset(
+            body.email, body.code.get_secret_value(), body.newPassword.get_secret_value()
+        )
+
+    return router

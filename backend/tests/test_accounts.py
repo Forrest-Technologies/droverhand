@@ -1,0 +1,129 @@
+import secrets
+from uuid import uuid4
+
+import asyncpg
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from drover.accounts.credentials import Tickets, hash_password, verify_password
+from drover.app import create_app
+from drover.data import DatabasePool
+from drover.http import Problem
+
+
+def test_identity_records() -> None:
+    password = secrets.token_urlsafe(24)
+    hashed = hash_password(password)
+    assert verify_password(password, hashed)
+    assert not verify_password(password[::-1], hashed)
+    for invalid in ("", "!", "abcdefgh", "a" * 2000):
+        assert not verify_password(password, invalid)
+
+
+async def test_session_lifecycle(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
+    user = uuid4()
+    email = f"{user}@example.test"
+    password = secrets.token_urlsafe(20)
+    app = create_app(app_pool, Tickets([Fernet.generate_key()]))
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+        ) as client,
+    ):
+        assert (await client.get("/health/live")).text == "Healthy"
+        assert (await client.get("/health/ready")).text == "Healthy"
+        assert (await client.get("/api/setup/")).json() == {"requiresCode": True}
+        await database.execute(
+            """INSERT INTO users(id,email,normalized_email,user_name,normalized_user_name,
+                    password_hash,security_stamp,email_confirmed,phone_number_confirmed,
+                    two_factor_enabled,lockout_enabled,access_failed_count)
+                VALUES ($1,$2::text,upper($2),$2,upper($2),$3,$4,false,false,false,true,0)""",
+            user,
+            email,
+            hash_password(password),
+            secrets.token_hex(16),
+        )
+        await database.execute("INSERT INTO user_profiles VALUES ($1,'Sample')", user)
+        assert (await client.get("/api/setup")).status_code == 404
+        assert (await client.get("/api/session")).status_code == 401
+        credentials = {"email": email, "password": password}
+        assert (await client.post("/api/sign-in", json=credentials)).status_code == 400
+        token = await client.get("/api/antiforgery")
+        assert token.status_code == 204
+        headers = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
+        signed = await client.post("/api/sign-in", json=credentials, headers=headers)
+        assert signed.status_code == 200
+        expected = {"userId": str(user), "displayName": "Sample", "email": email, "spaces": []}
+        assert signed.json() == expected
+        assert signed.headers["cache-control"] == "no-store"
+        assert (await client.get("/api/session")).json() == expected
+        assert (await client.post("/api/native/session", headers=headers)).status_code == 400
+        headers = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
+        native = (await client.post("/api/native/session", headers=headers)).json()
+        assert native["expiresIn"] == 600
+        refresh = {"refreshToken": native["refreshToken"]}
+        bearer = {"Authorization": "Bearer " + native["accessToken"]}
+        assert (await client.get("/api/session", headers=bearer)).json() == expected
+        assert (await client.post("/api/native/refresh", json=refresh)).status_code == 200
+        invalid = {"Authorization": "Bearer " + native["refreshToken"]}
+        assert (await client.get("/api/session", headers=invalid)).status_code == 401
+        assert (await client.post("/api/sign-out", headers=bearer)).status_code == 204
+        assert (await client.get("/api/session", headers=bearer)).status_code == 401
+        assert (await client.post("/api/native/refresh", json=refresh)).status_code == 401
+
+
+async def test_first_account(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
+    code = secrets.token_hex(6).upper()
+    app = create_app(app_pool, Tickets([Fernet.generate_key()]), setup_code=code)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+    ) as client:
+        await client.get("/api/antiforgery")
+        headers = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
+        setup = {
+            "email": f"{uuid4()}@example.test",
+            "displayName": "Sample",
+            "password": secrets.token_urlsafe(20),
+        }
+        assert (await client.post("/api/setup", json=setup, headers=headers)).status_code == 403
+        setup["setupCode"] = code
+        result = await client.post("/api/setup", json=setup, headers=headers)
+        assert result.status_code == 201
+        space = result.json()["spaces"][0]
+        assert space["role"] == "owner"
+        path = "/api/spaces/" + space["id"]
+        assert (await client.get(path)).json() == space
+        assert (await client.get(path + "/secrets")).json() == []
+        assert (await client.get(f"/api/spaces/{uuid4()}")).status_code == 404
+        assert (
+            await database.fetchval("SELECT count(*) FROM tools WHERE source_kind='builtin'") == 47
+        )
+        assert (await client.get("/api/setup")).status_code == 404
+        assert (await client.get("/api/agent-runtimes")).json()[0]["kind"] == "built_in"
+        assert any(z["id"] == "UTC" for z in (await client.get("/api/time-zones")).json())
+
+
+async def test_password_and_single_use_recovery(app_pool: DatabasePool) -> None:
+    from drover.accounts.service import Accounts
+
+    service = Accounts(app_pool)
+    email = f"{uuid4()}@example.test"
+    first, second, third = (secrets.token_urlsafe(24) for _ in range(3))
+    alice = await service.create_first(email, "Sample", first)
+    other = await service.sign_in(email, first, None)
+    assert other
+    changed = await service.change_password(alice, first, second)
+    assert await service.current(changed)
+    assert not await service.current(other)
+    assert not await service.current(alice)
+    code = await service.issue_reset(email)
+    assert code
+    with pytest.raises(Problem):
+        await service.redeem_reset(email, code[::-1], third)
+    await service.redeem_reset(email, code, third)
+    assert not await service.current(changed)
+    with pytest.raises(Problem):
+        await service.redeem_reset(email, code, second)
+    assert await service.sign_in(email, third, None)

@@ -1,0 +1,66 @@
+"""Composition root for the DroverHand API."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import asyncpg
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from starlette.responses import PlainTextResponse, Response
+
+from drover.accounts.credentials import Tickets
+from drover.accounts.routes import Authentication, account_routes
+from drover.accounts.service import Accounts
+from drover.data import (
+    DatabasePool,
+    MigrationVerdict,
+    inspect_database_role,
+    read_migration_state,
+    require_safe_runtime_role,
+)
+from drover.http import Boundary, Problem, problem_reply
+from drover.runs.routes import run_routes
+from drover.schema import MIGRATION_IDS
+from drover.spaces import space_routes
+from drover.threads.routes import thread_routes
+from drover.worker.commands import command_routes
+
+
+def create_app(pool: DatabasePool, tickets: Tickets, *, setup_code: str | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with pool.acquire() as connection:
+            require_safe_runtime_role(await inspect_database_role(connection))
+        yield
+
+    app = FastAPI(lifespan=lifespan, openapi_url=None, redirect_slashes=False)
+    app.add_middleware(Boundary)
+    app.add_exception_handler(Problem, problem_reply)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_body(request: Request, error: RequestValidationError) -> Response:
+        return problem_reply(request, Problem(400))
+
+    @app.get("/health/live")
+    async def live() -> Response:
+        return PlainTextResponse("Healthy")
+
+    @app.get("/health/ready")
+    async def ready() -> Response:
+        try:
+            async with asyncio.timeout(5), pool.acquire() as connection:
+                state = await read_migration_state(connection, MIGRATION_IDS[-1])
+                if state.verdict is MigrationVerdict.UP_TO_DATE:
+                    return PlainTextResponse("Healthy")
+        except (asyncpg.PostgresError, OSError, TimeoutError):
+            pass
+        return PlainTextResponse("Unhealthy", status_code=503)
+
+    auth = Authentication(Accounts(pool), tickets)
+    app.include_router(account_routes(auth, setup_code))
+    app.include_router(space_routes(auth, pool))
+    app.include_router(thread_routes(auth, pool))
+    app.include_router(run_routes(auth, pool))
+    app.include_router(command_routes(auth, pool))
+    return app

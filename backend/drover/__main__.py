@@ -1,0 +1,76 @@
+"""Separate one-shot initialization and unprivileged API process."""
+
+import argparse
+import asyncio
+import os
+import sys
+
+import asyncpg
+import uvicorn
+
+from drover.accounts.service import Accounts
+from drover.app import create_app
+from drover.config import Database, runtime_database, secret, ticket_keys
+from drover.data import DatabasePool, inspect_database_role, require_safe_runtime_role
+from drover.schema import initialize
+
+
+async def run() -> int:
+    parser = argparse.ArgumentParser()
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--initialize-database", action="store_true")
+    modes.add_argument("--reset-password", metavar="EMAIL")
+    args = parser.parse_args()
+    if args.initialize_database:
+        await initialize(Database.load("postgres"), Database.load("drover_owner"), Database.load())
+        return 0
+    config = runtime_database()
+    pool = await DatabasePool.open(config.dsn())
+    try:
+        async with pool.acquire() as connection:
+            require_safe_runtime_role(await inspect_database_role(connection))
+        accounts = Accounts(pool)
+        if args.reset_password:
+            if not sys.stdout.isatty():
+                raise ValueError("A private operator terminal is required")
+            code = await accounts.issue_reset(args.reset_password)
+            if not code:
+                return 1
+            sys.stdout.write(f"{code}\n")
+            return 0
+        setup_code = None
+        if await accounts.setup_open():
+            setup_code = secret("DROVER_SETUP_CODE").replace("-", "").upper()
+            if len(setup_code) < 12 or not setup_code.isascii() or not setup_code.isalnum():
+                raise ValueError("Invalid setup code format")
+        app = create_app(pool, ticket_keys(), setup_code=setup_code)
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host=os.getenv("DROVER_BIND", "127.0.0.1"),
+                port=int(os.getenv("DROVER_PORT", "8080")),
+                proxy_headers=False,
+                access_log=False,
+                server_header=False,
+                limit_concurrency=256,
+                timeout_graceful_shutdown=30,
+            )
+        )
+        await server.serve()
+        return 0 if server.started else 1
+    finally:
+        await pool.close()
+
+
+def main() -> int:
+    try:
+        return asyncio.run(run())
+    except (KeyError, ValueError, OSError, asyncpg.PostgresError, RuntimeError) as error:
+        sys.stderr.write(
+            f"Drover startup failed ({type(error).__name__}). Check configuration and database state.\n"
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

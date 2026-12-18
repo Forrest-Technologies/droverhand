@@ -1,0 +1,290 @@
+"""Execute one durable root run without holding a transaction across inference."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from uuid import UUID, uuid4
+
+from fastapi.encoders import jsonable_encoder
+
+from drover.agents.events import (
+    AgentEvent,
+    ApprovalRequested,
+    ReasoningDelta,
+    RunFinished,
+    TextDelta,
+    ToolCallFinished,
+    ToolCallRequested,
+    UsageRecorded,
+)
+from drover.data import DatabasePool, TenantWork
+from drover.threads.service import message_view
+from drover.worker.delivery import place, queue_next
+from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify
+from drover.worker.tools import Governor
+
+type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
+
+
+@dataclass(slots=True)
+class Step:
+    id: UUID = field(default_factory=uuid4)
+    number: int = 1
+    parts: list[dict[str, str]] = field(default_factory=list)
+    length: int = 0
+
+    @property
+    def data(self) -> dict[str, object]:
+        return {
+            "step": self.number,
+            "messageId": str(self.id),
+            "estimatedInputTokens": None,
+            "shortened": False,
+        }
+
+
+class Runner:
+    def __init__(self, pool: DatabasePool, execute: Execute) -> None:
+        self.pool = pool
+        self.execute = execute
+
+    async def run_one(self) -> bool:
+        claim = await claim_next(self.pool)
+        if claim is None:
+            return False
+        await self.run(claim)
+        return True
+
+    async def run(self, claim: Claim) -> None:
+        task = asyncio.create_task(self._execute(claim))
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=1)
+                if done:
+                    await task
+                    return
+                if not await claim.renew(self.pool):
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    await self._finish(claim, None, "cancelled", "cancelled_by_user")
+                    return
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def _execute(self, claim: Claim) -> None:
+        step = Step()
+        async with claim.begin(self.pool) as work:
+            await place(work, claim)
+            row = await claim.lock(work)
+            allowed = await work.connection.fetchval(
+                "SELECT true FROM memberships WHERE space_id=$1 AND user_id=$2",
+                claim.space,
+                claim.user,
+            )
+            cancelled = row["cancel_requested_at"] is not None
+            active = await work.connection.fetchval(
+                "SELECT status='active' FROM bots WHERE id=$1", claim.bot
+            )
+            await append(
+                work,
+                claim,
+                "run.started",
+                {
+                    "status": "running",
+                    "reason": None,
+                    "error": None,
+                    "attempt": claim.attempt,
+                    "usage": None,
+                },
+            )
+            previous = await work.connection.fetchrow(
+                """SELECT type,data FROM run_events WHERE root_run_id=$1 AND run_id=$1
+                   AND type IN ('step.started','step.discarded','message.completed')
+                   ORDER BY seq DESC LIMIT 1""",
+                claim.run,
+            )
+            if previous and previous["type"] == "step.started":
+                await append(work, claim, "step.discarded", json.loads(previous["data"]))
+            step.number = 1 + await work.connection.fetchval(
+                "SELECT count(*) FROM run_events WHERE run_id=$1 AND type='step.started'", claim.run
+            )
+            await work.commit()
+        if cancelled:
+            await self._finish(claim, None, "cancelled", "cancelled_by_user")
+            return
+        if not allowed or not active or claim.attempt >= 3:
+            await self._finish(
+                claim, None, "failed", "lease_lost" if claim.attempt >= 3 else "unavailable"
+            )
+            return
+        try:
+            async for event in self.execute(claim):
+                match event:
+                    case TextDelta() | ReasoningDelta():
+                        await self._delta(claim, step, event)
+                    case UsageRecorded():
+                        await self._usage(claim, step, event)
+                    case RunFinished(outcome=outcome):
+                        await self._finish(
+                            claim,
+                            step,
+                            outcome,
+                            "awaiting_approval" if outcome == "waiting" else None,
+                        )
+                        return
+                    case ApprovalRequested():
+                        await Governor(self.pool, claim).wait(event)
+                    case ToolCallRequested() | ToolCallFinished():
+                        # The governor commits these events in the transaction that handles the call.
+                        continue
+            raise RuntimeError("Runtime ended without a terminal event")
+        except LeaseLost:
+            raise
+        except (ValueError, RuntimeError, OSError):
+            await self._finish(claim, step, "failed", "model_unavailable")
+
+    async def _delta(self, claim: Claim, step: Step, event: TextDelta | ReasoningDelta) -> None:
+        kind = "text" if isinstance(event, TextDelta) else "reasoning"
+        step.length += len(event.text)
+        if step.length > 4_000_000:
+            raise ValueError("Output limit exceeded")
+        async with claim.begin(self.pool) as work:
+            if not step.parts:
+                await append(work, claim, "step.started", step.data)
+            if not step.parts or step.parts[-1]["type"] != kind:
+                step.parts.append({"type": kind, "text": ""})
+            step.parts[-1]["text"] += event.text
+            await append(
+                work,
+                claim,
+                "message.delta",
+                {
+                    "messageId": str(step.id),
+                    "partIndex": len(step.parts) - 1,
+                    "kind": kind,
+                    "text": event.text,
+                },
+            )
+            await work.commit()
+
+    async def _usage(self, claim: Claim, step: Step, event: UsageRecorded) -> None:
+        async with claim.begin(self.pool) as work:
+            await claim.lock(work)
+            await work.connection.execute(
+                """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,
+                      model,input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id)
+                   SELECT $1,space_id,$2,$2,id,model_connection_id,model,$3,$4,$5,NULL,'USD',$6
+                   FROM bots WHERE id=$7""",
+                uuid4(),
+                claim.run,
+                event.input_tokens,
+                event.output_tokens,
+                event.cached_input_tokens,
+                claim.user,
+                claim.bot,
+            )
+            await work.connection.execute(
+                """UPDATE runs SET usage=usage||jsonb_build_object(
+                'input_tokens',coalesce((usage->>'input_tokens')::bigint,0)+$2::bigint,
+                'output_tokens',coalesce((usage->>'output_tokens')::bigint,0)+$3::bigint,
+                'cached_tokens',coalesce((usage->>'cached_tokens')::bigint,0)+$4::bigint)
+                WHERE id=$1""",
+                claim.run,
+                event.input_tokens,
+                event.output_tokens,
+                event.cached_input_tokens,
+            )
+            await append(
+                work,
+                claim,
+                "usage.recorded",
+                {
+                    "step": step.number,
+                    "input": event.input_tokens,
+                    "output": event.output_tokens,
+                    "cached": event.cached_input_tokens,
+                    "cost": None,
+                    "currency": "USD",
+                },
+            )
+            await work.commit()
+
+    async def _persist(self, work: TenantWork, claim: Claim, step: Step) -> None:
+        row = await work.connection.fetchrow(
+            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                     author_bot_id,run_id,parts,parent_id,model)
+               SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,'assistant',$5,$6,$7,last.id,b.model
+               FROM bots b LEFT JOIN LATERAL (SELECT position,id FROM messages
+                 WHERE thread_id=$4 AND position IS NOT NULL AND shelved_at IS NULL
+                 ORDER BY position DESC LIMIT 1) last ON true WHERE b.id=$5 RETURNING *""",
+            step.id,
+            claim.space,
+            claim.audience,
+            claim.thread,
+            claim.bot,
+            claim.run,
+            json.dumps(step.parts),
+        )
+        if row is None:
+            raise LeaseLost()
+        message = message_view(row)
+        message["runPrincipalUserId"] = claim.user
+        await append(work, claim, "message.completed", {"message": jsonable_encoder(message)})
+
+    async def _finish(
+        self, claim: Claim, step: Step | None, status: str, reason: str | None
+    ) -> None:
+        async with claim.begin(self.pool) as work:
+            await work.connection.fetchval(
+                "SELECT id FROM threads WHERE id=$1 FOR UPDATE", claim.thread
+            )
+            row = await claim.lock(work)
+            if row["cancel_requested_at"]:
+                status, reason = "cancelled", "cancelled_by_user"
+            if step and step.parts:
+                if status == "completed":
+                    await self._persist(work, claim, step)
+                else:
+                    await append(work, claim, "step.discarded", step.data)
+            usage = json.loads(row["usage"])
+            error = (
+                {"code": reason, "message": "The run could not finish."}
+                if status == "failed"
+                else None
+            )
+            await append(
+                work,
+                claim,
+                "run." + status,
+                {
+                    "status": status,
+                    "reason": reason,
+                    "error": {"kind": reason, "message": error["message"]} if error else None,
+                    "attempt": claim.attempt,
+                    "usage": {
+                        "input": usage.get("input_tokens", 0),
+                        "output": usage.get("output_tokens", 0),
+                        "cached": usage.get("cached_tokens", 0),
+                        "cost": usage.get("cost", 0),
+                    },
+                },
+            )
+            await work.connection.execute(
+                """UPDATE runs SET status=$2::text,status_reason=$3,error=$4,lease_owner=NULL,
+                   lease_expires_at=NULL,finished_at=CASE WHEN $2='waiting' THEN NULL ELSE now() END,
+                   waiting_since=CASE WHEN $2='waiting' THEN now() END,subtree_usage=usage WHERE id=$1""",
+                claim.run,
+                status,
+                reason,
+                json.dumps(error) if error else None,
+            )
+            await work.connection.execute(
+                "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
+            )
+            if status != "waiting":
+                await queue_next(self.pool, work, claim)
+            await notify(work, claim, "approval.waiting" if status == "waiting" else "run.finished")
+            await work.commit()

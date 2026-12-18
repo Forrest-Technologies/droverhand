@@ -1,0 +1,349 @@
+"""Canonical DroverHand message history and its framework adapter."""
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, Protocol, cast
+from uuid import UUID, uuid4
+
+from agent_framework import Content, HistoryProvider, Message
+
+from drover.agents.governance import JsonValue
+from drover.agents.sessions import SessionKey
+from drover.data import DatabasePool, TenantContext, TenantScope
+
+
+@dataclass(frozen=True, slots=True)
+class TextPart:
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReasoningPart:
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallPart:
+    call_id: str
+    tool_name: str
+    arguments: Mapping[str, JsonValue]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResultPart:
+    call_id: str
+    result: JsonValue
+    is_error: bool
+
+
+type CanonicalPart = TextPart | ReasoningPart | ToolCallPart | ToolResultPart
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalMessage:
+    role: Literal["system", "user", "assistant", "tool"]
+    parts: Sequence[CanonicalPart]
+    message_id: str | None = None
+    created_at: datetime | None = None
+
+
+class CanonicalHistory(Protocol):
+    async def load(self) -> Sequence[CanonicalMessage]: ...
+
+    async def append(self, messages: Sequence[CanonicalMessage]) -> None: ...
+
+
+class MemoryCanonicalHistory:
+    def __init__(self, messages: Sequence[CanonicalMessage] = ()) -> None:
+        self.messages = list(messages)
+
+    async def load(self) -> Sequence[CanonicalMessage]:
+        return list(self.messages)
+
+    async def append(self, messages: Sequence[CanonicalMessage]) -> None:
+        self.messages.extend(messages)
+
+
+class PostgresCanonicalHistory:
+    """Read and append canonical message parts inside short tenant scopes."""
+
+    def __init__(
+        self,
+        pool: DatabasePool,
+        key: SessionKey,
+        run_id: str,
+    ) -> None:
+        self._pool = pool
+        self._key = key
+        self._run_id = UUID(run_id)
+
+    async def load(self) -> Sequence[CanonicalMessage]:
+        async with self._scope().begin() as work:
+            rows = await work.connection.fetch(
+                """SELECT m.id,m.role,m.parts::text AS parts,m.created_at
+                     FROM messages AS m
+                     JOIN threads AS t ON t.id=m.thread_id
+                    WHERE m.thread_id=$1 AND m.position IS NOT NULL
+                      AND m.position > coalesce(t.context_from_position,0)
+                      AND m.shelved_at IS NULL AND m.deleted_at IS NULL
+                      AND NOT m.withheld
+                    ORDER BY m.position""",
+                UUID(self._key.thread_id),
+            )
+        return [
+            CanonicalMessage(
+                role=cast("Literal['system', 'user', 'assistant', 'tool']", row["role"]),
+                parts=_parts(json.loads(row["parts"])),
+                message_id=str(row["id"]),
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    async def append(self, messages: Sequence[CanonicalMessage]) -> None:
+        if not messages:
+            return
+        async with self._scope().begin() as work:
+            thread = await work.connection.fetchrow(
+                "SELECT audience_user_id FROM threads WHERE id=$1 AND bot_id=$2 FOR UPDATE",
+                UUID(self._key.thread_id),
+                UUID(self._key.bot_id),
+            )
+            if thread is None:
+                raise PermissionError("The history's thread and bot are not visible.")
+            position = int(
+                await work.connection.fetchval(
+                    "SELECT coalesce(max(position),0) FROM messages WHERE thread_id=$1",
+                    UUID(self._key.thread_id),
+                )
+            )
+            for message in messages:
+                parts = _parts_json(message.parts, self._run_id)
+                if not parts:
+                    continue
+                position += 1
+                message_id = _message_uuid(message.message_id)
+                await work.connection.execute(
+                    """INSERT INTO messages
+                       (id,space_id,audience_user_id,thread_id,position,role,
+                        author_user_id,author_bot_id,run_id,parts,created_at)
+                       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,
+                              coalesce($11,now()))""",
+                    message_id,
+                    UUID(self._key.space_id),
+                    thread["audience_user_id"],
+                    UUID(self._key.thread_id),
+                    position,
+                    message.role,
+                    UUID(self._key.user_id) if message.role == "user" else None,
+                    UUID(self._key.bot_id) if message.role == "assistant" else None,
+                    self._run_id,
+                    json.dumps(parts, separators=(",", ":")),
+                    message.created_at,
+                )
+            await work.commit()
+
+    def _scope(self) -> TenantScope:
+        return TenantScope(
+            self._pool.raw_pool,
+            TenantContext(UUID(self._key.space_id), UUID(self._key.user_id)),
+        )
+
+
+class FrameworkHistoryProvider(HistoryProvider):
+    """Keep framework types inside this adapter and canonical rows outside it."""
+
+    def __init__(self, history: CanonicalHistory) -> None:
+        super().__init__(
+            "drover_messages",
+            load_messages=False,
+            store_inputs=False,
+            store_outputs=True,
+        )
+        self._history = history
+
+    async def get_messages(
+        self,
+        session_id: str | None,
+        *,
+        state: dict[str, object] | None = None,
+        **kwargs: object,
+    ) -> list[Message]:
+        del session_id, state, kwargs
+        return [_to_framework(message) for message in await self._history.load()]
+
+    async def save_messages(
+        self,
+        session_id: str | None,
+        messages: Sequence[Message],
+        *,
+        state: dict[str, object] | None = None,
+        **kwargs: object,
+    ) -> None:
+        del session_id, state, kwargs
+        await self._history.append(
+            [
+                converted
+                for message in messages
+                if (converted := _from_framework(message)) is not None
+            ]
+        )
+
+
+def _to_framework(message: CanonicalMessage) -> Message:
+    contents: list[Content] = []
+    for part in message.parts:
+        if isinstance(part, TextPart):
+            contents.append(Content.from_text(part.text))
+        elif isinstance(part, ReasoningPart):
+            contents.append(Content(type="text_reasoning", text=part.text))
+        elif isinstance(part, ToolCallPart):
+            contents.append(
+                Content.from_function_call(
+                    part.call_id,
+                    part.tool_name,
+                    arguments=part.arguments,
+                )
+            )
+        elif isinstance(part, ToolResultPart):
+            contents.append(
+                Content.from_function_result(
+                    part.call_id,
+                    result={"value": part.result, "is_error": part.is_error},
+                )
+            )
+    return Message(
+        role=message.role,
+        contents=contents,
+        message_id=message.message_id,
+    )
+
+
+def to_framework_messages(messages: Sequence[CanonicalMessage]) -> list[Message]:
+    return [_to_framework(message) for message in messages]
+
+
+def _from_framework(message: Message) -> CanonicalMessage | None:
+    parts: list[CanonicalPart] = []
+    for content in message.contents:
+        if content.type == "text" and content.text:
+            parts.append(TextPart(content.text))
+        elif content.type == "text_reasoning" and content.text:
+            parts.append(ReasoningPart(content.text))
+        elif content.type == "function_call" and content.call_id and content.name:
+            parts.append(
+                ToolCallPart(
+                    content.call_id,
+                    content.name,
+                    _mapping(content.arguments),
+                )
+            )
+        elif content.type == "function_result" and content.call_id:
+            result, is_error = _result(content.result)
+            parts.append(ToolResultPart(content.call_id, result, is_error))
+    if not parts:
+        return None
+    role = message.role if message.role in ("system", "user", "assistant", "tool") else "assistant"
+    return CanonicalMessage(
+        role=cast("Literal['system', 'user', 'assistant', 'tool']", role),
+        parts=parts,
+        message_id=message.message_id,
+    )
+
+
+def _parts(raw: object) -> list[CanonicalPart]:
+    if not isinstance(raw, list):
+        return []
+    parts: list[CanonicalPart] = []
+    for value in raw:
+        if not isinstance(value, dict):
+            continue
+        kind = value.get("type")
+        if kind == "text" and isinstance(value.get("text"), str):
+            parts.append(TextPart(value["text"]))
+        elif kind == "reasoning" and isinstance(value.get("text"), str):
+            parts.append(ReasoningPart(value["text"]))
+        elif (
+            kind == "tool_call"
+            and isinstance(value.get("callId"), str)
+            and isinstance(value.get("toolName"), str)
+        ):
+            parts.append(
+                ToolCallPart(
+                    value["callId"],
+                    value["toolName"],
+                    _mapping(value.get("arguments")),
+                )
+            )
+        elif kind == "tool_result" and isinstance(value.get("callId"), str):
+            parts.append(
+                ToolResultPart(
+                    value["callId"],
+                    cast("JsonValue", value.get("result")),
+                    value.get("isError") is True,
+                )
+            )
+    return parts
+
+
+def _parts_json(parts: Sequence[CanonicalPart], run_id: UUID) -> list[dict[str, object]]:
+    values: list[dict[str, object]] = []
+    for part in parts:
+        if isinstance(part, TextPart):
+            values.append({"type": "text", "text": part.text})
+        elif isinstance(part, ReasoningPart):
+            values.append({"type": "reasoning", "text": part.text})
+        elif isinstance(part, ToolCallPart):
+            values.append(
+                {
+                    "type": "tool_call",
+                    "toolCallId": str(_tool_call_id(run_id, part.call_id)),
+                    "callId": part.call_id,
+                    "toolName": part.tool_name,
+                    "arguments": part.arguments,
+                }
+            )
+        elif isinstance(part, ToolResultPart):
+            values.append(
+                {
+                    "type": "tool_result",
+                    "toolCallId": str(_tool_call_id(run_id, part.call_id)),
+                    "callId": part.call_id,
+                    "isError": part.is_error,
+                    "result": part.result,
+                }
+            )
+    return values
+
+
+def _mapping(value: object) -> Mapping[str, JsonValue]:
+    return cast("Mapping[str, JsonValue]", value if isinstance(value, Mapping) else {})
+
+
+def _result(value: object) -> tuple[JsonValue, bool]:
+    decoded = value
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except json.JSONDecodeError:
+            return value, False
+    if isinstance(decoded, dict) and "value" in decoded:
+        return cast("JsonValue", decoded["value"]), decoded.get("is_error") is True
+    return cast("JsonValue", decoded), False
+
+
+def _message_uuid(value: str | None) -> UUID:
+    try:
+        return UUID(value) if value is not None else uuid4()
+    except ValueError:
+        return uuid4()
+
+
+def _tool_call_id(run_id: UUID, call_id: str) -> UUID:
+    raw = bytearray(hashlib.sha256(run_id.bytes_le + call_id.encode()).digest()[:16])
+    raw[7] = (raw[7] & 0x0F) | 0x80
+    raw[8] = (raw[8] & 0x3F) | 0x80
+    return UUID(bytes_le=bytes(raw))

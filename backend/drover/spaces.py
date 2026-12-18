@@ -1,0 +1,106 @@
+"""Resolve membership before establishing a space-scoped transaction."""
+
+from datetime import UTC, datetime
+from functools import lru_cache
+from uuid import UUID
+from zoneinfo import ZoneInfo, available_timezones
+
+from fastapi import APIRouter, Request
+
+from drover.accounts.credentials import Identity
+from drover.accounts.routes import Authentication
+from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.http import Problem
+
+
+async def require_space(pool: DatabasePool, identity: Identity, space_id: UUID) -> str:
+    if not space_id.int:
+        raise Problem(404)
+    scope = TenantScope(pool.raw_pool, TenantContext(user_id=identity.user_id))
+    async with scope.begin() as work:
+        role = await work.connection.fetchval(
+            "SELECT role FROM memberships WHERE user_id=$1 AND space_id=$2",
+            identity.user_id,
+            space_id,
+        )
+        await work.commit()
+    if not isinstance(role, str) or role not in {"member", "admin", "owner"}:
+        raise Problem(404)
+    return role
+
+
+@lru_cache(maxsize=1)
+def zones() -> tuple[ZoneInfo, ...]:
+    return tuple(
+        ZoneInfo(key)
+        for key in sorted(available_timezones())
+        if key not in {"localtime", "posixrules"}
+    )
+
+
+def space_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+    router = APIRouter(prefix="/api")
+
+    @router.get("/agent-runtimes")
+    async def runtimes(request: Request) -> list[dict[str, object]]:
+        await auth.require(request)
+        return [
+            {
+                "kind": "built_in",
+                "displayName": "Built-in runtime",
+                "capabilities": ["streaming", "governed_tools", "durable_history", "usage"],
+                "builtInTools": [],
+                "needsSandbox": False,
+            }
+        ]
+
+    @router.get("/time-zones")
+    async def time_zones(request: Request) -> list[dict[str, object]]:
+        await auth.require(request)
+        now = datetime.now(UTC)
+        return [
+            {"id": zone.key, "offsetMinutes": int(offset.total_seconds() / 60)}
+            for zone in zones()
+            if (offset := now.astimezone(zone).utcoffset()) is not None
+        ]
+
+    @router.get("/spaces/{space_id:uuid}")
+    async def space(request: Request, space_id: UUID) -> dict[str, object]:
+        identity = await auth.require(request)
+        role = await require_space(pool, identity, space_id)
+        async with TenantScope(
+            pool.raw_pool, TenantContext(space_id, identity.user_id)
+        ).begin() as work:
+            row = await work.connection.fetchrow(
+                "SELECT id,kind,name,slug FROM spaces WHERE id=$1", space_id
+            )
+            if not row:
+                raise Problem(404)
+            return {**dict(row), "role": role}
+
+    @router.get("/spaces/{space_id:uuid}/secrets")
+    async def secrets(request: Request, space_id: UUID) -> list[dict[str, object]]:
+        identity = await auth.require(request)
+        if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
+            raise Problem(403)
+        async with TenantScope(
+            pool.raw_pool, TenantContext(space_id, identity.user_id)
+        ).begin() as work:
+            rows = await work.connection.fetch(
+                """SELECT id,kind,audience_user_id,created_at,last_used_at FROM secrets
+                   WHERE space_id=$1 ORDER BY created_at,id""",
+                space_id,
+            )
+            return [
+                {
+                    "id": row["id"],
+                    "kind": row["kind"].title().replace("_", ""),
+                    "hasValue": True,
+                    "isPrivate": row["audience_user_id"].int != 0,
+                    "createdAt": row["created_at"],
+                    "lastUsedAt": row["last_used_at"],
+                }
+                for row in rows
+            ]
+
+    return router

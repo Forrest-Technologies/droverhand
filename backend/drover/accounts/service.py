@@ -1,0 +1,340 @@
+"""Session checks and sign-in under user-only database scopes."""
+
+import asyncio
+import hashlib
+import hmac
+import secrets
+import time
+from uuid import UUID, uuid4
+
+from drover.accounts.credentials import Identity, PasswordChecks, hash_password
+from drover.catalog import seed_tools
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.http import Problem
+
+
+class Accounts:
+    def __init__(self, pool: DatabasePool) -> None:
+        self._pool = pool
+        self._checks = PasswordChecks()
+
+    def _begin(self, user: UUID | None = None, space: UUID | None = None) -> TenantWork:
+        return TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin()
+
+    async def setup_open(self) -> bool:
+        async with self._begin() as work:
+            return bool(await work.connection.fetchval("SELECT user_count = 0 FROM sys.health()"))
+
+    async def create_first(self, email: str, display_name: str, password: str) -> Identity:
+        if not display_name.strip() or len(display_name.encode("utf-16-le")) > 400:
+            raise Problem(400, "A display name of up to 200 characters is required.")
+        if (
+            len(email) > 256
+            or email.count("@") != 1
+            or email.startswith("@")
+            or email.endswith("@")
+            or any(
+                c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._@+"
+                for c in email
+            )
+        ):
+            raise Problem(400, "Invalid email address.")
+        if len(password.encode("utf-16-le")) < 24:
+            raise Problem(400, "Passwords must be at least 12 characters.")
+        identity = Identity(uuid4(), uuid4(), secrets.token_hex(20).upper())
+        hashed = await asyncio.to_thread(hash_password, password)
+        space = uuid4()
+        async with self._begin(identity.user_id, space) as work:
+            db = work.connection
+            await db.execute("SELECT pg_advisory_xact_lock($1)", 0x44524F5645520002)
+            if await db.fetchval("SELECT user_count FROM sys.health()"):
+                raise Problem(404)
+            await db.execute(
+                """INSERT INTO users(id,email,normalized_email,user_name,normalized_user_name,
+                    password_hash,security_stamp,concurrency_stamp,email_confirmed,phone_number_confirmed,
+                    two_factor_enabled,lockout_enabled,access_failed_count)
+                VALUES ($1,$2::text,$3,$2,$3,$4,$5,$6,false,false,false,true,0)""",
+                identity.user_id,
+                email,
+                email.upper(),
+                hashed,
+                identity.stamp,
+                str(uuid4()),
+            )
+            await db.execute(
+                "INSERT INTO user_profiles(user_id,display_name) VALUES($1,$2)",
+                identity.user_id,
+                display_name.strip(),
+            )
+            await db.execute(
+                "INSERT INTO spaces(id,kind,name,slug) VALUES($1,'personal',$2,$3)",
+                space,
+                display_name.strip(),
+                f"personal-{space.hex}",
+            )
+            await db.execute(
+                """INSERT INTO memberships(id,space_id,user_id,role)
+                              VALUES($1,$2,$3,'owner')""",
+                uuid4(),
+                space,
+                identity.user_id,
+            )
+            await seed_tools(work, space)
+            await self._open(work, identity)
+            await work.commit()
+        return identity
+
+    async def sign_in(self, email: str, password: str, browser: Identity | None) -> Identity | None:
+        async with self._begin() as work:
+            user: UUID = (
+                await work.connection.fetchval(
+                    "SELECT user_id FROM sys.find_user_for_sign_in($1)", email
+                )
+                or uuid4()
+            )
+        async with self._begin(user) as work:
+            account = await work.connection.fetchrow(
+                "SELECT password_hash, security_stamp FROM users WHERE id = $1", user
+            )
+            stamp = account["security_stamp"] if account else None
+            known = bool(browser and browser.user_id == user and stamp and browser.stamp == stamp)
+            attempt = await work.connection.fetchval(
+                """
+                UPDATE users SET
+                    known_browser_access_failed_count = known_browser_access_failed_count +
+                        CASE WHEN lockout_enabled AND $2 THEN 1 ELSE 0 END,
+                    access_failed_count = access_failed_count +
+                        CASE WHEN lockout_enabled AND NOT $2 THEN 1 ELSE 0 END
+                WHERE id = $1 AND (NOT lockout_enabled OR
+                    coalesce(CASE WHEN $2 THEN known_browser_lockout_end ELSE lockout_end END,
+                             '-infinity') <= now())
+                RETURNING CASE WHEN NOT lockout_enabled THEN 0
+                    WHEN $2 THEN known_browser_access_failed_count ELSE access_failed_count END
+                """,
+                user,
+                known,
+            )
+            await work.commit()
+        encoded = (
+            account["password_hash"] if account and attempt is not None and attempt <= 5 else None
+        )
+        valid = await self._checks.verify(password, encoded)
+        async with self._begin(user) as work:
+            if not valid or not stamp:
+                await work.connection.execute(
+                    """
+                    UPDATE users SET
+                        known_browser_access_failed_count = CASE WHEN $2 THEN 0
+                            ELSE known_browser_access_failed_count END,
+                        access_failed_count = CASE WHEN $2 THEN access_failed_count ELSE 0 END,
+                        known_browser_lockout_end = CASE WHEN $2 THEN now() + interval '5 minutes'
+                            ELSE known_browser_lockout_end END,
+                        lockout_end = CASE WHEN $2 THEN lockout_end ELSE now() + interval '5 minutes' END
+                    WHERE id = $1 AND lockout_enabled AND $3::integer >= 5
+                    """,
+                    user,
+                    known,
+                    attempt or 0,
+                )
+                await work.commit()
+                return None
+            accepted = await work.connection.fetchval(
+                """
+                UPDATE users SET
+                    known_browser_access_failed_count = CASE WHEN $2 THEN 0
+                        ELSE known_browser_access_failed_count END,
+                    access_failed_count = CASE WHEN $2 THEN access_failed_count ELSE 0 END
+                WHERE id = $1 AND security_stamp = $3 AND password_hash = $4
+                    AND (NOT lockout_enabled OR
+                         coalesce(CASE WHEN $2 THEN known_browser_lockout_end ELSE lockout_end END,
+                                  '-infinity') <= now())
+                RETURNING true
+                """,
+                user,
+                known,
+                stamp,
+                encoded,
+            )
+            if not accepted:
+                return None
+            identity = Identity(user, uuid4(), stamp)
+            await self._open(work, identity)
+            await work.commit()
+            return identity
+
+    @staticmethod
+    async def _open(work: TenantWork, identity: Identity) -> None:
+        await work.connection.execute(
+            "DELETE FROM user_sessions WHERE last_seen_at < now() - interval '14 days'"
+        )
+        await work.connection.execute(
+            """INSERT INTO user_sessions(id, user_id, created_at, last_seen_at)
+               VALUES ($1, $2, now(), now())""",
+            identity.session_id,
+            identity.user_id,
+        )
+
+    async def current(self, identity: Identity, *, renew: bool = False) -> bool:
+        async with self._begin(identity.user_id) as work:
+            row = await work.connection.fetchrow(
+                """SELECT u.security_stamp FROM users u JOIN user_sessions s ON s.user_id=u.id
+                   WHERE s.id=$1 AND u.id=$2 AND s.last_seen_at > now() - interval '14 days'""",
+                identity.session_id,
+                identity.user_id,
+            )
+            if (
+                not row
+                or not row["security_stamp"]
+                or not hmac.compare_digest(identity.stamp.encode(), row["security_stamp"].encode())
+            ):
+                return False
+            if renew:
+                touched = await work.connection.fetchval(
+                    "UPDATE user_sessions SET last_seen_at=now() WHERE id=$1 RETURNING true",
+                    identity.session_id,
+                )
+                await work.commit()
+                return bool(touched)
+            return True
+
+    async def end(self, identity: Identity) -> None:
+        async with self._begin(identity.user_id) as work:
+            await work.connection.execute(
+                "DELETE FROM user_sessions WHERE id=$1", identity.session_id
+            )
+            await work.commit()
+
+    async def session(self, identity: Identity) -> dict[str, object]:
+        async with self._begin(identity.user_id) as work:
+            user = await work.connection.fetchrow(
+                """SELECT u.email, p.display_name FROM users u
+                   JOIN user_profiles p ON p.user_id=u.id WHERE u.id=$1""",
+                identity.user_id,
+            )
+            if user is None:
+                raise PermissionError("Session is no longer valid")
+            spaces = await work.connection.fetch(
+                "SELECT space_id AS id, kind, name, slug, role FROM sys.memberships_for_user()"
+            )
+            return {
+                "userId": str(identity.user_id),
+                "displayName": user["display_name"],
+                "email": user["email"],
+                "spaces": [dict(row) for row in spaces],
+            }
+
+    async def change_password(self, identity: Identity, current: str, replacement: str) -> Identity:
+        user = identity.user_id
+        async with self._begin(user) as work:
+            attempt = await work.connection.fetchval(
+                """UPDATE user_sessions SET failed_password_changes = failed_password_changes + 1
+                   WHERE id=$1 RETURNING failed_password_changes""",
+                identity.session_id,
+            )
+            if not attempt:
+                raise Problem(401)
+            stored = await work.connection.fetchval(
+                "SELECT password_hash FROM users WHERE id=$1 AND security_stamp=$2",
+                user,
+                identity.stamp,
+            )
+            await work.commit()
+        if not await self._checks.verify(current, stored if attempt <= 5 else None):
+            if attempt >= 5:
+                await self.end(identity)
+                raise Problem(
+                    401,
+                    "The current password was wrong too many times, so this session was signed out.",
+                )
+            raise Problem(400, "The current password is not right.")
+        valid = len(replacement.encode("utf-16-le")) >= 24
+        hashed = await asyncio.to_thread(hash_password, replacement) if valid else None
+        stamp = secrets.token_hex(20).upper()
+        async with self._begin(user) as work:
+            if not await work.connection.fetchval(
+                """UPDATE user_sessions SET failed_password_changes=0
+                   WHERE id=$1 RETURNING true""",
+                identity.session_id,
+            ):
+                raise Problem(401)
+            if not valid:
+                await work.commit()
+                raise Problem(400, "Passwords must be at least 12 characters.")
+            if not await work.connection.fetchval(
+                """UPDATE users SET password_hash=$1, security_stamp=$2, concurrency_stamp=$3
+                   WHERE id=$4 AND password_hash=$5 AND security_stamp=$6 RETURNING true""",
+                hashed,
+                stamp,
+                str(uuid4()),
+                user,
+                stored,
+                identity.stamp,
+            ):
+                raise Problem(400, "The current password is not right.")
+            await work.connection.execute(
+                "DELETE FROM user_sessions WHERE id<>$1", identity.session_id
+            )
+            await work.commit()
+        return Identity(user, identity.session_id, stamp)
+
+    async def _find_user(self, email: str) -> UUID | None:
+        async with self._begin() as work:
+            user: UUID | None = await work.connection.fetchval(
+                "SELECT user_id FROM sys.find_user_for_sign_in($1)", email
+            )
+            await work.commit()
+            return user
+
+    async def issue_reset(self, email: str) -> str | None:
+        user = await self._find_user(email)
+        if not user:
+            return None
+        code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
+        digest = hashlib.sha256(code.encode()).hexdigest().upper()
+        async with self._begin(user) as work:
+            await work.connection.execute(
+                """INSERT INTO user_tokens(user_id,login_provider,name,value)
+                   VALUES($1,'Drover','PasswordReset',
+                   floor(extract(epoch FROM now()))::bigint + 900 || ':' || $2::text)
+                   ON CONFLICT (user_id,login_provider,name) DO UPDATE SET value=excluded.value""",
+                user,
+                digest,
+            )
+            await work.commit()
+        return f"{code[:4]}-{code[4:8]}-{code[8:]}"
+
+    async def redeem_reset(self, email: str, code: str, replacement: str) -> None:
+        user = await self._find_user(email) or uuid4()
+        if len(replacement.encode("utf-16-le")) < 24:
+            raise Problem(400, "Passwords must be at least 12 characters.")
+        hashed = await asyncio.to_thread(hash_password, replacement)
+        guess = hashlib.sha256(code.replace("-", "").strip().upper().encode()).hexdigest().upper()
+        async with self._begin(user) as work:
+            stored = await work.connection.fetchval(
+                """DELETE FROM user_tokens WHERE user_id=$1 AND login_provider='Drover'
+                   AND name='PasswordReset' RETURNING value""",
+                user,
+            )
+            expires, _, digest = (stored or "").partition(":")
+            matches = hmac.compare_digest(guess.encode(), digest.encode())
+            if not matches or not (
+                expires.isascii()
+                and expires.isdecimal()
+                and len(expires) <= 12
+                and int(expires) > time.time()
+            ):
+                raise Problem(
+                    400,
+                    "The reset code is not right, has been used, or has run out. Ask the operator for a new one.",
+                )
+            await work.connection.execute(
+                """UPDATE users SET password_hash=$1,security_stamp=$2,concurrency_stamp=$3,
+                   access_failed_count=0,lockout_end=NULL,known_browser_access_failed_count=0,
+                   known_browser_lockout_end=NULL WHERE id=$4""",
+                hashed,
+                secrets.token_hex(20).upper(),
+                str(uuid4()),
+                user,
+            )
+            await work.connection.execute("DELETE FROM user_sessions")
+            await work.commit()

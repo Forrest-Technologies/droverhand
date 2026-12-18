@@ -1,0 +1,372 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from starlette.responses import JSONResponse
+
+from drover.accounts.credentials import Identity
+from drover.accounts.routes import Authentication
+from drover.data import DatabasePool
+from drover.http import Problem
+from drover.runs import UserSignal, publish_run_changed, publish_user_signal, run_routes
+from drover.runs.repository import Runs
+from drover.runs.signals import RUN_CHANNEL, USER_CHANNEL, Notifications
+
+
+@dataclass(frozen=True, slots=True)
+class Seed:
+    space_id: UUID
+    user_id: UUID
+    other_user_id: UUID
+    thread_id: UUID
+    run_id: UUID
+    event_type: str
+
+
+class FixedAuthentication(Authentication):
+    def __init__(self, identity: Identity) -> None:
+        self._identity = identity
+
+    async def require(self, request: Request) -> Identity:
+        del request
+        return self._identity
+
+
+async def _seed(database: asyncpg.Connection[Any], *, status: str = "completed") -> Seed:
+    seed = Seed(uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "run.completed")
+    connection_id, bot_id, message_id = uuid4(), uuid4(), uuid4()
+    await database.executemany(
+        """
+        INSERT INTO users (
+            id, user_name, normalized_user_name, email, normalized_email, email_confirmed,
+            security_stamp, concurrency_stamp, phone_number_confirmed, two_factor_enabled,
+            lockout_enabled, access_failed_count)
+        VALUES (
+            $1, $2::varchar, upper($2::varchar), $3::varchar, upper($3::varchar),
+            true, $4, $5, false, false, false, 0)
+        """,
+        [
+            (seed.user_id, "runner", "runner@example.test", uuid4().hex, uuid4().hex),
+            (
+                seed.other_user_id,
+                "other",
+                "other@example.test",
+                uuid4().hex,
+                uuid4().hex,
+            ),
+        ],
+    )
+    await database.execute(
+        "INSERT INTO spaces (id, kind, name, slug) VALUES ($1, 'shared', 'Runs', $2)",
+        seed.space_id,
+        f"runs-{seed.space_id.hex}",
+    )
+    await database.executemany(
+        "INSERT INTO memberships (id, space_id, user_id, role) VALUES ($1, $2, $3, $4)",
+        [
+            (uuid4(), seed.space_id, seed.user_id, "owner"),
+            (uuid4(), seed.space_id, seed.other_user_id, "member"),
+        ],
+    )
+    await database.execute(
+        """
+        INSERT INTO model_connections
+            (id, space_id, name, kind, auth_kind, credential_scope, status)
+        VALUES ($1, $2, 'Test', 'openai', 'none', 'space', 'ready')
+        """,
+        connection_id,
+        seed.space_id,
+    )
+    await database.execute(
+        """
+        INSERT INTO bots
+            (id, space_id, name, handle, description_for_bots, instructions,
+             model_connection_id, model, sandbox_policy, status, depth)
+        VALUES ($1, $2, 'Runner', 'runner', '', '', $3, 'test', 'none', 'active', 0)
+        """,
+        bot_id,
+        seed.space_id,
+        connection_id,
+    )
+    await database.execute(
+        """
+        INSERT INTO threads
+            (id, space_id, audience_user_id, bot_id, owner_user_id, origin)
+        VALUES ($1, $2, $3, $4, $3, 'chat')
+        """,
+        seed.thread_id,
+        seed.space_id,
+        seed.user_id,
+        bot_id,
+    )
+    await database.execute(
+        """
+        INSERT INTO messages
+            (id, space_id, audience_user_id, thread_id, position, role, author_user_id, parts)
+        VALUES ($1, $2, $3, $4, 1, 'user', $3, $5::jsonb)
+        """,
+        message_id,
+        seed.space_id,
+        seed.user_id,
+        seed.thread_id,
+        json.dumps([{"type": "text", "text": "Please run this\nignored"}]),
+    )
+    await database.execute(
+        """
+        INSERT INTO runs
+            (id, space_id, thread_id, bot_id, principal_user_id, trigger,
+             trigger_message_id, root_run_id, depth, status, tainted, attempt,
+             last_event_seq, usage, started_at, finished_at)
+        VALUES
+            ($1, $2, $3, $4, $5, 'message', $6, $1, 0, $7::varchar, false, 1, 1,
+             '{"input_tokens":3,"output_tokens":5,"cached_tokens":1,"cost":0.25}',
+             now(), CASE WHEN $7::varchar = 'completed' THEN now() END)
+        """,
+        seed.run_id,
+        seed.space_id,
+        seed.thread_id,
+        bot_id,
+        seed.user_id,
+        message_id,
+        status,
+    )
+    await database.execute(
+        """
+        INSERT INTO run_events
+            (space_id, root_run_id, seq, run_id, thread_id, audience_user_id, type, data)
+        VALUES ($1, $2, 1, $2, $3, $4, $5, '{"ok":true}')
+        """,
+        seed.space_id,
+        seed.run_id,
+        seed.thread_id,
+        seed.user_id,
+        seed.event_type,
+    )
+    return seed
+
+
+async def _add_waiting_call(database: asyncpg.Connection[Any], seed: Seed) -> UUID:
+    tool_id, call_id = uuid4(), uuid4()
+    await database.execute(
+        """
+        INSERT INTO tools
+            (id, space_id, source_kind, name, title, description, definition_hash,
+             sensitivity, state, first_seen_at, last_seen_at)
+        VALUES
+            ($1, $2, 'builtin', 'computer.handover', 'Take over', '', 'test',
+             'critical', 'available', now(), now())
+        """,
+        tool_id,
+        seed.space_id,
+    )
+    await database.execute(
+        """
+        INSERT INTO tool_calls
+            (id, space_id, audience_user_id, run_id, thread_id, tool_id, tool_name,
+             arguments, status, is_error, started_at)
+        VALUES
+            ($1, $2, $3, $4, $5, $6, 'computer.handover', '{"reason":"help"}',
+             'pending_approval', false, now())
+        """,
+        call_id,
+        seed.space_id,
+        seed.user_id,
+        seed.run_id,
+        seed.thread_id,
+        tool_id,
+    )
+    await database.execute(
+        "UPDATE runs SET waiting_since = now() WHERE id = $1", seed.run_id
+    )
+    return call_id
+
+
+async def _problem_handler(_: Request, problem: Problem) -> JSONResponse:
+    return JSONResponse({"title": problem.title}, status_code=problem.status)
+
+
+def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
+    app = FastAPI()
+    app.add_exception_handler(Problem, _problem_handler)  # type: ignore[arg-type]
+    app.include_router(run_routes(FixedAuthentication(identity), pool))
+    return app
+
+
+async def test_repository_reads_visible_runs_events_and_hides_private_threads(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    runs = Runs(app_pool)
+
+    page = await runs.list_runs(
+        seed.space_id,
+        seed.user_id,
+        True,
+        after=None,
+        bot_id=None,
+        outcome=None,
+        started=None,
+        waiting_for_me=False,
+    )
+    summary = await runs.get(seed.space_id, seed.user_id, seed.run_id)
+    events, terminal, last_event = await runs.event_page(
+        seed.space_id, seed.user_id, seed.run_id, 0
+    )
+
+    assert len(page.runs) == 1
+    assert page.runs[0].asked == "Please run this"
+    assert page.runs[0].waitingForCaller is False
+    assert summary is not None
+    assert summary.usage.input == 3
+    assert summary.usage.cost == pytest.approx(0.25)
+    assert [event.seq for event in events] == [1]
+    assert events[0].data == '{"ok": true}'
+    assert terminal is True
+    assert last_event == 1
+
+    hidden = await runs.list_runs(
+        seed.space_id,
+        seed.other_user_id,
+        False,
+        after=None,
+        bot_id=None,
+        outcome=None,
+        started=None,
+        waiting_for_me=False,
+    )
+    assert hidden.runs == []
+    assert await runs.get(seed.space_id, seed.other_user_id, seed.run_id) is None
+    assert not await runs.can_watch(seed.space_id, seed.other_user_id, seed.run_id)
+
+
+async def test_run_routes_replay_terminal_events_and_honor_last_event_id(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    identity = Identity(seed.user_id, uuid4(), "stamp")
+    transport = httpx.ASGITransport(app=_app(app_pool, identity))
+    async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
+        listed = await client.get(
+            f"/api/spaces/{seed.space_id}/runs?outcome=%20COMPLETED%20&started=Message"
+        )
+        streamed = await client.get(
+            f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events?after=999",
+            headers={"Last-Event-ID": "0"},
+        )
+        invalid = await client.get(
+            f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events?after=-1"
+        )
+        huge = await client.get(
+            f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events",
+            headers={"Last-Event-ID": "9" * 1000},
+        )
+        duplicate = await client.get(
+            f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events",
+            headers=[("Last-Event-ID", "0"), ("Last-Event-ID", "1")],
+        )
+
+    assert listed.status_code == 200
+    assert listed.json()["runs"][0]["id"] == str(seed.run_id)
+    assert streamed.status_code == 200
+    assert streamed.headers["content-type"].startswith("text/event-stream")
+    assert "id: 1\nevent: run.completed\n" in streamed.text
+    assert invalid.status_code == 400
+    assert huge.status_code == 400
+    assert duplicate.status_code == 400
+
+
+async def test_waiting_calls_keep_typed_takeover_contract(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database, status="waiting")
+    call_id = await _add_waiting_call(database, seed)
+
+    waiting = await Runs(app_pool).waiting(seed.space_id, seed.user_id, True, None)
+
+    assert len(waiting.calls) == 1
+    assert waiting.calls[0].id == call_id
+    assert waiting.calls[0].kind == "takeover"
+    assert waiting.calls[0].arguments == '{"reason": "help"}'
+    assert waiting.next is None
+
+
+async def test_postgres_notifications_are_bounded_wakeups(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    root_run_id, space_id, user_id = uuid4(), uuid4(), uuid4()
+    payloads: dict[str, str] = {}
+    received = asyncio.Event()
+
+    def notified(
+        connection: asyncpg.Connection[Any] | asyncpg.pool.PoolConnectionProxy[Any],
+        process_id: int,
+        channel: str,
+        payload: object,
+    ) -> None:
+        del connection, process_id
+        if not isinstance(payload, str):
+            return
+        payloads[channel] = payload
+        if len(payloads) == 2:
+            received.set()
+
+    await database.add_listener(RUN_CHANNEL, notified)
+    await database.add_listener(USER_CHANNEL, notified)
+    try:
+        await publish_run_changed(app_pool, root_run_id)
+        await publish_user_signal(
+            app_pool,
+            space_id,
+            user_id,
+            UserSignal(kind="run.finished", runId=root_run_id),
+        )
+        await asyncio.wait_for(received.wait(), 2)
+    finally:
+        await database.remove_listener(RUN_CHANNEL, notified)
+        await database.remove_listener(USER_CHANNEL, notified)
+
+    assert payloads[RUN_CHANNEL] == root_run_id.hex
+    signal = json.loads(payloads[USER_CHANNEL])
+    assert signal == {
+        "spaceId": space_id.hex,
+        "userId": user_id.hex,
+        "kind": "run.finished",
+        "runId": str(root_run_id),
+    }
+
+
+async def test_active_readers_share_one_listener_connection(app_pool: DatabasePool) -> None:
+    root_run_id = uuid4()
+    notifications = Notifications(app_pool)
+    initially_used = app_pool.raw_pool.get_size() - app_pool.raw_pool.get_idle_size()
+
+    async with notifications.run(root_run_id) as first:
+        after_first = app_pool.raw_pool.get_size() - app_pool.raw_pool.get_idle_size()
+        async with notifications.run(root_run_id) as second:
+            after_second = app_pool.raw_pool.get_size() - app_pool.raw_pool.get_idle_size()
+            await publish_run_changed(app_pool, root_run_id)
+            await asyncio.wait_for(asyncio.gather(first.wait(), second.wait()), 2)
+
+        assert app_pool.raw_pool.get_size() - app_pool.raw_pool.get_idle_size() == after_first
+
+    assert after_first == initially_used + 1
+    assert after_second == after_first
+    assert app_pool.raw_pool.get_size() - app_pool.raw_pool.get_idle_size() == initially_used
+
+
+async def test_unknown_user_signal_is_never_published(app_pool: DatabasePool) -> None:
+    with pytest.raises(ValueError, match="unknown"):
+        await publish_user_signal(
+            app_pool,
+            uuid4(),
+            uuid4(),
+            UserSignal(kind="reconnected"),
+        )

@@ -1,0 +1,179 @@
+"""Bounded PostgreSQL notifications used only as non-durable wakeups."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from uuid import UUID
+
+import asyncpg
+
+from drover.data import DatabasePool
+from drover.runs.contracts import UserSignal
+
+RUN_CHANNEL = "drover_run_events"
+USER_CHANNEL = "drover_user_signals"
+SIGNAL_KINDS = frozenset(
+    {"thread.changed", "message.changed", "run.finished", "approval.waiting", "thread.seen"}
+)
+
+
+class Notifications:
+    """Fan out one PostgreSQL listener connection to every active SSE reader."""
+
+    def __init__(self, pool: DatabasePool) -> None:
+        self._pool = pool
+        self._lock = asyncio.Lock()
+        self._connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record] | None = None
+        self._context: AbstractAsyncContextManager[
+            asyncpg.pool.PoolConnectionProxy[asyncpg.Record]
+        ] | None = None
+        self._readers = 0
+        self._runs: dict[UUID, set[asyncio.Event]] = {}
+        self._users: dict[tuple[UUID, UUID], set[asyncio.Queue[UserSignal]]] = {}
+
+    @asynccontextmanager
+    async def run(self, root_run_id: UUID) -> AsyncIterator[asyncio.Event]:
+        wake = asyncio.Event()
+        async with self._lock:
+            await self._add_reader()
+            self._runs.setdefault(root_run_id, set()).add(wake)
+        try:
+            yield wake
+        finally:
+            async with self._lock:
+                waiters = self._runs.get(root_run_id)
+                if waiters is not None:
+                    waiters.discard(wake)
+                    if not waiters:
+                        self._runs.pop(root_run_id)
+                await self._remove_reader()
+
+    @asynccontextmanager
+    async def user(
+        self, space_id: UUID, user_id: UUID
+    ) -> AsyncIterator[asyncio.Queue[UserSignal]]:
+        queue: asyncio.Queue[UserSignal] = asyncio.Queue(maxsize=64)
+        key = (space_id, user_id)
+        async with self._lock:
+            await self._add_reader()
+            self._users.setdefault(key, set()).add(queue)
+        try:
+            yield queue
+        finally:
+            async with self._lock:
+                readers = self._users.get(key)
+                if readers is not None:
+                    readers.discard(queue)
+                    if not readers:
+                        self._users.pop(key)
+                await self._remove_reader()
+
+    async def _add_reader(self) -> None:
+        if self._readers == 0:
+            await self._start()
+        self._readers += 1
+
+    async def _remove_reader(self) -> None:
+        self._readers -= 1
+        if self._readers == 0:
+            await self._stop()
+
+    async def _start(self) -> None:
+        context = self._pool.acquire()
+        connection = await context.__aenter__()
+        try:
+            await connection.add_listener(RUN_CHANNEL, self._on_run)
+            await connection.add_listener(USER_CHANNEL, self._on_user)
+        except BaseException:
+            await context.__aexit__(None, None, None)
+            raise
+        self._context = context
+        self._connection = connection
+
+    async def _stop(self) -> None:
+        connection, context = self._connection, self._context
+        self._connection = None
+        self._context = None
+        if connection is None or context is None:
+            return
+        try:
+            await connection.remove_listener(RUN_CHANNEL, self._on_run)
+            await connection.remove_listener(USER_CHANNEL, self._on_user)
+        finally:
+            await context.__aexit__(None, None, None)
+
+    def _on_run(
+        self,
+        connection: asyncpg.Connection[asyncpg.Record]
+        | asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        process_id: int,
+        channel: str,
+        payload: object,
+    ) -> None:
+        del connection, process_id, channel
+        if not isinstance(payload, str):
+            return
+        try:
+            root_run_id = UUID(hex=payload)
+        except ValueError:
+            return
+        for wake in tuple(self._runs.get(root_run_id, ())):
+            wake.set()
+
+    def _on_user(
+        self,
+        connection: asyncpg.Connection[asyncpg.Record]
+        | asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        process_id: int,
+        channel: str,
+        payload: object,
+    ) -> None:
+        del connection, process_id, channel
+        if not isinstance(payload, str):
+            return
+        try:
+            envelope = json.loads(payload)
+            if not isinstance(envelope, dict):
+                return
+            space_id = UUID(hex=envelope["spaceId"])
+            user_id = UUID(hex=envelope["userId"])
+            signal = UserSignal.model_validate(envelope)
+            if signal.kind not in SIGNAL_KINDS:
+                return
+        except (KeyError, TypeError, ValueError):
+            return
+        for queue in tuple(self._users.get((space_id, user_id), ())):
+            if queue.full():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            queue.put_nowait(signal)
+
+
+async def publish_run_changed(pool: DatabasePool, root_run_id: UUID) -> None:
+    async with pool.acquire() as connection:
+        await connection.execute("SELECT pg_notify($1, $2)", RUN_CHANNEL, root_run_id.hex)
+
+
+async def publish_user_signal(
+    pool: DatabasePool,
+    space_id: UUID,
+    user_id: UUID,
+    signal: UserSignal,
+) -> None:
+    if signal.kind not in SIGNAL_KINDS:
+        raise ValueError("The user signal kind is unknown.")
+    payload = json.dumps(
+        {
+            "spaceId": space_id.hex,
+            "userId": user_id.hex,
+            **signal.model_dump(mode="json", exclude_none=True),
+        },
+        separators=(",", ":"),
+    )
+    async with pool.acquire() as connection:
+        await connection.execute("SELECT pg_notify($1, $2)", USER_CHANNEL, payload)
