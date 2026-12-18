@@ -880,7 +880,8 @@ class _SystemOneDecider:
         question = choice("Choose the single safest action that advances this step.", *candidates)
         answer = await self._ask(plan, step, screen, [question])
         selected = _strong_choice(answer.get("q1"), question, max(0.6, plan.minimum_confidence))
-        return candidates.get(selected) if selected is not None else None
+        picked = candidates.get(selected) if selected is not None else None
+        return picked or await self._choose_by_sight(plan, step, screen, offered)
 
     async def _choose_by_sight(
         self,

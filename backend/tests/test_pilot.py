@@ -624,6 +624,38 @@ async def test_named_tree_candidate_stays_on_tree_path() -> None:
     assert len(questions) == 1 and questions[0]["type"] == "choice"
 
 
+async def test_uncertain_tree_pick_falls_back_to_sight() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    model.ask.side_effect = [
+        {
+            "q1": {
+                "type": "choice",
+                "probabilities": {"tap_0": 0.55, "scroll_down": 0.45},
+            }
+        },
+        _sight_answer(),
+    ]
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "advance",
+            "steps": [{"intent": "Continue", "expect": "Next view"}],
+        }
+    )
+
+    action = await _SystemOneDecider(decisions, _Authority(), "1", True).choose(
+        plan,
+        plan.steps[0],
+        PilotScreen("[button-1] Continue", picture=b"picture", width=100, height=100),
+        frozenset({"local.click", "local.scroll"}),
+    )
+
+    assert action == PilotAction("local.click", {"do": "click", "x": 30, "y": 40, "button": "left"})
+    assert model.ask.await_count == 2
+
+
 async def test_sight_refuses_risky_uncertain_or_low_confidence_clicks() -> None:
     plan = PilotPlan.read(
         {
