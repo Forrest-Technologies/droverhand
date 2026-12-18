@@ -211,6 +211,10 @@ def native_preview(content: bytes, content_type: str) -> dict[str, object | None
     return {**empty, "refusal": "unsupported"}
 
 
+# Rust candidate: tokenizing and re-serializing HTML in html.parser costs about 75 ms of CPU
+# for 256 KiB and 380 to 470 ms for the 2 MiB limit (table-heavy input, one core). Benchmark
+# preview latency and event-loop delay under concurrent previews. Preserve the tag, attribute
+# and style allowlists, dropped-subtree depth, entity escaping and output for malformed markup.
 def sanitize_html(source: str) -> str:
     parser = _Sanitizer()
     parser.feed(source)

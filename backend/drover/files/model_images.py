@@ -19,6 +19,9 @@ _MEDIA_TYPES = {
 
 
 # Rust candidate: move bounded decode, orientation, resize, and encode here if profiling shows CPU pressure.
+# Measured on one core: 0.10 s of CPU for a 2000x1500 JPEG, 0.30 s for 4000x3000 and 1.6 s for a
+# 3000x3000 PNG with alpha. The codec work already runs in native code, so benchmark a native
+# pipeline against this one first. Preserve the pixel, byte and edge limits and every refusal.
 def fit_for_model(content: bytes) -> tuple[bytes, str, int, int] | None:
     try:
         with warnings.catch_warnings():
