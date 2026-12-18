@@ -1,5 +1,8 @@
 build/
+<<<<<<< HEAD
 .sdk
 sdk
 *.jsbundle
 .DS_Store
+=======
+>>>>>>> 5126dcdd

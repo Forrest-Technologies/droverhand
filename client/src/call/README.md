@@ -118,6 +118,10 @@ Call `advance(milliseconds)` from the host clock about every 250 ms while the ca
 
 `ended` with `hung_up` leaves `problem` empty. `time_limit` and `provider` set their own sentences. A `problem` already showing is kept when the socket drops.
 
+## Apple host ports
+
+iOS and Mac Catalyst bind the three ports through [client/apple/Media](../../apple/Media/README.md) and `applePorts.ts`. Those files own permission, PCM, `playedMs`, interruption cleanup, JPEG decode, and the native avatar view. This session still decides mute, echo guard, acknowledgements, and hangup. Hardware checks are listed in that README.
+
 ## Device work this slice does not do
 
 Do not treat the fixture run as a substitute for a device or a live provider.
