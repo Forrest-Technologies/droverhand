@@ -96,6 +96,15 @@ else
   ditto "$hermes_fw/$hermes_abi/hermesvm.framework" "$app/Frameworks/hermesvm.framework"
 fi
 
+# Simulator entitlements belong in the simulated executable's Mach-O sections.
+# The ad-hoc host signature must not request restricted macOS entitlements.
+if [[ $rid == iossimulator-arm64 ]]; then
+  entitlements="$apple_root/Simulator.entitlements"
+  derq query -f xml -i "$entitlements" -o "$obj/entitlements.der" --raw
+  objects+=("-Wl,-sectcreate,__TEXT,__entitlements,$entitlements"
+            "-Wl,-sectcreate,__TEXT,__ents_der,$obj/entitlements.der")
+fi
+
 xcrun --sdk "$sdkname" clang++ \
   -target "$target" -isysroot "$sysroot" ${catalyst[@]+"${catalyst[@]}"} \
   -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
@@ -116,7 +125,6 @@ if [[ $rid == iossimulator-arm64 ]]; then
   done
   codesign --force --sign - --timestamp=none \
     --identifier ai.droverhand.client.dev \
-    --entitlements "$apple_root/Simulator.entitlements" \
     "$app"
   codesign --verify --deep --strict "$app"
 fi

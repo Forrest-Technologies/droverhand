@@ -36,15 +36,21 @@ def codesign_text(app: Path) -> str:
     return f"{result.stdout}{result.stderr}"
 
 
-def signed_entitlements(app: Path) -> dict:
+def simulator_entitlements(app: Path) -> dict:
     result = subprocess.run(
         ["codesign", "-d", "--entitlements", ":-", str(app)],
         capture_output=True,
         check=False,
     )
-    if result.returncode != 0 or not result.stdout.strip():
-        fail(f"Simulator payload is missing signed entitlements: {app}")
-    return plistlib.loads(result.stdout)
+    if result.stdout.strip() and plistlib.loads(result.stdout):
+        fail("Simulator host signature must not claim restricted entitlements")
+    executable = app / "DroverHandDev"
+    dump = subprocess.check_output(
+        ["otool", "-X", "-s", "__TEXT", "__entitlements", str(executable)], text=True
+    )
+    # otool displays an address followed by little-endian words on arm64.
+    words = (word for line in dump.splitlines() for word in line.split()[1:])
+    return plistlib.loads(b"".join(bytes.fromhex(word)[::-1] for word in words))
 
 
 def verify_simulator_signature(app: Path) -> None:
@@ -53,7 +59,7 @@ def verify_simulator_signature(app: Path) -> None:
         fail("Simulator development host must be ad-hoc signed for Keychain access")
     if "TeamIdentifier=not set" not in detail:
         fail("Simulator development host must not carry a team identifier")
-    entitlements = signed_entitlements(app)
+    entitlements = simulator_entitlements(app)
     groups = entitlements.get("keychain-access-groups")
     if groups != [ACCESS_GROUP]:
         fail(f"Simulator Keychain access group must be {ACCESS_GROUP}, found {groups}")

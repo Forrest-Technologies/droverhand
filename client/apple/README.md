@@ -2,7 +2,7 @@
 
 This directory owns the opt-in Apple development host for [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850). It hosts the shared React screens from `client/src/` with React Native 0.88.2 and Hermes. There is no .NET runtime.
 
-The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Simulator builds are ad-hoc signed with the development Keychain access group. Device builds stay unsigned. Mac Catalyst builds keep the toolchain linker signature and no Keychain entitlements. There is no Apple account, certificate, provisioning profile, or distribution step.
+The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Simulator builds embed the development Keychain group in the Mach-O sections `__TEXT,__entitlements` and `__TEXT,__ents_der`. Keep the ad-hoc host signature free of restricted entitlements or macOS refuses to launch the simulator app. Device builds stay unsigned. Mac Catalyst builds keep the toolchain linker signature and no Keychain entitlements. There is no Apple account, certificate, provisioning profile, or distribution step.
 
 ## Current mode
 
@@ -51,7 +51,7 @@ Outputs:
 - `client/apple/build/ios-arm64/DroverHand Dev.app` (unsigned)
 - `client/apple/build/maccatalyst-arm64/DroverHand Dev.app` (linker-signed, no Keychain entitlements)
 
-`python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, the absence of .NET assemblies or a provisioning profile, simulator ad-hoc Keychain entitlements, and that device payloads stay unsigned. `./tools/check-keychain.sh` exercises host Keychain storage and compiles the store for each Apple target. It does not launch a simulator.
+`python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, the absence of .NET assemblies or a provisioning profile, the simulator’s embedded Keychain group and ad-hoc signature, and that device payloads stay unsigned. `./tools/check-keychain.sh` exercises host Keychain storage and compiles the store for each Apple target. It does not launch a simulator.
 
 ## Remaining work
 
