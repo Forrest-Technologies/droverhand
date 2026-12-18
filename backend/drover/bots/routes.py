@@ -20,15 +20,21 @@ from drover.bots.contracts import (
 from drover.bots.service import Access, BotProblem, Bots
 from drover.bots.transfer import BotFile, FileText, choose, read, show_hidden
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.files.settings import FileSettings
 from drover.http import Problem
 from drover.limits import UNLIMITED, Limits
 from drover.policy import DEFAULT, Policy
 from drover.spaces import require_space
 
 
-def bot_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DEFAULT) -> APIRouter:
+def bot_routes(
+    auth: Authentication,
+    pool: DatabasePool,
+    policy: Policy = DEFAULT,
+    files: FileSettings | None = None,
+) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots")
-    bots = Bots(pool, policy)
+    bots = Bots(pool, policy, files)
 
     async def access(request: Request, space_id: UUID, *, admin: bool = False) -> Access:
         identity = await auth.require(request)

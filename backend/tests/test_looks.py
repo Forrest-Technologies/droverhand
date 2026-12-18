@@ -13,6 +13,7 @@ from PIL import Image, PngImagePlugin
 from test_bots_postgres import FixedAuthentication, _app, _request, _seed
 
 from drover.accounts.credentials import Identity
+from drover.bots.contracts import BotAvatarBody, UpdateBotRequest
 from drover.bots.looks import look_routes
 from drover.bots.service import Access, Bots
 from drover.data import DatabasePool
@@ -61,7 +62,29 @@ async def test_appearance(
             assert response.headers["location"].endswith(obj["id"])
             assert _stripped(tmp_path)
             target = path + "/files/" + obj["id"]
-            assert (await client.delete(target)).status_code == 204
+            if encoding == "PNG":
+                from uuid import UUID
+
+                bots = Bots(app_pool, files=FileSettings(tmp_path))
+                access = Access(seed.space_id, seed.owner_id)
+                face = uuid4()
+                kept = await bots.update(
+                    access,
+                    bot.id,
+                    UpdateBotRequest(
+                        avatar=BotAvatarBody(fileId=UUID(obj["id"])), simliFaceId=str(face)
+                    ),
+                )
+                assert kept and kept.simliFaceId == face and kept.avatar.liveFace
+                assert (await client.delete(target)).status_code == 404
+                changed = await bots.update(
+                    access,
+                    bot.id,
+                    UpdateBotRequest(talkingAvatarId="ava4", avatar=BotAvatarBody(emoji="A")),
+                )
+                assert changed and changed.simliFaceId is None and changed.talkingAvatarId == "ava4"
+            else:
+                assert (await client.delete(target)).status_code == 204
             assert (await client.delete(target)).status_code == 404
             assert (
                 await database.fetchval(

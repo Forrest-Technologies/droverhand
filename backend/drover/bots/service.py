@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -30,6 +31,8 @@ from drover.bots.contracts import (
 )
 from drover.catalog import builtins
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.files.settings import FileSettings
+from drover.files.storage import LocalFiles
 from drover.ids import uuid7
 from drover.models.fallbacks import validate_fallbacks
 from drover.policy import DEFAULT, Policy
@@ -131,7 +134,10 @@ def _summary(row: asyncpg.Record) -> BotSummary:
 
 def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
     summary = _summary(row)
+    face = _json(row["avatar_text"])
     return BotDetail(
+        simliFaceId=UUID(str(face["simli_face_id"])) if face.get("simli_face_id") else None,
+        talkingAvatarId=str(face["talking_avatar_id"]) if face.get("talking_avatar_id") else None,
         **summary.model_dump(exclude={"madeByBotId"}),
         descriptionForBots=row["description_for_bots"],
         modelSettings=ModelSettingsBody.model_validate(
@@ -220,7 +226,10 @@ _BOT_COLUMNS = """
 
 
 class Bots:
-    def __init__(self, pool: DatabasePool, policy: Policy = DEFAULT) -> None:
+    def __init__(
+        self, pool: DatabasePool, policy: Policy = DEFAULT, files: FileSettings | None = None
+    ) -> None:
+        self.files = files
         self._pool = pool
         self.policy = policy
 
@@ -729,11 +738,39 @@ class Bots:
                 }.get(approval, approval)
                 if stored_approval is not None:
                     await bot_limit(work, bot_id, self.policy, requested=stored_approval)
-            avatar = (
-                request.avatar.model_dump(mode="json")
-                if request.avatar is not None
-                else _json(row["avatar"])
-            )
+            avatar = _api_json(row["avatar"], {})
+            previous = avatar.get("fileId")
+            if request.avatar is not None:
+                picture = request.avatar.fileId
+                if len((request.avatar.emoji or "").encode("utf-16-le")) > 32:
+                    raise BotProblem("Keep the avatar symbol to 16 characters.")
+                if picture and not await work.connection.fetchval(
+                    """SELECT true FROM files WHERE id=$1 AND bot_id IS NOT NULL
+                    AND content_type IN ('image/png','image/jpeg','image/webp') AND width=height AND width>0 FOR SHARE""",
+                    picture,
+                ):
+                    raise BotProblem("The avatar picture must be a square PNG, JPEG, or WebP file.")
+                avatar.update(emoji=request.avatar.emoji, fileId=str(picture) if picture else None)
+            if request.simliFaceId is not None:
+                face = request.simliFaceId.strip().lower()
+                if face:
+                    try:
+                        identifier = UUID(face)
+                    except ValueError:
+                        raise BotProblem(
+                            "Paste the face ID from Simli, or leave it empty."
+                        ) from None
+                    if not identifier.int or str(identifier) != face:
+                        raise BotProblem("Paste the face ID from Simli, or leave it empty.")
+                    avatar["talkingAvatarId"] = None
+                avatar["simliFaceId"] = face or None
+            if request.talkingAvatarId is not None:
+                talking = request.talkingAvatarId.strip()
+                if not re.fullmatch(r"[a-zA-Z0-9_-]{0,100}", talking):
+                    raise BotProblem("Enter a Talking Avatar ID, such as ava4, or leave it empty.")
+                avatar["talkingAvatarId"] = talking or None
+                if talking:
+                    avatar["simliFaceId"] = None
             model_settings = (
                 request.modelSettings.model_dump(mode="json")
                 if request.modelSettings is not None
@@ -846,8 +883,29 @@ class Bots:
                     bot_id,
                     request.sandboxSharedWith if policy == "named" else [],
                 )
+            released = None
+            if previous and previous != avatar.get("fileId"):
+                await work.connection.fetchval(
+                    "SELECT id FROM files WHERE id=$1 FOR UPDATE", UUID(str(previous))
+                )
+                released = await work.connection.fetchrow(
+                    """DELETE FROM files WHERE id=$1 AND bot_id IS NOT NULL AND
+                    NOT EXISTS(SELECT FROM bots WHERE avatar->>'file_id'=$2 OR avatar->>'sheet_file_id'=$2)
+                    RETURNING size,storage_key""",
+                    UUID(str(previous)),
+                    str(previous),
+                )
+                if released:
+                    await work.connection.execute(
+                        "UPDATE spaces SET stored_file_bytes=stored_file_bytes-$2 WHERE id=$1",
+                        access.space_id,
+                        released["size"],
+                    )
             await self._audit(work.connection, access, "bot.updated", bot_id)
             await work.commit()
+        if released:
+            store = LocalFiles((self.files or FileSettings.from_environment()).root)
+            await asyncio.to_thread(store.delete, access.space_id, released["storage_key"])
         return await self.detail(access, bot_id)
 
     async def list_tools(self, access: Access, bot_id: UUID) -> list[BotToolEntry] | None:

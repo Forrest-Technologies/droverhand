@@ -130,6 +130,8 @@ class BotSummary(BotFields):
 
 
 class BotDetail(BotFields):
+    simliFaceId: WireUuid | None = None
+    talkingAvatarId: str | None = None
     descriptionForBots: str
     modelSettings: ModelSettingsBody
     memorySettings: MemorySettingsBody
@@ -151,6 +153,8 @@ class BotDetail(BotFields):
 
 
 class UpdateBotRequest(WireModel):
+    simliFaceId: str | None = None
+    talkingAvatarId: str | None = None
     name: str | None = None
     handle: str | None = None
     avatar: BotAvatarBody | None = None
