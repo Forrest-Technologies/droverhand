@@ -29,7 +29,8 @@ async def request_cancel(pool: DatabasePool, work: TenantWork, run: asyncpg.Reco
     if run["parent_run_id"]:
         await expire(work, [r["id"] for r in affected if r["status"] == "waiting"], child=True)
     elif run["status"] in ("queued", "waiting"):
-        await finish_pending(pool, work, run, [r["id"] for r in affected])
+        await place_trigger(work, run)
+        await finish_cancelled(pool, work, run, [r["id"] for r in affected])
     await db.execute("SELECT pg_notify('drover_runs','')")
 
 
@@ -51,9 +52,7 @@ async def expire(work: TenantWork, runs: list[UUID], *, child: bool = False) -> 
     )
 
 
-async def finish_pending(
-    pool: DatabasePool, work: TenantWork, run: asyncpg.Record, ids: list[UUID]
-) -> None:
+async def place_trigger(work: TenantWork, run: asyncpg.Record) -> None:
     db = work.connection
     root = run["id"]
     # A trigger queued behind another run may still be unpositioned. Place only
@@ -72,11 +71,20 @@ async def finish_pending(
         root,
         run["principal_user_id"],
     )
+
+
+async def finish_cancelled(
+    pool: DatabasePool, work: TenantWork, run: asyncpg.Record, ids: list[UUID]
+) -> None:
+    if not ids:
+        return
+    db = work.connection
+    root = run["id"]
     await expire(work, ids)
     ended = await db.fetch(
         """WITH changed AS (
              UPDATE runs SET status='cancelled',finished_at=now(),lease_expires_at=NULL,
-                lease_owner=NULL,waiting_since=NULL,
+                lease_owner=NULL,waiting_since=NULL,cancel_requested_at=coalesce(cancel_requested_at,now()),
                 status_reason=CASE WHEN id=$1 THEN 'cancelled_by_user' ELSE 'cancelled_by_parent' END
              WHERE id=ANY($2::uuid[]) RETURNING *
            )
@@ -91,10 +99,10 @@ async def finish_pending(
              FROM runs r JOIN threads t ON t.id=r.thread_id WHERE r.id=ANY($2::uuid[])
            ), seq AS (
              UPDATE runs SET last_event_seq=last_event_seq+(SELECT count(*) FROM visible)
-             WHERE id=$1 RETURNING last_event_seq
+             WHERE id=$1 RETURNING last_event_seq-(SELECT count(*) FROM visible) AS base
            )
            INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-           SELECT space_id,$1,$3::bigint+n,id,thread_id,audience_user_id,'run.cancelled',
+           SELECT space_id,$1,seq.base+n,id,thread_id,audience_user_id,'run.cancelled',
               jsonb_build_object('status','cancelled','reason',status_reason,'error',NULL,
                 'attempt',attempt,'usage',jsonb_build_object(
                   'input',coalesce(usage->'input_tokens','0'::jsonb),
@@ -104,7 +112,6 @@ async def finish_pending(
            FROM visible CROSS JOIN seq""",
         root,
         ids,
-        run["last_event_seq"],
     )
     for item in ended:
         # Only identity fields are used by the post-run helpers. There is no worker lease.

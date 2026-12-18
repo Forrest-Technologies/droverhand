@@ -26,6 +26,7 @@ from drover.policy import DEFAULT, Policy
 from drover.push.jobs import PushQueue
 from drover.sandboxes import SandboxBroker
 from drover.threads.service import message_view
+from drover.worker.cancellation import expire, finish_cancelled, place_trigger
 from drover.worker.delivery import place, queue_next
 from drover.worker.feed import MemoryFeed
 from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify, roll_up_usage
@@ -389,13 +390,18 @@ class Runner:
             await work.connection.execute(
                 "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
             )
-            if status in {"failed", "cancelled"} and not claim.root:
-                await work.connection.execute(
-                    """UPDATE runs SET status='cancelled',finished_at=now(),lease_owner=NULL,
-                  lease_expires_at=NULL,cancel_requested_at=coalesce(cancel_requested_at,now()) WHERE root_run_id=$1 AND id<>$1
-                  AND status IN ('queued','running','waiting')""",
-                    claim.run,
-                )
+            if status in {"failed", "cancelled"}:
+                await expire(work, [claim.run])
+                if not claim.root:
+                    await place_trigger(work, row)
+                    children = await work.connection.fetch(
+                        """SELECT id FROM runs WHERE root_run_id=$1 AND id<>$1
+                           AND status IN ('queued','running','waiting') ORDER BY id FOR UPDATE""",
+                        claim.run,
+                    )
+                    await finish_cancelled(
+                        self.pool, work, row, [child["id"] for child in children]
+                    )
             await roll_up_usage(work, claim)
             if status != "waiting" and not claim.root:
                 await queue_next(self.pool, work, claim)

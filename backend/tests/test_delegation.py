@@ -155,12 +155,17 @@ async def test_child_run(
     )
 
 
+@pytest.mark.parametrize("running", [False, True])
 async def test_cancelling_one_branch_spares_root_and_sibling_then_root_ends_tree(
-    database: asyncpg.Connection, app_pool: DatabasePool
+    database: asyncpg.Connection, app_pool: DatabasePool, running: bool
 ) -> None:
     from test_connectors_postgres import _seed
 
     seed = await _seed(database)
+    if running:
+        await database.execute("UPDATE runs SET status='queued' WHERE id=$1", seed.run)
+        claimed = await claim_next(app_pool)
+        assert claimed and claimed.run == seed.run
     child, sibling, grandchild = uuid4(), uuid4(), uuid4()
     for identifier, parent, depth in (
         (child, seed.run, 1),
@@ -205,7 +210,14 @@ async def test_cancelling_one_branch_spares_root_and_sibling_then_root_ends_tree
         results = await asyncio.gather(
             *(client.post(f"{root}/{seed.run}/cancel") for _ in range(2))
         )
-        assert all(result.json()["lastEventSeq"] == 4 for result in results)
+        assert all(result.json()["lastEventSeq"] == (0 if running else 4) for result in results)
+        if running:
+
+            async def unused(_: Claim) -> AsyncIterator[AgentEvent]:
+                yield RunFinished("completed")
+
+            assert claimed is not None
+            await Runner(app_pool, unused)._finish(claimed, None, "completed", None)
     assert await database.fetchval("SELECT count(*) FROM runs WHERE status='cancelled'") == 4
     assert (
         await database.fetchval("SELECT status FROM tool_calls WHERE id=$1", seed.call) == "denied"
