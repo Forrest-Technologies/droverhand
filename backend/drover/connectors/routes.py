@@ -196,6 +196,10 @@ def connector_routes(
             await work.commit()
         return body
 
+    @router.post("/spaces/{space_id:uuid}/tool-calls/{call_id:uuid}/takeover")
+    async def takeover(request: Request, space_id: UUID, call_id: UUID) -> RunSummary:
+        return await handover(request, space_id, call_id, None)
+
     @router.post("/spaces/{space_id:uuid}/tool-calls/{call_id:uuid}/handback")
     async def handback(
         request: Request,
@@ -203,8 +207,13 @@ def connector_routes(
         call_id: UUID,
         body: ToolHandbackRequest,
     ) -> RunSummary:
+        return await handover(request, space_id, call_id, body)
+
+    async def handover(
+        request: Request, space_id: UUID, call_id: UUID, body: ToolHandbackRequest | None
+    ) -> RunSummary:
         identity = await auth.require(request)
-        await require_space(pool, identity, space_id)
+        role = await require_space(pool, identity, space_id)
         user_id = identity.user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user_id)).begin() as work:
             located = await work.connection.fetchrow(
@@ -225,7 +234,11 @@ def connector_routes(
             )
             if root is None or call is None or run is None:
                 raise Problem(404)
-            if run["principal_user_id"] != user_id:
+            if (
+                role not in {"owner", "admin"}
+                if body is None
+                else run["principal_user_id"] != user_id
+            ):
                 raise Problem(403)
             if call["tool_name"] not in _HANDOVERS:
                 raise Problem(409, "This call is not a screen handover.")
@@ -235,55 +248,67 @@ def connector_routes(
                 or call["status"] != "pending_approval"
             ):
                 raise Problem(409, "This call is no longer waiting for an answer.")
-            note = (body.note or "").strip()[:1000] or None
-            result = (
-                None
-                if body.done
-                else {
-                    "done": False,
-                    "note": "The person could not do it.",
-                    **({"said": note} if note else {}),
-                }
-            )
-            await work.connection.execute(
-                """UPDATE tool_calls SET status=$1,decided_by_user_id=$2,decided_at=now(),
-                       result=$3::jsonb,is_error=false,finished_at=CASE WHEN $4 THEN NULL ELSE now() END
-                     WHERE id=$5""",
-                "approved" if body.done else "denied",
-                user_id,
-                json.dumps(result) if result is not None else None,
-                body.done,
-                call_id,
-            )
-            still_holds = await work.connection.fetchval(
-                """SELECT EXISTS(SELECT 1 FROM tool_calls WHERE run_id=$1 AND id<>$2
-                     AND status='pending_approval' AND tool_name=ANY($3::text[]))""",
-                run["id"],
-                call_id,
-                list(_HOLDS_SCREEN),
-            )
-            if not still_holds and run["status_reason"] == "awaiting_takeover":
+            if body is None:
                 await work.connection.execute(
-                    "UPDATE runs SET status_reason='awaiting_approval' WHERE id=$1", run["id"]
+                    """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                       VALUES($1,$2,'user',$3,'sandbox.taken_over','bot',$4,'{}'::jsonb)""",
+                    uuid7(),
+                    space_id,
+                    user_id,
+                    run["bot_id"],
                 )
-            sequence = await work.connection.fetchval(
-                "UPDATE runs SET last_event_seq=last_event_seq+1 WHERE id=$1 RETURNING last_event_seq",
-                root["id"],
-            )
-            await work.connection.execute(
-                """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-                   VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)""",
-                space_id,
-                root["id"],
-                sequence,
-                run["id"],
-                call["thread_id"],
-                call["audience_user_id"],
-                "tool.approved" if body.done else "tool.denied",
-                json.dumps({"toolCallId": str(call_id), "decidedByUserId": str(user_id)}),
-            )
-            await work.connection.execute("SELECT pg_notify($1,$2)", RUN_CHANNEL, root["id"].hex)
-            await work.connection.execute("SELECT pg_notify('drover_runs','')")
+            else:
+                note = (body.note or "").strip()[:1000] or None
+                result = (
+                    None
+                    if body.done
+                    else {
+                        "done": False,
+                        "note": "The person could not do it.",
+                        **({"said": note} if note else {}),
+                    }
+                )
+                await work.connection.execute(
+                    """UPDATE tool_calls SET status=$1,decided_by_user_id=$2,decided_at=now(),
+                           result=$3::jsonb,is_error=false,finished_at=CASE WHEN $4 THEN NULL ELSE now() END
+                         WHERE id=$5""",
+                    "approved" if body.done else "denied",
+                    user_id,
+                    json.dumps(result) if result is not None else None,
+                    body.done,
+                    call_id,
+                )
+                still_holds = await work.connection.fetchval(
+                    """SELECT EXISTS(SELECT 1 FROM tool_calls WHERE run_id=$1 AND id<>$2
+                         AND status='pending_approval' AND tool_name=ANY($3::text[]))""",
+                    run["id"],
+                    call_id,
+                    list(_HOLDS_SCREEN),
+                )
+                if not still_holds and run["status_reason"] == "awaiting_takeover":
+                    await work.connection.execute(
+                        "UPDATE runs SET status_reason='awaiting_approval' WHERE id=$1", run["id"]
+                    )
+                sequence = await work.connection.fetchval(
+                    "UPDATE runs SET last_event_seq=last_event_seq+1 WHERE id=$1 RETURNING last_event_seq",
+                    root["id"],
+                )
+                await work.connection.execute(
+                    """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
+                       VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)""",
+                    space_id,
+                    root["id"],
+                    sequence,
+                    run["id"],
+                    call["thread_id"],
+                    call["audience_user_id"],
+                    "tool.approved" if body.done else "tool.denied",
+                    json.dumps({"toolCallId": str(call_id), "decidedByUserId": str(user_id)}),
+                )
+                await work.connection.execute(
+                    "SELECT pg_notify($1,$2)", RUN_CHANNEL, root["id"].hex
+                )
+                await work.connection.execute("SELECT pg_notify('drover_runs','')")
             await work.commit()
         summary = await Runs(pool).get(space_id, user_id, root["id"])
         if summary is None:

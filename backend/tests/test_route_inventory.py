@@ -1,7 +1,6 @@
 """Compare mapped method and path shapes. A match alone never proves behavior."""
 
 import json
-import os
 import re
 import secrets
 from pathlib import Path
@@ -47,5 +46,4 @@ def test_registration_inventory() -> None:
     for key in missing:
         print("Missing", *key, required[key] or "")
     assert not extra, extra
-    if os.getenv("DROVER_REQUIRE_ALL_ROUTES") == "1":
-        assert not missing
+    assert not missing

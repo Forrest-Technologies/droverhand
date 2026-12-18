@@ -182,6 +182,12 @@ class Files:
             return UploadResult(problem="not_found")
         return await self._upload("project", project, name, chunks, declared_length)
 
+    async def upload_picture(self, bot: UUID, clean_png: bytes) -> UploadResult:
+        async def chunks() -> AsyncIterator[bytes]:
+            yield clean_png
+
+        return await self._upload("bot", bot, "bot-picture.png", chunks(), len(clean_png))
+
     async def _upload(
         self,
         owner_kind: str,
@@ -254,6 +260,9 @@ class Files:
                     return None
                 if refusal := _refusal(facts.kind, abilities):
                     return refusal
+            elif owner_kind == "bot":
+                parent = await db.fetchrow("SELECT id FROM bots WHERE id=$1 FOR UPDATE", owner)
+                audience = EVERYONE if parent else None
             else:
                 parent = await db.fetchrow("SELECT id FROM projects WHERE id=$1 FOR UPDATE", owner)
                 audience = EVERYONE if parent else None
@@ -271,7 +280,7 @@ class Files:
                 return False
             row = await db.fetchrow(
                 f"""INSERT INTO files({_FILE_COLUMNS}) VALUES (
-                   $1,$2,$3,$4,$5,$6,NULL,NULL,$7,$8,$9,$10,$11,NULL,$12,$13,$14,NULL,now())
+                   $1,$2,$3,$4,$5,$6,$15,NULL,$7,$8,$9,$10,$11,NULL,$12,$13,$14,NULL,now())
                    RETURNING {_FILE_COLUMNS}""",  # noqa: S608 - fixed column declarations.
                 file_id,
                 self.space,
@@ -287,6 +296,7 @@ class Files:
                 facts.width,
                 facts.height,
                 facts.preview,
+                owner if owner_kind == "bot" else None,
             )
             if row is None:
                 raise RuntimeError("The stored file row was not returned.")

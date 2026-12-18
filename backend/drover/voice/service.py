@@ -1,0 +1,419 @@
+"""Voice choices and bounded speech work with provider calls outside database transactions."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.http import Problem
+from drover.policy import Policy
+from drover.voice.contracts import LiveSampleRequest, VoiceChoice, VoiceSettingsRequest
+from drover.voice.protocols import SpeechRequest
+from drover.voice.providers import OperatorSpeechProvider, VoiceProviderError
+
+_AUDIO_TYPES = frozenset(
+    {
+        "audio/webm",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/wave",
+        "audio/mp4",
+        "audio/m4a",
+        "audio/x-m4a",
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/ogg",
+    }
+)
+_FORMATS = {
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "opus": "audio/ogg; codecs=opus",
+    "pcm": "audio/pcm",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    connection_id: UUID | None
+    connection_name: str
+    model: str
+    address: str | None
+    server: bool
+
+
+class VoiceService:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        policy: Policy,
+        speech: OperatorSpeechProvider | None,
+    ) -> None:
+        self._pool = pool
+        self._policy = policy
+        self._speech = speech
+
+    def _scope(self, space: UUID, user: UUID) -> TenantScope:
+        return TenantScope(self._pool.raw_pool, TenantContext(space, user))
+
+    async def options(self, space: UUID, user: UUID) -> dict[str, object]:
+        candidates, settings = await self._load(space, user)
+        return self._view(candidates, settings)
+
+    async def save(self, space: UUID, user: UUID, body: VoiceSettingsRequest) -> dict[str, object]:
+        candidates, settings = await self._load(space, user)
+        next_settings = {
+            "listen": _choice(body.listen),
+            "speak": _choice(body.speak),
+            "live": _choice(body.live),
+            "cellular": settings.get("cellular"),
+        }
+        for slot in ("listen", "speak", "live"):
+            choice = next_settings[slot]
+            if isinstance(choice, dict) and not _find(candidates[slot], choice):
+                raise Problem(400, f"That model is not available for {slot} in this space.")
+        await self._store(space, user, next_settings)
+        return self._view(candidates, next_settings)
+
+    async def save_cellular(
+        self, space: UUID, user: UUID, choice: VoiceChoice | None
+    ) -> dict[str, object]:
+        candidates, settings = await self._load(space, user)
+        selected = _choice(choice)
+        if selected is not None and not _find(candidates["live"], selected):
+            raise Problem(400, "That model is not available for cellular calls in this space.")
+        settings["cellular"] = selected
+        await self._store(space, user, settings)
+        return self._view(candidates, settings)
+
+    async def voices(
+        self, space: UUID, user: UUID, connection: UUID | None, model: str
+    ) -> list[dict[str, str]]:
+        name = _model(model)
+        candidates, _ = await self._load(space, user)
+        candidate = next(
+            (
+                item
+                for item in (*candidates["live"], *candidates["speak"])
+                if item.connection_id == connection and item.model == name
+            ),
+            None,
+        )
+        if candidate is None:
+            raise Problem(404, "That model is not marked for speech in this space.")
+        if not candidate.server or self._speech is None:
+            raise Problem(409, "This model's speech adapter is not available on this server.")
+        return [{"id": item.id, "name": item.name} for item in await self._speech.voices(name)]
+
+    async def transcribe(
+        self, space: UUID, user: UUID, audio: bytes, media_type: str | None
+    ) -> str:
+        content_type = (media_type or "").partition(";")[0].strip().casefold()
+        if content_type not in _AUDIO_TYPES:
+            raise Problem(400, "Send the recording as WebM, WAV, MP4, MP3 or Ogg audio.")
+        maximum = _limit(self._policy.values["MaxVoiceRecordingBytes"])
+        if not audio:
+            raise Problem(400, "Send a recording to write down.")
+        if len(audio) > maximum:
+            raise Problem(413, f"A recording may be at most {maximum} bytes.")
+        candidate, _ = await self._selected(space, user, "listen")
+        provider = self._server_provider(candidate, "transcription")
+        try:
+            return await provider.transcribe(audio, content_type, candidate.model)
+        except VoiceProviderError as error:
+            raise Problem(error.status, str(error)) from error
+
+    async def prepare_speech(
+        self,
+        space: UUID,
+        user: UUID,
+        *,
+        message_id: UUID | None,
+        text: str | None,
+        voice: str | None,
+        format_name: str | None,
+        connection_id: UUID | None,
+        model: str | None,
+    ) -> tuple[str, AsyncIterator[bytes]]:
+        if (message_id is None) == (text is None):
+            raise Problem(400, "Give a message or text to read aloud, but not both.")
+        words = text if text is not None else await self._message_text(space, user, message_id)
+        if not words or not words.strip():
+            raise Problem(400, "Give text to read aloud.")
+        maximum = _limit(self._policy.values["MaxReadAloudCharacters"])
+        if _utf16(words) > maximum:
+            raise Problem(413, f"Text to read aloud may be at most {maximum} characters.")
+        output = (format_name or "mp3").strip().casefold()
+        media_type = _FORMATS.get(output)
+        if media_type is None:
+            raise Problem(400, "Choose mp3, wav, opus or pcm audio.")
+        if connection_id is not None or model is not None:
+            if connection_id is None or model is None:
+                raise Problem(400, "Name both the connection and model for a speech sample.")
+            candidates, _ = await self._load(space, user)
+            candidate = next(
+                (
+                    item
+                    for item in candidates["speak"]
+                    if item.connection_id == connection_id and item.model == model.strip()
+                ),
+                None,
+            )
+            if candidate is None:
+                raise Problem(404, "That model is not marked to speak in this space.")
+        else:
+            candidate, chosen_voice = await self._selected(space, user, "speak")
+            voice = voice or chosen_voice
+        provider = self._server_provider(candidate, "speech")
+        request = SpeechRequest(candidate.model, _voice(voice), output, words)
+        stream = provider.speak(request)
+        try:
+            first = await anext(stream)
+        except StopAsyncIteration as error:
+            raise Problem(502, "The speech provider returned no audio.") from error
+        except VoiceProviderError as error:
+            raise Problem(error.status, str(error)) from error
+
+        async def started() -> AsyncIterator[bytes]:
+            yield first
+            try:
+                async for chunk in stream:
+                    yield chunk
+            finally:
+                await stream.aclose()
+
+        return media_type, started()
+
+    async def live_sample(
+        self, space: UUID, user: UUID, choice: VoiceChoice | LiveSampleRequest | None
+    ) -> bytes:
+        if choice is None:
+            chosen, voice = await self._selected(space, user, "live")
+        else:
+            candidates, _ = await self._load(space, user)
+            raw = {
+                "connection_id": str(choice.connectionId),
+                "model": _model(choice.model or ""),
+                "voice": _voice(choice.voice),
+            }
+            found = _find(candidates["live"], raw)
+            voice = choice.voice
+            if found is None:
+                raise Problem(404, "That model is not marked for live voice in this space.")
+            chosen = found
+        provider = self._server_provider(chosen, "live voice")
+        try:
+            return await provider.live_sample(chosen.model, _voice(voice))
+        except VoiceProviderError as error:
+            raise Problem(error.status, str(error)) from error
+
+    async def _selected(self, space: UUID, user: UUID, slot: str) -> tuple[Candidate, str | None]:
+        candidates, settings = await self._load(space, user)
+        choice = settings.get(slot)
+        selected = _find(candidates[slot], choice) if isinstance(choice, dict) else None
+        if selected is None:
+            selected = candidates[slot][0] if candidates[slot] else None
+        if selected is None:
+            raise Problem(409, f"No model is available for {slot} in this space.")
+        voice = choice.get("voice") if isinstance(choice, dict) and selected else None
+        return selected, voice if isinstance(voice, str) else None
+
+    def _server_provider(self, candidate: Candidate, label: str) -> OperatorSpeechProvider:
+        if not candidate.server or self._speech is None:
+            raise Problem(409, f"This model's {label} adapter is not available on this server.")
+        return self._speech
+
+    async def _load(
+        self, space: UUID, user: UUID
+    ) -> tuple[dict[str, list[Candidate]], dict[str, object]]:
+        async with self._scope(space, user).begin() as work:
+            raw = await work.connection.fetchval(
+                "SELECT settings::text FROM spaces WHERE id=$1", space
+            )
+            rows = await work.connection.fetch(
+                """SELECT c.id,c.name,c.base_url,m.model,m.capabilities::text capabilities,
+                m.operator_capabilities::text operator_capabilities
+                FROM model_connections c JOIN model_catalog m ON m.model_connection_id=c.id
+                WHERE c.status='ready' AND m.state<>'unavailable' ORDER BY c.name,m.model"""
+            )
+        settings = json.loads(raw or "{}")
+        voice = settings.get("voice") if isinstance(settings, dict) else None
+        choices = dict(voice) if isinstance(voice, dict) else {}
+        candidates: dict[str, list[Candidate]] = {"listen": [], "speak": [], "live": []}
+        for row in rows:
+            actual = json.loads(row["capabilities"] or "{}") | json.loads(
+                row["operator_capabilities"] or "{}"
+            )
+            item = Candidate(row["id"], row["name"], row["model"], row["base_url"], False)
+            if actual.get("speech_to_text") is True:
+                candidates["listen"].append(item)
+            if actual.get("text_to_speech") is True:
+                candidates["speak"].append(item)
+            if actual.get("realtime_voice") is True:
+                candidates["live"].append(item)
+        if self._speech is not None:
+            if self._speech.can_transcribe and self._speech.transcription_model:
+                candidates["listen"].append(
+                    Candidate(None, "Server", self._speech.transcription_model, None, True)
+                )
+            if self._speech.can_speak:
+                candidates["speak"].append(
+                    Candidate(None, "Server", self._speech.speech_model, None, True)
+                )
+        return candidates, choices
+
+    async def _store(self, space: UUID, user: UUID, settings: Mapping[str, object]) -> None:
+        kept = {key: value for key, value in settings.items() if value is not None}
+        async with self._scope(space, user).begin() as work:
+            await work.connection.execute("SELECT id FROM spaces WHERE id=$1 FOR UPDATE", space)
+            if kept:
+                await work.connection.execute(
+                    "UPDATE spaces SET settings=jsonb_set(settings,'{voice}',$2::jsonb) WHERE id=$1",
+                    space,
+                    json.dumps(kept),
+                )
+            else:
+                await work.connection.execute(
+                    "UPDATE spaces SET settings=settings-'voice' WHERE id=$1", space
+                )
+            await work.commit()
+
+    async def _message_text(self, space: UUID, user: UUID, message: UUID | None) -> str:
+        if message is None:
+            raise Problem(400, "Name a message to read aloud.")
+        async with self._scope(space, user).begin() as work:
+            raw = await work.connection.fetchval(
+                "SELECT parts::text FROM messages WHERE id=$1 AND shelved_at IS NULL", message
+            )
+        if raw is None:
+            raise Problem(404, "That message is not here.")
+        parts = json.loads(raw)
+        return "\n".join(
+            str(part.get("text", ""))
+            for part in parts
+            if isinstance(part, dict) and part.get("type") == "text"
+        ).strip()
+
+    def _view(
+        self, candidates: Mapping[str, list[Candidate]], settings: Mapping[str, object]
+    ) -> dict[str, object]:
+        return {
+            "listen": _slot(candidates["listen"], settings.get("listen")),
+            "speak": _slot(candidates["speak"], settings.get("speak")),
+            "live": _slot(candidates["live"], settings.get("live")),
+            "limits": {
+                "maxRecordingBytes": _nullable(self._policy.values["MaxVoiceRecordingBytes"]),
+                "maxReadAloudCharacters": _nullable(self._policy.values["MaxReadAloudCharacters"]),
+                "maxCallMinutes": _nullable(self._policy.values["MaxCallMinutes"]),
+            },
+            "cellular": _slot(candidates["live"], settings.get("cellular"), cellular=True),
+        }
+
+
+def _slot(
+    candidates: list[Candidate], choice: object, *, cellular: bool = False
+) -> dict[str, object]:
+    raw = choice if isinstance(choice, dict) else None
+    selected = _find(candidates, raw) if raw else None
+    automatic = selected is None and bool(candidates)
+    selected = selected or (candidates[0] if candidates else None)
+    return {
+        "sources": [
+            {
+                "connectionId": item.connection_id,
+                "connectionName": item.connection_name,
+                "model": item.model,
+                "isServer": item.server,
+                "isPrivateAddress": _private(item.address),
+                "allowCustomVoice": cellular and not item.server,
+            }
+            for item in candidates
+        ],
+        "selected": None
+        if selected is None
+        else {
+            "connectionId": selected.connection_id,
+            "connectionName": selected.connection_name,
+            "model": selected.model,
+            "voice": raw.get("voice") if raw and selected is _find(candidates, raw) else None,
+            "isServer": selected.server,
+            "isPrivateAddress": _private(selected.address),
+            "automatic": automatic,
+        },
+    }
+
+
+def _find(candidates: list[Candidate], choice: Mapping[str, object] | None) -> Candidate | None:
+    if choice is None:
+        return None
+    try:
+        connection = UUID(str(choice.get("connection_id")))
+    except ValueError:
+        return None
+    model = choice.get("model")
+    return next(
+        (
+            item
+            for item in candidates
+            if item.connection_id == connection and item.model == model and not item.server
+        ),
+        None,
+    )
+
+
+def _choice(choice: VoiceChoice | None) -> dict[str, object] | None:
+    if choice is None:
+        return None
+    return {
+        "connection_id": str(choice.connectionId),
+        "model": _model(choice.model or ""),
+        "voice": _voice(choice.voice),
+    }
+
+
+def _model(value: str) -> str:
+    model = value.strip()
+    if not model or len(model) > 200 or any(character.isspace() for character in model):
+        raise Problem(400, "Name the model.")
+    return model
+
+
+def _voice(value: str | None) -> str | None:
+    if value is None:
+        return None
+    voice = value.strip()
+    if not voice or len(voice) > 200 or any(character.isspace() for character in voice):
+        raise Problem(400, "Name a valid voice.")
+    return voice
+
+
+def _private(address: str | None) -> bool:
+    if not address:
+        return False
+    try:
+        host = urlsplit(address).hostname
+        parsed = ipaddress.ip_address(host or "")
+    except ValueError:
+        return False
+    return not parsed.is_global
+
+
+def _utf16(value: str) -> int:
+    try:
+        return len(value.encode("utf-16-le")) // 2
+    except UnicodeEncodeError as error:
+        raise Problem(400, "The text contains invalid characters.") from error
+
+
+def _limit(value: str) -> int:
+    return 2_147_483_647 if value.casefold().replace(" ", "") == "nolimit" else int(value)
+
+
+def _nullable(value: str) -> int | None:
+    limit = _limit(value)
+    return None if limit == 2_147_483_647 else limit

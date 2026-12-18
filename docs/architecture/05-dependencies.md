@@ -182,3 +182,23 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 - Everything else fails the license check in CI, including LGPL, GPL, MPL, any source-available license, and any package with no license expression.
 - Adding a package means: add it to `Directory.Packages.props`, add a row to this file with license, maintainer, and wrapped-or-direct reason, and let the license check pass. `AGENTS.md` states this.
 - Transitive packages are checked too. An exception needs an entry in `licenses/allowed-exceptions.json` with a reason, which a reviewer sees.
+
+## Python backend
+
+The backend pins resolved versions and artifact hashes in `backend/uv.lock`. The runtime exceptions approved for this migration cover Python's PSF and CNRI licenses and Pillow's MIT-CMU license. They apply to the packages identified below and do not change the .NET allowlist.
+
+| Package | License | Maintainer | Use |
+| --- | --- | --- | --- |
+| CPython 3.13 | PSF-2.0 and included historical Python notices | Python Software Foundation | Server and worker interpreter |
+| typing_extensions 4.16.0 | PSF-2.0 | Python typing team | Type definitions required by the framework |
+| aiohappyeyeballs 2.7.1 | PSF-2.0 | aio-libs | Address selection in the aiohttp transport |
+| regex 2026.12.10 | Apache-2.0 AND CNRI-Python | Matthew Barnett | Bounded rule matching and framework dependency |
+| Pillow 13.0.0 | MIT-CMU | Pillow maintainers | Decode a single PNG, JPEG or WebP frame in a separate process and emit a bounded metadata-free PNG |
+| agent-framework-core 1.29.0 | MIT | Microsoft | Wrapped by the agent runtime for model calls, governance and session state |
+| fastapi 0.168.3 | MIT | FastAPI maintainers | ASGI routes and request validation |
+| uvicorn 0.58.0 | BSD-3-Clause | Encode | ASGI process entry point |
+| pydantic 2.14.4 | MIT | Pydantic | Wire contracts and validation |
+| asyncpg 0.32.0 | Apache-2.0 | MagicStack | Wrapped by tenant-scoped PostgreSQL transactions |
+| cryptography 51.0.1 | Apache-2.0 OR BSD-3-Clause | PyCA | Vault, tickets and push encryption |
+| aiohttp 3.14.5 | Apache-2.0 AND MIT | aio-libs | Bounded streaming and provider clients |
+| yarl 1.25.1 | Apache-2.0 | aio-libs | Structured HTTP URLs |

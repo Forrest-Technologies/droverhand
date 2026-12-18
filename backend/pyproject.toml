@@ -12,6 +12,7 @@ dependencies = [
     "regex",
     "yarl>=1.20,<2",
     "uvicorn>=0.38,<1",
+    "pillow==13.0.0",
 ]
 
 [dependency-groups]

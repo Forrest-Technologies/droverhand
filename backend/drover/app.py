@@ -1,8 +1,10 @@
 """Composition root for the DroverHand API."""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import asyncpg
 from fastapi import FastAPI, Request
@@ -15,7 +17,10 @@ from drover.accounts.routes import Authentication, account_routes
 from drover.accounts.service import Accounts
 from drover.approvals import approval_routes
 from drover.bots import bot_routes
+from drover.bots.defaults import default_routes
+from drover.bots.looks import look_routes
 from drover.connectors import ScreenPreviews, connector_routes
+from drover.connectors.auth import ConnectorAuthentication
 from drover.data import (
     DatabasePool,
     MigrationVerdict,
@@ -24,8 +29,11 @@ from drover.data import (
     require_safe_runtime_role,
 )
 from drover.decisions.routes import decision_routes
+from drover.extensions.routes import extension_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
+from drover.git import git_routes
 from drover.http import Boundary, Problem, problem_reply
+from drover.mcp import mcp_routes
 from drover.memory import memory_routes
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
@@ -51,6 +59,11 @@ from drover.threads.exports import export_routes
 from drover.threads.routes import thread_routes
 from drover.threads.versions import version_routes
 from drover.vault import Vault
+from drover.voice.cellular import CellularQueue, cellular_routes
+from drover.voice.phone import phone_routes
+from drover.voice.providers import voice_providers_from_environment
+from drover.voice.realtime import realtime_providers
+from drover.voice.routes import voice_routes
 from drover.worker.commands import command_routes
 
 
@@ -66,9 +79,22 @@ def create_app(
     sandbox_provider: SandboxProvider | None = None,
 ) -> FastAPI:
     scheduler = SchedulerStatus()
+    realtime = realtime_providers(pool, vault, policy) if vault else None
+    voice = (
+        replace(voice_providers_from_environment(), realtime=realtime.calls) if realtime else None
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        try:
+            async with database_lifetime():
+                yield
+        finally:
+            if voice:
+                await voice.close()
+
+    @asynccontextmanager
+    async def database_lifetime() -> AsyncIterator[None]:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
             if policy.enabled("SpaceAdminsSeeServerStatus") and pool.raw_pool.get_max_size() > 1:
@@ -140,10 +166,30 @@ def create_app(
     app.include_router(decision_routes(auth, pool, policy, vault))
     app.include_router(rule_routes(auth, pool, policy, vault=vault))
     app.include_router(approval_routes(auth, pool, policy))
+    app.include_router(default_routes(auth, pool, policy))
     app.include_router(bot_routes(auth, pool, policy))
+    app.include_router(look_routes(auth, pool, files, policy, vault))
     app.include_router(project_routes(auth, pool, files))
     app.include_router(activity_routes(auth, pool, policy))
+    app.include_router(git_routes(auth, pool, vault, policy))
+    if vault is not None and voice is not None and realtime is not None:
+        app.include_router(
+            cellular_routes(
+                ConnectorAuthentication(pool, tickets),
+                CellularQueue(policy),
+                realtime.cellular,
+                policy,
+            )
+        )
+        app.include_router(voice_routes(auth, pool, vault, policy, voice))
+        app.include_router(
+            phone_routes(auth, pool, vault, policy, {p.kind: p for p in voice.phone})
+        )
     if vault is not None:
+        app.include_router(extension_routes(auth, pool, vault, policy))
+        app.include_router(
+            mcp_routes(auth, pool, vault, policy, public_base_url=os.getenv("DROVER_PUBLIC_URL"))
+        )
         app.include_router(sandbox_secret_routes(auth, pool, vault, policy))
         app.include_router(sandbox_routes(auth, pool, vault, sandbox_provider, policy))
     app.include_router(file_routes(auth, pool, files, grants))

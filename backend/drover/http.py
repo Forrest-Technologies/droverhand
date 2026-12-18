@@ -140,7 +140,7 @@ class Boundary:
                 await Response(status_code=429)(scope, receive, respond)
                 return
         if scope["method"] == "POST" and re.fullmatch(
-            r"/api/spaces/[a-fA-F0-9-]{32,36}/(?:threads|projects)/[a-fA-F0-9-]{32,36}/files",
+            r"/api/spaces/[a-fA-F0-9-]{32,36}/(?:(?:threads|projects)/[a-fA-F0-9-]{32,36}/files|bots/[a-fA-F0-9-]{32,36}/look/picture)",
             scope["path"],
         ):
             length = headers_in.get("content-length")
