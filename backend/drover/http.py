@@ -60,10 +60,12 @@ class Boundary:
         *,
         max_voice_bytes: int = 25 * 1024 * 1024,
         max_file_bytes: int = 25 * 1024 * 1024,
+        max_call_bytes: int = 1024 * 1024,
         preview_origin: str | None = None,
     ) -> None:
         self._max_voice_bytes = max_voice_bytes
         self._max_file_bytes = max_file_bytes
+        self._max_call_bytes = min(max_call_bytes, 16 * 1024 * 1024)
         self._preview = urlsplit(preview_origin) if preview_origin else None
         self.app = app
         self._windows: OrderedDict[str, tuple[float, int]] = OrderedDict()
@@ -171,7 +173,23 @@ class Boundary:
 
             await self.app(scope, upload, respond)
             return
+        public_call = (
+            scope["method"] == "POST"
+            and re.fullmatch(r"/api/calls/[^/]+", scope["path"]) is not None
+        )
         limit = 65536 if scope["path"] in _ACCOUNT_PATHS else 1048576
+        if public_call:
+            limit = self._max_call_bytes
+            declared = headers_in.get("content-length", "0")
+            if (
+                not limit
+                or len(declared) > 19
+                or not declared.isascii()
+                or not declared.isdecimal()
+                or int(declared) > limit
+            ):
+                await Response(status_code=404)(scope, receive, respond)
+                return
         if re.fullmatch(r"/api/connector/jobs/[^/]+/output", scope["path"]):
             limit = 256 * 1024
         elif re.fullmatch(r"/api/connector/jobs/[^/]+/result", scope["path"]):
@@ -204,13 +222,13 @@ class Boundary:
                     async with asyncio.timeout(15):
                         message = await receive()
                 except TimeoutError:
-                    await Response(status_code=408)(scope, receive, respond)
+                    await Response(status_code=404 if public_call else 408)(scope, receive, respond)
                     return
                 if message["type"] == "http.disconnect":
                     return
                 part = message.get("body", b"")
                 if len(body) + len(part) > limit:
-                    await Response(status_code=413)(scope, receive, respond)
+                    await Response(status_code=404 if public_call else 413)(scope, receive, respond)
                     return
                 body.extend(part)
                 if not message.get("more_body"):

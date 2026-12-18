@@ -131,6 +131,9 @@ def create_app(
         Boundary,
         max_voice_bytes=int(policy.values["MaxVoiceRecordingBytes"]),
         max_file_bytes=files.max_file_bytes,
+        max_call_bytes=policy.limit("MaxCallBodyBytes")
+        if policy.enabled("AllowCallRoutines")
+        else 0,
         preview_origin=files.preview_origin,
     )
     app.add_exception_handler(Problem, problem_reply)
