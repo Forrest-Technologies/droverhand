@@ -856,3 +856,41 @@ async def test_connector_capability_changes_cancel_jobs_before_claim_and_renewal
         == 0
     )
     assert await broker.heartbeat(paired.identity, active_screen, assignment.claimId)
+
+
+async def test_result_poll_does_not_hide_queued_job_from_claim(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from drover.data import TenantWork
+
+    seed = await _seed(database)
+    paired, _ = await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    job = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "screen_look",
+        {"treeOnly": True},
+        bot_id=seed.bot,
+    )
+    commit = TenantWork.commit
+    checked = False
+
+    async def before_commit(work: TenantWork) -> None:
+        nonlocal checked
+        if not checked:
+            # Reproduce the claim query in a second connection while the poll is still open.
+            visible = await database.fetchval(
+                """SELECT id FROM connector_jobs WHERE id=$1 AND status='queued'
+                   FOR UPDATE SKIP LOCKED""",
+                job,
+            )
+            assert visible == job
+            checked = True
+        await commit(work)
+
+    monkeypatch.setattr(TenantWork, "commit", before_commit)
+    assert await broker.wait_result(seed.space, seed.owner, job, timeout_seconds=0) is None
+    assert checked

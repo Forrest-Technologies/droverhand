@@ -418,15 +418,21 @@ class ConnectorBroker:
             while True:
                 generation = self._generation
                 async with self._scope(space_id, user_id).begin() as work:
+                    # Polling must not lock pending work. A connector claims with SKIP LOCKED.
+                    # Only the transaction consuming the completed result can return its payload.
                     row = await work.connection.fetchrow(
-                        "SELECT status,tool_call_id,result::text result FROM connector_jobs WHERE id=$1 FOR UPDATE",
+                        """WITH consumed AS (
+                               DELETE FROM connector_jobs WHERE id=$1 AND status='done'
+                               RETURNING status,tool_call_id,result::text AS result
+                           )
+                           SELECT status,tool_call_id,result FROM consumed
+                           UNION ALL
+                           SELECT status,tool_call_id,NULL::text FROM connector_jobs
+                            WHERE id=$1 AND status<>'done'""",
                         job_id,
                     )
                     if row is not None and row["status"] == "done":
                         value = json.loads(row["result"])
-                        await work.connection.execute(
-                            "DELETE FROM connector_jobs WHERE id=$1", job_id
-                        )
                     await work.commit()
                 if row is not None and row["status"] == "done":
                     output = tuple(
