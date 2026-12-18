@@ -266,3 +266,39 @@ def test_settings_reject_unsafe_or_malformed_limits() -> None:
         raise AssertionError("Malformed egress ports were accepted.")
     with pytest.raises(ValueError):
         BrokerSettings(revalidate_seconds=61)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "127.0.0.1",
+        "169.254.169.254",
+        "::ffff:127.0.0.1",
+        "64:ff9b::7f00:1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b:1::808:808",
+        "2002:7f00:1::",
+        "2002:a9fe:a9fe::1",
+        "::7f00:1",
+        "fec0::1",
+        "224.0.0.1",
+        "ff02::1",
+    ],
+)
+async def test_destination_that_resolves_to_a_private_address_is_never_dialed(
+    monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    dialed: list[object] = []
+
+    async def lookup(*_: object, **__: object) -> list[tuple[object, ...]]:
+        return [(0, 0, 0, "", ("93.184.216.34", 443)), (0, 0, 0, "", (answer, 443))]
+
+    async def dial(*arguments: object, **__: object) -> None:
+        dialed.append(arguments)
+        raise OSError
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
+    monkeypatch.setattr(asyncio, "open_connection", dial)
+
+    assert await _proxy()._connect("service.example", 443) == (None, None, "blocked_address")
+    assert dialed == []

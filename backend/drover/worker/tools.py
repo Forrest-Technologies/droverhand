@@ -697,7 +697,8 @@ class Governor:
             request,
             call,
             result,
-            bool(row["tainted"]),
+            # A child that did not finish hands back this server's own sentence, not its text.
+            bool(row["tainted"]) and row["status"] == "completed",
             child=child,
             child_status=row["status"],
         )
@@ -784,10 +785,14 @@ class Governor:
         child: Claim | None = None,
         child_status: str | None = None,
     ) -> ToolOutcome:
+        # `taints` says the result holds content an untrusted party wrote. An error flag does not
+        # change that: a server chooses its own flag, and the text beside it still reaches the
+        # model. The mark is dropped only where this method swaps the result for its own sentence.
         c = self.claim
         async with c.begin(self.pool) as work:
             if (await self.grants(work)).get(request.tool_name) != grant:
                 result = ToolOutcome({"error": "Authorization changed during the call."}, True)
+                taints = False
             rules = await RuleRuntime(self.policy).load(work, c.bot)
         subject = RuleSubject(
             "after_tool",
@@ -812,6 +817,7 @@ class Governor:
                 return ToolOutcome({"error": "The call is no longer active."}, True)
             if current != grant or live.rules != rules.rules:
                 result = ToolOutcome({"error": "Authorization changed during the call."}, True)
+                taints = False
             else:
                 decision = await tool_rule(
                     work, c, live, grant.tool, result.result, after=True, scores=scores
@@ -823,9 +829,11 @@ class Governor:
                         )
                     else:
                         result = ToolOutcome({"error": "Stopped by a rule."}, True)
+                        taints = False
                 elif pending and not result.is_error and not await pending.attach(work):
                     result = ToolOutcome({"error": "This file could not be attached."}, True)
-                if taints and not result.is_error:
+                    taints = False
+                if taints:
                     await db.execute("UPDATE runs SET tainted=true WHERE id=$1", c.run)
             if child:
                 await append(

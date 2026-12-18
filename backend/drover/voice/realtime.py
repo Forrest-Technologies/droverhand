@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import ipaddress
 import json
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
@@ -24,7 +23,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.models.discovery import provider_config
 from drover.policy import Policy
 from drover.providers import ProviderConfig, ProviderError
-from drover.providers.transport import ValidatedResolver
+from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
 from drover.vault import Vault
 from drover.voice.protocols import (
     CellularOffer,
@@ -594,12 +593,12 @@ class OpenAIRealtimeWire:
         if base is None:
             raise RealtimeUnavailable("The live voice connection has no address.")
         address = _realtime_address(base, plan.model, plan.config.allow_private_network)
-        resolver = ValidatedResolver(plan.config.allow_private_network)
-        connector = aiohttp.TCPConnector(resolver=resolver, limit=8, limit_per_host=8)
         redirects = aiohttp.TraceConfig()
         redirects.on_request_redirect.append(_refuse_redirect)
         session = aiohttp.ClientSession(
-            connector=connector,
+            connector=guarded_connector(
+                plan.config.allow_private_network, limit=8, limit_per_host=8
+            ),
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=aiohttp.ClientTimeout(total=None, connect=15, sock_connect=15),
             trust_env=False,
@@ -713,12 +712,10 @@ class GeminiRealtimeWire:
             or any(ord(character) < 32 or ord(character) == 127 for character in key)
         ):
             raise RealtimeUnavailable("The Gemini live voice connection has no valid API key.")
-        resolver = ValidatedResolver(False)
-        connector = aiohttp.TCPConnector(resolver=resolver, limit=8, limit_per_host=8)
         redirects = aiohttp.TraceConfig()
         redirects.on_request_redirect.append(_refuse_redirect)
         session = aiohttp.ClientSession(
-            connector=connector,
+            connector=guarded_connector(False, limit=8, limit_per_host=8),
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=aiohttp.ClientTimeout(total=None, connect=15, sock_connect=15),
             trust_env=False,
@@ -1190,12 +1187,11 @@ def _realtime_address(base: str, model: str, allow_private_network: bool = False
     if parsed.username is not None or parsed.password is not None or parsed.fragment:
         raise ValueError("The live voice connection address is invalid.")
     try:
-        address = ipaddress.ip_address(parsed.hostname)
+        outbound_host(base.strip(), allow_private_network=allow_private_network)
+    except OutboundBlockedError:
+        raise ValueError("The live voice connection address is not public.") from None
     except ValueError:
-        pass
-    else:
-        if not allow_private_network and not address.is_global:
-            raise ValueError("The live voice connection address is not public.")
+        raise ValueError("The live voice connection address is invalid.") from None
     scheme = "wss" if parsed.scheme == "https" else "ws"
     path = f"{parsed.path.rstrip('/')}/realtime"
     query = f"model={quote(model, safe='')}"

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import unicodedata
@@ -15,7 +14,7 @@ from uuid import UUID
 import aiohttp
 
 from drover.providers import ProviderConfig
-from drover.providers.transport import ValidatedResolver
+from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
 from drover.voice.avatar_signaling import Peer
 from drover.voice.protocols import (
     LiveCallProvider,
@@ -142,11 +141,7 @@ class _Http:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
                 base_url=self._base,
-                connector=aiohttp.TCPConnector(
-                    resolver=ValidatedResolver(self._allow_private),
-                    limit=32,
-                    limit_per_host=16,
-                ),
+                connector=guarded_connector(self._allow_private, limit=32, limit_per_host=16),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 timeout=aiohttp.ClientTimeout(total=self._timeout),
                 trust_env=False,
@@ -543,26 +538,13 @@ def _address(value: str, *, allow_private: bool = False) -> str:
     ):
         raise ValueError("Voice provider addresses must be HTTP origins without credentials.")
     try:
-        literal = ipaddress.ip_address(parsed.hostname)
-    except ValueError:
-        literal = None
-    if literal is not None and not allow_private and _refused_literal(literal):
-        raise ValueError("This server does not allow voice requests to private addresses.")
+        outbound_host(value.strip(), allow_private_network=allow_private)
+    except OutboundBlockedError:
+        raise ValueError(
+            "This server does not allow voice requests to private addresses."
+        ) from None
     path = parsed.path.rstrip("/") + "/"
     return parsed._replace(path=path).geturl()
-
-
-def _refused_literal(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(address, ipaddress.IPv6Address):
-        if address.ipv4_mapped is not None:
-            return True
-        if address.sixtofour is not None:
-            return not address.sixtofour.is_global
-        if address in ipaddress.IPv6Network("64:ff9b:1::/48"):
-            return True
-        if address in ipaddress.IPv6Network("64:ff9b::/96"):
-            return not ipaddress.IPv4Address(address.packed[-4:]).is_global
-    return not address.is_global
 
 
 def _name(value: str | None, label: str) -> str:

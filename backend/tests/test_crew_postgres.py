@@ -222,3 +222,134 @@ async def test_target_and_member_authority_fail_closed(
         await database.fetchval("SELECT count(*) FROM bots WHERE created_by_bot_id=$1", seed.caller)
         == 0
     )
+
+
+async def test_bot_issued_connected_tool_grant_follows_the_parent(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    claim = _claim(seed, seed.owner)
+    connection, tool = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO tool_connections(id,space_id,name,slug,url,transport,auth_kind,
+           credential_scope,trust,status,protocol_mode)
+           VALUES($1,$2,'Connected','connected','https://tools.example.test','streamable_http',
+                  'none','space','trusted','ready','automatic')""",
+        connection,
+        seed.space,
+    )
+    await database.execute(
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+           definition_hash,sensitivity,state,first_seen_at,last_seen_at,tool_connection_id)
+           VALUES($1,$2,'mcp','send_money','Send','Send','{}','h','write','available',now(),now(),$3)""",
+        tool,
+        seed.space,
+        connection,
+    )
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+           VALUES($1,$2,$3,'allow','current',$4)""",
+        seed.space,
+        seed.caller,
+        tool,
+        seed.owner,
+    )
+
+    async def grant(bot: UUID) -> tuple[str, bool, UUID | None, UUID | None] | None:
+        row = await database.fetchrow(
+            """SELECT effect,is_direct,granted_by_bot_id,granted_by_user_id
+                 FROM tool_grants WHERE bot_id=$1 AND tool_id=$2""",
+            bot,
+            tool,
+        )
+        return (
+            cast("tuple[str, bool, UUID | None, UUID | None]", tuple(row.values())) if row else None
+        )
+
+    async def effective(bot: UUID) -> str | None:
+        async with database.transaction():
+            await database.execute("SELECT set_config('drover.space_id',$1,true)", str(seed.space))
+            return cast(
+                "str | None",
+                await database.fetchval(
+                    "SELECT effect FROM effective_grants($1) WHERE tool_id=$2", bot, tool
+                ),
+            )
+
+    added = await _call(
+        app_pool,
+        seed,
+        claim,
+        "crew.add",
+        {"name": "Kid", "description": "d", "instructions": "i", "tools": ["send_money"]},
+    )
+    assert not added.is_error
+    child = UUID(cast(str, cast(dict[str, object], added.result)["id"]))
+    assert await grant(child) == ("allow", False, seed.caller, None)
+    assert await effective(child) == "allow"
+
+    # A grant a bot writes again stays a narrowing one.
+    again = await _call(
+        app_pool, seed, claim, "crew.change", {"bot_id": str(child), "tools": ["send_money"]}
+    )
+    assert not again.is_error
+    assert await grant(child) == ("allow", False, seed.caller, None)
+
+    # The admin narrows the parent, then takes the tool away. The child follows both times.
+    await database.execute(
+        "UPDATE tool_grants SET effect='ask' WHERE bot_id=$1 AND tool_id=$2", seed.caller, tool
+    )
+    assert await effective(seed.caller) == "ask"
+    assert await effective(child) == "ask"
+    await database.execute(
+        "UPDATE tool_grants SET effect='deny' WHERE bot_id=$1 AND tool_id=$2", seed.caller, tool
+    )
+    assert await effective(child) in {None, "deny"}
+    await database.execute(
+        "DELETE FROM tool_grants WHERE bot_id=$1 AND tool_id=$2", seed.caller, tool
+    )
+    assert await effective(seed.caller) is None
+    assert await effective(child) is None
+
+    # A direct grant belongs to the admin who made it. A bot naming the same effect leaves it
+    # alone; a bot changing the effect takes the grant over and it stops being direct.
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+           VALUES($1,$2,$3,'ask','current',$4)""",
+        seed.space,
+        seed.caller,
+        tool,
+        seed.owner,
+    )
+    await database.execute(
+        """UPDATE tool_grants SET effect='ask',is_direct=true,granted_by_bot_id=NULL,
+                  granted_by_user_id=$3 WHERE bot_id=$1 AND tool_id=$2""",
+        child,
+        tool,
+        seed.owner,
+    )
+    same = await _call(
+        app_pool, seed, claim, "crew.change", {"bot_id": str(child), "tools": ["send_money"]}
+    )
+    assert not same.is_error
+    assert await grant(child) == ("ask", True, None, seed.owner)
+
+    await database.execute(
+        "UPDATE tool_grants SET effect='allow' WHERE bot_id=$1 AND tool_id=$2", seed.caller, tool
+    )
+    await database.execute(
+        "UPDATE tool_grants SET effect='allow' WHERE bot_id=$1 AND tool_id=$2", child, tool
+    )
+    await database.execute(
+        "UPDATE tool_grants SET effect='ask' WHERE bot_id=$1 AND tool_id=$2", seed.caller, tool
+    )
+    assert await effective(child) == "allow"  # the admin's direct grant stands on its own
+    lowered = await _call(
+        app_pool, seed, claim, "crew.change", {"bot_id": str(child), "tools": ["send_money"]}
+    )
+    assert not lowered.is_error
+    assert await grant(child) == ("ask", False, seed.caller, None)
+    await database.execute(
+        "DELETE FROM tool_grants WHERE bot_id=$1 AND tool_id=$2", seed.caller, tool
+    )
+    assert await effective(child) is None

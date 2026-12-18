@@ -103,6 +103,9 @@ class Remote:
         sandbox: SandboxBroker | None = None,
     ) -> None:
         self.sandbox = sandbox
+        # Whether the result of the prepared call holds content an untrusted party wrote. Each
+        # operation settles it when it returns. It never depends on the result's error flag,
+        # and it is cleared only when the result is a sentence this server wrote itself.
         self.taints = True
         self.pool = pool
         self.policy = policy
@@ -142,6 +145,7 @@ class Remote:
                     self.taints = answer.taints_run
                     return ToolOutcome(cast("JsonValue", answer.result), answer.is_error)
                 except (McpError, ValueError, OSError):
+                    self.taints = False
                     return ToolOutcome(
                         {"error": "The tool server could not complete this call."}, True
                     )
@@ -166,7 +170,8 @@ class Remote:
 
             async def execute_sandbox() -> ToolOutcome | PendingFile:
                 answer = await executor.invoke(job)
-                self.taints = answer.taints_run
+                # A failed read still carries what the sandbox printed.
+                self.taints = answer.taints_run or (answer.is_error and job.taints_reads)
                 if answer.file or answer.picture:
                     from drover.sandboxes.publication import stage
 
@@ -202,6 +207,7 @@ class Remote:
                     self.taints = reply.taints_run
                     return ToolOutcome(cast("JsonValue", reply.value))
                 except (PhoneToolError, ValueError, OSError):
+                    self.taints = False
                     return ToolOutcome({"error": "The phone request could not be completed."}, True)
                 finally:
                     await provider.close()
@@ -257,9 +263,14 @@ class Remote:
             )
 
             async def dispatch() -> ToolOutcome:
+                self.taints = False
                 try:
                     broker = ConnectorBroker(self.pool, ScreenPreviews(), self.policy)
-                    return await ConnectorExecution(self.pool, broker).execute(local)
+                    execution = ConnectorExecution(self.pool, broker)
+                    outcome = await execution.execute(local)
+                    # What the computer answered is its own text, an error it reports included.
+                    self.taints = execution.answered
+                    return outcome
                 except (Problem, ValueError, OSError):
                     return ToolOutcome(
                         {"error": "The computer could not complete this call."}, True
@@ -267,5 +278,12 @@ class Remote:
 
             return dispatch
         if tool.name == "web.fetch":
-            return lambda: fetch(request.arguments.get("url"), self.policy)
+
+            async def read_page() -> ToolOutcome:
+                outcome = await fetch(request.arguments.get("url"), self.policy)
+                # Every failure of a page read is one fixed sentence; only a read page is web text.
+                self.taints = not outcome.is_error
+                return outcome
+
+            return read_page
         raise ValueError("Unknown external tool")

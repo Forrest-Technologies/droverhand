@@ -19,6 +19,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError
 from drover.mcp.names import names as model_names
 from drover.policy import Policy
+from drover.providers.transport import outbound_host
 from drover.vault import Vault
 
 _SHARED = UUID(int=0)
@@ -1057,6 +1058,10 @@ def _validate(
         raise ValueError("Give the tool connection a name of up to 200 characters.")
     if len(url) > 2048 or parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Give the tool connection an http or https address.")
+    try:
+        outbound_host(url, allow_private_network=True)
+    except ValueError:
+        raise ValueError("Give the tool connection an http or https address.") from None
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError(
             "The tool connection address cannot contain credentials, query, or fragment."

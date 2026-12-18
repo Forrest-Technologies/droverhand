@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import aiohttp
 
-from drover.providers.transport import JsonResponse, SecureTransport, ValidatedResolver
+from drover.providers.transport import JsonResponse, SecureTransport, guarded_connector
 
 _SIMLI_API = "https://api.simli.ai/"
 _SIMLI_SOCKET = "wss://api.simli.ai/compose/webrtc/p2p"
@@ -433,9 +433,7 @@ class _AiohttpSocket:
 
         redirects.on_request_redirect.append(refuse_redirect)
         session = aiohttp.ClientSession(
-            connector=aiohttp.TCPConnector(
-                resolver=ValidatedResolver(False), limit=4, limit_per_host=4
-            ),
+            connector=guarded_connector(False, limit=4, limit_per_host=4),
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=aiohttp.ClientTimeout(total=None, connect=15, sock_connect=15),
             trust_env=False,
