@@ -79,7 +79,21 @@ first send, Python reports the committed event sequence on a successful retry.
 With two pending secret requests, verify that ordinary approval fails,
 each cancellation records an untyped result, and a duplicate decision
 fails. The first cancellation leaves the screen reserved. The second
-releases it. This fixture covers one owner and one bot. It excludes
+releases it.
+
+Exercise each server's decision endpoint with two folder calls for a
+synthetic paired computer. A denial settles both calls without saving
+permission. An approval settles both and saves one folder permission.
+Compare both servers' reads after each decision. No computer receives a
+job during this comparison.
+
+The Python integration tests separately exercise screen consent, shared
+routines, revocation at dispatch and a call held by an independent rule.
+An approval for a private conversation cannot authorize shared work.
+A folder approval cannot authorize screen use. A call held by a rule
+retains its own card when another call receives permission.
+
+This fixture covers one owner and one bot. It excludes
 long-lived streams, provider calls, and latency. The default suite separately checks successful HTTP
 exchanges against the exported contracts. Its coverage report counts route
 observations by status. A refusal proves only the refusal case.

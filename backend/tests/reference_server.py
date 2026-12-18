@@ -518,6 +518,7 @@ async def compare_attention(
     )
     assert same_response(await dotnet.get(target), await py.get(target), 200)
     await compare_secret_cancellation(database, dotnet, py, space, run)
+    await compare_computer_decisions(database, dotnet, py, space, run)
 
 
 async def compare_secret_cancellation(
@@ -750,3 +751,81 @@ async def compare_retries(
     for path, payload in ((conflict, None), (messages, {"text": "Read only"})):
         first, second = await dotnet.post(path, json=payload), await py.post(path, json=payload)
         assert same_response(first, second, 409), (first.json(), second.json())
+
+
+async def compare_computer_decisions(
+    database: asyncpg.Connection[asyncpg.Record],
+    dotnet: httpx.AsyncClient,
+    py: httpx.AsyncClient,
+    space: str,
+    run: UUID,
+) -> None:
+    """Exercise both writers on isolated pairs of cards in one waiting tree."""
+    device = uuid4()
+    tool = await database.fetchval(
+        """SELECT id FROM tools WHERE name='local.run' AND source_kind='builtin'
+           AND space_id=(SELECT space_id FROM runs WHERE id=$1)""",
+        run,
+    )
+    assert tool
+    await database.execute(
+        """INSERT INTO connectors(id,space_id,audience_user_id,name,platform,credential_stamp,paired_at,last_seen_at)
+           SELECT $1,space_id,principal_user_id,'Desk','macos',$2,now(),now() FROM runs WHERE id=$3""",
+        device,
+        uuid4(),
+        run,
+    )
+    details = [
+        {"name": "computer", "text": "Desk"},
+        {
+            "name": "consent",
+            "text": "Synthetic and the bots it hands work to want to work on Desk for this conversation. They can run programs as you, in any folder, and what they read there can steer them.",
+        },
+    ]
+    for approved in (False, True):
+        for client in (dotnet, py):
+            calls = [uuid4(), uuid4()]
+            await database.execute(
+                """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,
+                       tool_name,arguments,status,is_error,started_at)
+                   SELECT id_value,r.space_id,r.principal_user_id,r.id,r.thread_id,$2,
+                       'local.run','{"computer":"Desk"}','pending_approval',false,now()
+                   FROM runs r CROSS JOIN unnest($1::uuid[]) id_value WHERE r.id=$3""",
+                calls,
+                tool,
+                run,
+            )
+            await database.execute(
+                """WITH r AS (UPDATE runs SET last_event_seq=last_event_seq+4 WHERE id=$1 RETURNING *)
+                   INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
+                   SELECT r.space_id,r.id,r.last_event_seq-4+2*(i.n-1)+step,r.id,r.thread_id,r.principal_user_id,
+                     CASE step WHEN 1 THEN 'tool.requested' ELSE 'tool.approval_requested' END,
+                     jsonb_build_object('toolCallId',i.id,'effect','allow','details',$3::jsonb)
+                   FROM r CROSS JOIN unnest($2::uuid[]) WITH ORDINALITY AS i(id,n)
+                   CROSS JOIN generate_series(1,2) step""",
+                run,
+                calls,
+                json.dumps(details),
+            )
+            answer = await client.post(
+                f"{space}/tool-calls/{calls[0]}/decision", json={"approved": approved}
+            )
+            assert answer.status_code == 200, (client is py, answer.status_code)
+            assert (
+                await database.fetchval(
+                    "SELECT count(*) FROM tool_calls WHERE id=ANY($1::uuid[]) AND status=$2",
+                    calls,
+                    "approved" if approved else "denied",
+                )
+                == 2
+            )
+            assert await database.fetchval(
+                "SELECT count(*) FROM connector_thread_approvals WHERE connector_id=$1 AND scope='folder'",
+                device,
+            ) == int(approved)
+            current = f"{space}/runs/{run}"
+            a, b = await dotnet.get(current), await py.get(current)
+            assert same_response(a, b, 200), differences(a.json(), b.json())
+            await database.execute(
+                "DELETE FROM connector_thread_approvals WHERE connector_id=$1", device
+            )
