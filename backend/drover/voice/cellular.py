@@ -6,7 +6,7 @@ import asyncio
 import re
 import unicodedata
 from collections.abc import AsyncIterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -16,7 +16,15 @@ from drover.connectors.auth import ConnectorAuthentication, ConnectorIdentity
 from drover.http import Problem
 from drover.policy import Policy
 from drover.voice.contracts import CellularPoll
-from drover.voice.protocols import CellularOffer, CellularSession
+from drover.voice.protocols import (
+    CellularOffer,
+    CellularSession,
+    PhoneCallDetails,
+    PhoneCallRequest,
+    PhoneCallTurn,
+    PlacedPhoneCall,
+)
+from drover.voice.tools import PhoneToolContext, PhoneToolError
 
 _E164 = re.compile(r"^\+[1-9][0-9]{7,14}$", re.ASCII)
 _PREMIUM_US = ("+1900", "+1976")
@@ -31,12 +39,24 @@ class Handset:
     ask_before_continuing: bool | None
 
 
+@dataclass(slots=True)
+class CellularCallState:
+    context: PhoneToolContext
+    offer: CellularOffer
+    created: datetime
+    status: str = "queued"
+    turns: list[PhoneCallTurn] = field(default_factory=list)
+    guidance: str | None = None
+    ended: datetime | None = None
+
+
 class CellularQueue:
     def __init__(self, policy: Policy) -> None:
         self._policy = policy
         self._phones: dict[UUID, tuple[Handset, datetime]] = {}
         self._offers: dict[UUID, CellularOffer] = {}
         self._signals: dict[UUID, asyncio.Event] = {}
+        self._calls: dict[UUID, CellularCallState] = {}
         self._lock = asyncio.Lock()
 
     async def poll(self, identity: ConnectorIdentity, body: CellularPoll) -> CellularOffer | None:
@@ -135,6 +155,101 @@ class CellularQueue:
             found = self._phones.get(identity.connector_id)
             return self._for(found[0]) if found and found[0].identity == identity else None
 
+    async def tool_ready(self, context: PhoneToolContext) -> bool:
+        async with self._lock:
+            self._prune()
+            return len(self._handsets(context.space, context.user)) == 1
+
+    async def tool_place(
+        self,
+        context: PhoneToolContext,
+        request: PhoneCallRequest,
+        connection: UUID,
+        model: str,
+        voice: str,
+    ) -> PlacedPhoneCall:
+        async with self._lock:
+            self._prune()
+            phones = self._handsets(context.space, context.user)
+            if len(phones) != 1:
+                raise PhoneToolError("Enable cellular calling on one paired Android phone.")
+            identity = phones[0].identity
+        offer = await self.place(
+            identity,
+            context.tool_call,
+            connection,
+            model,
+            voice,
+            request.phone_number,
+            minutes=request.max_duration_minutes,
+        )
+        async with self._lock:
+            if context.tool_call in self._calls:
+                self._offers.pop(identity.connector_id, None)
+                raise PhoneToolError("The phone call was already requested.")
+            self._calls[context.tool_call] = CellularCallState(context, offer, datetime.now(UTC))
+        return PlacedPhoneCall(_call_id(context.tool_call), "queued")
+
+    async def tool_guide(self, context: PhoneToolContext, call_id: str, guidance: str) -> None:
+        async with self._lock:
+            state = self._owned(context, call_id)
+            if state.status != "in_progress" or state.guidance is not None:
+                raise PhoneToolError("This call cannot accept guidance now.")
+            state.guidance = guidance
+
+    async def tool_read(self, context: PhoneToolContext, call_id: str) -> PhoneCallDetails:
+        async with self._lock:
+            state = self._owned(context, call_id)
+            duration = (
+                int(((state.ended or datetime.now(UTC)) - state.created).total_seconds())
+                if state.status != "queued"
+                else None
+            )
+            return PhoneCallDetails(
+                call_id,
+                state.status,
+                state.ended is not None,
+                duration,
+                None,
+                None,
+                tuple(state.turns),
+            )
+
+    async def connected(self, offer: CellularOffer) -> None:
+        async with self._lock:
+            state = self._calls.get(offer.request_id)
+            if state is not None and state.offer == offer and state.ended is None:
+                state.status = "in_progress"
+
+    async def append_turn(self, offer: CellularOffer, speaker: str, text: str) -> None:
+        async with self._lock:
+            state = self._calls.get(offer.request_id)
+            characters = sum(len(turn.text) for turn in state.turns) if state else 0
+            if (
+                state is not None
+                and state.offer == offer
+                and state.status == "in_progress"
+                and text.strip()
+                and characters <= 20_000
+            ):
+                state.turns.append(PhoneCallTurn(speaker, text.strip()[: 20_001 - characters]))
+
+    async def take_guidance(self, offer: CellularOffer) -> str | None:
+        async with self._lock:
+            state = self._calls.get(offer.request_id)
+            if state is None or state.offer != offer or state.status != "in_progress":
+                return None
+            guidance, state.guidance = state.guidance, None
+            return guidance
+
+    async def finished(self, offer: CellularOffer, *, failed: bool) -> None:
+        async with self._lock:
+            state = self._calls.get(offer.request_id)
+            if state is not None and state.offer == offer and state.ended is None:
+                state.status = "failed" if failed or state.status == "queued" else "completed"
+                state.guidance = None
+                state.ended = datetime.now(UTC)
+
     async def claim(
         self, identity: ConnectorIdentity, supplied: CellularOffer
     ) -> CellularOffer | None:
@@ -150,6 +265,26 @@ class CellularQueue:
         offer = self._offers.get(handset.identity.connector_id)
         return offer if offer and offer.verified_build == handset.build else None
 
+    def _handsets(self, space: UUID, user: UUID) -> list[Handset]:
+        return [
+            handset
+            for handset, _ in self._phones.values()
+            if handset.identity.space_id == space and handset.identity.user_id == user
+        ]
+
+    def _owned(self, context: PhoneToolContext, call_id: str) -> CellularCallState:
+        identifier = _call_identifier(call_id)
+        state = self._calls.get(identifier)
+        if (
+            state is None
+            or state.context.space != context.space
+            or state.context.user != context.user
+            or state.context.bot != context.bot
+            or state.context.thread != context.thread
+        ):
+            raise PhoneToolError("This cellular call is unavailable or its transcript expired.")
+        return state
+
     def _prune(self) -> None:
         now = datetime.now(UTC)
         for connector, (_, seen) in tuple(self._phones.items()):
@@ -159,6 +294,12 @@ class CellularQueue:
         for connector, offer in tuple(self._offers.items()):
             if datetime.fromisoformat(offer.expires_at) <= now:
                 self._offers.pop(connector, None)
+        for identifier, call in tuple(self._calls.items()):
+            if call.ended is not None and now - call.ended >= timedelta(minutes=30):
+                self._calls.pop(identifier, None)
+            elif call.ended is None and datetime.fromisoformat(call.offer.expires_at) <= now:
+                call.status = "failed" if call.status == "queued" else "completed"
+                call.ended = now
 
 
 def cellular_routes(
@@ -281,3 +422,18 @@ def _word(value: str, limit: int, name: str) -> str:
 
 def _limit(value: str) -> int:
     return 2_147_483_647 if value in {"NoLimit", "No limit"} else int(value)
+
+
+def _call_id(identifier: UUID) -> str:
+    return f"sim-{identifier.hex}"
+
+
+def _call_identifier(value: str) -> UUID:
+    if not value.startswith("sim-"):
+        raise PhoneToolError("This cellular call is unavailable or its transcript expired.")
+    try:
+        return UUID(hex=value[4:])
+    except ValueError:
+        raise PhoneToolError(
+            "This cellular call is unavailable or its transcript expired."
+        ) from None

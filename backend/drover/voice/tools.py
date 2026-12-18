@@ -207,15 +207,14 @@ class PhoneToolHandlers:
             if self._providers.get(str(row["kind"])) is not None
             and "calls" in self._providers[str(row["kind"])].capabilities
         ]
-        cellular = self._cellular is not None and await self._cellular.ready(context)
         if requested_kind == "cellular":
             if context.audience != context.user:
                 raise PhoneToolError(
                     "This phone's SIM is available only in a private conversation."
                 )
-            if not cellular:
+            if self._cellular is None:
                 raise PhoneToolError(
-                    "This phone's SIM is paused or unavailable. Set up cellular calling first."
+                    "Cellular calling is not connected to this worker."
                 )
             return PreparedPhoneTool(
                 "phone.call",
@@ -233,7 +232,7 @@ class PhoneToolHandlers:
             ]
             if not choices:
                 raise PhoneToolError(f"This space has no ready {requested_kind} phone connection.")
-        elif cellular:
+        elif self._cellular is not None:
             choices.append((None, None))
         if len(choices) != 1:
             if not choices:

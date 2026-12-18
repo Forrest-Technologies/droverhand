@@ -1,7 +1,9 @@
 """Prepare externally executed calls under the durable run lease."""
 
 import json
+import os
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import cast
 from uuid import UUID
 
@@ -18,6 +20,7 @@ from drover.mcp.names import names
 from drover.policy import Policy
 from drover.vault import Vault
 from drover.voice.providers import BlandPhoneProvider
+from drover.voice.relay import CellularRelayClient
 from drover.voice.tools import PHONE_TOOL_NAMES, PhoneToolContext, PhoneToolError, PhoneToolHandlers
 from drover.worker.ledger import Claim
 from drover.worker.web import fetch
@@ -128,8 +131,10 @@ class Remote:
             if not self.vault:
                 raise PhoneToolError("Phone credentials unavailable.")
             provider = BlandPhoneProvider()
+            socket_path = os.getenv("DROVER_CELLULAR_SOCKET")
+            cellular = CellularRelayClient(Path(socket_path)) if socket_path else None
             handlers = PhoneToolHandlers(
-                self.pool, self.vault, self.policy, {provider.kind: provider}
+                self.pool, self.vault, self.policy, {provider.kind: provider}, cellular
             )
             phone = await handlers.prepare(
                 work,

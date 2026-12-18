@@ -5,6 +5,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from pathlib import Path
 
 import asyncpg
 from fastapi import FastAPI, Request
@@ -63,6 +64,7 @@ from drover.voice.cellular import CellularQueue, cellular_routes
 from drover.voice.phone import phone_routes
 from drover.voice.providers import voice_providers_from_environment
 from drover.voice.realtime import realtime_providers
+from drover.voice.relay import CellularRelayServer
 from drover.voice.routes import voice_routes
 from drover.worker.commands import command_routes
 
@@ -79,7 +81,16 @@ def create_app(
     sandbox_provider: SandboxProvider | None = None,
 ) -> FastAPI:
     scheduler = SchedulerStatus()
-    realtime = realtime_providers(pool, vault, policy) if vault else None
+    cellular = CellularQueue(policy)
+    socket_path = os.getenv("DROVER_CELLULAR_SOCKET")
+    relay = (
+        CellularRelayServer(Path(socket_path), pool, cellular)
+        if vault and socket_path and policy.enabled("AllowPhoneCalls")
+        else None
+    )
+    realtime = (
+        realtime_providers(pool, vault, policy, cellular_observer=cellular) if vault else None
+    )
     voice = (
         replace(voice_providers_from_environment(), realtime=realtime.calls) if realtime else None
     )
@@ -88,7 +99,13 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             async with database_lifetime():
-                yield
+                if relay:
+                    await relay.start()
+                try:
+                    yield
+                finally:
+                    if relay:
+                        await relay.close()
         finally:
             if voice:
                 await voice.close()
@@ -176,7 +193,7 @@ def create_app(
         app.include_router(
             cellular_routes(
                 ConnectorAuthentication(pool, tickets),
-                CellularQueue(policy),
+                cellular,
                 realtime.cellular,
                 policy,
             )

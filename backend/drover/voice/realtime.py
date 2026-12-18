@@ -72,6 +72,16 @@ class QueryConnection(Protocol):
     async def fetch(self, query: str, *args: object) -> list[asyncpg.Record]: ...
 
 
+class CellularCallObserver(Protocol):
+    async def connected(self, offer: CellularOffer) -> None: ...
+
+    async def append_turn(self, offer: CellularOffer, speaker: str, text: str) -> None: ...
+
+    async def take_guidance(self, offer: CellularOffer) -> str | None: ...
+
+    async def finished(self, offer: CellularOffer, *, failed: bool) -> None: ...
+
+
 class RealtimeResolver:
     def __init__(self, pool: DatabasePool, vault: Vault, policy: Policy) -> None:
         self._pool = pool
@@ -206,9 +216,11 @@ class RealtimeCellularSession:
         self,
         resolver: RealtimeResolver,
         wire: RealtimeWireFactory | None = None,
+        observer: CellularCallObserver | None = None,
     ) -> None:
         self._resolver = resolver
         self._wire = wire or OpenAIRealtimeWire.open
+        self._observer = observer
 
     async def connect(
         self,
@@ -228,8 +240,19 @@ class RealtimeCellularSession:
             if not plan.max_seconds:
                 return
             yield b"\x04"
+            if self._observer is not None:
+                await self._observer.connected(offer)
+
+            async def observed() -> AsyncIterator[LiveCallInput]:
+                async for frame in incoming:
+                    if self._observer is not None:
+                        guidance = await self._observer.take_guidance(offer)
+                        if guidance:
+                            yield {"type": "guidance", "text": guidance}
+                    yield frame
+
             pending = bytearray()
-            async for output in _conversation(plan, incoming, self._wire, cellular=True):
+            async for output in _conversation(plan, observed(), self._wire, cellular=True):
                 if isinstance(output, bytes):
                     pending.extend(output)
                     while len(pending) >= _CELLULAR_FRAME_BYTES:
@@ -238,11 +261,27 @@ class RealtimeCellularSession:
                 elif output.get("type") == "person_started":
                     pending.clear()
                     yield b"\x01"
+                elif self._observer is not None and output.get("type") in {
+                    "person_said",
+                    "bot_said",
+                }:
+                    text = output.get("text")
+                    if isinstance(text, str):
+                        await self._observer.append_turn(
+                            offer,
+                            "user" if output["type"] == "person_said" else "assistant",
+                            text,
+                        )
             if pending:
                 pending.extend(b"\0" * (_CELLULAR_FRAME_BYTES - len(pending)))
                 yield bytes(pending)
         except (RealtimeUnavailable, ProviderError, ValueError, OSError, aiohttp.ClientError):
+            if self._observer is not None:
+                await self._observer.finished(offer, failed=True)
             return
+        finally:
+            if self._observer is not None:
+                await self._observer.finished(offer, failed=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,9 +294,13 @@ def realtime_providers(
     pool: DatabasePool,
     vault: Vault,
     policy: Policy,
+    cellular_observer: CellularCallObserver | None = None,
 ) -> RealtimeProviders:
     resolver = RealtimeResolver(pool, vault, policy)
-    return RealtimeProviders(RealtimeCallProvider(resolver), RealtimeCellularSession(resolver))
+    return RealtimeProviders(
+        RealtimeCallProvider(resolver),
+        RealtimeCellularSession(resolver, observer=cellular_observer),
+    )
 
 
 class RealtimeUnavailable(RuntimeError):
@@ -419,6 +462,8 @@ async def _conversation(
                         and output.get("type")
                         not in {
                             "person_started",
+                            "person_said",
+                            "bot_said",
                         }
                     ):
                         continue
@@ -470,6 +515,26 @@ async def _send_inputs(
             return
         if command == "interrupt":
             await wire.send({"type": "response.cancel", "event_id": "drover_interrupt"})
+        if command == "guidance":
+            guidance = item.get("text")
+            if isinstance(guidance, str) and 0 < len(guidance) <= 1_000:
+                await wire.send(
+                    {
+                        "type": "conversation.item.create",
+                        "item": {
+                            "type": "message",
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "input_text",
+                                    "text": "[PRIVATE OPERATOR GUIDANCE]\n"
+                                    + guidance
+                                    + "\n[/PRIVATE OPERATOR GUIDANCE]",
+                                }
+                            ],
+                        },
+                    }
+                )
 
 
 def _translate(event: Mapping[str, object], spoken: list[str]) -> tuple[LiveCallOutput, ...]:

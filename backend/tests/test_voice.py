@@ -1,8 +1,11 @@
 import asyncio
 import base64
+import os
+import tempfile
 from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI
 
@@ -34,6 +37,7 @@ from drover.voice.realtime import (
     RealtimePlan,
     RealtimeResolver,
 )
+from drover.voice.relay import CellularRelayClient, CellularRelayServer
 from drover.voice.tools import (
     PhoneToolContext,
     PhoneToolError,
@@ -342,3 +346,51 @@ async def test_phone_tool_authority_fails_closed_after_grant_revocation() -> Non
         assert "no longer authorized" in str(error)
     else:
         raise AssertionError("revoked phone grant should stop invocation")
+
+
+async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> None:
+    directory = Path(tempfile.mkdtemp(prefix="dh-relay-"))
+    path = directory / "cellular.sock"
+    queue = CellularQueue(DEFAULT)
+    connection = uuid4()
+
+    async def choice(context: PhoneToolContext) -> tuple[UUID, str, str]:
+        del context
+        return connection, "gpt-realtime", "alloy"
+
+    async def authorize(context: PhoneToolContext, command: str) -> None:
+        del context
+        assert command in {"ready", "place", "read"}
+
+    server = CellularRelayServer(
+        path,
+        cast(DatabasePool, object()),
+        queue,
+        choice,
+        authorize,
+    )
+    context = PhoneToolContext(uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4())
+    client = CellularRelayClient(path)
+    try:
+        await server.start()
+        try:
+            assert os.stat(path).st_mode & 0o777 == 0o600
+            assert not await client.ready(context)
+            identity = ConnectorIdentity(context.space, context.user, uuid4(), uuid4())
+            await queue.poll(identity, CellularPoll(build="verified", session=uuid4()))
+            assert await client.ready(context)
+            placed = await client.place(
+                context,
+                PhoneCallRequest("+14155550123", "ask for hours", None, 2, None),
+            )
+            assert placed.status == "queued"
+            pending = await queue.pending(identity)
+            assert pending is not None
+            assert pending.connection_id == connection
+            assert pending.destination == "+14155550123"
+            details = await client.get_call(context, placed.call_id)
+            assert details.status == "queued"
+        finally:
+            await server.close()
+    finally:
+        os.rmdir(directory)
