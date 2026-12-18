@@ -50,7 +50,7 @@ from drover.rules.routes import rule_routes
 from drover.runs.routes import run_routes
 from drover.runs.usage import usage_routes
 from drover.sandbox_secrets import sandbox_secret_routes
-from drover.sandboxes import SandboxProvider, sandbox_routes
+from drover.sandboxes import SandboxBroker, SandboxProvider, sandbox_routes
 from drover.schedules import schedule_routes
 from drover.schema import MIGRATION_IDS
 from drover.signins import signin_routes
@@ -173,7 +173,12 @@ def create_app(
         )
     )
     app.include_router(push_routes(auth, pool, policy, push))
-    app.include_router(connector_routes(auth, pool, tickets, policy, previews=previews))
+    screens = (
+        SandboxBroker(pool, vault, sandbox_provider, policy) if vault and sandbox_provider else None
+    )
+    app.include_router(
+        connector_routes(auth, pool, tickets, policy, previews=previews, screens=screens)
+    )
     app.include_router(space_routes(auth, pool))
     app.include_router(thread_routes(auth, pool, files, policy))
     app.include_router(version_routes(auth, pool))

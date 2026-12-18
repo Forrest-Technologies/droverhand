@@ -453,3 +453,82 @@ async def test_successful_provider_create_is_compensated_when_vault_store_fails(
         await database.fetchval("SELECT state FROM sandboxes WHERE owner_bot_id=$1", bot)
         == "destroyed"
     )
+
+
+async def test_handback_drains_screen_and_rejects_queued_input(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from test_connectors_postgres import FixedAuthentication
+    from test_connectors_postgres import _seed as seed_handover
+
+    from drover.connectors.routes import connector_routes
+    from drover.sandboxes import SandboxBroker
+    from drover.sandboxes.contracts import SandboxInput
+    from drover.sandboxes.runtime import SandboxRefusal
+
+    releasing, resume, checked = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class BlockingProvider(SyntheticProvider):
+        fail = True
+
+        async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+            if action["kind"] == "release_held":
+                if self.fail:
+                    raise OSError("Synthetic release failure")
+                releasing.set()
+                await resume.wait()
+            await super().input(handle, action)
+
+    class ObservedRuntime(SandboxRuntime):
+        async def _control_state(self, bot_id: UUID) -> tuple[UUID | None, list[UUID]]:
+            state = await super()._control_state(bot_id)
+            checked.set()
+            return state
+
+    seed = await seed_handover(database)
+    await database.execute(
+        """UPDATE bots SET sandbox_policy='private',
+             sandbox_settings='{"network":"off","desktop":true}'::jsonb WHERE id=$1""",
+        seed.bot,
+    )
+    provider = BlockingProvider()
+    vault = Vault([os.urandom(32)])
+    runtime = ObservedRuntime(app_pool, vault, provider, DEFAULT, seed.space, seed.owner)
+    await runtime.run(seed.bot, "echo synthetic")
+    await runtime.input(seed.bot, SandboxInput(kind="down", x=10, y=20), operator=True)
+    checked.clear()
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        connector_routes(
+            FixedAuthentication(Identity(seed.owner, uuid4(), "owner")),
+            app_pool,
+            Tickets([Fernet.generate_key()]),
+            screens=SandboxBroker(app_pool, vault, provider, DEFAULT),
+        )
+    )
+    path = f"/api/spaces/{seed.space}/tool-calls/{seed.call}/handback"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://test"
+    ) as client:
+        failure = await client.post(path, json={"done": True})
+        assert failure.status_code == 409 and "mouse button" in failure.json()["title"]
+        assert (
+            await database.fetchval("SELECT status FROM tool_calls WHERE id=$1", seed.call)
+            == "pending_approval"
+        )
+        provider.fail = False
+        async with asyncio.timeout(10):
+            returning = asyncio.create_task(client.post(path, json={"done": True}))
+            await releasing.wait()
+            pending = asyncio.create_task(
+                runtime.input(seed.bot, SandboxInput(kind="click", x=2, y=4), operator=True)
+            )
+            await checked.wait()
+            resume.set()
+            assert (await returning).status_code == 200
+            with pytest.raises(SandboxRefusal, match="screen changed"):
+                await pending
+        assert [action["kind"] for action in provider.inputs] == ["down", "release_held"]
+        assert (await client.post(path, json={"done": True})).status_code == 409
+        assert len(provider.inputs) == 2

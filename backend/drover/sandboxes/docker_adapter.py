@@ -48,26 +48,27 @@ _KILL = (
     'p=$(cat "/run/drover/$0.pid" 2>/dev/null) && [ -n "$p" ] || exit 0; '
     'kill -s KILL -- "-$p" 2>/dev/null; rm -f "/run/drover/$0.pid"; exit 0'
 )
+_RELEASE_HELD = """
+for button in 1 2 3; do
+  file="/run/drover/pointer-$button.pid"
+  [ -e "$file" ] || continue
+  xdotool mouseup "$button" || exit 1
+  rm -f -- "$file" || exit 1
+done
+"""
+# Start the independent release before sending input. Keep the marker on a
+# failed lift so handback can retry. A replaced marker disarms an old timer.
 _POINTER_DOWN = """
 file="/run/drover/pointer-$3.pid"
-if [ -s "$file" ]; then
-  old=$(cat "$file")
-  case "$old" in ''|*[!0-9]*) ;; *) kill -- "$old" 2>/dev/null || true ;; esac
-fi
-xdotool mousemove "$1" "$2" mousedown "$3" || exit $?
-setsid bash -c 'sleep 15; [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0; DISPLAY=:0 xdotool mouseup "$1"; rm -f -- "$2"' bash "$3" "$file" \
+setsid bash -c 'sleep 15; [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0; DISPLAY=:0 xdotool mouseup "$1" && rm -f -- "$2"' bash "$3" "$file" \
   </dev/null >/dev/null 2>&1 &
-printf '%s' "$!" > "$file"
+printf '%s' "$!" > "$file" || exit 1
+exec xdotool mousemove "$1" "$2" mousedown "$3"
 """
 _POINTER_UP = """
 file="/run/drover/pointer-$1.pid"
-if [ -s "$file" ]; then
-  old=$(cat "$file")
-  case "$old" in ''|*[!0-9]*) ;; *) kill -- "$old" 2>/dev/null || true ;; esac
-fi
-rm -f -- "$file"
 shift
-exec xdotool "$@"
+xdotool "$@" && rm -f -- "$file"
 """
 _KEY_SYMBOLS = {
     "alt": "Alt_L",
@@ -977,6 +978,8 @@ def _proxy_environment(identifier: UUID, token: str, port: int) -> tuple[str, ..
 def _desktop_command(action: Mapping[str, object]) -> Command:
     kind = action["kind"]
     display = {"DISPLAY": ":0"}
+    if kind == "release_held":
+        return Command("/bin/bash", ("-c", _RELEASE_HELD), 10, environment=display)
     if kind == "click":
         repeat = ("--repeat", "2") if action.get("twice") else ()
         args = (

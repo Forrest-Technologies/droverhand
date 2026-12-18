@@ -145,7 +145,7 @@ def sandbox_routes(
     async def send_input(
         request: Request, space_id: UUID, bot_id: UUID, body: SandboxInput
     ) -> None:
-        await answer((await runtime(request, space_id)).input(bot_id, body))
+        await answer((await runtime(request, space_id)).input(bot_id, body, operator=True))
 
     @router.post("/commands")
     async def command(

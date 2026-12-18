@@ -18,6 +18,7 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.policy import Policy
+from drover.runs.screen import HANDOVERS
 from drover.sandboxes.contracts import SandboxInput
 from drover.sandboxes.limits import sandbox_file_bytes
 from drover.sandboxes.protocol import (
@@ -303,14 +304,88 @@ class SandboxRuntime:
             await self._used(row["id"])
         return picture
 
-    async def input(self, bot_id: UUID, body: SandboxInput) -> None:
+    async def _held_screen(self, call: UUID) -> tuple[UUID, Handle] | None:
+        async with self._scope().begin() as work:
+            bot_id = await work.connection.fetchval(
+                """SELECT r.bot_id FROM tool_calls c JOIN runs r ON r.id=c.run_id
+                   JOIN runs root ON root.id=r.root_run_id JOIN threads t ON t.id=c.thread_id
+                   JOIN memberships m ON m.space_id=r.space_id AND m.user_id=$2
+                   WHERE c.id=$1 AND c.tool_name=ANY($3::text[]) AND c.status='pending_approval'
+                     AND (r.principal_user_id=$2 OR m.role IN ('owner','admin'))
+                     AND root.status='waiting' AND root.cancel_requested_at IS NULL
+                     AND r.cancel_requested_at IS NULL""",
+                call,
+                self._user,
+                list(HANDOVERS),
+            )
+            if not bot_id:
+                return None
+            _, owner = await _bot_and_owner(work, bot_id)
+            row = await _live(work, owner["id"])
+            if row is None:
+                return None
+            if row["state"] != "running":
+                raise SandboxRefusal(409, "The sandbox is not running.")
+            return row["id"], await self._handle(work, row)
+
+    @asynccontextmanager
+    async def handback(self, call: UUID) -> AsyncIterator[None]:
+        """Hold the same cross-process gate as desktop input until the decision commits."""
+        screen = await self._held_screen(call)
+        if screen is None:
+            yield
+            return
+        async with sandbox_operation(self._pool, self._space, screen[0]):
+            current = await self._held_screen(call)
+            if current is None or current[0] != screen[0]:
+                raise SandboxRefusal(409, "This call is no longer waiting for an answer.")
+            try:
+                await self._call(
+                    self._provider_required().input(current[1], {"kind": "release_held"})
+                )
+            except SandboxRefusal as error:
+                raise SandboxRefusal(
+                    409,
+                    "A mouse button on this screen could not be let go of, so the screen was not handed back. "
+                    "Try again, or rebuild the sandbox.",
+                ) from error
+            yield
+
+    async def _control_state(self, bot_id: UUID) -> tuple[UUID | None, list[UUID]]:
+        async with self._scope().begin() as work:
+            role = await work.connection.fetchval(
+                "SELECT role FROM memberships WHERE user_id=$1 AND space_id=$2",
+                self._user,
+                self._space,
+            )
+            if role not in {"owner", "admin"}:
+                raise SandboxRefusal(
+                    403, "Owners and admins of this space use its bots' sandboxes."
+                )
+            _, owner = await _bot_and_owner(work, bot_id)
+            live = await _live(work, owner["id"])
+            pending = await work.connection.fetch(
+                """SELECT c.id FROM tool_calls c JOIN runs r ON r.id=c.run_id
+                   WHERE r.bot_id=$1 AND c.status='pending_approval'
+                    AND c.tool_name=ANY($2::text[]) ORDER BY c.id""",
+                bot_id,
+                list(HANDOVERS),
+            )
+            return (live["id"] if live else None, [r["id"] for r in pending])
+
+    async def input(self, bot_id: UUID, body: SandboxInput, *, operator: bool = False) -> None:
         action = _input_action(body)
+        before = await self._control_state(bot_id) if operator else None
         row, handle = await self._acquire(bot_id, create=False)
         if row is None or handle is None:
             raise SandboxRefusal(
                 409, "This bot has no sandbox yet. Run a command in the terminal to start one."
             )
         async with sandbox_operation(self._pool, self._space, row["id"]):
+            if before is not None and (
+                before[0] != row["id"] or await self._control_state(bot_id) != before
+            ):
+                raise SandboxRefusal(409, "The screen changed while this input was waiting.")
             if row["state"] == "paused":
                 handle = await self._call(
                     self._provider_required().resume(handle, await self._idle(bot_id))

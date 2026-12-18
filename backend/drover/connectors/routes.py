@@ -31,6 +31,8 @@ from drover.runs.contracts import RunSummary
 from drover.runs.repository import PERSONAL_TOOLS, Runs
 from drover.runs.screen import HANDOVERS, release_screen
 from drover.runs.signals import notify_decision
+from drover.sandboxes.broker import SandboxBroker
+from drover.sandboxes.runtime import SandboxRefusal
 from drover.spaces import lock_membership, require_space
 
 
@@ -42,6 +44,7 @@ def connector_routes(
     *,
     previews: ScreenPreviews | None = None,
     broker: ConnectorBroker | None = None,
+    screens: SandboxBroker | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
     pictures = previews or ScreenPreviews()
@@ -211,7 +214,17 @@ def connector_routes(
         identity = await auth.require(request)
         if not space_id.int:
             raise Problem(404)
-        user_id = identity.user_id
+        if screens and body is not None:
+            try:
+                async with screens.for_user(space_id, identity.user_id).handback(call_id):
+                    return await settle(space_id, call_id, body, identity.user_id)
+            except SandboxRefusal as error:
+                raise Problem(error.status, str(error)) from error
+        return await settle(space_id, call_id, body, identity.user_id)
+
+    async def settle(
+        space_id: UUID, call_id: UUID, body: ToolHandbackRequest | None, user_id: UUID
+    ) -> RunSummary:
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user_id)).begin() as work:
             role = await lock_membership(work, space_id, user_id)
             located = await work.connection.fetchrow(

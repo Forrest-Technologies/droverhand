@@ -409,7 +409,11 @@ def test_pointer_hold_has_process_independent_safety_release() -> None:
     assert "sleep 15" in down.arguments[1]
     assert "/run/drover/pointer-$3.pid" in down.arguments[1]
     assert up.timeout_seconds == 10
-    assert "kill --" in up.arguments[1]
+    assert down.arguments[1].index("printf") < down.arguments[1].index("mousedown")
+    assert 'xdotool "$@" && rm' in up.arguments[1]
+    release = _desktop_command({"kind": "release_held"})
+    assert "for button in 1 2 3" in release.arguments[1]
+    assert 'xdotool mouseup "$button" || exit 1' in release.arguments[1]
 
 
 async def test_adapter_requests_cross_the_real_gate_policy() -> None:
