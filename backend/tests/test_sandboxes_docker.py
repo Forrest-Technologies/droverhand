@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping
+from datetime import UTC, datetime
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -105,6 +106,56 @@ class AmbiguousCreateGate(FakeEngineGate):
         return await super().request(method, path, body)
 
 
+class NetworkGate(FakeEngineGate):
+    def __init__(self) -> None:
+        super().__init__()
+        self.server_id = "b" * 64
+        self.networks: dict[str, dict[str, Any]] = {}
+
+    async def request(
+        self, method: str, path: str, body: Mapping[str, object] | None = None
+    ) -> EngineReply:
+        self.requests.append((method, path, body))
+        if method == "GET" and path.endswith("/containers/drover/json"):
+            return EngineReply(200, json.dumps({"Id": self.server_id}).encode())
+        if method == "GET" and "/networks?filters=" in path:
+            return EngineReply(200, json.dumps(list(self.networks.values())).encode())
+        if method == "GET" and "/networks/" in path:
+            name = path.rsplit("/", 1)[-1]
+            found = self.networks.get(name)
+            return EngineReply(200 if found else 404, json.dumps(found or {}).encode())
+        if method == "POST" and path.endswith("/networks/create"):
+            assert body is not None
+            name = cast(str, body["Name"])
+            self.networks[name] = {
+                "Name": name,
+                "Driver": body["Driver"],
+                "Internal": body["Internal"],
+                "Labels": body["Labels"],
+                "IPAM": body["IPAM"],
+                "Containers": {},
+            }
+            return EngineReply(201, b"{}")
+        if method == "POST" and path.endswith("/connect"):
+            assert body is not None
+            name = path.rsplit("/", 2)[-2]
+            self.networks[name]["Containers"][cast(str, body["Container"])] = {}
+            return EngineReply(200, b"{}")
+        if method == "POST" and path.endswith("/disconnect"):
+            assert body is not None
+            name = path.rsplit("/", 2)[-2]
+            self.networks[name]["Containers"].pop(cast(str, body["Container"]), None)
+            return EngineReply(200, b"{}")
+        if method == "DELETE" and "/networks/" in path:
+            self.networks.pop(path.rsplit("/", 1)[-1], None)
+            return EngineReply(204, b"")
+        reply = await super().request(method, path, body)
+        if method == "POST" and "/containers/create?name=" in path:
+            assert self.container is not None and body is not None
+            self.container["HostConfig"] = body["HostConfig"]
+        return reply
+
+
 async def test_docker_adapter_uses_only_gate_allowlisted_shapes() -> None:
     gate = FakeEngineGate()
     provider = DockerSandboxProvider(gate, DockerSettings(desktop_image=""))
@@ -137,6 +188,118 @@ def test_docker_factory_is_disabled_without_gate_and_injectable_for_tests() -> N
     assert docker_provider_from_environment(lambda _: None) is None
     gate = FakeEngineGate()
     assert docker_provider_from_environment(lambda _: None, transport=gate) is not None
+
+
+@pytest.mark.parametrize("access", ["allowlist", "open"])
+async def test_networked_sandbox_reaches_only_injected_egress_proxy(access: str) -> None:
+    gate = NetworkGate()
+    issued: list[UUID] = []
+
+    def issue(identifier: UUID) -> str:
+        issued.append(identifier)
+        return "opaque-egress-token"
+
+    provider = DockerSandboxProvider(
+        gate,
+        DockerSettings(desktop_image="", egress_port=8080),
+        issue,
+    )
+    key = uuid4()
+    spec = Spec(
+        uuid4(),
+        uuid4(),
+        key,
+        access,
+        ("example.test",),
+        None,
+        False,
+        2,
+        512,
+        300,
+        {"HTTP_PROXY": "http://untrusted.test", "SAFE_SETTING": "yes"},
+    )
+    with pytest.raises(DockerAdapterError):
+        await provider.create(spec)
+    assert await provider.settle()
+    assert provider.capabilities.networks == frozenset({"off", "allowlist", "open"})
+    assert provider.capabilities.can_lock_egress
+
+    handle = await provider.create(spec)
+    network = f"drover-net-{key.hex}"
+    create_network = next(
+        body for method, path, body in gate.requests if path.endswith("/networks/create")
+    )
+    assert create_network is not None
+    assert bodies.network_create(json.dumps(create_network).encode()) is None
+    connect = next(body for method, path, body in gate.requests if path.endswith("/connect"))
+    assert connect is not None
+    assert bodies.network_connect(json.dumps(connect).encode(), GateSettings()) is None
+    create = next(body for method, path, body in gate.requests if "/containers/create" in path)
+    assert create is not None
+    host = cast(dict[str, object], create["HostConfig"])
+    assert host["NetworkMode"] == network
+    environment = cast(list[str], create["Env"])
+    expected = f"http://sbx-{key}:opaque-egress-token@drover-egress:8080"
+    assert f"HTTPS_PROXY={expected}" in environment
+    assert "SAFE_SETTING=yes" in environment
+    assert not any("untrusted.test" in item for item in environment)
+    assert not any("example.test" in item for item in environment)
+    assert issued == [key]
+    assert "opaque-egress-token" not in json.dumps(create["Labels"])
+    await provider.destroy(handle)
+    assert network not in gate.networks
+
+
+async def test_network_settler_repairs_live_and_removes_leftover_networks() -> None:
+    gate = NetworkGate()
+    live_key, stale_key = uuid4(), uuid4()
+    live = f"drover-net-{live_key.hex}"
+    stale = f"drover-net-{stale_key.hex}"
+    gate.networks[live] = {
+        "Name": live,
+        "Driver": "bridge",
+        "Internal": True,
+        "Labels": {"drover.managed": "true", "drover.key": str(live_key)},
+        "IPAM": {"Config": [{"Subnet": "10.213.0.0/29"}]},
+        "Containers": {"c" * 64: {}},
+    }
+    gate.networks[stale] = {
+        "Name": stale,
+        "Driver": "bridge",
+        "Internal": True,
+        "Labels": {"drover.managed": "true", "drover.key": str(stale_key)},
+        "IPAM": {"Config": [{"Subnet": "10.213.0.8/29"}]},
+        "Containers": {gate.server_id: {}},
+    }
+    provider = DockerSandboxProvider(
+        gate, DockerSettings(desktop_image="", egress_port=8080), lambda _: "token"
+    )
+    assert await provider.settle()
+    assert gate.server_id in gate.networks[live]["Containers"]
+    assert stale not in gate.networks
+
+
+async def test_network_settler_keeps_another_process_recent_creation() -> None:
+    gate = NetworkGate()
+    key = uuid4()
+    name = f"drover-net-{key.hex}"
+    gate.networks[name] = {
+        "Name": name,
+        "Driver": "bridge",
+        "Internal": True,
+        "Labels": {
+            "drover.managed": "true",
+            "drover.key": str(key),
+            "drover.created": datetime.now(UTC).isoformat(),
+        },
+        "IPAM": {"Config": [{"Subnet": "10.213.0.16/29"}]},
+        "Containers": {gate.server_id: {}},
+    }
+    provider = DockerSandboxProvider(
+        gate, DockerSettings(desktop_image="", egress_port=8080), lambda _: "token"
+    )
+    assert await provider.settle()
+    assert name in gate.networks
 
 
 async def test_refused_container_create_removes_its_owned_volume() -> None:
@@ -224,6 +387,59 @@ async def test_adapter_requests_cross_the_real_gate_policy() -> None:
     first, container = next(item for item in seen if "/containers/create?name=" in item[0])
     name = first.partition("?name=")[2].partition(" ")[0]
     assert bodies.container_create(container, name, GateSettings()) is None
+
+
+async def test_networked_lifecycle_crosses_real_gate_policy() -> None:
+    engine = NetworkGate()
+
+    async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head, body = await _read_request(reader)
+        request = head.partition(b"\r\n")[0].decode("ascii")
+        method, target, _ = request.split(" ", 2)
+        payload = json.loads(body) if body else None
+        reply = await engine.request(method, target, payload)
+        phrase = {
+            200: "OK",
+            201: "Created",
+            204: "No Content",
+            404: "Not Found",
+        }[reply.status]
+        writer.write(
+            f"HTTP/1.1 {reply.status} {phrase}\r\nContent-Length: {len(reply.body)}\r\nConnection: close\r\n\r\n".encode()
+            + reply.body
+        )
+        await writer.drain()
+        writer.close()
+
+    upstream_server = await asyncio.start_server(upstream, "127.0.0.1", 0)
+    upstream_port = cast(tuple[str, int], upstream_server.sockets[0].getsockname())[1]
+
+    async def open_upstream() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        return await asyncio.open_connection("127.0.0.1", upstream_port)
+
+    gate_server = await _serve_gate(GateServer(GateSettings(), open_upstream))
+    gate_port = cast(tuple[str, int], gate_server.sockets[0].getsockname())[1]
+    provider = DockerSandboxProvider(
+        EngineGateTransport(f"http://127.0.0.1:{gate_port}"),
+        DockerSettings(desktop_image="", egress_port=8080),
+        lambda _: "opaque-token",
+    )
+    key = uuid4()
+    try:
+        assert await provider.settle()
+        handle = await provider.create(
+            Spec(uuid4(), uuid4(), key, "allowlist", ("example.test",), None, False, 2, 512, 300)
+        )
+        await provider.destroy(handle)
+    finally:
+        await provider.close()
+        gate_server.close()
+        upstream_server.close()
+        await gate_server.wait_closed()
+        await upstream_server.wait_closed()
+    assert any(path.endswith("/networks/create") for _, path, _ in engine.requests)
+    assert any(path.endswith("/connect") for _, path, _ in engine.requests)
+    assert f"drover-net-{key.hex}" not in engine.networks
 
 
 async def _read_request(reader: asyncio.StreamReader) -> tuple[bytes, bytes]:

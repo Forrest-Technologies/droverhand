@@ -7,16 +7,22 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import struct
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 import aiohttp
 
+from drover.sandboxes.docker_networks import (
+    DockerNetworkSettler,
+    NetworkError,
+    NetworkTransport,
+)
 from drover.sandboxes.protocol import (
     Capabilities,
     Command,
@@ -30,6 +36,9 @@ from drover.sandboxes.protocol import (
 _API = "/v1.47"
 _MAX_REPLY = 4 * 1024 * 1024
 _MAX_FRAME = 1024 * 1024
+_PROXY_NAMES = frozenset(
+    {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy"}
+)
 _WRAP = (
     'mkdir -p /run/drover && echo $$ > "/run/drover/$0.pid" && '
     '{ "$@"; code=$?; rm -f "/run/drover/$0.pid"; exit $code; }'
@@ -232,6 +241,9 @@ class DockerSettings:
     desktop_shared_memory_mb: int = 512
     cpus: int = 2
     pids: int = 1024
+    egress_port: int = 0
+    server_container: str = "drover"
+    subnet: str = "10.213.0.0/16"
 
     def __post_init__(self) -> None:
         if (
@@ -242,27 +254,58 @@ class DockerSettings:
             or self.cpus < 1
             or self.pids < 16
             or not self.user
+            or not 0 <= self.egress_port <= 65535
         ):
             raise ValueError("The Docker sandbox resource settings are invalid.")
+
+
+type EgressIssuer = Callable[[UUID], str]
 
 
 class DockerSandboxProvider:
     kind = "docker"
 
-    def __init__(self, transport: EngineTransport, settings: DockerSettings) -> None:
+    def __init__(
+        self,
+        transport: EngineTransport,
+        settings: DockerSettings,
+        issue_egress: EgressIssuer | None = None,
+    ) -> None:
         self._engine = transport
         self._settings = settings
-        self.capabilities = Capabilities(
-            desktop=bool(settings.desktop_image),
-            networks=frozenset({"off"}),
+        self._issue_egress = issue_egress
+        self._networks = DockerNetworkSettler(
+            cast("NetworkTransport", transport),
+            server_container=settings.server_container,
+            subnet=settings.subnet,
+            egress_port=settings.egress_port,
+        )
+        self.capabilities = self._capabilities(False)
+        self._create_lock = asyncio.Lock()
+        self._recent: dict[str, str] = {}
+
+    def _capabilities(self, networked: bool) -> Capabilities:
+        return Capabilities(
+            desktop=bool(self._settings.desktop_image),
+            networks=(frozenset({"off", "allowlist", "open"}) if networked else frozenset({"off"})),
             pause_keeps_processes=False,
             pauses_on_own=False,
             hard_boundary=False,
             cpu_at_create=True,
             memory_at_create=True,
+            can_lock_egress=networked,
         )
-        self._create_lock = asyncio.Lock()
-        self._recent: dict[str, str] = {}
+
+    async def settle(self) -> bool:
+        try:
+            networked = self._issue_egress is not None and await self._networks.settle()
+        except NetworkError as failure:
+            self.capabilities = self._capabilities(False)
+            raise DockerAdapterError(
+                "The sandbox egress networks could not be settled."
+            ) from failure
+        self.capabilities = self._capabilities(networked)
+        return networked
 
     async def check(self) -> None:
         await self._expect(await self._engine.request("GET", "/_ping"), {200})
@@ -273,22 +316,41 @@ class DockerSandboxProvider:
             await close()
 
     async def create(self, spec: Spec) -> Handle:
-        if spec.network != "off":
-            raise DockerAdapterError("This Docker adapter has no egress broker configured.")
+        if spec.network not in self.capabilities.networks:
+            raise DockerAdapterError("This Docker adapter cannot provide that network setting.")
         if spec.desktop and not self._settings.desktop_image:
             raise DockerAdapterError("This server has no desktop sandbox image.")
         name = _name(spec.idempotency_key)
         async with self._create_lock:
+            network = None
+            if spec.network != "off":
+                if self._issue_egress is None:
+                    raise DockerAdapterError("The sandbox egress broker is unavailable.")
+                try:
+                    network = await self._networks.ensure(name, spec.idempotency_key)
+                except NetworkError as failure:
+                    raise DockerAdapterError(
+                        "The sandbox egress network could not be prepared."
+                    ) from failure
             existing = await self._inspect(name)
             if existing is not None:
                 token = self._recent.get(name)
-                if token and _matches(existing, spec.space_id, spec.group_id, token):
+                if (
+                    token
+                    and _matches(existing, spec.space_id, spec.group_id, token)
+                    and _network_mode(existing) == (network or "none")
+                ):
                     return Handle(name, spec.space_id, spec.group_id, token)
                 raise DockerAdapterError("A sandbox with this creation key already exists.")
             token = secrets.token_urlsafe(32)
             labels = _labels(spec, token)
             await self._ensure_volume(name, spec, token, labels)
-            await self._ensure_container(name, spec, token, labels)
+            try:
+                await self._ensure_container(name, spec, token, labels, network)
+            except BaseException:
+                if network is not None:
+                    await self._networks.remove(name)
+                raise
             handle = Handle(name, spec.space_id, spec.group_id, token)
             await self._ensure_started(handle)
             self._recent[name] = token
@@ -352,6 +414,7 @@ class DockerSandboxProvider:
         ):
             raise DockerAdapterError("The sandbox volume identity did not match its record.")
         await self._remove_volume(handle.provider_id)
+        await self._networks.remove(handle.provider_id)
         self._recent.pop(handle.provider_id, None)
 
     async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
@@ -481,12 +544,13 @@ class DockerSandboxProvider:
         spec: Spec,
         token: str,
         labels: Mapping[str, str],
+        network: str | None,
     ) -> None:
         try:
             created = await self._engine.request(
                 "POST",
                 f"{_API}/containers/create?name={name}",
-                self._profile(spec, name, labels),
+                self._profile(spec, name, labels, network),
             )
         except BaseException:
             found = await self._inspect(name)
@@ -596,7 +660,13 @@ class DockerSandboxProvider:
         if reply.status not in allowed:
             raise DockerAdapterError("The sandbox engine refused the request.")
 
-    def _profile(self, spec: Spec, name: str, labels: Mapping[str, str]) -> dict[str, object]:
+    def _profile(
+        self,
+        spec: Spec,
+        name: str,
+        labels: Mapping[str, str],
+        network: str | None,
+    ) -> dict[str, object]:
         memory_mb = spec.memory_mb or self._settings.memory_mb
         if spec.desktop:
             memory_mb = max(memory_mb, self._settings.desktop_memory_mb)
@@ -608,7 +678,7 @@ class DockerSandboxProvider:
             "CapDrop": ["ALL"],
             "SecurityOpt": ["no-new-privileges"],
             "ReadonlyRootfs": True,
-            "NetworkMode": "none",
+            "NetworkMode": network or "none",
             "Init": True,
             "Privileged": False,
             "Tmpfs": {
@@ -622,6 +692,21 @@ class DockerSandboxProvider:
             host["Runtime"] = self._settings.runtime
         if spec.desktop:
             host["ShmSize"] = self._settings.desktop_shared_memory_mb * 1024 * 1024
+        environment = [
+            f"{key}={value}"
+            for key, value in spec.environment.items()
+            if key not in _PROXY_NAMES and key != "HOME"
+        ]
+        if network is not None:
+            if self._issue_egress is None:
+                raise DockerAdapterError("The sandbox egress broker is unavailable.")
+            environment.extend(
+                _proxy_environment(
+                    spec.idempotency_key,
+                    self._issue_egress(spec.idempotency_key),
+                    self._settings.egress_port,
+                )
+            )
         return {
             "Image": spec.image
             or (self._settings.desktop_image if spec.desktop else self._settings.image),
@@ -629,7 +714,7 @@ class DockerSandboxProvider:
             "Cmd": ["tail", "-f", "/dev/null"],
             "Env": [
                 "HOME=/home/user",
-                *[f"{name}={value}" for name, value in spec.environment.items()],
+                *environment,
             ],
             "Labels": dict(labels),
             "HostConfig": host,
@@ -693,6 +778,12 @@ def _running(container: Mapping[str, Any]) -> bool:
     return isinstance(state, dict) and state.get("Running") is True
 
 
+def _network_mode(container: Mapping[str, Any]) -> str | None:
+    host = container.get("HostConfig")
+    value = host.get("NetworkMode") if isinstance(host, dict) else None
+    return value if isinstance(value, str) else None
+
+
 def _volume_matches(volume: Mapping[str, Any], space: UUID, group: UUID, token: str) -> bool:
     labels = volume.get("Labels")
     expected = hashlib.sha256(token.encode()).hexdigest()
@@ -703,6 +794,20 @@ def _volume_matches(volume: Mapping[str, Any], space: UUID, group: UUID, token: 
         and labels.get("drover.group") == str(group)
         and isinstance(found, str)
         and hmac.compare_digest(found, expected)
+    )
+
+
+def _proxy_environment(identifier: UUID, token: str, port: int) -> tuple[str, ...]:
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,4096}", token, re.ASCII) is None or not 1 <= port <= 65535:
+        raise DockerAdapterError("The sandbox egress credential was invalid.")
+    proxy = f"http://sbx-{identifier}:{token}@drover-egress:{port}"
+    return (
+        f"HTTPS_PROXY={proxy}",
+        f"HTTP_PROXY={proxy}",
+        f"https_proxy={proxy}",
+        f"http_proxy={proxy}",
+        "NO_PROXY=localhost,127.0.0.1",
+        "no_proxy=localhost,127.0.0.1",
     )
 
 
@@ -835,6 +940,7 @@ def _coordinate(action: Mapping[str, object], name: str) -> int:
 def docker_provider_from_environment(
     read: Callable[[str], str | None] = os.environ.get,
     transport: EngineTransport | None = None,
+    issue_egress: EgressIssuer | None = None,
 ) -> DockerSandboxProvider | None:
     address = read("DROVER_ENGINE_GATE_URL")
     if transport is None and (address is None or not address.strip()):
@@ -851,10 +957,14 @@ def docker_provider_from_environment(
         desktop_shared_memory_mb=_integer(read("DROVER_SANDBOX_DESKTOP_SHM_MB"), 512),
         cpus=_integer(read("DROVER_SANDBOX_CPUS"), 2),
         pids=_integer(read("DROVER_SANDBOX_PIDS"), 1024),
+        egress_port=_port(read("DROVER_EGRESS_PORT")),
+        server_container=(read("DROVER_SERVER_CONTAINER") or "drover").strip(),
+        subnet=(read("DROVER_SANDBOX_SUBNET") or "10.213.0.0/16").strip(),
     )
     return DockerSandboxProvider(
         transport or EngineGateTransport(address or ""),
         settings,
+        issue_egress,
     )
 
 
@@ -863,3 +973,10 @@ def _integer(value: str | None, fallback: int) -> int:
         return fallback
     parsed = int(value)
     return parsed if parsed > 0 else fallback
+
+
+def _port(value: str | None) -> int:
+    if value is None or not value.isascii() or not value.isdigit():
+        return 0
+    parsed = int(value)
+    return parsed if 1 <= parsed <= 65535 else 0

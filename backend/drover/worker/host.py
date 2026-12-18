@@ -13,7 +13,8 @@ from drover.memory.honcho import Honcho
 from drover.memory.retry import ForgetRetry
 from drover.push.channel import Channel
 from drover.push.jobs import PushQueue
-from drover.sandboxes import SandboxBroker, SandboxSweeper, docker_provider_from_environment
+from drover.sandboxes import SandboxBroker, SandboxSweeper
+from drover.sandboxes.host import sandbox_host
 from drover.schedules import InitiativeDispatcher, ScheduleDispatcher
 from drover.status import CHANNEL
 from drover.worker.feed import MemoryFeed
@@ -35,10 +36,10 @@ async def periodic(job: Callable[[], Awaitable[object]], interval: float) -> Non
 async def serve(runtime: Runtime) -> None:
     cleanup = UploadCleanup(runtime.pool, FileSettings.from_environment())
     async with AsyncExitStack() as resources, asyncio.TaskGroup() as tasks:
-        provider = docker_provider_from_environment()
+        provider = await resources.enter_async_context(
+            sandbox_host(runtime.pool, runtime.policy, listen=False)
+        )
         if provider:
-            resources.push_async_callback(provider.close)
-            await provider.check()
             runtime.sandbox = SandboxBroker(runtime.pool, runtime.vault, provider, runtime.policy)
         memory = Honcho.load(runtime.policy)
         if memory:

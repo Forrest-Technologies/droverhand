@@ -20,7 +20,7 @@ from drover.data import (
 )
 from drover.policy import Policy
 from drover.push.channel import Channel
-from drover.sandboxes import docker_provider_from_environment
+from drover.sandboxes.host import sandbox_host
 from drover.schema import MIGRATION_IDS, initialize
 from drover.vault import Vault
 from drover.worker.host import serve
@@ -40,7 +40,6 @@ async def run() -> int:
     policy = Policy.load(os.environ)
     config = runtime_database()
     pool = await DatabasePool.open(config.dsn())
-    provider = None
     try:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
@@ -70,38 +69,32 @@ async def run() -> int:
             setup_code = secret("DROVER_SETUP_CODE").replace("-", "").upper()
             if len(setup_code) < 12 or not setup_code.isascii() or not setup_code.isalnum():
                 raise ValueError("Invalid setup code format")
-        provider = docker_provider_from_environment()
-        if provider:
-            await provider.check()
-        app = create_app(
-            pool,
-            ticket_keys(),
-            vault=Vault.load(),
-            policy=policy,
-            setup_code=setup_code,
-            sandbox_provider=provider,
-            push=Channel.load(),
-        )
-        server = uvicorn.Server(
-            uvicorn.Config(
-                app,
-                host=os.getenv("DROVER_BIND", "127.0.0.1"),
-                port=int(os.getenv("DROVER_PORT", "8080")),
-                proxy_headers=False,
-                access_log=False,
-                server_header=False,
-                limit_concurrency=256,
-                timeout_graceful_shutdown=30,
+        async with sandbox_host(pool, policy, listen=True) as provider:
+            app = create_app(
+                pool,
+                ticket_keys(),
+                vault=Vault.load(),
+                policy=policy,
+                setup_code=setup_code,
+                sandbox_provider=provider,
+                push=Channel.load(),
             )
-        )
-        await server.serve()
-        return 0 if server.started else 1
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    app,
+                    host=os.getenv("DROVER_BIND", "127.0.0.1"),
+                    port=int(os.getenv("DROVER_PORT", "8080")),
+                    proxy_headers=False,
+                    access_log=False,
+                    server_header=False,
+                    limit_concurrency=256,
+                    timeout_graceful_shutdown=30,
+                )
+            )
+            await server.serve()
+            return 0 if server.started else 1
     finally:
-        try:
-            if provider:
-                await provider.close()
-        finally:
-            await pool.close()
+        await pool.close()
 
 
 def main() -> int:
