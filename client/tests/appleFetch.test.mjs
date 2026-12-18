@@ -188,3 +188,25 @@ test('appleFetch uses a bound native module', async () => {
     assert.equal(response.status, 204)
     bindAppleHttp(undefined)
 })
+
+test('Apple keeps distinct native request ids and releases empty sign-in responses', async () => {
+    const opened = []
+    const cancelled = []
+    bindAppleHttp({
+        async open({ id }) {
+            opened.push(id)
+            return { id, status: 204, headers: {}, setCookies: [] }
+        },
+        async read() { throw new Error('unexpected read') },
+        async cancel(id) { cancelled.push(id) },
+    })
+    try {
+        const request = { origin: 'https://example.test', method: 'GET', path: '/api/antiforgery',
+            credentials: 'omit', fetch: appleFetch, timeoutMs: 5000 }
+        await Promise.all([sendHttp(request), sendHttp(request)])
+        assert.equal(new Set(opened).size, 2)
+        assert.deepEqual(cancelled.sort(), opened.sort())
+    } finally {
+        bindAppleHttp(undefined)
+    }
+})

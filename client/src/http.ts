@@ -86,6 +86,7 @@ export async function sendHttp(request: HttpRequest): Promise<HttpResult> {
         try {
             const cookies = setCookies(opened.response)
             if (opened.response.status === 204 || opened.response.status === 205) {
+                await drain(opened.response)
                 return { status: opened.response.status, value: undefined, cookies }
             }
             const text = await opened.response.text()

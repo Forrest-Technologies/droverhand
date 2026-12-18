@@ -51,6 +51,8 @@ export function appleDeviceStore(storage: AppleSecureStorage): SecretStore {
         get: (key) => storage.get(key),
         async set(key, value) {
             const status = await storage.status()
+            // The native store keeps local drafts in memory when Keychain is unavailable.
+            if (status.sessionOnly && key.startsWith('drover.local.v1:')) return storage.set(key, value)
             if (!status.available || status.sessionOnly) {
                 throw new Error('Secure storage is unavailable for this session.')
             }

@@ -84,3 +84,16 @@ test('persistent Keychain storage keeps the device secret', async () => {
     await store.remove('drover.native.refresh:https://example.test/')
     assert.equal(await store.get('drover.native.refresh:https://example.test/'), null)
 })
+
+test('session-only Apple hosts retain drafts until sign-out', async () => {
+    const { createLocalStore } = await import('../src/localScope.ts')
+    const storage = memoryStorage(true)
+    const store = appleDeviceStore(storage)
+    const scope = { origin: 'https://example.test', userId: 'u', spaceId: 's', threadId: 't' }
+    const local = createLocalStore(store)
+    await local.write(scope, 'draft', 'Sample draft')
+    assert.equal(await local.read(scope, 'draft'), 'Sample draft')
+    await local.forget(scope.origin, scope.userId)
+    assert.equal(await local.read(scope, 'draft'), null)
+    assert.equal(storage.values.size, 0)
+})

@@ -62,13 +62,15 @@ export function createAppleStreamingFetch(native: AppleStreamingNative | undefin
     return (url, init) => send(url, init)
 }
 
+// All adapters share the native module’s request table, including file transfers.
+let nextId = 0
+
 export function createAppleNativeFetch(
     native: AppleStreamingNative | undefined,
 ): (url: string, init: AppleHttpInit) => Promise<FetchResponse> {
     if (typeof native?.open !== 'function' || typeof native.read !== 'function' || typeof native.cancel !== 'function') {
         throw new Error(unavailable)
     }
-    let nextId = 0
     return async (url, init) => {
         if (init.body != null && init.bodyBase64 != null) {
             throw new Error('The request could not be sent.')
