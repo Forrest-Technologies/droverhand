@@ -1,6 +1,11 @@
 import { NativeEventEmitter, NativeModules } from 'react-native'
 import type { Activity, Params, Request, Signal } from './client'
 
+export { createApiTransport, implementedActions } from './actions.ts'
+export { createDroverClient } from './api.ts'
+export { memoryStore, refreshKey } from './session.ts'
+export type { SecretStore } from './session.ts'
+
 const native = NativeModules.Drover
 const events = new NativeEventEmitter(native)
 function listen(receive: (data: unknown) => void) {
