@@ -8,13 +8,14 @@ from pydantic import BaseModel, StrictBool
 
 from drover.accounts.routes import Authentication
 from drover.connectors import consent
-from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.runs.contracts import RunSummary, UserSignal
-from drover.runs.repository import Runs
+from drover.runs.repository import PERSONAL_TOOLS, Runs
 from drover.runs.screen import HANDOVERS, SECRET_REQUESTS, release_screen
-from drover.runs.signals import RUN_CHANNEL, USER_CHANNEL, publish_user_signal
+from drover.runs.signals import notify_decision, publish_user_signal
+from drover.spaces import lock_membership
 from drover.threads.service import HANDOFF_READ_ONLY, Threads
 from drover.worker.cancellation import request_cancel
 from drover.worker.tools import ENABLED
@@ -23,17 +24,6 @@ from drover.worker.tools import ENABLED
 class Decision(BaseModel):
     approved: StrictBool
     reason: str | None = None
-
-
-async def _role(work: TenantWork, space: UUID, user: UUID) -> str:
-    role = await work.connection.fetchval(
-        "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
-        space,
-        user,
-    )
-    if not isinstance(role, str) or role not in {"owner", "admin", "member"}:
-        raise Problem(404)
-    return role
 
 
 def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
@@ -53,7 +43,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         user = identity.user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
-            role = await _role(work, space_id, user)
+            role = await lock_membership(work, space_id, user)
             run = await db.fetchrow(
                 """SELECT r.*,child.id AS acting_run,child.bot_id AS acting_bot,
                           child.principal_user_id AS acting_user
@@ -84,7 +74,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             source = await db.fetchval("SELECT source_kind FROM tools WHERE id=$1", call["tool_id"])
             name = call["tool_name"]
             secret = name in SECRET_REQUESTS
-            if (secret or source == "mcp" or name.startswith("local.")) and run[
+            if (name in PERSONAL_TOOLS or source == "mcp" or name.startswith("local.")) and run[
                 "acting_user"
             ] != user:
                 raise Problem(403)
@@ -153,21 +143,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 "tool.approved" if body.approved else "tool.denied",
                 user,
             )
-            await db.execute("SELECT pg_notify($1,$2)", RUN_CHANNEL, run["id"].hex)
-            await db.execute("SELECT pg_notify('drover_runs','')")
-            await db.execute(
-                "SELECT pg_notify($1,$2)",
-                USER_CHANNEL,
-                json.dumps(
-                    {
-                        "kind": "thread.changed",
-                        "spaceId": space_id.hex,
-                        "userId": run["principal_user_id"].hex,
-                        "threadId": str(run["thread_id"]),
-                        "runId": str(run["id"]),
-                    }
-                ),
-            )
+            await notify_decision(work, run)
             await work.commit()
         return await summary(space_id, user, run["id"])
 
@@ -179,7 +155,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         user = identity.user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
-            role = await _role(work, space_id, user)
+            role = await lock_membership(work, space_id, user)
             # Same lock order as Runner._finish.
             thread = await db.fetchval(
                 "SELECT t.id FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t",
@@ -208,7 +184,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         threads = Threads(pool, space_id, identity.user_id)
         async with threads.scope.begin() as work:
             db = work.connection
-            await _role(work, space_id, identity.user_id)
+            await lock_membership(work, space_id, identity.user_id)
             row = await db.fetchrow(
                 """SELECT t.*,r.principal_user_id,r.status run_status,r.parent_run_id,r.trigger_message_id
                 FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t""",

@@ -11,7 +11,7 @@ from uuid import UUID
 import asyncpg
 from anyio import CancelScope
 
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantWork
 from drover.runs.contracts import UserSignal
 
 RUN_CHANNEL = "drover_run_events"
@@ -176,9 +176,15 @@ async def publish_user_signal(
     user_id: UUID,
     signal: UserSignal,
 ) -> None:
+    payload = _payload(space_id, user_id, signal)
+    async with pool.acquire() as connection:
+        await connection.execute("SELECT pg_notify($1, $2)", USER_CHANNEL, payload)
+
+
+def _payload(space_id: UUID, user_id: UUID, signal: UserSignal) -> str:
     if signal.kind not in SIGNAL_KINDS:
         raise ValueError("The user signal kind is unknown.")
-    payload = json.dumps(
+    return json.dumps(
         {
             "spaceId": space_id.hex,
             "userId": user_id.hex,
@@ -186,5 +192,29 @@ async def publish_user_signal(
         },
         separators=(",", ":"),
     )
-    async with pool.acquire() as connection:
-        await connection.execute("SELECT pg_notify($1, $2)", USER_CHANNEL, payload)
+
+
+async def notify_decision(work: TenantWork, root: asyncpg.Record) -> None:
+    """Wake the worker and notify the principal only if the answer commits."""
+    db = work.connection
+    space, user = root["space_id"], root["principal_user_id"]
+    signal = UserSignal(kind="thread.changed", threadId=root["thread_id"], runId=root["id"])
+    await db.execute(
+        """SELECT pg_notify($1,$2), pg_notify('drover_runs',''), pg_notify($3,$4)""",
+        RUN_CHANNEL,
+        root["id"].hex,
+        USER_CHANNEL,
+        _payload(space, user, signal),
+    )
+    if root["trigger"] == "initiative":
+        main = await db.fetchval(
+            "SELECT id FROM threads WHERE bot_id=$1 AND owner_user_id=$2 AND is_main",
+            root["bot_id"],
+            user,
+        )
+        if main and main != root["thread_id"]:
+            await db.execute(
+                "SELECT pg_notify($1,$2)",
+                USER_CHANNEL,
+                _payload(space, user, UserSignal(kind="thread.changed", threadId=main)),
+            )

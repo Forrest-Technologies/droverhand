@@ -949,3 +949,62 @@ async def test_connector_wakes_cross_independent_listeners_without_broadcasting(
             result = await producer.wait_result(seed.space, seed.owner, job, timeout_seconds=0)
             assert result is not None and result.result == {"tree": "ready"}
     assert app_pool.raw_pool.get_idle_size() == app_pool.raw_pool.get_size()
+
+
+async def test_admin_can_hand_back_only_visible_screen_and_notifies_run_owner(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from drover.runs.signals import Notifications
+
+    seed = await _seed(database)
+    previews = ScreenPreviews()
+    app = _app(
+        app_pool,
+        Tickets([Fernet.generate_key()]),
+        Identity(seed.other, uuid4(), "other"),
+        previews,
+        ConnectorBroker(app_pool, previews),
+    )
+    path = f"/api/spaces/{seed.space}/tool-calls/{seed.call}/handback"
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://test"
+        ) as client,
+        Notifications(app_pool).user(seed.space, seed.owner) as signals,
+    ):
+        await database.execute("UPDATE memberships SET role='admin' WHERE user_id=$1", seed.other)
+        assert (await client.post(path, json={"done": True})).status_code == 404
+        await database.execute(
+            "UPDATE threads SET audience_user_id=sys.everyone() WHERE id=$1", seed.thread
+        )
+        await database.execute(
+            "UPDATE tool_calls SET audience_user_id=sys.everyone() WHERE id=$1", seed.call
+        )
+        await database.execute("UPDATE memberships SET role='member' WHERE user_id=$1", seed.other)
+        assert (await client.post(path, json={"done": True})).status_code == 403
+        await database.execute("UPDATE memberships SET role='admin' WHERE user_id=$1", seed.other)
+        for personal in ("computer.ask_secret", "local_run", "local.browser"):
+            await database.execute(
+                "UPDATE tool_calls SET tool_name=$2 WHERE id=$1", seed.call, personal
+            )
+            assert (await client.post(path, json={"done": True})).status_code == 403
+        await database.execute(
+            "UPDATE tool_calls SET tool_name='computer.handover' WHERE id=$1", seed.call
+        )
+        returned = await client.post(path, json={"done": True})
+        assert returned.status_code == 200
+        signal = await asyncio.wait_for(signals.get(), 3)
+        assert (signal.kind, signal.threadId, signal.runId) == (
+            "thread.changed",
+            seed.thread,
+            seed.run,
+        )
+    assert (
+        await database.fetchval(
+            """SELECT count(*) FROM audit_log WHERE action='sandbox.handed_back'
+           AND actor_id=$1 AND target_id=$2 AND data='{"outcome":"done"}'::jsonb""",
+            seed.other,
+            seed.bot,
+        )
+        == 1
+    )

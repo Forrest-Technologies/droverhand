@@ -26,7 +26,7 @@ PAGE_SIZE = 30
 EVENT_PAGE_SIZE = 200
 TERMINAL = frozenset({"completed", "failed", "cancelled"})
 _DOTNET_EPOCH = datetime(1, 1, 1, tzinfo=UTC)
-_SECRET_TOOLS = frozenset(
+PERSONAL_TOOLS = frozenset(
     {
         "computer.ask_secret",
         "computer_ask_secret",
@@ -159,7 +159,7 @@ class Runs:
         started: str | None,
         waiting_for_me: bool,
     ) -> RunPage:
-        parameters: list[object] = [user_id, is_admin, list(_SECRET_TOOLS)]
+        parameters: list[object] = [user_id, is_admin, list(PERSONAL_TOOLS)]
         filters = ["r.parent_run_id IS NULL"]
         for column, value in (
             ("r.id <", after),
@@ -281,7 +281,7 @@ class Runs:
         is_admin: bool,
         after: tuple[datetime, UUID] | None,
     ) -> WaitingPage:
-        parameters: list[object] = [user_id, is_admin, list(_SECRET_TOOLS)]
+        parameters: list[object] = [user_id, is_admin, list(PERSONAL_TOOLS)]
         cursor = ""
         if after is not None:
             parameters.extend(after)

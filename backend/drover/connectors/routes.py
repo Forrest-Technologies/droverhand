@@ -28,10 +28,10 @@ from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
 from drover.runs.contracts import RunSummary
-from drover.runs.repository import Runs
+from drover.runs.repository import PERSONAL_TOOLS, Runs
 from drover.runs.screen import HANDOVERS, release_screen
-from drover.runs.signals import RUN_CHANNEL
-from drover.spaces import require_space
+from drover.runs.signals import notify_decision
+from drover.spaces import lock_membership, require_space
 
 
 def connector_routes(
@@ -209,9 +209,11 @@ def connector_routes(
         request: Request, space_id: UUID, call_id: UUID, body: ToolHandbackRequest | None
     ) -> RunSummary:
         identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        if not space_id.int:
+            raise Problem(404)
         user_id = identity.user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user_id)).begin() as work:
+            role = await lock_membership(work, space_id, user_id)
             located = await work.connection.fetchrow(
                 """SELECT c.run_id,r.root_run_id FROM tool_calls c JOIN runs r ON r.id=c.run_id
                      JOIN threads t ON t.id=c.thread_id WHERE c.id=$1""",
@@ -222,25 +224,26 @@ def connector_routes(
             root = await work.connection.fetchrow(
                 "SELECT * FROM runs WHERE id=$1 FOR UPDATE", located["root_run_id"]
             )
+            run = await work.connection.fetchrow(
+                "SELECT * FROM runs WHERE id=$1 FOR UPDATE", located["run_id"]
+            )
             call = await work.connection.fetchrow(
                 "SELECT * FROM tool_calls WHERE id=$1 FOR UPDATE", call_id
             )
-            run = await work.connection.fetchrow(
-                "SELECT * FROM runs WHERE id=$1", located["run_id"]
-            )
             if root is None or call is None or run is None:
                 raise Problem(404)
-            if (
-                role not in {"owner", "admin"}
-                if body is None
-                else run["principal_user_id"] != user_id
+            if role not in {"owner", "admin"} and (
+                body is None or run["principal_user_id"] != user_id
             ):
                 raise Problem(403)
+            if run["principal_user_id"] != user_id and call["tool_name"] in PERSONAL_TOOLS:
+                raise Problem(403)
             if call["tool_name"] not in HANDOVERS:
-                raise Problem(409, "This call is not a screen handover.")
+                raise Problem(409, "This call does not ask a person to take over the screen.")
             if (
                 root["status"] != "waiting"
                 or root["cancel_requested_at"] is not None
+                or run["cancel_requested_at"] is not None
                 or call["status"] != "pending_approval"
             ):
                 raise Problem(409, "This call is no longer waiting for an answer.")
@@ -292,9 +295,16 @@ def connector_routes(
                     json.dumps({"toolCallId": str(call_id), "decidedByUserId": str(user_id)}),
                 )
                 await work.connection.execute(
-                    "SELECT pg_notify($1,$2)", RUN_CHANNEL, root["id"].hex
+                    """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                       VALUES($1,$2,'user',$3,'sandbox.handed_back','bot',$4,
+                              jsonb_build_object('outcome',$5::text))""",
+                    uuid7(),
+                    space_id,
+                    user_id,
+                    run["bot_id"],
+                    "done" if body.done else "could_not",
                 )
-                await work.connection.execute("SELECT pg_notify('drover_runs','')")
+                await notify_decision(work, root)
             await work.commit()
         summary = await Runs(pool).get(space_id, user_id, root["id"])
         if summary is None:

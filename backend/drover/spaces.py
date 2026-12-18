@@ -10,8 +10,19 @@ from fastapi import APIRouter, Request
 
 from drover.accounts.credentials import Identity
 from drover.accounts.routes import Authentication
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
+
+
+async def lock_membership(work: TenantWork, space: UUID, user: UUID) -> str:
+    role = await work.connection.fetchval(
+        "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
+        space,
+        user,
+    )
+    if not isinstance(role, str) or role not in {"owner", "admin", "member"}:
+        raise Problem(404)
+    return role
 
 
 async def require_space(pool: DatabasePool, identity: Identity, space_id: UUID) -> str:
