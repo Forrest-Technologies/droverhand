@@ -231,7 +231,9 @@ async def test_note_limit_is_atomic_under_concurrent_writes(
     assert sum(not isinstance(item, BaseException) for item in results) == 1
     problem = next(item for item in results if isinstance(item, MemoryProblem))
     assert problem.status == 400
-    assert await database.fetchval("SELECT count(*) FROM memories WHERE bot_id=$1", seed.bot_id) == 1
+    assert (
+        await database.fetchval("SELECT count(*) FROM memories WHERE bot_id=$1", seed.bot_id) == 1
+    )
 
 
 async def test_plan_crud_is_person_scoped_and_preserves_tainted_history(

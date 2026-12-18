@@ -14,7 +14,13 @@ import asyncpg
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files.inspection import FileFacts, clean_name, inspect
 from drover.files.settings import FileSettings
-from drover.files.storage import FileTooLargeError, LocalFiles, SavedFile, storage_key
+from drover.files.storage import (
+    FileTooLargeError,
+    LocalFiles,
+    SavedFile,
+    UnsafeStorageError,
+    storage_key,
+)
 
 EVERYONE = UUID(int=0)
 _FILE_NAMES = (
@@ -499,7 +505,7 @@ async def cleanup_pending_project_files(
                 )
                 await work.commit()
             removed += 1
-        except (OSError, TimeoutError):
+        except (OSError, TimeoutError, UnsafeStorageError):
             failed = True
             async with scope.begin() as work:
                 await work.connection.execute(

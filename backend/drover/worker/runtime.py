@@ -11,17 +11,18 @@ from drover.agents import (
     AgentRuntime,
     CanonicalMessage,
     PostgresCanonicalHistory,
-    PostgresSessionStore,
     RunRequest,
     SessionKey,
     TextPart,
 )
+from drover.agents.events import RunFinished
 from drover.data import DatabasePool
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
+from drover.signins import load_signed_in_provider
 from drover.vault import Vault
-from drover.worker.execute import Runner
+from drover.worker.execute import Runner, StagedSession, Terminal
 from drover.worker.ledger import Claim, LeaseLost
 from drover.worker.tools import Governor
 
@@ -57,8 +58,14 @@ class Runtime:
             )
             if not row:
                 raise ValueError("Bot unavailable")
-            config = await provider_config(
-                work, claim.space, row, self.vault, row["chosen_model"], self.policy
+            if not self.policy.offers(row["kind"]):
+                raise ValueError("Unavailable provider")
+            config = (
+                None
+                if row["auth_kind"] == "sign_in"
+                else await provider_config(
+                    work, claim.space, row, self.vault, row["chosen_model"], self.policy
+                )
             )
             instructions = await load_instructions(work, claim.space)
         prompt = [
@@ -80,11 +87,23 @@ class Runtime:
         governor = Governor(self.pool, claim)
         tools, approvals = await governor.prepare()
         request = RunRequest(str(claim.run), key, messages, tools, approvals)
-        async with ProviderClientFactory.create(config) as client:
-            async for event in AgentRuntime().execute(
-                request, client, governor, PostgresSessionStore(self.pool, fence=claim.lock)
-            ):
-                yield event
+        provider = (
+            ProviderClientFactory.create(config)
+            if config
+            else await load_signed_in_provider(
+                self.pool,
+                self.vault,
+                self.policy,
+                claim.space,
+                claim.user,
+                row["id"],
+                row["chosen_model"],
+            )
+        )
+        sessions = StagedSession(self.pool, fence=claim.lock)
+        async with provider as client:
+            async for event in AgentRuntime().execute(request, client, governor, sessions):
+                yield Terminal(event.outcome, sessions) if isinstance(event, RunFinished) else event
 
     async def serve(self) -> None:
         runner = Runner(self.pool, self.execute)

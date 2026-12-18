@@ -77,46 +77,50 @@ class PostgresSessionStore:
             return state
 
     async def save(self, key: SessionKey, value: dict[str, object]) -> None:
-        encoded = json.dumps(value, separators=(",", ":"))
         async with self._scope(key).begin() as work:
-            thread = await work.connection.fetchrow(
-                "SELECT audience_user_id FROM threads WHERE id=$1 AND bot_id=$2 FOR UPDATE",
-                UUID(key.thread_id),
-                UUID(key.bot_id),
-            )
-            if thread is None:
-                raise PermissionError("The session's thread and bot are not visible.")
-            if self._fence:
-                await self._fence(work)
-            existing = await work.connection.fetchval(
-                "SELECT id FROM agent_sessions WHERE thread_id=$1 AND bot_id=$2 FOR UPDATE",
-                UUID(key.thread_id),
-                UUID(key.bot_id),
-            )
-            if existing is None:
-                await work.connection.execute(
-                    """INSERT INTO agent_sessions
-                       (id,space_id,audience_user_id,thread_id,bot_id,state,framework_version)
-                       VALUES($1,$2,$3,$4,$5,$6::json,$7)""",
-                    uuid4(),
-                    UUID(key.space_id),
-                    thread["audience_user_id"],
-                    UUID(key.thread_id),
-                    UUID(key.bot_id),
-                    encoded,
-                    self.FRAMEWORK_VERSION,
-                )
-            else:
-                await work.connection.execute(
-                    """UPDATE agent_sessions
-                          SET state=$3::json,framework_version=$4,updated_at=now()
-                        WHERE thread_id=$1 AND bot_id=$2""",
-                    UUID(key.thread_id),
-                    UUID(key.bot_id),
-                    encoded,
-                    self.FRAMEWORK_VERSION,
-                )
+            await self.save_in(work, key, value)
             await work.commit()
+
+    async def save_in(self, work: TenantWork, key: SessionKey, value: dict[str, object]) -> None:
+        """Share a transaction with the worker's terminal state and visible output."""
+        encoded = json.dumps(value, separators=(",", ":"))
+        thread = await work.connection.fetchrow(
+            "SELECT audience_user_id FROM threads WHERE id=$1 AND bot_id=$2 FOR UPDATE",
+            UUID(key.thread_id),
+            UUID(key.bot_id),
+        )
+        if thread is None:
+            raise PermissionError("The session's thread and bot are not visible.")
+        if self._fence:
+            await self._fence(work)
+        existing = await work.connection.fetchval(
+            "SELECT id FROM agent_sessions WHERE thread_id=$1 AND bot_id=$2 FOR UPDATE",
+            UUID(key.thread_id),
+            UUID(key.bot_id),
+        )
+        if existing is None:
+            await work.connection.execute(
+                """INSERT INTO agent_sessions
+                   (id,space_id,audience_user_id,thread_id,bot_id,state,framework_version)
+                   VALUES($1,$2,$3,$4,$5,$6::json,$7)""",
+                uuid4(),
+                UUID(key.space_id),
+                thread["audience_user_id"],
+                UUID(key.thread_id),
+                UUID(key.bot_id),
+                encoded,
+                self.FRAMEWORK_VERSION,
+            )
+        else:
+            await work.connection.execute(
+                """UPDATE agent_sessions
+                      SET state=$3::json,framework_version=$4,updated_at=now()
+                    WHERE thread_id=$1 AND bot_id=$2""",
+                UUID(key.thread_id),
+                UUID(key.bot_id),
+                encoded,
+                self.FRAMEWORK_VERSION,
+            )
 
     async def delete(self, key: SessionKey) -> None:
         async with self._scope(key).begin() as work:

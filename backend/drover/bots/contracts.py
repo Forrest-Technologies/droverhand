@@ -113,7 +113,7 @@ class BotVoiceBody(WireModel):
     live: VoiceChoiceBody | None = None
 
 
-class BotSummary(WireModel):
+class BotFields(WireModel):
     id: WireUuid
     name: str
     handle: str
@@ -122,11 +122,14 @@ class BotSummary(WireModel):
     model: str
     status: str
     parentBotId: WireUuid | None = None
-    madeByBotId: WireUuid | None = None
     avatar: BotAvatarBody = Field(default_factory=BotAvatarBody)
 
 
-class BotDetail(BotSummary):
+class BotSummary(BotFields):
+    madeByBotId: WireUuid | None = None
+
+
+class BotDetail(BotFields):
     descriptionForBots: str
     modelSettings: ModelSettingsBody
     memorySettings: MemorySettingsBody

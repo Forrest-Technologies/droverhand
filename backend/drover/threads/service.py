@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import asyncpg
 
@@ -10,6 +10,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files import FileSettings, attach_message_files
 from drover.files.service import FileAttachmentError
 from drover.http import Problem
+from drover.ids import uuid7
 from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import publish_user_signal
@@ -319,7 +320,7 @@ class Threads:
                 bot,
             ):
                 raise Problem(404)
-            thread = uuid4()
+            thread = uuid7()
             if state == "active":
                 await db.execute(
                     """INSERT INTO threads(id,space_id,bot_id,owner_user_id,audience_user_id,
@@ -447,7 +448,7 @@ class Threads:
         )
 
     async def queue(self, work: TenantWork, thread: asyncpg.Record, message: UUID) -> UUID:
-        run = uuid4()
+        run = uuid7()
         await work.connection.execute(
             """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,
                trigger_message_id,root_run_id,depth,status,tainted,attempt,last_event_seq)
@@ -519,7 +520,7 @@ class Threads:
                 and not active["cancel_requested_at"]
             )
             parts = await assemble(work, row, self.user, text, refs or [], quote, files or [])
-            message = uuid4()
+            message = uuid7()
             stored = await db.fetchrow(
                 """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
                    author_user_id,parts,steers,parent_id) VALUES($1,$2,$3,$4,$5,'user',$6,$7,$8,$9)

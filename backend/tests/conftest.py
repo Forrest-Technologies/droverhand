@@ -67,3 +67,23 @@ async def app_pool(database: asyncpg.Connection) -> AsyncIterator[DatabasePool]:
         yield DatabasePool(pool)
     finally:
         await pool.close()
+
+
+@pytest.fixture(autouse=True)
+def check_wire(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typing import Any
+
+    import httpx
+    from wire import verify
+
+    original = httpx.AsyncClient.send
+
+    async def checked(
+        self: httpx.AsyncClient, request: httpx.Request, **options: Any
+    ) -> httpx.Response:
+        response = await original(self, request, **options)
+        if isinstance(self._transport, httpx.ASGITransport) and not options.get("stream"):
+            verify(response)
+        return response
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", checked)

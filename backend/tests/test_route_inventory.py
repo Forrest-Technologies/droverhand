@@ -27,7 +27,9 @@ def test_registration_inventory() -> None:
         for method in item
         if method.lower() in {"get", "post", "put", "patch", "delete", "head", "options"}
     }
-    reference = json.loads((Path(__file__).parents[1] / "reference" / "routes.json").read_bytes())
+    reference = json.loads(
+        (Path(__file__).parents[1] / "reference" / "contracts.json").read_bytes()
+    )
     required = {
         (method, shape(row["path"])): row["name"]
         for row in reference

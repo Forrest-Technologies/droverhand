@@ -89,8 +89,23 @@ class FixedProviderClient(
 class OpenAIResponsesClient(FixedProviderClient):
     OTEL_PROVIDER_NAME = "drover-openai"
 
+    def __init__(
+        self,
+        transport: SecureTransport,
+        model: str,
+        api_key: str,
+        *,
+        responses_path: str = "/responses",
+        models_path: str = "/models",
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(transport, model, api_key)
+        self._responses_path = responses_path
+        self._models_path = models_path
+        self._extra_headers = dict(extra_headers or {})
+
     def _headers(self) -> dict[str, str]:
-        return _bearer(self.api_key)
+        return {**_bearer(self.api_key), **self._extra_headers}
 
     async def _complete(
         self, messages: Sequence[Message], options: Mapping[str, Any]
@@ -98,7 +113,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         response = await _json_request(
             self.transport,
             "POST",
-            "/responses",
+            self._responses_path,
             self._headers(),
             _responses_body(self.model, messages, options, stream=False),
         )
@@ -112,7 +127,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         try:
             async with self.transport.stream(
                 "POST",
-                "/responses",
+                self._responses_path,
                 headers=self._headers(),
                 body=_responses_body(self.model, messages, options, stream=True),
             ) as response:
@@ -157,22 +172,28 @@ class OpenAIResponsesClient(FixedProviderClient):
             raise ProviderError("Provider stream ended before completion.")
 
     async def list_models(self) -> Sequence[ModelInfo]:
-        response = await _json_request(self.transport, "GET", "/models", self._headers(), None)
+        response = await _json_request(
+            self.transport, "GET", self._models_path, self._headers(), None
+        )
         _success(response)
         return _model_list(response.body)
 
 
 class VeniceClient(OpenAICompatibleChatClient):
     async def list_models(self) -> Sequence[ModelInfo]:
-        response = await _json_request(
-            self._transport,
-            "GET",
-            "/models?type=text",
-            {"Accept": "application/json"},
-            None,
-        )
-        _success(response)
-        return _model_list(response.body)
+        found: dict[str, ModelInfo] = {}
+        for kind in ("text", "image"):
+            response = await _json_request(
+                self._transport,
+                "GET",
+                f"/models?type={kind}",
+                {"Accept": "application/json"},
+                None,
+            )
+            _success(response)
+            for model in _model_list(response.body):
+                found[model.model_id] = model
+        return list(found.values())
 
     async def test_connection(self) -> ConnectionTest:
         if not self._api_key:
@@ -301,11 +322,23 @@ class AnthropicClient(FixedProviderClient):
             raise ProviderError("Provider stream ended before completion.")
 
     async def list_models(self) -> Sequence[ModelInfo]:
-        response = await _json_request(
-            self.transport, "GET", "/v1/models?limit=1000", self._headers(), None
-        )
-        _success(response)
-        return _model_list(response.body)
+        models: list[ModelInfo] = []
+        after: str | None = None
+        for _ in range(100):
+            path = "/v1/models?limit=1000"
+            if after is not None:
+                path = f"{path}&after_id={quote(after, safe='')}"
+            response = await _json_request(self.transport, "GET", path, self._headers(), None)
+            _success(response)
+            root = _object(response.body)
+            models.extend(_model_list(root))
+            if len(models) > 10_000:
+                raise ProviderError("Provider model list exceeds the model limit.")
+            last = root.get("last_id")
+            if root.get("has_more") is not True or not isinstance(last, str) or last == after:
+                return models
+            after = last
+        raise ProviderError("Provider model list has too many pages.")
 
 
 class GeminiClient(FixedProviderClient):
@@ -360,22 +393,31 @@ class GeminiClient(FixedProviderClient):
             raise ProviderError("Provider stream ended before completion.")
 
     async def list_models(self) -> Sequence[ModelInfo]:
-        response = await _json_request(
-            self.transport,
-            "GET",
-            "/v1beta/models?pageSize=1000",
-            self._headers(),
-            None,
-        )
-        _success(response)
-        data = _object(response.body).get("models")
-        if not isinstance(data, list):
-            raise ProviderError("Provider model list is malformed.")
-        return [
-            ModelInfo(item["name"].removeprefix("models/"))
-            for raw in data
-            if isinstance(raw, dict) and isinstance((item := _object(raw)).get("name"), str)
-        ]
+        models: list[ModelInfo] = []
+        token: str | None = None
+        for _ in range(100):
+            path = "/v1beta/models?pageSize=1000"
+            if token is not None:
+                path = f"{path}&pageToken={quote(token, safe='')}"
+            response = await _json_request(self.transport, "GET", path, self._headers(), None)
+            _success(response)
+            root = _object(response.body)
+            data = root.get("models")
+            if data is not None and not isinstance(data, list):
+                raise ProviderError("Provider model list is malformed.")
+            if isinstance(data, list):
+                models.extend(
+                    ModelInfo(item["name"].removeprefix("models/"))
+                    for raw in data
+                    if isinstance(raw, dict) and isinstance((item := _object(raw)).get("name"), str)
+                )
+            if len(models) > 10_000:
+                raise ProviderError("Provider model list exceeds the model limit.")
+            next_token = root.get("nextPageToken")
+            if not isinstance(next_token, str) or not next_token or next_token == token:
+                return models
+            token = next_token
+        raise ProviderError("Provider model list has too many pages.")
 
 
 async def _json_request(

@@ -183,9 +183,7 @@ async def _add_waiting_call(database: asyncpg.Connection[Any], seed: Seed) -> UU
         seed.thread_id,
         tool_id,
     )
-    await database.execute(
-        "UPDATE runs SET waiting_since = now() WHERE id = $1", seed.run_id
-    )
+    await database.execute("UPDATE runs SET waiting_since = now() WHERE id = $1", seed.run_id)
     return call_id
 
 

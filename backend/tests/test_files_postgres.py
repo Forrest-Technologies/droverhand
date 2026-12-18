@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import secrets
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+import httpx
+from cryptography.fernet import Fernet
+
+from drover.accounts.credentials import Identity, Tickets
+from drover.accounts.service import Accounts
+from drover.app import create_app
+from drover.data import DatabasePool
+from drover.files import FileSettings
+
+
+async def _client(
+    app: object, tickets: Tickets, identity: Identity, base_url: str = "https://app.example.test"
+) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
+        base_url=base_url,
+        headers={"authorization": "Bearer " + tickets.issue("access", identity)},
+    )
+
+
+async def _seed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> tuple[Identity, Identity, UUID, UUID]:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@example.test", "Owner", secrets.token_urlsafe(24)
+    )
+    member = await accounts.register(
+        f"{uuid4()}@example.test", "Member", secrets.token_urlsafe(24), None
+    )
+    space = await database.fetchval(
+        "SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+        uuid4(),
+        space,
+        member.user_id,
+    )
+    connection, bot, sandbox_tool = uuid4(), uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO model_connections(id,space_id,name,kind,auth_kind,credential_scope,status)
+           VALUES($1,$2,'Files','openai_compatible','none','space','ready')""",
+        connection,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,
+                                      capabilities,operator_capabilities,last_seen_at)
+           VALUES($1,$2,'text','Text','available','{}','{}',now())""",
+        space,
+        connection,
+    )
+    await database.execute(
+        """INSERT INTO bots(id,space_id,name,handle,description_for_bots,instructions,
+                            model_connection_id,model,sandbox_policy,status,depth,created_by_user_id)
+           VALUES($1,$2,'Files','files','','',$3,'text','private','active',0,$4)""",
+        bot,
+        space,
+        connection,
+        owner.user_id,
+    )
+    await database.execute(
+        "INSERT INTO bot_ancestors(space_id,descendant_bot_id,ancestor_bot_id,distance) VALUES($1,$2,$2,0)",
+        space,
+        bot,
+    )
+    await database.execute(
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+                             definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+           VALUES($1,$2,'builtin','sandbox.run','Run','Run','{}','sandbox-run','write',
+                  'available',now(),now())""",
+        sandbox_tool,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,is_direct,
+                                   granted_by_user_id)
+           VALUES($1,$2,$3,'allow','current',false,$4)""",
+        space,
+        bot,
+        sandbox_tool,
+        owner.user_id,
+    )
+    return owner, member, space, bot
+
+
+async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
+    tmp_path: Path,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+) -> None:
+    owner, member, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    settings = FileSettings(
+        tmp_path / "stored",
+        max_file_bytes=64,
+        max_space_bytes=64,
+        preview_origin="https://preview.example.test",
+        app_origin="https://app.example.test",
+        sandbox_available=True,
+    )
+    app = create_app(app_pool, tickets, file_settings=settings)
+    async with (
+        await _client(app, tickets, owner) as owner_client,
+        await _client(app, tickets, member) as member_client,
+    ):
+        prefix = f"/api/spaces/{space}"
+        main = await owner_client.put(f"{prefix}/bots/{bot}/main-thread")
+        assert main.status_code == 200
+        thread = main.json()["id"]
+        rules = await owner_client.get(f"{prefix}/threads/{thread}/attachment-rules")
+        assert rules.json() == {
+            "maxFileBytes": 64,
+            "maxFilesPerMessage": 10,
+            "modelReadsImages": False,
+            "hasSandbox": False,
+        }
+
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + b"\x00\x00\x00\rIHDR"
+            + (2).to_bytes(4, "big")
+            + (3).to_bytes(4, "big")
+        )
+        refused = await owner_client.post(
+            f"{prefix}/threads/{thread}/files?name=private.png", content=png
+        )
+        assert refused.status_code == 422
+        assert refused.json()["refusal"] == "private_conversation"
+
+        uploaded = await owner_client.post(
+            f"{prefix}/threads/{thread}/files?name=../../note.md",
+            content=b"hello",
+            headers={"content-type": "application/octet-stream"},
+        )
+        assert uploaded.status_code == 201
+        file_id = uploaded.json()["id"]
+        assert uploaded.json()["name"] == "note.md"
+        downloaded = await owner_client.get(f"{prefix}/files/{file_id}")
+        assert downloaded.content == b"hello"
+        assert downloaded.headers["x-content-type-options"] == "nosniff"
+        assert "sandbox" in downloaded.headers["content-security-policy"]
+        assert (await member_client.get(f"{prefix}/files/{file_id}")).status_code == 404
+        assert (await owner_client.delete(f"{prefix}/files/{file_id}")).status_code == 204
+        assert not await database.fetchval("SELECT true FROM files WHERE id=$1", UUID(file_id))
+
+        html = b"<script>x</script><p>safe</p>"
+        uploaded = await owner_client.post(
+            f"{prefix}/threads/{thread}/files?name=page.html", content=html
+        )
+        html_id = uploaded.json()["id"]
+        minted = await owner_client.post(f"{prefix}/files/{html_id}/preview")
+        grant = minted.json()["grant"]
+        assert grant and "preview.example.test" in minted.json()["address"]
+        assert (await owner_client.get("/preview/file", params={"grant": grant})).status_code == 404
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://preview.example.test"
+        ) as preview:
+            shown = await preview.get("/preview/file", params={"grant": grant})
+            assert shown.status_code == 200
+            assert "<p>safe</p>" in shown.text and "script" not in shown.text
+            assert "script-src 'none'" in shown.headers["content-security-policy"]
+            assert (await preview.get("/preview/file", params={"grant": grant})).status_code == 404
+        assert (await owner_client.delete(f"{prefix}/files/{html_id}")).status_code == 204
+
+        project = await owner_client.post(
+            f"{prefix}/projects",
+            json={"name": "Files", "description": "", "instructions": "", "botIds": []},
+        )
+        assert project.status_code == 201
+        project_id = project.json()["id"]
+        first = await owner_client.post(
+            f"{prefix}/projects/{project_id}/files?name=one.txt", content=b"a" * 40
+        )
+        assert first.status_code == 201
+        project_file = first.json()["file"]["id"]
+        full = await owner_client.post(
+            f"{prefix}/projects/{project_id}/files?name=two.txt", content=b"b" * 40
+        )
+        assert full.status_code == 422 and full.json()["refusal"] == "space_full"
+        assert len((await owner_client.get(f"{prefix}/projects/{project_id}/files")).json()) == 1
+        assert (
+            await member_client.get(f"{prefix}/projects/{project_id}/files/{project_file}")
+        ).content == b"a" * 40
+        stored_path = settings.root / space.hex / UUID(project_file).hex
+        assert stored_path.is_file()
+        assert (await owner_client.delete(f"{prefix}/projects/{project_id}")).status_code == 204
+        assert not stored_path.exists()
+        assert not await database.fetchval(
+            "SELECT true FROM pending_file_deletions WHERE project_id=$1", UUID(project_id)
+        )
+        assert (
+            await database.fetchval("SELECT stored_file_bytes FROM spaces WHERE id=$1", space) == 0
+        )

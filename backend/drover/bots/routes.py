@@ -68,9 +68,7 @@ def bot_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         request: Request, space_id: UUID, bot_id: UUID, body: UpdateBotRequest
     ) -> BotDetail:
         try:
-            found = await bots.update(
-                await access(request, space_id, admin=True), bot_id, body
-            )
+            found = await bots.update(await access(request, space_id, admin=True), bot_id, body)
         except BotProblem as problem:
             raise Problem(problem.status, problem.title) from problem
         if found is None:
@@ -79,18 +77,14 @@ def bot_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
 
     @router.post("/{bot_id:uuid}/pause", response_model=BotDetail)
     async def pause(request: Request, space_id: UUID, bot_id: UUID) -> BotDetail:
-        found = await bots.set_status(
-            await access(request, space_id, admin=True), bot_id, "paused"
-        )
+        found = await bots.set_status(await access(request, space_id, admin=True), bot_id, "paused")
         if found is None:
             raise Problem(404)
         return found
 
     @router.post("/{bot_id:uuid}/resume", response_model=BotDetail)
     async def resume(request: Request, space_id: UUID, bot_id: UUID) -> BotDetail:
-        found = await bots.set_status(
-            await access(request, space_id, admin=True), bot_id, "active"
-        )
+        found = await bots.set_status(await access(request, space_id, admin=True), bot_id, "active")
         if found is None:
             raise Problem(404)
         return found
@@ -119,9 +113,7 @@ def bot_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             raise Problem(problem.status, problem.title) from problem
         if found is None:
             raise Problem(404)
-        response.headers["Location"] = (
-            f"/api/spaces/{space_id}/bots/{found.id}/definition"
-        )
+        response.headers["Location"] = f"/api/spaces/{space_id}/bots/{found.id}/definition"
         return found
 
     @router.delete("/{bot_id:uuid}", status_code=204)
@@ -149,9 +141,7 @@ def bot_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         return Response(status_code=204)
 
     @router.get("/{bot_id:uuid}/tools", response_model=list[BotToolEntry])
-    async def list_tools(
-        request: Request, space_id: UUID, bot_id: UUID
-    ) -> list[BotToolEntry]:
+    async def list_tools(request: Request, space_id: UUID, bot_id: UUID) -> list[BotToolEntry]:
         found = await bots.list_tools(await access(request, space_id, admin=True), bot_id)
         if found is None:
             raise Problem(404)

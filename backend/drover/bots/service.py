@@ -3,8 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import secrets
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -30,15 +28,17 @@ from drover.bots.contracts import (
 )
 from drover.catalog import builtins
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.ids import uuid7
+from drover.models.fallbacks import validate_fallbacks
 
 _TREE_LOCK_SEED = 0x44524F5645520005
 _HANDLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
 _EFFECT_RANK = {"deny": 0, "ask": 1, "allow": 2}
 _MAX_BOTS = 1000
 
-type DbConnection = asyncpg.Connection[asyncpg.Record] | asyncpg.pool.PoolConnectionProxy[
-    asyncpg.Record
-]
+type DbConnection = (
+    asyncpg.Connection[asyncpg.Record] | asyncpg.pool.PoolConnectionProxy[asyncpg.Record]
+)
 
 
 class BotProblem(Exception):
@@ -52,16 +52,6 @@ class BotProblem(Exception):
 class Access:
     space_id: UUID
     user_id: UUID
-
-
-def _uuid7() -> UUID:
-    milliseconds = int(time.time() * 1000) & ((1 << 48) - 1)
-    value = milliseconds << 80
-    value |= 7 << 76
-    value |= secrets.randbits(12) << 64
-    value |= 2 << 62
-    value |= secrets.randbits(62)
-    return UUID(int=value)
 
 
 def _request_id(space_id: UUID, user_id: UUID, request_id: UUID) -> UUID:
@@ -139,60 +129,68 @@ def _summary(row: asyncpg.Record) -> BotSummary:
 def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
     summary = _summary(row)
     return BotDetail(
-        **summary.model_dump(),
+        **summary.model_dump(exclude={"madeByBotId"}),
         descriptionForBots=row["description_for_bots"],
-        modelSettings=ModelSettingsBody.model_validate(_api_json(
-            row["model_settings_text"],
-            {
-                "temperature": None,
-                "maxOutputTokens": None,
-                "reasoningEffort": None,
-                "webSearch": "off",
-                "structuredOutput": False,
-                "fallbacks": [],
-                "useSpaceFallbacks": True,
-            },
-        )),
-        memorySettings=MemorySettingsBody.model_validate(_api_json(
-            row["memory_settings_text"],
-            {
-                "enabled": False,
-                "compaction": "summarization",
-                "compactAtTokens": None,
-                "keepRecentMessages": None,
-                "maxNoteCharacters": None,
-                "maxNotesCharacters": None,
-                "compactAtPercent": None,
-            },
-        )),
+        modelSettings=ModelSettingsBody.model_validate(
+            _api_json(
+                row["model_settings_text"],
+                {
+                    "temperature": None,
+                    "maxOutputTokens": None,
+                    "reasoningEffort": None,
+                    "webSearch": "off",
+                    "structuredOutput": False,
+                    "fallbacks": [],
+                    "useSpaceFallbacks": True,
+                },
+            )
+        ),
+        memorySettings=MemorySettingsBody.model_validate(
+            _api_json(
+                row["memory_settings_text"],
+                {
+                    "enabled": False,
+                    "compaction": "summarization",
+                    "compactAtTokens": None,
+                    "keepRecentMessages": None,
+                    "maxNoteCharacters": None,
+                    "maxNotesCharacters": None,
+                    "compactAtPercent": None,
+                },
+            )
+        ),
         sandboxPolicy=row["sandbox_policy"],
-        sandboxSettings=SandboxSettingsBody.model_validate(_api_json(
-            row["sandbox_settings_text"],
-            {
-                "network": "off",
-                "allowedHosts": [],
-                "idleTimeoutMinutes": None,
-                "desktop": False,
-                "screenReader": None,
-                "size": None,
-                "cpu": None,
-                "memoryMb": None,
-            },
-        )),
+        sandboxSettings=SandboxSettingsBody.model_validate(
+            _api_json(
+                row["sandbox_settings_text"],
+                {
+                    "network": "off",
+                    "allowedHosts": [],
+                    "idleTimeoutMinutes": None,
+                    "desktop": False,
+                    "screenReader": None,
+                    "size": None,
+                    "cpu": None,
+                    "memoryMb": None,
+                },
+            )
+        ),
         sandboxSharedWith=shares,
         depth=row["depth"],
-        buildLimits=BuildLimitsBody.model_validate(_api_json(
-            row["build_limits_text"], {"maxChildren": None, "maxDepthBelow": None}
-        )),
-        runLimits=RunLimitsBody.model_validate(_api_json(
-            row["run_limits_text"],
-            {
-                "maxSteps": None,
-                "maxTokens": None,
-                "maxDelegations": None,
-                "maxJudgedChecks": None,
-            },
-        )),
+        buildLimits=BuildLimitsBody.model_validate(
+            _api_json(row["build_limits_text"], {"maxChildren": None, "maxDepthBelow": None})
+        ),
+        runLimits=RunLimitsBody.model_validate(
+            _api_json(
+                row["run_limits_text"],
+                {
+                    "maxSteps": None,
+                    "maxTokens": None,
+                    "maxDelegations": None,
+                    "maxJudgedChecks": None,
+                },
+            )
+        ),
         createdByUserId=row["created_by_user_id"],
         createdByBotId=row["created_by_bot_id"],
         handleChosen=row["handle_chosen"],
@@ -263,12 +261,13 @@ class Bots:
             identifier = (
                 _request_id(access.space_id, access.user_id, request.requestId)
                 if request.requestId is not None
-                else _uuid7()
+                else uuid7()
             )
             if request.requestId is not None and not request.requestId.int:
                 raise BotProblem("Choose a request id that is not empty.")
             replay = await work.connection.fetchrow(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1", identifier  # noqa: S608
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1",  # noqa: S608
+                identifier,
             )
             if replay is not None:
                 if replay["status"] == "removed":
@@ -373,7 +372,8 @@ class Bots:
             await self._grant_defaults(work.connection, access, identifier, parent)
             await self._audit(work.connection, access, "bot.created", identifier)
             created = await work.connection.fetchrow(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1", identifier  # noqa: S608
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1",  # noqa: S608
+                identifier,
             )
             await work.commit()
         if created is None:
@@ -410,7 +410,7 @@ class Bots:
                 await work.commit()
                 return None
             await self._require_bot_room(work.connection, access.space_id)
-            identifier = _uuid7()
+            identifier = uuid7()
             name = f"{source['name'][:195]} copy"
             handle = await self._free_handle(work.connection, name)
             await work.connection.execute(
@@ -496,9 +496,7 @@ class Bots:
                     bot_id,
                     new_parent_id,
                 ):
-                    raise BotProblem(
-                        f"{bot['name']} cannot go beneath itself or a bot beneath it."
-                    )
+                    raise BotProblem(f"{bot['name']} cannot go beneath itself or a bot beneath it.")
                 parent = await work.connection.fetchrow(
                     "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE",
                     new_parent_id,
@@ -679,7 +677,9 @@ class Bots:
             if handle != row["handle"] and await work.connection.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM bots WHERE handle=$1 AND id<>$2)", handle, bot_id
             ):
-                raise BotProblem(f"Another bot already uses the handle {handle}. Choose a different one.")
+                raise BotProblem(
+                    f"Another bot already uses the handle {handle}. Choose a different one."
+                )
             connection_id = request.modelConnectionId or row["model_connection_id"]
             if not await work.connection.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM model_connections WHERE id=$1)", connection_id
@@ -721,6 +721,11 @@ class Bots:
                 if request.modelSettings is not None
                 else _json(row["model_settings"])
             )
+            if request.modelSettings is not None:
+                validated = await validate_fallbacks(
+                    work, request.modelSettings.fallbacks or [], (connection_id, model)
+                )
+                model_settings["fallbacks"] = [item.model_dump(mode="json") for item in validated]
             memory_settings = (
                 request.memorySettings.model_dump(mode="json")
                 if request.memorySettings is not None
@@ -855,7 +860,9 @@ class Bots:
                         change.toolId,
                     )
                 else:
-                    needs_review = tool["reviewed_definition"] is not None or await work.connection.fetchval(
+                    needs_review = tool[
+                        "reviewed_definition"
+                    ] is not None or await work.connection.fetchval(
                         """SELECT EXISTS(SELECT 1 FROM tool_grants
                                             WHERE tool_id=$1 AND review_state='needs_review')""",
                         change.toolId,
@@ -946,7 +953,9 @@ class Bots:
         stem = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")[:92].rstrip("-")
         stem = stem or "bot"
         handle, suffix = stem, 2
-        while await connection.fetchval("SELECT EXISTS(SELECT 1 FROM bots WHERE handle=$1)", handle):
+        while await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM bots WHERE handle=$1)", handle
+        ):
             handle, suffix = f"{stem}-{suffix}", suffix + 1
         return handle
 
@@ -967,7 +976,9 @@ class Bots:
                 parent["id"],
             )
             if count >= min(caps):
-                raise BotProblem(f"{parent['name']} may have at most {min(caps)} bots directly beneath it.")
+                raise BotProblem(
+                    f"{parent['name']} may have at most {min(caps)} bots directly beneath it."
+                )
 
     @staticmethod
     async def _add_tree(
@@ -976,9 +987,7 @@ class Bots:
         bot_id: UUID,
         parent: asyncpg.Record | None,
     ) -> None:
-        await connection.execute(
-            "INSERT INTO bot_ancestors VALUES ($1,$2,$2,0)", space_id, bot_id
-        )
+        await connection.execute("INSERT INTO bot_ancestors VALUES ($1,$2,$2,0)", space_id, bot_id)
         if parent is not None:
             await connection.execute(
                 """INSERT INTO bot_ancestors(space_id, ancestor_bot_id, descendant_bot_id, distance)
@@ -1010,7 +1019,9 @@ class Bots:
         values: list[tuple[object, ...]] = []
         for row in rows:
             item = metadata.get(row["name"])
-            wanted = "allow" if item and item.defaultAllow else "ask" if item and item.topAsk else None
+            wanted = (
+                "allow" if item and item.defaultAllow else "ask" if item and item.topAsk else None
+            )
             if wanted is None:
                 continue
             if ceilings is not None:
@@ -1018,9 +1029,7 @@ class Bots:
                 if ceiling is None or ceiling == "deny":
                     continue
                 wanted = min((wanted, ceiling), key=lambda effect: _EFFECT_RANK[effect])
-            values.append(
-                (access.space_id, bot_id, row["id"], wanted, "current", access.user_id)
-            )
+            values.append((access.space_id, bot_id, row["id"], wanted, "current", access.user_id))
         if values:
             await connection.executemany(
                 """INSERT INTO tool_grants
@@ -1114,9 +1123,7 @@ class Bots:
             sensitivity=row["sensitivity"],
             grant=own if own in {"ask", "allow"} else "off",
             ceiling=row["ceiling"],
-            ceilingBotName=(
-                row["parent_name"] if row["tool_connection_id"] is None else None
-            ),
+            ceilingBotName=(row["parent_name"] if row["tool_connection_id"] is None else None),
             state=row["state"],
             alwaysAsks=bool(metadata.get(row["name"]) and metadata[row["name"]].alwaysAsks),
             needsReview=row["review_state"] == "needs_review",
@@ -1132,7 +1139,7 @@ class Bots:
             """INSERT INTO audit_log
                    (id, space_id, actor_kind, actor_id, action, target_kind, target_id)
                VALUES ($1,$2,'user',$3,$4,'bot',$5)""",
-            _uuid7(),
+            uuid7(),
             access.space_id,
             access.user_id,
             action,

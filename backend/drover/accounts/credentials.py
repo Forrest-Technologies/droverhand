@@ -115,9 +115,7 @@ class Tickets:
         if not token or len(token) > max_length or not token.isascii():
             return None
         try:
-            plaintext = self._keys.decrypt(
-                (token + "=" * (-len(token) % 4)).encode(), ttl=ttl
-            )
+            plaintext = self._keys.decrypt((token + "=" * (-len(token) % 4)).encode(), ttl=ttl)
             header, separator, payload = plaintext.partition(b"\0")
             expected = json.dumps([purpose, *context], separators=(",", ":")).encode()
             if separator and hmac.compare_digest(header, expected):

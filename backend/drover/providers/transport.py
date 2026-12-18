@@ -107,6 +107,29 @@ class SecureTransport:
             payload = json.loads(raw)
             return JsonResponse(response.status, payload)
 
+    async def request_form_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: dict[str, str] | None = None,
+        form: dict[str, str],
+    ) -> JsonResponse:
+        async with self._session.request(
+            method,
+            self.url(path),
+            headers=headers,
+            data=form,
+            allow_redirects=False,
+        ) as response:
+            raw = bytearray()
+            async for chunk in response.content.iter_chunked(64 * 1024):
+                raw.extend(chunk)
+                if len(raw) > self._max_json_bytes:
+                    raise ValueError("Provider response exceeds its JSON size limit.")
+            payload = json.loads(raw)
+            return JsonResponse(response.status, payload)
+
     def stream(
         self,
         method: str,

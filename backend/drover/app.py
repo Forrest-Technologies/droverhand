@@ -27,11 +27,14 @@ from drover.memory import memory_routes
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
+from drover.models.fallbacks import fallback_routes
+from drover.models.picker import picker_routes
 from drover.policy import DEFAULT, Policy
 from drover.projects import project_routes
 from drover.runs.routes import run_routes
 from drover.runs.usage import usage_routes
 from drover.schema import MIGRATION_IDS
+from drover.signins import signin_routes
 from drover.spaces import space_routes
 from drover.threads.activity import activity_routes
 from drover.threads.routes import thread_routes
@@ -96,6 +99,9 @@ def create_app(
     app.include_router(activity_routes(auth, pool))
     app.include_router(file_routes(auth, pool, files, grants))
     app.include_router(preview_routes(pool, files, grants))
-    app.include_router(memory_routes(auth, pool, tickets))
+    app.include_router(memory_routes(auth, pool, tickets, policy))
     app.include_router(usage_routes(auth, pool))
+    app.include_router(signin_routes(auth, pool, vault, policy))
+    app.include_router(picker_routes(auth, pool, policy))
+    app.include_router(fallback_routes(auth, pool))
     return app

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import secrets
-import time
 import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -12,6 +10,7 @@ from uuid import UUID
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.ids import uuid7
 from drover.memory.contracts import MemoryNoteOrigin, MemoryNoteResponse, PlanEntryBody
 
 _NOTE_LOCK_SEED = 0x44524F5645520005
@@ -20,9 +19,9 @@ _MAX_NOTE_CHARACTERS = 1000
 _MAX_NOTES_CHARACTERS = 20_000
 
 type PlanList = Literal["goals", "upcoming", "loops", "ideas"]
-type DbConnection = asyncpg.Connection[asyncpg.Record] | asyncpg.pool.PoolConnectionProxy[
-    asyncpg.Record
-]
+type DbConnection = (
+    asyncpg.Connection[asyncpg.Record] | asyncpg.pool.PoolConnectionProxy[asyncpg.Record]
+)
 
 
 class MemoryProblem(Exception):
@@ -54,16 +53,6 @@ class RemovedNote:
     updated_at: datetime
 
 
-def _uuid7() -> UUID:
-    milliseconds = int(time.time() * 1000) & ((1 << 48) - 1)
-    value = milliseconds << 80
-    value |= 7 << 76
-    value |= secrets.randbits(12) << 64
-    value |= 2 << 62
-    value |= secrets.randbits(62)
-    return UUID(int=value)
-
-
 def flatten(text: str) -> str:
     flat: list[str] = []
     space = False
@@ -78,20 +67,28 @@ def flatten(text: str) -> str:
     return "".join(flat)
 
 
+def _text_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _json_object(raw: str) -> dict[str, object]:
     value = json.loads(raw)
     return value if isinstance(value, dict) else {}
 
 
-def _memory_limits(settings_raw: str) -> tuple[int, int, bool]:
+def _memory_limits(
+    settings_raw: str, max_note_characters: int, max_notes_characters: int
+) -> tuple[int, int, bool]:
     settings = _json_object(settings_raw)
     note = settings.get("max_note_characters")
     notes = settings.get("max_notes_characters")
     return (
-        min(note, _MAX_NOTE_CHARACTERS) if isinstance(note, int) and note > 0 else _MAX_NOTE_CHARACTERS,
-        min(notes, _MAX_NOTES_CHARACTERS)
+        min(note, max_note_characters)
+        if isinstance(note, int) and note > 0
+        else max_note_characters,
+        min(notes, max_notes_characters)
         if isinstance(notes, int) and notes > 0
-        else _MAX_NOTES_CHARACTERS,
+        else max_notes_characters,
         settings.get("enabled") is True,
     )
 
@@ -124,25 +121,44 @@ def _removed(row: asyncpg.Record) -> RemovedNote:
 
 
 class MemoryPlans:
-    def __init__(self, pool: DatabasePool) -> None:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        max_note_characters: int = _MAX_NOTE_CHARACTERS,
+        max_notes_characters: int = _MAX_NOTES_CHARACTERS,
+    ) -> None:
         self._pool = pool
+        self._max_note_characters = max_note_characters
+        self._max_notes_characters = max_notes_characters
+
+    def _limits(self, settings_raw: str) -> tuple[int, int, bool]:
+        return _memory_limits(settings_raw, self._max_note_characters, self._max_notes_characters)
 
     def _scope(self, access: Access) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(access.space_id, access.user_id))
 
-    async def list_memory(self, access: Access, bot_id: UUID) -> tuple[bool, bool, list[MemoryNoteResponse]] | None:
+    async def list_memory(
+        self, access: Access, bot_id: UUID
+    ) -> tuple[bool, bool, list[MemoryNoteResponse]] | None:
         async with self._scope(access).begin() as work:
             bot = await self._bot(work.connection, bot_id)
             if bot is None:
                 return None
             rows = await self._notes(work.connection, bot_id, access.user_id)
             origins = await self._origins(work.connection, rows, access.user_id)
-            _, total, enabled = _memory_limits(bot["memory_settings"])
+            _, total, enabled = self._limits(bot["memory_settings"])
             await work.commit()
-        used = sum(len(cast(str, row["text"])) for row in rows)
-        return enabled, used * 10 >= total * 9, [
-            _row_note(row, origins.get(cast(UUID, row["id"]))) for row in reversed(rows)
-        ]
+        used = sum(_text_length(cast(str, row["text"])) for row in rows)
+        newest = sorted(
+            rows,
+            key=lambda row: (row["updated_at"], cast(UUID, row["id"]).int),
+            reverse=True,
+        )
+        return (
+            enabled,
+            used * 10 >= total * 9,
+            [_row_note(row, origins.get(cast(UUID, row["id"]))) for row in newest],
+        )
 
     async def add_note(self, access: Access, bot_id: UUID, text: str) -> MemoryNoteResponse | None:
         clean = flatten(text)
@@ -150,11 +166,11 @@ class MemoryPlans:
             bot = await self._bot(work.connection, bot_id)
             if bot is None:
                 return None
-            note_limit, total_limit, enabled = _memory_limits(bot["memory_settings"])
+            note_limit, total_limit, enabled = self._limits(bot["memory_settings"])
             self._validate_note(clean, note_limit, cast(str, bot["name"]), enabled)
             await self._lock(work.connection, bot_id, access.user_id, _NOTE_LOCK_SEED)
             used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(used, len(clean), total_limit)
+            self._validate_total(used, _text_length(clean), total_limit)
             row = await work.connection.fetchrow(
                 """
                 INSERT INTO memories
@@ -162,7 +178,11 @@ class MemoryPlans:
                 VALUES ($1,$2,$3,$4,$5,$3)
                 RETURNING *
                 """,
-                _uuid7(), access.space_id, access.user_id, bot_id, clean,
+                uuid7(),
+                access.space_id,
+                access.user_id,
+                bot_id,
+                clean,
             )
             if row is None:
                 raise RuntimeError("A created note was not returned.")
@@ -177,18 +197,23 @@ class MemoryPlans:
             bot = await self._bot(work.connection, bot_id)
             if bot is None:
                 return None
-            note_limit, total_limit, enabled = _memory_limits(bot["memory_settings"])
+            note_limit, total_limit, enabled = self._limits(bot["memory_settings"])
             self._validate_note(clean, note_limit, cast(str, bot["name"]), enabled)
             await self._lock(work.connection, bot_id, access.user_id, _NOTE_LOCK_SEED)
             before = await self._note(work.connection, bot_id, access.user_id, note_id)
             if before is None:
                 return None
             used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(used - len(cast(str, before["text"])), len(clean), total_limit)
+            self._validate_total(
+                used - _text_length(cast(str, before["text"])),
+                _text_length(clean),
+                total_limit,
+            )
             if before["tainted"]:
                 row = await work.connection.fetchrow(
                     "UPDATE memories SET text=$1,updated_at=now() WHERE id=$2 RETURNING *",
-                    clean, note_id,
+                    clean,
+                    note_id,
                 )
             else:
                 row = await work.connection.fetchrow(
@@ -197,7 +222,9 @@ class MemoryPlans:
                         written_by_bot_id=NULL,source_thread_id=NULL,source_message_id=NULL
                     WHERE id=$3 RETURNING *
                     """,
-                    clean, access.user_id, note_id,
+                    clean,
+                    access.user_id,
+                    note_id,
                 )
             if row is None:
                 raise RuntimeError("A changed note was not returned.")
@@ -240,15 +267,16 @@ class MemoryPlans:
             if existing is not None:
                 await work.commit()
                 return _row_note(existing)
-            note_limit, total_limit, _ = _memory_limits(bot["memory_settings"])
-            if len(removed.text) > note_limit:
+            note_limit, total_limit, _ = self._limits(bot["memory_settings"])
+            removed_length = _text_length(removed.text)
+            if removed_length > note_limit:
                 raise MemoryProblem(
                     400,
                     f"A note may now hold at most {note_limit} characters, and this one has "
-                    f"{len(removed.text)}, so it cannot be put back.",
+                    f"{removed_length}, so it cannot be put back.",
                 )
             used = await self._used(work.connection, bot_id, access.user_id)
-            self._validate_total(used, len(removed.text), total_limit)
+            self._validate_total(used, removed_length, total_limit)
             row = await work.connection.fetchrow(
                 """
                 INSERT INTO memories
@@ -258,10 +286,18 @@ class MemoryPlans:
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                 RETURNING *
                 """,
-                removed.id, removed.space_id, removed.audience_user_id, removed.bot_id,
-                removed.text, removed.written_by_bot_id, removed.written_by_user_id,
-                removed.source_thread_id, removed.source_message_id, removed.tainted,
-                removed.created_at, removed.updated_at,
+                removed.id,
+                removed.space_id,
+                removed.audience_user_id,
+                removed.bot_id,
+                removed.text,
+                removed.written_by_bot_id,
+                removed.written_by_user_id,
+                removed.source_thread_id,
+                removed.source_message_id,
+                removed.tainted,
+                removed.created_at,
+                removed.updated_at,
             )
             if row is None:
                 raise RuntimeError("A restored note was not returned.")
@@ -274,7 +310,8 @@ class MemoryPlans:
                 return None
             raw = await work.connection.fetchval(
                 "SELECT content::text FROM bot_plans WHERE bot_id=$1 AND audience_user_id=$2",
-                bot_id, access.user_id,
+                bot_id,
+                access.user_id,
             )
             await work.commit()
         return self._plan_entries(_json_object(raw) if isinstance(raw, str) else {})
@@ -292,14 +329,19 @@ class MemoryPlans:
             bot = await self._bot(work.connection, bot_id)
             if bot is None:
                 return None
-            note_limit, total_limit, _ = _memory_limits(bot["memory_settings"])
+            note_limit, total_limit, _ = self._limits(bot["memory_settings"])
             self._validate_plan_text(clean, note_limit)
             await self._lock(work.connection, bot_id, access.user_id, _PLAN_LOCK_SEED)
             content = await self._get_or_create_plan(work.connection, access, bot_id)
-            self._validate_plan_total(self._plan_used(content), len(clean), total_limit)
+            self._validate_plan_total(self._plan_used(content), _text_length(clean), total_limit)
             entry = PlanEntryBody(
-                id=_uuid7(), list=list_name, text=clean, due=due, source="person",
-                sourceRef=None, updatedAt=datetime.now(UTC),
+                id=uuid7(),
+                list=list_name,
+                text=clean,
+                due=due,
+                source="person",
+                sourceRef=None,
+                updatedAt=datetime.now(UTC),
             )
             cast(list[object], content.setdefault(list_name, [])).append(self._stored_entry(entry))
             await self._save_plan(work.connection, access, bot_id, content, entry.updatedAt)
@@ -321,7 +363,7 @@ class MemoryPlans:
             bot = await self._bot(work.connection, bot_id)
             if bot is None:
                 return None
-            note_limit, total_limit, _ = _memory_limits(bot["memory_settings"])
+            note_limit, total_limit, _ = self._limits(bot["memory_settings"])
             self._validate_plan_text(clean, note_limit)
             await self._lock(work.connection, bot_id, access.user_id, _PLAN_LOCK_SEED)
             content = await self._find_plan(work.connection, bot_id, access.user_id)
@@ -332,8 +374,10 @@ class MemoryPlans:
                 return None
             old_list, index, old = found
             old_text = old.get("text")
-            old_length = len(old_text) if isinstance(old_text, str) else 0
-            self._validate_plan_total(self._plan_used(content) - old_length, len(clean), total_limit)
+            old_length = _text_length(old_text) if isinstance(old_text, str) else 0
+            self._validate_plan_total(
+                self._plan_used(content) - old_length, _text_length(clean), total_limit
+            )
             old_due = self._read_due(old.get("due"))
             tainted = old.get("tainted") is True
             entry = PlanEntryBody(
@@ -380,19 +424,20 @@ class MemoryPlans:
     async def _lock(connection: DbConnection, bot_id: UUID, user_id: UUID, seed: int) -> None:
         await connection.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || $2::uuid::text,$3))",
-            bot_id, user_id, seed,
+            bot_id,
+            user_id,
+            seed,
         )
 
     @staticmethod
-    async def _notes(
-        connection: DbConnection, bot_id: UUID, user_id: UUID
-    ) -> list[asyncpg.Record]:
+    async def _notes(connection: DbConnection, bot_id: UUID, user_id: UUID) -> list[asyncpg.Record]:
         return await connection.fetch(
             """
             SELECT * FROM memories WHERE bot_id=$1 AND audience_user_id=$2
             ORDER BY created_at,id
             """,
-            bot_id, user_id,
+            bot_id,
+            user_id,
         )
 
     @staticmethod
@@ -401,7 +446,9 @@ class MemoryPlans:
     ) -> asyncpg.Record | None:
         return await connection.fetchrow(
             "SELECT * FROM memories WHERE id=$1 AND bot_id=$2 AND audience_user_id=$3",
-            note_id, bot_id, user_id,
+            note_id,
+            bot_id,
+            user_id,
         )
 
     async def _origins(
@@ -415,7 +462,8 @@ class MemoryPlans:
             SELECT id,is_main FROM threads
             WHERE id=ANY($1::uuid[]) AND audience_user_id=$2 AND archived_at IS NULL
             """,
-            thread_ids, user_id,
+            thread_ids,
+            user_id,
         )
         visible = {row["id"]: row["is_main"] for row in threads}
         return {
@@ -430,12 +478,12 @@ class MemoryPlans:
 
     @staticmethod
     async def _used(connection: DbConnection, bot_id: UUID, user_id: UUID) -> int:
-        value = await connection.fetchval(
-            "SELECT COALESCE(sum(char_length(text)),0)::int FROM memories "
-            "WHERE bot_id=$1 AND audience_user_id=$2",
-            bot_id, user_id,
+        rows = await connection.fetch(
+            "SELECT text FROM memories WHERE bot_id=$1 AND audience_user_id=$2",
+            bot_id,
+            user_id,
         )
-        return value if isinstance(value, int) else 0
+        return sum(_text_length(cast(str, row["text"])) for row in rows)
 
     @staticmethod
     def _validate_note(text: str, limit: int, bot_name: str, enabled: bool) -> None:
@@ -443,10 +491,11 @@ class MemoryPlans:
             raise MemoryProblem(400, f"Memory is off for {bot_name}, so it keeps no notes.")
         if not text:
             raise MemoryProblem(400, "Write the note first.")
-        if len(text) > limit:
+        length = _text_length(text)
+        if length > limit:
             raise MemoryProblem(
                 400,
-                f"A note may hold at most {limit} characters, and this one has {len(text)}. "
+                f"A note may hold at most {limit} characters, and this one has {length}. "
                 "Keep one fact to a note, in fewer words.",
             )
 
@@ -463,11 +512,12 @@ class MemoryPlans:
     def _validate_plan_text(text: str, limit: int) -> None:
         if not text:
             raise MemoryProblem(400, "Write the plan entry first.")
-        if len(text) > limit:
+        length = _text_length(text)
+        if length > limit:
             raise MemoryProblem(
                 400,
                 f"A plan entry may hold at most {limit} characters, and this one has "
-                f"{len(text)}. Keep one idea to an entry.",
+                f"{length}. Keep one idea to an entry.",
             )
 
     @staticmethod
@@ -485,7 +535,8 @@ class MemoryPlans:
     ) -> dict[str, object] | None:
         raw = await connection.fetchval(
             "SELECT content::text FROM bot_plans WHERE bot_id=$1 AND audience_user_id=$2",
-            bot_id, user_id,
+            bot_id,
+            user_id,
         )
         return _json_object(raw) if isinstance(raw, str) else None
 
@@ -512,8 +563,11 @@ class MemoryPlans:
             ON CONFLICT (space_id,bot_id,audience_user_id)
             DO UPDATE SET content=EXCLUDED.content,updated_at=EXCLUDED.updated_at
             """,
-            access.space_id, bot_id, access.user_id,
-            json.dumps(content, separators=(",", ":")), updated_at,
+            access.space_id,
+            bot_id,
+            access.user_id,
+            json.dumps(content, separators=(",", ":")),
+            updated_at,
         )
 
     @staticmethod
@@ -553,7 +607,9 @@ class MemoryPlans:
                         continue
                     entries.append(
                         PlanEntryBody(
-                            id=raw["id"], list=list_name, text=raw["text"],
+                            id=raw["id"],
+                            list=list_name,
+                            text=raw["text"],
                             due=cls._read_due(raw.get("due")),
                             source=raw.get("source", "person"),
                             sourceRef=raw.get("source_ref"),
@@ -579,7 +635,7 @@ class MemoryPlans:
 
     @staticmethod
     def _plan_used(content: dict[str, object]) -> int:
-        return sum(len(entry.text) for entry in MemoryPlans._plan_entries(content))
+        return sum(_text_length(entry.text) for entry in MemoryPlans._plan_entries(content))
 
 
 def removed_to_json(note: RemovedNote) -> bytes:
@@ -600,16 +656,12 @@ def removed_from_json(payload: bytes) -> RemovedNote:
         audience_user_id=UUID(value["audience_user_id"]),
         bot_id=UUID(value["bot_id"]),
         text=value["text"],
-        written_by_bot_id=UUID(value["written_by_bot_id"])
-        if value["written_by_bot_id"]
-        else None,
+        written_by_bot_id=UUID(value["written_by_bot_id"]) if value["written_by_bot_id"] else None,
         written_by_user_id=UUID(value["written_by_user_id"])
         if value["written_by_user_id"]
         else None,
         source_thread_id=UUID(value["source_thread_id"]) if value["source_thread_id"] else None,
-        source_message_id=UUID(value["source_message_id"])
-        if value["source_message_id"]
-        else None,
+        source_message_id=UUID(value["source_message_id"]) if value["source_message_id"] else None,
         tainted=value["tainted"],
         created_at=datetime.fromisoformat(value["created_at"]),
         updated_at=datetime.fromisoformat(value["updated_at"]),

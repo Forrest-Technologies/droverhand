@@ -27,9 +27,9 @@ class Notifications:
         self._pool = pool
         self._lock = asyncio.Lock()
         self._connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record] | None = None
-        self._context: AbstractAsyncContextManager[
-            asyncpg.pool.PoolConnectionProxy[asyncpg.Record]
-        ] | None = None
+        self._context: (
+            AbstractAsyncContextManager[asyncpg.pool.PoolConnectionProxy[asyncpg.Record]] | None
+        ) = None
         self._readers = 0
         self._runs: dict[UUID, set[asyncio.Event]] = {}
         self._users: dict[tuple[UUID, UUID], set[asyncio.Queue[UserSignal]]] = {}
@@ -52,9 +52,7 @@ class Notifications:
                 await self._remove_reader()
 
     @asynccontextmanager
-    async def user(
-        self, space_id: UUID, user_id: UUID
-    ) -> AsyncIterator[asyncio.Queue[UserSignal]]:
+    async def user(self, space_id: UUID, user_id: UUID) -> AsyncIterator[asyncio.Queue[UserSignal]]:
         queue: asyncio.Queue[UserSignal] = asyncio.Queue(maxsize=64)
         key = (space_id, user_id)
         async with self._lock:

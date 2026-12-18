@@ -1,7 +1,9 @@
 """Exercise actual HTTP provider transport with a loopback-only synthetic server."""
 
+import asyncio
 import json
 import secrets
+from collections.abc import AsyncIterator
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -12,10 +14,12 @@ from cryptography.fernet import Fernet
 
 from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
+from drover.agents.events import AgentEvent, RunFinished
 from drover.app import create_app
 from drover.data import DatabasePool
 from drover.vault import Vault
 from drover.worker.execute import Runner
+from drover.worker.ledger import Claim
 from drover.worker.runtime import Runtime
 
 
@@ -26,7 +30,9 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
 
     async def models(request: web.Request) -> web.Response:
         assert request.headers["Authorization"] == "Bearer " + secret
-        return web.json_response({"data": [{"id": "local-test"}, {"id": "local-test"}]})
+        return web.json_response(
+            {"data": [{"id": "local-test"}, {"id": "local-test"}, {"id": "spare"}]}
+        )
 
     async def reply(request: web.Request) -> web.Response:
         assert request.headers["Authorization"] == "Bearer " + secret
@@ -79,7 +85,7 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         cid = UUID(create.json()["id"])
         path = f"{prefix}/model-connections/{cid}"
         assert (await client.post(path + "/test")).json()["succeeded"]
-        assert len((await client.post(path + "/models/refresh")).json()["models"]) == 1
+        assert len((await client.post(path + "/models/refresh")).json()["models"]) == 2
         created = await client.post(
             prefix + "/bots",
             json={
@@ -92,6 +98,33 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         assert created.status_code == 201, created.text
         bot = created.json()["id"]
         thread = (await client.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
+        star = {"connectionId": str(cid), "model": "local-test", "favorite": True}
+        assert (await client.put(prefix + "/model-favorites", json=star)).status_code == 204
+        assert (await client.get(prefix + "/models")).json()["models"][0]["favorite"]
+        picker = f"{prefix}/threads/{thread}/model"
+        assert (await client.get(picker + "s?allConnections=true")).json()[
+            "botModelConnectionId"
+        ] == str(cid)
+        assert (
+            await client.put(picker, json={"connectionId": str(uuid4()), "model": "denied"})
+        ).status_code == 400
+        assert (await client.put(picker, json={"model": "local-test"})).json()["chosen"] is None
+        assert (await client.put(picker, json={"webSearch": "on"})).status_code == 400
+        defaults = prefix + "/model-fallbacks"
+        spare = {"connectionId": str(cid), "model": " spare "}
+        for invalid in [
+            [spare] * 2,
+            [dict(spare, model="absent")],
+            [dict(spare, connectionId=str(uuid4()))],
+            [spare] * 6,
+        ]:
+            assert (await client.put(defaults, json={"fallbacks": invalid})).status_code == 400
+        assert (await client.get(defaults)).json() == {"fallbacks": []}
+        saved = await client.put(defaults, json={"fallbacks": [spare]})
+        assert saved.json() == {"fallbacks": [dict(spare, model="spare")]}
+        assert (await client.get(defaults)).json() == saved.json()
+        chain = await client.get(prefix + f"/bots/{bot}/model-chain")
+        assert [entry["model"] for entry in chain.json()["models"]] == ["local-test", "spare"]
         projects = prefix + "/projects"
         assert (
             await client.post(projects, json={"name": "bad", "botIds": [str(uuid4())]})
@@ -130,7 +163,29 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         expensive = await client.get(prefix + f"/usage/bots/{bot}/runs", params=period)
         assert expensive.json()["runs"][0]["usage"] == details.json()["own"]
         assert await database.fetchval("SELECT input_tokens FROM usage_records") == 9
+        # Cancel after the framework has yielded its terminal event but before publication.
+        previous = await database.fetchval("SELECT xmin::text FROM agent_sessions")
+        assert previous
+        cancelled = (await client.post(messages, json={"text": "Cancel me"})).headers["location"]
+
+        async def interrupt(claim: Claim) -> AsyncIterator[AgentEvent]:
+            async for event in Runtime(app_pool, vault).execute(claim):
+                if isinstance(event, RunFinished):
+                    assert (await client.post(cancelled + "/cancel")).status_code == 200
+                yield event
+
+        assert await Runner(app_pool, interrupt).run_one()
+        assert (await client.get(cancelled)).json()["status"] == "cancelled"
+        assert await database.fetchval("SELECT xmin::text FROM agent_sessions") == previous
         await database.execute(
             """UPDATE spaces SET settings=settings||'{"allow_private_addresses":false}'::jsonb"""
         )
         assert not (await client.post(path + "/test")).json()["succeeded"]
+        failed = await client.post(messages, json={"text": "Again"})
+        location = failed.headers["location"]
+        assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
+        assert (await client.get(location)).json()["status"] == "failed"
+        attempts = await asyncio.gather(*(client.post(location + "/retry") for _ in range(2)))
+        assert sorted(attempt.status_code for attempt in attempts) == [202, 409]
+        assert await database.fetchval("SELECT count(*) FROM runs WHERE status='queued'") == 1
+        assert len(called) == 2

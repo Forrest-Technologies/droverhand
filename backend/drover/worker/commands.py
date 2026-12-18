@@ -3,16 +3,17 @@
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
-from drover.runs.contracts import RunSummary
+from drover.runs.contracts import RunSummary, UserSignal
 from drover.runs.repository import Runs
-from drover.runs.signals import RUN_CHANNEL
+from drover.runs.signals import RUN_CHANNEL, publish_user_signal
 from drover.spaces import require_space
+from drover.threads.service import Threads
 
 
 class Decision(BaseModel):
@@ -113,5 +114,55 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             await db.execute("SELECT pg_notify('drover_runs','')")
             await work.commit()
         return await summary(space_id, user, run_id)
+
+    @router.post("/runs/{run_id:uuid}/retry", status_code=202)
+    async def retry(
+        request: Request, response: Response, space_id: UUID, run_id: UUID
+    ) -> RunSummary:
+        identity = await auth.require(request)
+        await require_space(pool, identity, space_id)
+        threads = Threads(pool, space_id, identity.user_id)
+        async with threads.scope.begin() as work:
+            db = work.connection
+            row = await db.fetchrow(
+                """SELECT t.*,r.principal_user_id,r.status run_status,r.parent_run_id,r.trigger_message_id
+                FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t""",
+                run_id,
+            )
+            if not row:
+                raise Problem(404)
+            if row["origin"] in {"delegation", "initiative"} or row["parent_run_id"]:
+                raise Problem(409, "This conversation is read-only.")
+            if row["principal_user_id"] != identity.user_id:
+                raise Problem(403)
+            eligible = await db.fetchval(
+                """SELECT EXISTS (SELECT 1 FROM messages WHERE id=$2 AND thread_id=$1)
+                AND NOT EXISTS(SELECT 1 FROM runs WHERE thread_id=$1 AND status IN ('running','queued','waiting'))
+                AND (SELECT root_run_id FROM run_events WHERE thread_id=$1 AND type='run.queued'
+                     ORDER BY created_at DESC,root_run_id DESC LIMIT 1)=$3""",
+                row["id"],
+                row["trigger_message_id"],
+                run_id,
+            )
+            if row["run_status"] != "failed" or not eligible:
+                raise Problem(
+                    409,
+                    "This run cannot be tried again because it did not fail or something came after it.",
+                )
+            if not await db.fetchval(
+                "SELECT true FROM bots WHERE id=$1 AND status='active'", row["bot_id"]
+            ):
+                raise Problem(409, "This bot is paused or removed, so it cannot answer.")
+            await db.execute("UPDATE threads SET last_activity_at=now() WHERE id=$1", row["id"])
+            run = await threads.queue(work, row, row["trigger_message_id"])
+            await work.commit()
+        await publish_user_signal(
+            pool,
+            space_id,
+            identity.user_id,
+            UserSignal(kind="thread.changed", threadId=row["id"], runId=run),
+        )
+        response.headers["location"] = f"/api/spaces/{space_id}/runs/{run}"
+        return await summary(space_id, identity.user_id, run)
 
     return router

@@ -18,6 +18,7 @@ from drover.agents.events import (
     ToolCallRequested,
     UsageRecorded,
 )
+from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.data import DatabasePool, TenantWork
 from drover.threads.service import message_view
 from drover.worker.delivery import place, queue_next
@@ -25,6 +26,25 @@ from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify
 from drover.worker.tools import Governor
 
 type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
+
+
+class StagedSession(PostgresSessionStore):
+    """Hold this turn's checkpoint until the worker owns the commit decision."""
+
+    pending: tuple[SessionKey, dict[str, object]] | None = None
+
+    async def save(self, key: SessionKey, value: dict[str, object]) -> None:
+        self.pending = (key, value)
+
+    async def publish(self, work: TenantWork) -> None:
+        if self.pending is None:
+            raise RuntimeError("Missing framework checkpoint")
+        await self.save_in(work, *self.pending)
+
+
+@dataclass(frozen=True, slots=True)
+class Terminal(RunFinished):
+    checkpoint: StagedSession
 
 
 @dataclass(slots=True)
@@ -133,6 +153,7 @@ class Runner:
                             step,
                             outcome,
                             "awaiting_approval" if outcome == "waiting" else None,
+                            event.checkpoint if isinstance(event, Terminal) else None,
                         )
                         return
                     case ApprovalRequested():
@@ -235,7 +256,12 @@ class Runner:
         await append(work, claim, "message.completed", {"message": jsonable_encoder(message)})
 
     async def _finish(
-        self, claim: Claim, step: Step | None, status: str, reason: str | None
+        self,
+        claim: Claim,
+        step: Step | None,
+        status: str,
+        reason: str | None,
+        checkpoint: StagedSession | None = None,
     ) -> None:
         async with claim.begin(self.pool) as work:
             await work.connection.fetchval(
@@ -244,6 +270,8 @@ class Runner:
             row = await claim.lock(work)
             if row["cancel_requested_at"]:
                 status, reason = "cancelled", "cancelled_by_user"
+            elif checkpoint and status in {"waiting", "completed"}:
+                await checkpoint.publish(work)
             if step and step.parts:
                 if status == "completed":
                     await self._persist(work, claim, step)

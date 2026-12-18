@@ -29,15 +29,25 @@ from drover.memory.service import (
     removed_from_json,
     removed_to_json,
 )
+from drover.policy import DEFAULT, Policy
 from drover.spaces import require_space
 
 _UNDO_LIFETIME = timedelta(minutes=10)
 _LISTS = frozenset({"goals", "upcoming", "loops", "ideas"})
 
 
-def memory_routes(auth: Authentication, pool: DatabasePool, tickets: Tickets) -> APIRouter:
+def memory_routes(
+    auth: Authentication,
+    pool: DatabasePool,
+    tickets: Tickets,
+    policy: Policy = DEFAULT,
+) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots")
-    service = MemoryPlans(pool)
+    service = MemoryPlans(
+        pool,
+        int(policy.values["MaxMemoryNoteCharacters"]),
+        int(policy.values["MaxMemoryCharactersPerPerson"]),
+    )
 
     async def access(request: Request, space_id: UUID) -> Access:
         identity = await auth.require(request)
@@ -54,18 +64,14 @@ def memory_routes(auth: Authentication, pool: DatabasePool, tickets: Tickets) ->
         return cast(PlanList, lowered)
 
     @router.get("/{bot_id:uuid}/memory", response_model=BotMemoryResponse)
-    async def list_memory(
-        request: Request, space_id: UUID, bot_id: UUID
-    ) -> BotMemoryResponse:
+    async def list_memory(request: Request, space_id: UUID, bot_id: UUID) -> BotMemoryResponse:
         found = await service.list_memory(await access(request, space_id), bot_id)
         if found is None:
             raise Problem(404)
         enabled, nearly_full, notes = found
         return BotMemoryResponse(enabled=enabled, nearlyFull=nearly_full, notes=notes)
 
-    @router.post(
-        "/{bot_id:uuid}/memory/notes", response_model=MemoryNoteResponse, status_code=201
-    )
+    @router.post("/{bot_id:uuid}/memory/notes", response_model=MemoryNoteResponse, status_code=201)
     async def add_note(
         request: Request,
         response: Response,
@@ -129,9 +135,7 @@ def memory_routes(auth: Authentication, pool: DatabasePool, tickets: Tickets) ->
             undoUntil=until,
         )
 
-    @router.delete(
-        "/{bot_id:uuid}/memory/notes/{note_id:uuid}", response_model=RemovedNoteResponse
-    )
+    @router.delete("/{bot_id:uuid}/memory/notes/{note_id:uuid}", response_model=RemovedNoteResponse)
     async def remove_note(
         request: Request, space_id: UUID, bot_id: UUID, note_id: UUID
     ) -> RemovedNoteResponse:
@@ -150,9 +154,7 @@ def memory_routes(auth: Authentication, pool: DatabasePool, tickets: Tickets) ->
     ) -> RemovedNoteResponse:
         return await remove(request, space_id, bot_id, note_id, body.text or "")
 
-    @router.post(
-        "/{bot_id:uuid}/memory/notes/restore", response_model=MemoryNoteResponse
-    )
+    @router.post("/{bot_id:uuid}/memory/notes/restore", response_model=MemoryNoteResponse)
     async def restore_note(
         request: Request,
         space_id: UUID,
@@ -191,9 +193,7 @@ def memory_routes(auth: Authentication, pool: DatabasePool, tickets: Tickets) ->
                 "again to keep it.",
             )
         try:
-            restored = await service.restore_note(
-                current_access, bot_id, removed
-            )
+            restored = await service.restore_note(current_access, bot_id, removed)
         except MemoryProblem as error:
             raise problem(error) from error
         if restored is None:
@@ -201,9 +201,7 @@ def memory_routes(auth: Authentication, pool: DatabasePool, tickets: Tickets) ->
         return restored
 
     @router.get("/{bot_id:uuid}/plan", response_model=list[PlanEntryBody])
-    async def list_plan(
-        request: Request, space_id: UUID, bot_id: UUID
-    ) -> list[PlanEntryBody]:
+    async def list_plan(request: Request, space_id: UUID, bot_id: UUID) -> list[PlanEntryBody]:
         found = await service.list_plan(await access(request, space_id), bot_id)
         if found is None:
             raise Problem(404)
@@ -260,9 +258,7 @@ def memory_routes(auth: Authentication, pool: DatabasePool, tickets: Tickets) ->
     async def remove_plan(
         request: Request, space_id: UUID, bot_id: UUID, entry_id: UUID
     ) -> Response:
-        removed = await service.remove_plan(
-            await access(request, space_id), bot_id, entry_id
-        )
+        removed = await service.remove_plan(await access(request, space_id), bot_id, entry_id)
         if removed is None:
             raise Problem(404)
         return Response(status_code=204)
