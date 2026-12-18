@@ -1,6 +1,9 @@
 """Bounded System One transport. A snapshot may be used only outside tenant transactions."""
 
+import base64
+import secrets
 from dataclasses import dataclass, field
+from typing import Literal
 from urllib.parse import quote, urlsplit
 
 import aiohttp
@@ -15,6 +18,7 @@ class Kind:
     required: bool = True
     default: str | None = None
     choices: tuple[str, ...] = ()
+    picture_wire: Literal["assets", "images"] | None = None
 
     def view(self, name: str) -> dict[str, object]:
         return {
@@ -30,18 +34,38 @@ class Kind:
 
 
 KINDS = {
-    "typesafe": Kind("TypeSafe", "fixed", default="jev-latest"),
+    "typesafe": Kind("TypeSafe", "fixed", default="jev-latest", picture_wire="assets"),
     "cloudflare_workers_ai": Kind(
-        "Cloudflare Workers AI", "account", default="clef-flash", choices=("clef-flash", "clef")
+        "Cloudflare Workers AI",
+        "account",
+        default="clef-flash",
+        choices=("clef-flash", "clef"),
+        picture_wire="images",
     ),
     "openrouter": Kind("OpenRouter", "fixed"),
     "microsoft_foundry": Kind("Microsoft Foundry", "address"),
-    "systemone_compatible": Kind("Another server that speaks this API", "address", False),
+    "systemone_compatible": Kind(
+        "Another server that speaks this API", "address", False, picture_wire="images"
+    ),
 }
 
 
 class Failure(RuntimeError):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionAnswer:
+    answers: dict[str, object]
+    input_tokens: int
+
+
+def _picture_format(picture: bytes) -> Literal["png", "jpg"] | None:
+    if picture.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if picture.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,9 +95,32 @@ class Client:
         return self.address
 
     async def ask(
-        self, state: dict[str, str], questions: list[dict[str, object]]
+        self,
+        state: dict[str, str],
+        questions: list[dict[str, object]],
+        *,
+        picture: bytes | None = None,
     ) -> dict[str, object]:
+        return (await self.ask_metered(state, questions, picture=picture)).answers
+
+    async def ask_metered(
+        self,
+        state: dict[str, str],
+        questions: list[dict[str, object]],
+        *,
+        picture: bytes | None = None,
+    ) -> DecisionAnswer:
         if not 1 <= len(questions) <= 64:
+            raise Failure("rejected")
+        kind = KINDS.get(self.kind)
+        if kind is None:
+            raise Failure("rejected")
+        if picture is not None and (not picture or len(picture) > 4 * 1024 * 1024):
+            raise Failure("too_long")
+        if picture is not None and kind.picture_wire is None:
+            raise Failure("rejected")
+        picture_format = _picture_format(picture) if picture is not None else None
+        if picture is not None and picture_format is None:
             raise Failure("rejected")
         headers = {}
         if self.key:
@@ -82,13 +129,30 @@ class Client:
                 if self.kind == "microsoft_foundry"
                 else {"Authorization": "Bearer " + self.key}
             )
-        elif KINDS[self.kind].required:
+        elif kind.required:
             raise Failure("invalid_key")
+        request_state = dict(state)
         body = {
             "model": self.model,
-            "state": state,
+            "state": request_state,
             "questions": {f"q{i}": item for i, item in enumerate(questions, 1)},
         }
+        if picture is not None:
+            encoded = base64.b64encode(picture).decode("ascii")
+            if kind.picture_wire == "assets":
+                reference = f"drv-{secrets.token_hex(16)}"
+                request_state["picture"] = reference
+                body["assets"] = {
+                    reference: {
+                        "type": "image",
+                        "format": picture_format,
+                        "data_base64": encoded,
+                    }
+                }
+                headers["TypeSafe-Danger-Zone-Images"] = "true"
+            else:
+                request_state["picture"] = "picture 1"
+                body["images"] = [encoded]
         try:
             url = urlsplit(self.target())
             async with SecureTransport(
@@ -118,7 +182,16 @@ class Client:
         answers = value.get("answers") if isinstance(value, dict) else None
         if not isinstance(answers, dict):
             raise Failure("rejected")
-        return answers
+        usage = value.get("usage") if isinstance(value, dict) else None
+        tokens = usage.get("input_tokens") if isinstance(usage, dict) else None
+        input_tokens = (
+            max(0, tokens)
+            if isinstance(tokens, int)
+            and not isinstance(tokens, bool)
+            and tokens <= 9_223_372_036_854_775_807
+            else 0
+        )
+        return DecisionAnswer(answers, input_tokens)
 
 
 def probability(answer: object) -> float | None:

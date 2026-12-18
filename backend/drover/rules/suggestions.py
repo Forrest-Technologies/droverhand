@@ -10,6 +10,7 @@ import math
 import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
 from typing import Literal, cast
 from uuid import UUID
 
@@ -89,6 +90,19 @@ class _Decision:
     tool_scope: ToolScope | None
 
 
+@dataclass(frozen=True, slots=True)
+class _Metering:
+    model: str
+    input_tokens: int
+    input_price_per_million: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Outcome:
+    assessment: SuggestionAssessment
+    metering: _Metering
+
+
 class RuleSuggestions:
     def __init__(
         self,
@@ -113,12 +127,18 @@ class RuleSuggestions:
             gate = await self._gate(space, user, run)
             if gate is None:
                 return None
+            metering = None
             async with asyncio.timeout(max(1, int(self._policy.values["MaxJudgedRuleSeconds"]))):
-                assessment = (
-                    await self._judge(gate.prompt)
-                    if self._judge is not None
-                    else await self._ask(space, user, gate.prompt)
-                )
+                if self._judge is not None:
+                    assessment = await self._judge(gate.prompt)
+                else:
+                    outcome = await self._ask(space, user, gate.prompt)
+                    if outcome is None:
+                        return None
+                    assessment = outcome.assessment
+                    metering = outcome.metering
+            if metering is not None:
+                await self._record_usage(gate, metering)
             decision = _accept(gate, assessment)
             if decision is None:
                 return None
@@ -188,9 +208,7 @@ class RuleSuggestions:
                 declined,
             )
 
-    async def _ask(
-        self, space: UUID, user: UUID, prompt: SuggestionPrompt
-    ) -> SuggestionAssessment | None:
+    async def _ask(self, space: UUID, user: UUID, prompt: SuggestionPrompt) -> _Outcome | None:
         snapshot = await Decisions(self._pool, self._policy, self._vault, space, user).snapshot()
         if snapshot is None:
             return None
@@ -239,7 +257,7 @@ class RuleSuggestions:
             ),
         ]
         try:
-            answers = await snapshot[1].ask(
+            answer = await snapshot[1].ask_metered(
                 {
                     "message": prompt.message,
                     "rules": redact(prompt.rules),
@@ -252,33 +270,72 @@ class RuleSuggestions:
             )
         except Failure:
             return None
+        answers = answer.answers
         sentence = best(answers.get("q2"), questions[1])
         when = best(answers.get("q5"), questions[4])
         effect = best(answers.get("q6"), questions[5])
         scope = best(answers.get("q7"), questions[6])
-        return SuggestionAssessment(
-            _probability(answers.get("q1")),
-            sentence or "",
-            _choice_probability(answers.get("q2"), sentence),
-            _probability(answers.get("q3")),
-            _probability(answers.get("q4")),
-            {
-                "before a tool is used": "before_tool",
-                "before the bot replies": "before_reply",
-            }.get(when or "", ""),
-            _choice_probability(answers.get("q5"), when),
-            {
-                "ask me first": "ask",
-                "hold the bot to it": "block",
-                "stop the run": "stop",
-            }.get(effect or "", ""),
-            _choice_probability(answers.get("q6"), effect),
-            {
-                "only tools that change something": "changes",
-                "every tool": "all",
-            }.get(scope or ""),
-            _choice_probability(answers.get("q7"), scope),
+        return _Outcome(
+            SuggestionAssessment(
+                _probability(answers.get("q1")),
+                sentence or "",
+                _choice_probability(answers.get("q2"), sentence),
+                _probability(answers.get("q3")),
+                _probability(answers.get("q4")),
+                {
+                    "before a tool is used": "before_tool",
+                    "before the bot replies": "before_reply",
+                }.get(when or "", ""),
+                _choice_probability(answers.get("q5"), when),
+                {
+                    "ask me first": "ask",
+                    "hold the bot to it": "block",
+                    "stop the run": "stop",
+                }.get(effect or "", ""),
+                _choice_probability(answers.get("q6"), effect),
+                {
+                    "only tools that change something": "changes",
+                    "every tool": "all",
+                }.get(scope or ""),
+                _choice_probability(answers.get("q7"), scope),
+            ),
+            _Metering(
+                cast(str, snapshot[0]["model"]),
+                answer.input_tokens,
+                cast(Decimal | None, snapshot[0]["input_price_per_million"]),
+            ),
         )
+
+    async def _record_usage(self, gate: _Gate, metering: _Metering) -> None:
+        cost = None
+        if metering.input_tokens > 0 and metering.input_price_per_million is not None:
+            price = metering.input_price_per_million
+            if price.is_finite():
+                with localcontext() as context:
+                    context.prec = 50
+                    cost = max(
+                        Decimal(0),
+                        (Decimal(metering.input_tokens) * price) / Decimal(1_000_000),
+                    )
+        async with TenantScope(
+            self._pool.raw_pool, TenantContext(gate.space, gate.user)
+        ).begin() as work:
+            await work.connection.execute(
+                """INSERT INTO usage_records
+                   (id,space_id,run_id,root_run_id,bot_id,model_connection_id,model,
+                    input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id)
+                   VALUES($1,$2,$3,$4,$5,NULL,$6,$7,0,0,$8,'USD',$9)""",
+                uuid7(),
+                gate.space,
+                gate.run,
+                gate.root,
+                gate.bot,
+                metering.model,
+                metering.input_tokens,
+                cost,
+                gate.user,
+            )
+            await work.commit()
 
     async def _store(self, gate: _Gate, decision: _Decision) -> UUID | None:
         async with TenantScope(

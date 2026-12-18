@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+import pytest
 from cryptography.fernet import Fernet
 from test_files_postgres import _client
 from test_files_postgres import _seed as seed_space
@@ -12,6 +14,8 @@ from test_files_postgres import _seed as seed_space
 from drover.accounts.credentials import Tickets
 from drover.app import create_app
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.decisions.client import DecisionAnswer
+from drover.decisions.service import Decisions
 from drover.policy import DEFAULT
 from drover.rules import (
     RuleBody,
@@ -279,3 +283,61 @@ async def test_suggestion_generation_projection_and_answers_stay_private(
         assert audit is not None and audit["action"] == "space_rule.added"
         assert audit["target_kind"] == "space"
         assert str(suggestion) in str(audit["data"])
+
+
+async def test_suggestion_records_metered_usage_even_when_not_confident(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner, _member, space, bot = await seed_space(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets)
+
+    class FakeClient:
+        async def ask_metered(
+            self,
+            _state: dict[str, str],
+            _questions: list[dict[str, object]],
+            *,
+            picture: bytes | None = None,
+        ) -> DecisionAnswer:
+            assert picture is None
+            return DecisionAnswer({"q1": {"type": "noul", "noul": 0.1}}, 31)
+
+    async def snapshot(_self: Decisions) -> tuple[dict[str, object], FakeClient]:
+        return (
+            {"model": "decision-test", "input_price_per_million": Decimal("2.5")},
+            FakeClient(),
+        )
+
+    monkeypatch.setattr(Decisions, "snapshot", snapshot)
+    base = f"/api/spaces/{space}"
+    async with await _client(app, tickets, owner) as admin:
+        thread = (await admin.put(f"{base}/bots/{bot}/main-thread")).json()["id"]
+        sent = await admin.post(
+            f"{base}/threads/{thread}/messages",
+            json={"text": "Always ask me before sending email."},
+        )
+        run = UUID(sent.json()["run"]["id"])
+
+        assert (
+            await RuleSuggestions(app_pool, DEFAULT, None).screen_run(space, owner.user_id, run)
+            is None
+        )
+
+    usage = await database.fetchrow(
+        """SELECT * FROM usage_records
+             WHERE run_id=$1 AND model='decision-test'""",
+        run,
+    )
+    assert usage is not None
+    assert usage["root_run_id"] == run
+    assert usage["bot_id"] == bot
+    assert usage["model_connection_id"] is None
+    assert usage["input_tokens"] == 31
+    assert usage["output_tokens"] == usage["cached_tokens"] == 0
+    assert usage["cost"] == Decimal("0.0000775")
+    assert usage["currency"] == "USD"
+    assert usage["principal_user_id"] == owner.user_id
+    assert not await database.fetchval("SELECT EXISTS(SELECT 1 FROM rule_suggestions)")
