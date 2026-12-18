@@ -119,7 +119,7 @@ def rule_routes(
             "sentenceRules": "turned_off",
         }
 
-    @router.get("/rules/")
+    @router.get("/rules")
     async def list_space(request: Request, space_id: UUID) -> list[dict[str, object]]:
         user = await access(request, space_id, admin=True)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
@@ -128,7 +128,7 @@ def rule_routes(
             )
             return [_row_view(row, all_bots=True) for row in rows]
 
-    @router.post("/rules/", status_code=201)
+    @router.post("/rules", status_code=201)
     async def create_space(
         request: Request, response: Response, space_id: UUID, body: RuleBody
     ) -> dict[str, object]:
@@ -331,8 +331,8 @@ def rule_routes(
         )
         if draft is None:
             draft = default_draft(sentence)
-            return {"draft": draft.model_dump(), "note": "The reading could not be made."}
-        return {"draft": draft.model_dump(), "note": None}
+            return {"draft": draft.model_dump(by_alias=True), "note": "The reading could not be made."}
+        return {"draft": draft.model_dump(by_alias=True), "note": None}
 
     @router.post("/rule-suggestions/{suggestion_id}/answer")
     async def answer_suggestion(

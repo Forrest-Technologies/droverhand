@@ -4,7 +4,12 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+from cryptography.fernet import Fernet
+from test_files_postgres import _client
+from test_files_postgres import _seed as seed_space
 
+from drover.accounts.credentials import Tickets
+from drover.app import create_app
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import DEFAULT
 from drover.rules import RuleBody, RuleCondition, RuleRuntime, RuleStore, RuleToolHandlers
@@ -106,3 +111,56 @@ async def test_in_transaction_store_runtime_and_tool_authority(
             pass
         else:
             raise AssertionError("A descendant changed its ancestor-managed rule.")
+
+
+async def test_space_and_bot_rules_through_production_boundary(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, member, space, bot = await seed_space(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets)
+    base = f"/api/spaces/{space}"
+    rules = f"{base}/rules"
+    bot_rules = f"{base}/bots/{bot}/rules"
+    body = _body("Guard").model_dump(mode="json", by_alias=True, exclude_none=True)
+    async with (
+        await _client(app, tickets, owner) as admin,
+        await _client(app, tickets, member) as other,
+    ):
+        for path in (rules, rules + "/", bot_rules, bot_rules + "/"):
+            result = await admin.get(path)
+            assert result.status_code == 200 and result.json() == []
+        for path in (rules, bot_rules):
+            assert (await admin.get(path + "/options")).status_code == 200
+            assert (await other.post(path, json=body)).status_code == 403
+            created = await admin.post(path + "/", json=body)
+            assert created.status_code == 201
+            identifier = created.json()["id"]
+            location = f"{path}/{identifier}"
+            assert created.headers["location"] == location
+            assert (await admin.get(path)).json()[0]["id"] == identifier
+            updated = await admin.put(location, json={**body, "name": "Changed"})
+            assert updated.status_code == 200 and updated.json()["name"] == "Changed"
+            trial = await admin.post(
+                bot_rules + "/try",
+                json={"checkpoint": "before_tool", "tool": "sandbox.run", "json": "{}"},
+            )
+            assert trial.status_code == 200
+            assert trial.json()["effect"] == "block"
+            if path == rules:
+                toggle = f"{base}/bots/{bot}/space-rules/{identifier}"
+                assert (await admin.put(toggle, json={"on": False})).status_code == 200
+                assert (await other.put(toggle, json={"on": True})).status_code == 403
+            assert (await other.delete(location)).status_code == 403
+            assert (await admin.delete(location)).status_code == 204
+            assert (await admin.delete(location)).status_code == 404
+        sentence = await admin.post(
+            bot_rules + "/read-sentence", json={"sentence": "Block sending mail."}
+        )
+        assert sentence.status_code == 200 and sentence.json()["draft"]
+        assert (
+            await admin.post(bot_rules + "/try", json={"checkpoint": "before_tool", "json": "{"})
+        ).status_code == 400
+        assert (
+            await admin.post(f"{base}/rule-suggestions/{uuid4()}/answer", json={"answer": "yes"})
+        ).status_code == 404
