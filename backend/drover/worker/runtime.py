@@ -17,6 +17,7 @@ from drover.agents import (
 )
 from drover.agents.events import ReasoningDelta, RunFinished, TextDelta, UsageRecorded
 from drover.data import DatabasePool
+from drover.decisions.service import Decisions
 from drover.limits import Selection
 from drover.models.catalog import project
 from drover.models.discovery import provider_config
@@ -103,8 +104,9 @@ class Runtime:
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
-        messages.extend(await guarded_history(rules, list(history), counts))
-        governor = Governor(self.pool, claim, self.policy)
+        service = Decisions(self.pool, self.policy, self.vault, claim.space, claim.user)
+        messages.extend(await guarded_history(rules, list(history), counts, service))
+        governor = Governor(self.pool, claim, self.policy, service)
         tools, approvals = await governor.prepare()
         request = RunRequest(
             str(claim.run),
@@ -144,7 +146,9 @@ class Runtime:
                     async with claim.begin(self.pool) as work:
                         await claim.lock(work)
                         counts = await counters(work, claim)
-                    yield TextDelta(await safe_text(rules, "".join(buffered), counts), None)
+                    yield TextDelta(
+                        await safe_text(rules, "".join(buffered), counts, service=service), None
+                    )
                 if isinstance(event, UsageRecorded):
                     yield MeteredUsage(
                         event.input_tokens,

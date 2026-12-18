@@ -2,12 +2,15 @@
 
 from dataclasses import replace
 from typing import cast
+from uuid import UUID
 
 from drover.agents.history import CanonicalMessage, CanonicalPart, TextPart
 from drover.catalog import Builtin
 from drover.data import TenantWork
+from drover.decisions.judge import judgments
+from drover.decisions.service import Decisions
 from drover.rules.runtime import RuleSet
-from drover.rules.types import Checkpoint, RuleDecision, RuleEnforcementError, ToolKind
+from drover.rules.types import Checkpoint, RuleDecision, RuleEnforcementError, RuleSubject, ToolKind
 from drover.worker.ledger import Claim
 
 
@@ -34,10 +37,21 @@ async def counters(work: TenantWork, claim: Claim) -> dict[str, int]:
 
 
 async def safe_text(
-    rules: RuleSet, text: str, counts: dict[str, int], *, incoming: bool = False
+    rules: RuleSet,
+    text: str,
+    counts: dict[str, int],
+    *,
+    incoming: bool = False,
+    service: Decisions | None = None,
 ) -> str:
-    check = rules.message_arrives if incoming else rules.before_reply
-    outcome = await check(text, tool_calls=counts["tool_calls"], tokens=counts["tokens"])
+    subject = RuleSubject(
+        "message_arrives" if incoming else "before_reply",
+        text=text,
+        tool_calls=counts["tool_calls"],
+        tokens=counts["tokens"],
+    )
+    scores = await judgments(service, rules, subject) if service else None
+    outcome = await rules.check(subject, scores)
     if outcome is None:
         return text
     if outcome.effect == "redact" and outcome.redacted_text is not None:
@@ -46,7 +60,10 @@ async def safe_text(
 
 
 async def guarded_history(
-    rules: RuleSet, history: list[CanonicalMessage], counts: dict[str, int]
+    rules: RuleSet,
+    history: list[CanonicalMessage],
+    counts: dict[str, int],
+    service: Decisions | None = None,
 ) -> list[CanonicalMessage]:
     if not enabled(rules, "message_arrives"):
         return history
@@ -58,7 +75,9 @@ async def guarded_history(
         parts: list[CanonicalPart] = []
         for part in message.parts:
             if isinstance(part, TextPart):
-                part = TextPart(await safe_text(rules, part.text, counts, incoming=True))
+                part = TextPart(
+                    await safe_text(rules, part.text, counts, incoming=True, service=service)
+                )
             parts.append(part)
         messages.append(replace(message, parts=parts))
     return messages
@@ -72,6 +91,7 @@ async def tool_rule(
     value: object,
     *,
     after: bool = False,
+    scores: dict[UUID, float | None] | None = None,
 ) -> RuleDecision | None:
     if not enabled(rules, "after_tool" if after else "before_tool"):
         return None
@@ -86,4 +106,5 @@ async def tool_rule(
         value,
         tool_calls=counts["tool_calls"],
         tokens=counts["tokens"],
+        judgments=scores,
     )

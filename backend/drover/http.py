@@ -31,6 +31,8 @@ _ACCOUNT_PATHS = frozenset(
         "/api/password-reset",
         "/api/native/session",
         "/api/native/refresh",
+        "/api/connector/pair",
+        "/api/connector/refresh",
     }
 )
 
@@ -56,9 +58,11 @@ class Boundary:
         self,
         app: ASGIApp,
         *,
+        max_voice_bytes: int = 25 * 1024 * 1024,
         max_file_bytes: int = 25 * 1024 * 1024,
         preview_origin: str | None = None,
     ) -> None:
+        self._max_voice_bytes = max_voice_bytes
         self._max_file_bytes = max_file_bytes
         self._preview = urlsplit(preview_origin) if preview_origin else None
         self.app = app
@@ -164,6 +168,10 @@ class Boundary:
             await self.app(scope, upload, respond)
             return
         limit = 65536 if scope["path"] in _ACCOUNT_PATHS else 1048576
+        if re.fullmatch(r"/api/connector/jobs/[^/]+/output", scope["path"]):
+            limit = 256 * 1024
+        elif re.fullmatch(r"/api/connector/jobs/[^/]+/result", scope["path"]):
+            limit = 2 * 1024 * 1024 + (((4 * 1024 * 1024 + 2) // 3) * 4) + 1024
         if re.fullmatch(
             r"/api/spaces/[^/]+/sandbox-secrets(?:/[^/]+/(?:scope|binding|description|value))?",
             scope["path"],
@@ -173,6 +181,12 @@ class Boundary:
             )
         if scope["method"] == "POST" and re.fullmatch(
             r"/api/spaces/[^/]+/bots/[^/]+/sandbox/.*", scope["path"]
+        ):
+            limit = 65536
+        if re.fullmatch(r"/api/spaces/[^/]+/voice/transcribe", scope["path"]):
+            limit = self._max_voice_bytes
+        elif re.fullmatch(
+            r"/api/spaces/[^/]+/(?:decision-model|voice|phone-connections)(?:/.*)?", scope["path"]
         ):
             limit = 65536
         if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}:

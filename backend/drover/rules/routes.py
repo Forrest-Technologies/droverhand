@@ -13,6 +13,10 @@ from pydantic import BaseModel, ConfigDict
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.decisions.judge import draft as default_draft
+from drover.decisions.judge import judgments
+from drover.decisions.judge import read_sentence as translate
+from drover.decisions.service import Decisions
 from drover.http import Problem
 from drover.policy import Policy
 from drover.rules.runtime import RuleSet
@@ -28,6 +32,7 @@ from drover.rules.types import (
     TryRules,
 )
 from drover.spaces import require_space
+from drover.vault import Vault
 
 SentenceReader = Callable[[str], Awaitable[RuleBody | None]]
 
@@ -53,6 +58,7 @@ def rule_routes(
     pool: DatabasePool,
     policy: Policy,
     sentence_reader: SentenceReader | None = None,
+    vault: Vault | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id}")
     store = RuleStore(policy)
@@ -167,11 +173,16 @@ def rule_routes(
 
     @router.get("/bots/{bot_id}/rules/options")
     async def bot_options(request: Request, space_id: UUID, bot_id: UUID) -> dict[str, object]:
-        del bot_id
-        await access(request, space_id, admin=True)
+        user = await access(request, space_id, admin=True)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            if not await work.connection.fetchval("SELECT true FROM bots WHERE id=$1", bot_id):
+                raise Problem(404)
+            ready = await work.connection.fetchval(
+                "SELECT true FROM decision_connections WHERE status='ready'"
+            )
         offer = (
             "available"
-            if sentence_reader is not None and policy.enabled("AllowJudgedRules")
+            if (ready or sentence_reader is not None) and policy.enabled("AllowJudgedRules")
             else "no_decision_model"
             if policy.enabled("AllowJudgedRules")
             else "turned_off"
@@ -289,15 +300,15 @@ def rule_routes(
                     raise Problem(400, "The rule you are editing no longer belongs to this bot.")
                 trial_rules[index] = drafted
         tried = RuleSet(tuple(trial_rules), policy)
-        decision = await tried.check(
-            RuleSubject(
-                body.checkpoint,
-                (body.tool or "").strip() if at_tool else None,
-                cast(ToolKind | None, tool_kind),
-                sample,
-                None if at_tool else body.text or "",
-            )
+        subject = RuleSubject(
+            body.checkpoint,
+            (body.tool or "").strip() if at_tool else None,
+            cast(ToolKind | None, tool_kind),
+            sample,
+            None if at_tool else body.text or "",
         )
+        scores = await judgments(Decisions(pool, policy, vault, space_id, user), tried, subject)
+        decision = await tried.check(subject, scores)
         return _trial(decision, tried.rules)
 
     @router.post("/bots/{bot_id}/rules/read-sentence")
@@ -306,22 +317,20 @@ def rule_routes(
     ) -> dict[str, object]:
         user = await access(request, space_id, admin=True)
         sentence = (body.sentence or "").strip()
-        if not sentence or len(sentence) > 200:
+        if not sentence or len(sentence) > 200 or len(sentence.splitlines()) != 1:
             raise Problem(400, "Write one sentence of up to 200 characters.")
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             if not await work.connection.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1)", bot_id
             ):
                 raise Problem(404)
-        draft = await sentence_reader(sentence) if sentence_reader is not None else None
+        draft = (
+            await sentence_reader(sentence)
+            if sentence_reader is not None
+            else await translate(Decisions(pool, policy, vault, space_id, user), sentence)
+        )
         if draft is None:
-            draft = RuleBody(
-                name=sentence,
-                enabled=True,
-                checkpoint="before_tool",
-                effect="ask",
-                conditions=[],
-            )
+            draft = default_draft(sentence)
             return {"draft": draft.model_dump(), "note": "The reading could not be made."}
         return {"draft": draft.model_dump(), "note": None}
 

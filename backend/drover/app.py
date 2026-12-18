@@ -23,6 +23,7 @@ from drover.data import (
     read_migration_state,
     require_safe_runtime_role,
 )
+from drover.decisions.routes import decision_routes
 from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
 from drover.http import Boundary, Problem, problem_reply
 from drover.memory import memory_routes
@@ -84,7 +85,10 @@ def create_app(
     files = file_settings or FileSettings.from_environment()
     grants = PreviewGrants()
     app.add_middleware(
-        Boundary, max_file_bytes=files.max_file_bytes, preview_origin=files.preview_origin
+        Boundary,
+        max_voice_bytes=int(policy.values["MaxVoiceRecordingBytes"]),
+        max_file_bytes=files.max_file_bytes,
+        preview_origin=files.preview_origin,
     )
     app.add_exception_handler(Problem, problem_reply)
 
@@ -133,7 +137,8 @@ def create_app(
     app.include_router(catalog_routes(auth, pool))
     app.include_router(preference_routes(auth, pool))
     app.include_router(discovery_routes(auth, pool, vault, policy))
-    app.include_router(rule_routes(auth, pool, policy))
+    app.include_router(decision_routes(auth, pool, policy, vault))
+    app.include_router(rule_routes(auth, pool, policy, vault=vault))
     app.include_router(approval_routes(auth, pool, policy))
     app.include_router(bot_routes(auth, pool, policy))
     app.include_router(project_routes(auth, pool, files))

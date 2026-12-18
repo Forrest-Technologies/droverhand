@@ -21,11 +21,14 @@ from drover.agents.governance import JsonValue
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
 from drover.data import DatabasePool, TenantWork
+from drover.decisions.judge import judgments
+from drover.decisions.service import Decisions
 from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
 from drover.rules.runtime import RuleRuntime
 from drover.rules.store import RuleStore
 from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
+from drover.rules.types import Rule, RuleDecision, RuleSubject, ToolKind
 from drover.worker.conversations import conversation
 from drover.worker.guardrails import enabled, tool_rule
 from drover.worker.ledger import Claim, append
@@ -83,7 +86,15 @@ def read_time(zone: object) -> ToolOutcome:
 
 
 class Governor:
-    def __init__(self, pool: DatabasePool, claim: Claim, policy: Policy = DEFAULT) -> None:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        claim: Claim,
+        policy: Policy = DEFAULT,
+        service: Decisions | None = None,
+    ) -> None:
+        self.service = service
+        self.scores: dict[str, tuple[str, str, tuple[Rule, ...], dict[UUID, float | None]]] = {}
         self.pool = pool
         self.claim = claim
         self.policy = policy
@@ -113,7 +124,13 @@ class Governor:
             list(ENABLED),
         )
         rules = await RuleRuntime(self.policy).load(work, c.bot)
-        ask = enabled(rules, "before_tool", ask=True)
+        ask = enabled(rules, "before_tool", ask=True) or any(
+            rule.enabled
+            and not rule.off_here
+            and rule.checkpoint == "before_tool"
+            and any(c.kind == "judged" for c in rule.conditions)
+            for rule in rules.rules
+        )
         grants = {}
         for row in rows:
             tool = _CATALOG[row["name"]]
@@ -165,20 +182,49 @@ class Governor:
             ]
 
     async def decide(self, request: ToolCallRequest) -> ToolCallDecision:
-        if request.run_id == str(self.claim.run) and 0 < len(request.call_id) <= 200:
-            async with self.claim.begin(self.pool) as work:
-                grant = (await self.grants(work)).get(request.tool_name)
-                if grant and str(grant.id) == request.tool_id:
-                    rules = await RuleRuntime(self.policy).load(work, self.claim.bot)
-                    decision = await tool_rule(
-                        work, self.claim, rules, grant.tool, dict(request.arguments)
-                    )
-                    if not decision or decision.effect == "ask":
-                        return ToolCallDecision("run")
-                    if decision.effect == "redact" and isinstance(decision.redacted_json, dict):
-                        return ToolCallDecision("run", arguments=decision.redacted_json)
-                    return ToolCallDecision("refuse", "Stopped by a rule.", {})
-        return ToolCallDecision("refuse", "This tool is no longer available.")
+        denied = ToolCallDecision("refuse", "This tool is no longer available.", {})
+        if request.run_id != str(self.claim.run) or not 0 < len(request.call_id) <= 200:
+            return denied
+        args = dict(request.arguments)
+        async with self.claim.begin(self.pool) as work:
+            grant = (await self.grants(work)).get(request.tool_name)
+            if not grant or str(grant.id) != request.tool_id:
+                return denied
+            rules = await RuleRuntime(self.policy).load(work, self.claim.bot)
+            subject = RuleSubject(
+                "before_tool",
+                grant.tool.name,
+                cast("ToolKind", grant.tool.sensitivity.lower()),
+                args,
+            )
+            if not self.service or not rules.judgments_due(subject):
+                decision = await tool_rule(work, self.claim, rules, grant.tool, args)
+                return self.verdict(decision)
+        scores = await judgments(self.service, rules, subject)
+        async with self.claim.begin(self.pool) as work:
+            if (await self.grants(work)).get(request.tool_name) != grant:
+                return denied
+            live = await RuleRuntime(self.policy).load(work, self.claim.bot)
+            if live.rules != rules.rules:
+                return denied
+            decision = await tool_rule(work, self.claim, rules, grant.tool, args, scores=scores)
+            verdict = self.verdict(decision)
+            if verdict.verdict == "run":
+                encoded = json.dumps(
+                    dict(verdict.arguments if verdict.arguments is not None else args),
+                    sort_keys=True,
+                    allow_nan=False,
+                )
+                self.scores[request.call_id] = (grant.model_name, encoded, live.rules, scores)
+            return verdict
+
+    @staticmethod
+    def verdict(decision: RuleDecision | None) -> ToolCallDecision:
+        if not decision or decision.effect == "ask":
+            return ToolCallDecision("run")
+        if decision.effect == "redact" and isinstance(decision.redacted_json, dict):
+            return ToolCallDecision("run", arguments=decision.redacted_json)
+        return ToolCallDecision("refuse", "Stopped by a rule.", {})
 
     async def _record(
         self, work: TenantWork, grant: Grant, call: str, args: str, approval: str | None
@@ -268,7 +314,17 @@ class Governor:
                 return refused
             db = work.connection
             rules = await RuleRuntime(self.policy).load(work, c.bot)
-            decision = await tool_rule(work, c, rules, grant.tool, dict(request.arguments))
+            stamp = self.scores.pop(request.call_id, None)
+            scores = None
+            if stamp and stamp[:3] == (
+                grant.model_name,
+                json.dumps(dict(request.arguments), sort_keys=True, allow_nan=False),
+                rules.rules,
+            ):
+                scores = stamp[3]
+            decision = await tool_rule(
+                work, c, rules, grant.tool, dict(request.arguments), scores=scores
+            )
             if decision and not (
                 (decision.effect == "ask" and request.approved)
                 or (
