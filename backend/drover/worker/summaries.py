@@ -21,7 +21,7 @@ from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory, ProviderConfig
 from drover.signins import load_signed_in_provider
 from drover.vault import Vault
-from drover.worker.ledger import Claim
+from drover.worker.ledger import Claim, roll_up_usage
 
 MAX_SUMMARY_TOKENS = 1_000
 MAX_SUMMARY_CHARACTERS = 8_000
@@ -118,18 +118,15 @@ class ConversationSummarizer:
                 outcome = await self._store(claim, pending, current, answer, text)
                 if outcome != "written" or len(current.covered) == len(remaining.covered):
                     return
-                remaining = SummaryPlan(
-                    text,
-                    current.through,
-                    remaining.through,
-                    remaining.covered[len(current.covered) :],
-                )
+                # Recheck membership, message visibility and provider choice before another disclosure.
+                pending = await self._prepare(claim)
+                if pending is None or pending.plan.previous_through != current.through:
+                    return
+                remaining = pending.plan
         except asyncio.CancelledError:
             raise
-        except Exception:
-            self._logger.warning(
-                "Conversation summary failed after run %s", claim.run, exc_info=True
-            )
+        except (asyncpg.PostgresError, RuntimeError, ValueError, OSError, KeyError, TypeError):
+            self._logger.warning("Conversation summary failed after run %s", claim.run)
 
     async def _prepare(self, claim: Claim) -> _Pending | None:
         scope = TenantScope(self._pool.raw_pool, TenantContext(claim.space, claim.user))
@@ -140,13 +137,17 @@ class ConversationSummarizer:
                           b.memory_settings::text,c.*,r.root_run_id,r.status AS run_status
                      FROM runs r JOIN threads t ON t.id=r.thread_id
                      JOIN bots b ON b.id=r.bot_id JOIN model_connections c ON c.id=b.model_connection_id
-                    WHERE r.id=$1 AND r.thread_id=$2 AND r.bot_id=$3""",
+                    JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$4
+                    WHERE r.id=$1 AND r.thread_id=$2 AND r.bot_id=$3 AND r.principal_user_id=$4
+                      AND t.bot_id=b.id AND c.status<>'disabled'""",
                 claim.run,
                 claim.thread,
                 claim.bot,
+                claim.user,
             )
             if (
                 row is None
+                or not self._policy.offers(row["kind"])
                 or not row["is_main"]
                 or row["bot_status"] != "active"
                 or row["run_status"] != "completed"
@@ -297,13 +298,20 @@ class ConversationSummarizer:
                     answer.cached_tokens,
                     cost,
                 )
+                await roll_up_usage(work, claim)
             if not text:
                 await work.commit()
                 return "kept"
             thread = await work.connection.fetchrow(
-                """SELECT summary,summary_through_position FROM threads
-                    WHERE id=$1 FOR UPDATE""",
+                """SELECT t.summary,t.summary_through_position,t.context_from_position FROM threads t
+                    JOIN bots b ON b.id=t.bot_id JOIN memberships m ON m.space_id=t.space_id
+                    WHERE t.id=$1 AND t.is_main AND b.status='active' AND b.id=$2 AND m.user_id=$3
+                      AND b.model_connection_id=$4 AND b.model=$5 FOR UPDATE OF t""",
                 claim.thread,
+                claim.bot,
+                claim.user,
+                pending.connection,
+                pending.model,
             )
             if thread is None:
                 await work.commit()
@@ -319,16 +327,21 @@ class ConversationSummarizer:
                 await work.commit()
                 return "discarded"
             shown = await work.connection.fetch(
-                """SELECT position,id,edited_at FROM messages
+                """SELECT position,id,edited_at,withheld FROM messages
                     WHERE thread_id=$1 AND position>$2 AND position<=$3
                       AND position IS NOT NULL AND shelved_at IS NULL AND deleted_at IS NULL
-                    ORDER BY position""",
+                    ORDER BY position FOR SHARE""",
                 claim.thread,
-                current.previous_through or 0,
+                max(current.previous_through or 0, thread["context_from_position"] or 0),
                 current.through,
             )
-            expected = [(item.position, item.id, item.edited_at) for item in current.covered]
-            if [(item["position"], item["id"], item["edited_at"]) for item in shown] != expected:
+            expected = [
+                (item.position, item.id, item.edited_at, item.withheld) for item in current.covered
+            ]
+            if [
+                (item["position"], item["id"], item["edited_at"], item["withheld"])
+                for item in shown
+            ] != expected:
                 await work.commit()
                 return "discarded"
             await work.connection.execute(
