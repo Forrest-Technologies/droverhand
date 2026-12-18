@@ -381,23 +381,26 @@ class ModelSignIns:
                 await work.connection.execute(
                     """INSERT INTO model_connection_credentials
                        (id,space_id,audience_user_id,model_connection_id,secret_id,
-                        account_label,status,renewed_at)
-                       VALUES($1,$2,$3,$4,$5,$6,'active',now())""",
+                        account_label,status,expires_at,renewed_at)
+                       VALUES($1,$2,$3,$4,$5,$6,'active',$7,now())""",
                     uuid4(),
                     attempt.space_id,
                     attempt.user_id,
                     connection,
                     secret_id,
                     value.account_label,
+                    value.expires_at,
                 )
             else:
                 await work.connection.execute(
                     """UPDATE model_connection_credentials
-                          SET secret_id=$2,account_label=$3,status='active',renewed_at=now()
+                          SET secret_id=$2,account_label=$3,status='active',expires_at=$4,
+                              renewed_at=now(),renew_attempted_at=NULL
                         WHERE id=$1""",
                     old["id"],
                     secret_id,
                     value.account_label,
+                    value.expires_at,
                 )
                 await work.connection.execute(
                     "DELETE FROM secrets WHERE id=$1 AND kind='oauth_tokens'",
@@ -505,7 +508,7 @@ async def load_signed_in_provider(
         current.expires_at is not None
         and current.expires_at <= datetime.now(UTC) + timedelta(minutes=5)
     ):
-        current = await _refresh_tokens(
+        current, _ = await _refresh_tokens(
             pool,
             vault,
             space_id,
@@ -672,7 +675,10 @@ async def _refresh_tokens(
     user_id: UUID,
     credential_id: UUID,
     kind: OAuthSignInKind,
-) -> OAuthTokens:
+    *,
+    force: bool = False,
+    not_renewed_since: datetime | None = None,
+) -> tuple[OAuthTokens, bool]:
     lock_key = int.from_bytes(credential_id.bytes[:8], "big", signed=True)
     async with pool.acquire() as connection:
         await connection.execute("SELECT pg_advisory_lock($1)", lock_key)
@@ -682,7 +688,7 @@ async def _refresh_tokens(
             try:
                 await _set_tenant(connection, space_id, user_id)
                 row = await connection.fetchrow(
-                    """SELECT c.secret_id,s.ciphertext
+                    """SELECT c.secret_id,c.renewed_at,s.ciphertext
                          FROM model_connection_credentials c
                          JOIN secrets s ON s.id=c.secret_id
                         WHERE c.id=$1 AND c.audience_user_id=$2 AND c.status='active'""",
@@ -705,10 +711,17 @@ async def _refresh_tokens(
                 current = _tokens(json.loads(raw))
             except (json.JSONDecodeError, ValueError):
                 raise ProviderError("The model sign-in could not be read.") from None
-            if current.expires_at is None or current.expires_at > datetime.now(UTC) + timedelta(
-                minutes=5
+            if (
+                not_renewed_since is not None
+                and row["renewed_at"] is not None
+                and row["renewed_at"] >= not_renewed_since
             ):
-                return current
+                return current, False
+            if not force and (
+                current.expires_at is None
+                or current.expires_at > datetime.now(UTC) + timedelta(minutes=5)
+            ):
+                return current, False
 
             # The cross-process advisory lock stays held, but no database transaction is open
             # while the provider rotates the refresh token.
@@ -735,13 +748,15 @@ async def _refresh_tokens(
                 )
                 changed = await connection.execute(
                     """UPDATE model_connection_credentials
-                          SET secret_id=$3,account_label=$4,status='active',renewed_at=now()
+                          SET secret_id=$3,account_label=$4,status='active',expires_at=$6,
+                              renewed_at=now(),renew_attempted_at=NULL
                         WHERE id=$1 AND secret_id=$2 AND audience_user_id=$5""",
                     credential_id,
                     old_secret_id,
                     secret_id,
                     value.account_label,
                     user_id,
+                    value.expires_at,
                 )
                 if changed != "UPDATE 1":
                     raise ProviderError("The model sign-in changed while it was renewed.")
@@ -752,9 +767,32 @@ async def _refresh_tokens(
             except BaseException:
                 await transaction.rollback()
                 raise
-            return value
+            return value, True
         finally:
             await connection.execute("SELECT pg_advisory_unlock($1)", lock_key)
+
+
+async def renew_model_credential(
+    pool: DatabasePool,
+    vault: Vault,
+    space_id: UUID,
+    user_id: UUID,
+    credential_id: UUID,
+    kind: OAuthSignInKind,
+    not_renewed_since: datetime,
+) -> bool:
+    """Force one idle credential through the normal locked, CAS-protected rotation path."""
+    _, renewed = await _refresh_tokens(
+        pool,
+        vault,
+        space_id,
+        user_id,
+        credential_id,
+        kind,
+        force=True,
+        not_renewed_since=not_renewed_since,
+    )
+    return renewed
 
 
 async def _set_tenant(

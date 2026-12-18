@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -500,6 +501,7 @@ class McpConnections:
         audience: UUID,
         tokens: dict[str, object],
     ) -> None:
+        expires_at = _token_expiry(tokens)
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             old = await work.connection.fetchrow(
                 """SELECT id,secret_id FROM tool_connection_credentials
@@ -518,23 +520,96 @@ class McpConnections:
             if old is None:
                 await work.connection.execute(
                     """INSERT INTO tool_connection_credentials
-                       (id,space_id,audience_user_id,tool_connection_id,secret_id,status)
-                       VALUES($1,$2,$3,$4,$5,'active')""",
+                       (id,space_id,audience_user_id,tool_connection_id,secret_id,status,
+                        expires_at,renewed_at)
+                       VALUES($1,$2,$3,$4,$5,'active',$6,now())""",
                     uuid4(),
                     space,
                     audience,
                     connection_id,
                     secret,
+                    expires_at,
                 )
             else:
                 await work.connection.execute(
-                    """UPDATE tool_connection_credentials SET secret_id=$2,status='active'
+                    """UPDATE tool_connection_credentials SET secret_id=$2,status='active',
+                              expires_at=$3,renewed_at=now(),renew_attempted_at=NULL
                         WHERE id=$1""",
                     old["id"],
                     secret,
+                    expires_at,
                 )
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", old["secret_id"])
             await work.commit()
+
+    async def rotate_oauth_tokens(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        credential_id: UUID,
+        old_secret_id: UUID,
+        audience: UUID,
+        tokens: dict[str, object],
+    ) -> bool:
+        """Store rotated tokens only while the exact credential still names the old secret."""
+        expires_at = _token_expiry(tokens)
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            secret = await self._vault.store(
+                work,
+                space,
+                user,
+                "oauth_tokens",
+                json.dumps(tokens, separators=(",", ":")),
+                private=audience != _SHARED,
+            )
+            changed = await work.connection.execute(
+                """UPDATE tool_connection_credentials
+                      SET secret_id=$5,status='active',expires_at=$6,renewed_at=now(),
+                          renew_attempted_at=NULL
+                    WHERE id=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+                      AND secret_id=$4 AND status='active'
+                      AND EXISTS (
+                          SELECT 1 FROM tool_connections t
+                           WHERE t.id=$2 AND t.auth_kind='oauth' AND t.status<>'disabled')""",
+                credential_id,
+                connection_id,
+                audience,
+                old_secret_id,
+                secret,
+                expires_at,
+            )
+            if changed != "UPDATE 1":
+                await work.connection.execute("DELETE FROM secrets WHERE id=$1", secret)
+                await work.commit()
+                return False
+            await work.connection.execute(
+                "DELETE FROM secrets WHERE id=$1 AND kind='oauth_tokens'", old_secret_id
+            )
+            await work.commit()
+            return True
+
+    async def mark_oauth_needs_reconnect(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        credential_id: UUID,
+        old_secret_id: UUID,
+        audience: UUID,
+    ) -> bool:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            changed = await work.connection.execute(
+                """UPDATE tool_connection_credentials SET status='needs_reconnect'
+                    WHERE id=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+                      AND secret_id=$4 AND status='active'""",
+                credential_id,
+                connection_id,
+                audience,
+                old_secret_id,
+            )
+            await work.commit()
+            return changed == "UPDATE 1"
 
     async def reveal_oauth_client_secret(self, space: UUID, user: UUID, secret_id: UUID) -> str:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
@@ -827,3 +902,28 @@ def _tool_view(row: asyncpg.Record, connection_id: UUID, label: str) -> dict[str
 def _policy_int(policy: Policy, name: str) -> int:
     value = policy.values[name]
     return 2_147_483_647 if value == "No limit" else int(value)
+
+
+def _token_expiry(tokens: dict[str, object]) -> datetime | None:
+    value = tokens.get("expires_at")
+    if value is None:
+        seconds = tokens.get("expires_in")
+        if seconds is None:
+            return None
+        if (
+            not isinstance(seconds, (int, float))
+            or isinstance(seconds, bool)
+            or seconds <= 0
+            or seconds > 31_536_000
+        ):
+            raise ValueError("The sign-in tokens have an invalid lifetime.")
+        return datetime.now(UTC) + timedelta(seconds=float(seconds))
+    if not isinstance(value, str):
+        raise TypeError("The sign-in tokens have an invalid expiration.")
+    try:
+        expires_at = datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError("The sign-in tokens have an invalid expiration.") from None
+    if expires_at.tzinfo is None:
+        raise ValueError("The sign-in tokens have an invalid expiration.")
+    return expires_at

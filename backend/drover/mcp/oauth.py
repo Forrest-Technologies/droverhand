@@ -6,7 +6,10 @@ import base64
 import hashlib
 import secrets
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from urllib.parse import SplitResult, urlencode, urlsplit
+
+import aiohttp
 
 from drover.providers.transport import SecureTransport
 
@@ -32,6 +35,12 @@ class RegisteredClient:
     client_secret: str | None = field(default=None, repr=False)
 
 
+class OAuthRefreshError(ValueError):
+    def __init__(self, message: str, *, sign_in_required: bool = False) -> None:
+        super().__init__(message)
+        self.sign_in_required = sign_in_required
+
+
 async def discover_oauth(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
     parsed = _origin(issuer)
     path = f"/.well-known/oauth-authorization-server{parsed.path.rstrip('/')}"
@@ -39,6 +48,7 @@ async def discover_oauth(issuer: str, *, allow_private_network: bool) -> OAuthMe
         parsed._replace(path="", query="", fragment="").geturl(),
         allow_private_network=allow_private_network,
         max_json_bytes=256 * 1024,
+        timeout_seconds=20,
     ) as transport:
         response = await transport.request_json("GET", path)
     if response.status != 200 or not isinstance(response.body, dict):
@@ -118,13 +128,75 @@ async def exchange_code(
         allow_private_network=allow_private_network,
         max_json_bytes=256 * 1024,
     ) as transport:
-        response = await transport.request_form_json("POST", endpoint.path, form=form)
+        response = await transport.request_form_json("POST", _path(endpoint), form=form)
     if response.status != 200 or not isinstance(response.body, dict):
         raise ValueError("The sign-in service did not exchange the code.")
     token = response.body.get("access_token")
     if not isinstance(token, str) or not token or len(token) > 16 * 1024:
         raise ValueError("The sign-in service returned invalid tokens.")
     return response.body
+
+
+async def refresh_tokens(
+    metadata: OAuthMetadata,
+    *,
+    client_id: str,
+    client_secret: str | None,
+    current: dict[str, object],
+    allow_private_network: bool,
+) -> dict[str, object]:
+    refresh = current.get("refresh_token")
+    if not isinstance(refresh, str) or not refresh or len(refresh) > 16 * 1024:
+        raise OAuthRefreshError("The tool sign-in cannot be renewed.", sign_in_required=True)
+    endpoint = _origin(metadata.token_endpoint)
+    issuer = _origin(metadata.issuer)
+    if endpoint.netloc != issuer.netloc:
+        raise OAuthRefreshError("The token endpoint leaves its pinned issuer.")
+    form = {
+        "grant_type": "refresh_token",
+        "client_id": client_id,
+        "refresh_token": refresh,
+    }
+    if client_secret is not None:
+        form["client_secret"] = client_secret
+    try:
+        async with SecureTransport(
+            endpoint._replace(path="", query="", fragment="").geturl(),
+            allow_private_network=allow_private_network,
+            max_json_bytes=256 * 1024,
+            timeout_seconds=20,
+        ) as transport:
+            response = await transport.request_form_json("POST", _path(endpoint), form=form)
+    except (aiohttp.ClientError, OSError, ValueError) as failure:
+        raise OAuthRefreshError("The tool sign-in service is unavailable.") from failure
+    if response.status in (400, 401):
+        raise OAuthRefreshError("The tool sign-in must be repeated.", sign_in_required=True)
+    if response.status != 200 or not isinstance(response.body, dict):
+        raise OAuthRefreshError("The tool sign-in service is unavailable.")
+    access = response.body.get("access_token")
+    rotated = response.body.get("refresh_token", refresh)
+    if (
+        not isinstance(access, str)
+        or not access
+        or len(access) > 16 * 1024
+        or not isinstance(rotated, str)
+        or not rotated
+        or len(rotated) > 16 * 1024
+    ):
+        raise OAuthRefreshError("The tool sign-in service returned invalid tokens.")
+    result = dict(response.body)
+    result["access_token"] = access
+    result["refresh_token"] = rotated
+    seconds = result.get("expires_in")
+    if (
+        not isinstance(seconds, (int, float))
+        or isinstance(seconds, bool)
+        or seconds <= 0
+        or seconds > 31_536_000
+    ):
+        raise OAuthRefreshError("The tool sign-in service returned an invalid lifetime.")
+    result["expires_at"] = (datetime.now(UTC) + timedelta(seconds=float(seconds))).isoformat()
+    return result
 
 
 async def register_client(
@@ -184,3 +256,8 @@ def cast_str(value: object) -> str:
     if not isinstance(value, str):
         raise TypeError("The sign-in service metadata is incomplete.")
     return value
+
+
+def _path(endpoint: SplitResult) -> str:
+    path = endpoint.path or "/"
+    return f"{path}?{endpoint.query}" if endpoint.query else path
