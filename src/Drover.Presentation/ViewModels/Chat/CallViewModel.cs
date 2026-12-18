@@ -447,6 +447,13 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     #endregion
 
+    #region Events
+
+    /// <summary>Refresh the surrounding conversation. Only the call surface needs pictures, words and clock ticks.</summary>
+    public event Action? WorkspaceChanged;
+
+    #endregion
+
     #region The Call's Events
 
     private async Task Read(VoiceCall connected, CancellationToken cancellationToken)
@@ -1251,7 +1258,11 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         Changed();
     }
 
-    private void Changed() => OnPropertyChanged(string.Empty);
+    private void Changed()
+    {
+        OnPropertyChanged(string.Empty);
+        WorkspaceChanged?.Invoke();
+    }
 
     private void OptionsChanged() => ui.Post(Changed);
 

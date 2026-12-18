@@ -876,6 +876,35 @@ public sealed class CallViewModelTests : VoiceTest
     }
 
     [Fact]
+    public async Task Live_pictures_update_the_call_surface_without_redrawing_the_workspace()
+    {
+        var model = await Ready(facedBot);
+        await model.ToggleVideo();
+        var redraws = 0;
+        var pictures = 0;
+        model.WorkspaceChanged += () => Interlocked.Increment(ref redraws);
+        model.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName is nameof(CallViewModel.AvatarFrame))
+            {
+                Interlocked.Increment(ref pictures);
+            }
+        };
+
+        for (var frame = (byte)1; frame <= 15; frame++)
+        {
+            line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [frame] });
+            await Until(() => Volatile.Read(ref pictures) == frame);
+        }
+
+        model.AvatarFrame.Should().Equal((byte)15);
+        redraws.Should().Be(0);
+
+        model.ToggleShrunk();
+        redraws.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Steady_audio_and_transcript_streaming_emit_targeted_notifications_instead_of_full_refreshes()
     {
         var model = await Ready();
