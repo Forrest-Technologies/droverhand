@@ -15,3 +15,29 @@ Compare both servers with the same synthetic requests. Preserve existing routes 
 In the server projection, key partial content by messageId and partIndex. Bracket only text deltas as text. Keep authorized reasoning separate. Retract partial output on step.discarded and replace it with canonical content on message.completed. Test both across reconnects. Preserve source sequence plus fragment index if one event expands. Test replay from every fragment and full state reconstruction. Filter payloads by audience before projection.
 
 Route every command through existing services. Reject client-supplied identity, tool authority, invented history and unvalidated state patches. Never expose a raw framework execution endpoint or treat a client tool result as authorization. Keep Drover's API available for all non-agent features.
+
+## Side-by-side reference reads
+
+Run the optional comparison from `backend` with a trusted Release build of the
+planning branch's server, a .NET 11 SDK and the existing disposable PostgreSQL
+test connection in Npgsql format. Point the two paths at that build and SDK.
+
+```sh
+export DROVER_REFERENCE_SERVER=/absolute/path/to/reference/src/Drover.Server
+export DROVER_REFERENCE_DOTNET=/absolute/path/to/dotnet
+uv run --locked pytest -q tests/reference_server.py --tb=short
+```
+
+The test builds a temporary loopback host from the reference server registrations
+and API mappings. It skips startup migrations, hosted jobs and client files. It
+creates a private test database, a synthetic account and an uncredentialed model
+and bot. Both implementations read the same rows under the application role.
+The reference uses browser sign-in and the Python app uses a bearer session.
+The harness compares 44 successful reads including object keys, values, null
+omission, and array ordering. JSON numbers compare by value and remain distinct
+from booleans and strings. Only route templates are reported on mismatch.
+
+This is one initial state. It does not cover writes, negative cases, streaming,
+provider calls, or latency. The default suite separately checks successful HTTP
+exchanges against the exported contracts. Its coverage report counts route
+observations by status. A refusal proves only the refusal case.

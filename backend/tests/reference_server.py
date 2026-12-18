@@ -1,0 +1,288 @@
+"""Opt-in side-by-side reads against an already built, trusted reference server."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import secrets
+import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from uuid import uuid4
+from xml.sax.saxutils import quoteattr
+
+import asyncpg
+import httpx
+from cryptography.fernet import Fernet
+
+from drover.accounts.credentials import Tickets
+from drover.accounts.service import Accounts
+from drover.app import create_app
+from drover.data import DatabasePool
+from drover.vault import Vault
+
+
+def prepare(directory: Path) -> None:
+    source = Path(os.environ["DROVER_REFERENCE_SERVER"]).resolve(strict=True)
+    assemblies = source / "bin/Release/net11.0"
+    if not (assemblies / "Drover.Server.dll").is_file():
+        raise ValueError("Build the reference server in Release configuration first.")
+    includes = quoteattr(str(assemblies / "*.dll"))
+    (directory / "Reference.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup><Reference Include={includes} /></ItemGroup>
+</Project>
+""")
+    shutil.copyfile(source / "GlobalUsings.cs", directory / "GlobalUsings.cs")
+    original = (source / "Program.cs").read_text()
+    registrations = original[
+        original.index("builder.Services.AddDroverEngine();") : original.index(
+            "builder.Services.AddHostedService<SetupCodeAnnouncer>();"
+        )
+    ]
+    routes = original[
+        original.index("app.UseSandboxNetworkGuard();") : original.index(
+            "app.MapConnectorEndpoints();"
+        )
+    ]
+    routes = routes.replace("var client = app.UseNativeClientFiles();", "")
+    # Never run the reference startup, migrator, static clients or background services.
+    (directory / "Program.cs").write_text(
+        """var builder = WebApplication.CreateBuilder();
+builder.Configuration.Sources.Clear();
+builder.Logging.ClearProviders();
+var policy = new DeploymentPolicySetup(builder.Configuration).Resolve();
+var keyRingPath = Path.GetFullPath("keys");
+var filesPath = Path.GetFullPath("files");
+var connection = new Npgsql.NpgsqlConnectionStringBuilder(await Console.In.ReadLineAsync());
+if (connection.Database is null || !Regex.IsMatch(connection.Database, @"^drover_py_[0-9a-f]{32}\\z"))
+{
+    throw new InvalidOperationException("Expected a disposable test database.");
+}
+connection.Options = "-c role=drover_app";
+connection.MaxPoolSize = 4;
+builder.Services.AddOpenApi();
+builder.Services.AddDroverData(connection.ConnectionString);
+"""
+        + registrations
+        + """
+builder.Services.RemoveAll<IHostedService>();
+await using var app = builder.Build();
+app.Urls.Add("http://127.0.0.1:0");
+"""
+        + routes
+        + """
+app.MapConnectorEndpoints();
+await app.StartAsync();
+Console.WriteLine(app.Urls.Single());
+await Console.In.ReadLineAsync();
+await app.StopAsync();
+"""
+    )
+
+
+@asynccontextmanager
+async def reference(directory: Path, database: str) -> AsyncIterator[str]:
+    dotnet = await asyncio.to_thread(
+        Path(os.environ["DROVER_REFERENCE_DOTNET"]).resolve, strict=True
+    )
+    params = os.environ["DROVER_TEST_POSTGRES"].strip().rstrip(";")
+    if (
+        not re.fullmatch("drover_py_[a-f0-9]{32}", database)
+        or "\n" in params
+        or "\r" in params
+        or "://" in params
+    ):
+        raise ValueError("Expected a disposable database and Npgsql test settings.")
+    await asyncio.to_thread(prepare, directory)
+    env = {
+        "HOME": str(directory),
+        "DOTNET_ROOT": str(dotnet.parent),
+        "PATH": os.defpath,
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+    }
+    build = await asyncio.create_subprocess_exec(
+        str(dotnet),
+        "build",
+        "-c",
+        "Release",
+        cwd=directory,
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        output, _ = await asyncio.wait_for(build.communicate(), 90)
+        if build.returncode:
+            raise RuntimeError(output.decode(errors="replace")[-1500:])
+    finally:
+        if build.returncode is None:
+            build.kill()
+            await build.wait()
+    process = await asyncio.create_subprocess_exec(
+        str(dotnet),
+        "bin/Release/net11.0/Reference.dll",
+        cwd=directory,
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    assert process.stdin and process.stdout
+    try:
+        process.stdin.write(f"{params};Database={database}\n".encode())
+        await process.stdin.drain()
+        address = (await asyncio.wait_for(process.stdout.readline(), 15)).decode().strip()
+        if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", address):
+            raise RuntimeError("Reference host failed to start.")
+        yield address
+    finally:
+        process.stdin.close()
+        try:
+            await asyncio.wait_for(process.wait(), 6)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+
+
+def equal(left: object, right: object) -> bool:
+    if type(left) in (int, float) and type(right) in (int, float):
+        return left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(equal(v, right[k]) for k, v in left.items())
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            equal(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return type(left) is type(right) and left == right
+
+
+def cookies(client: httpx.AsyncClient) -> dict[str, str]:
+    return {
+        "Cookie": "; ".join(f"{c.name}={c.value}" for c in client.cookies.jar),
+        "X-XSRF-TOKEN": client.cookies.get("XSRF-TOKEN") or "",
+    }
+
+
+async def test_reference_reads(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+) -> None:
+    from tempfile import TemporaryDirectory
+
+    password = secrets.token_urlsafe(25)
+    email = uuid4().hex + "@example.test"
+    owner = await Accounts(app_pool).create_first(email, "Synthetic", password)
+    space = await database.fetchval("SELECT id FROM spaces")
+    cid, bot = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO model_connections
+        (id,space_id,name,kind,auth_kind,credential_scope,default_model,status)
+        VALUES($1,$2,'Test','openai','none','space','synthetic','ready')""",
+        cid,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO bots
+        (id,space_id,name,handle,description_for_bots,instructions,model_connection_id,
+         model,sandbox_policy,status,depth,created_by_user_id)
+        VALUES($1,$2,'Synthetic','synthetic','','',$3,'synthetic','none','active',0,$4)""",
+        bot,
+        space,
+        cid,
+        owner.user_id,
+    )
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets, vault=Vault([secrets.token_bytes(32)]))
+    name = await database.fetchval("SELECT current_database()")
+    with TemporaryDirectory() as folder:
+        async with (
+            reference(Path(folder), name) as url,
+            httpx.AsyncClient(base_url=url, trust_env=False, timeout=25) as dotnet,
+            httpx.AsyncClient(
+                base_url="https://localhost",
+                transport=httpx.ASGITransport(app=app),
+                headers={"Authorization": "Bearer " + tickets.issue("access", owner)},
+            ) as py,
+        ):
+            token = await dotnet.get("/api/antiforgery")
+            assert token.status_code == 204
+            signed = await dotnet.post(
+                "/api/sign-in", json={"email": email, "password": password}, headers=cookies(dotnet)
+            )
+            assert signed.status_code == 200
+            dotnet.headers.update(cookies(dotnet))
+            paths = [
+                "/api/" + s
+                for s in [
+                    "account/style",
+                    "status",
+                    "agent-runtimes",
+                    "model-provider-kinds",
+                    "session",
+                    "time-zones",
+                ]
+            ]
+            paths += [
+                f"/api/spaces/{space}" + s
+                for s in [
+                    "",
+                    "/bots",
+                    "/threads/",
+                    "/projects/",
+                    "/model-connections",
+                    "/rules/",
+                    "/rules/options",
+                    "/schedules/",
+                    "/schedules/mine",
+                    "/schedules/page",
+                    "/runs",
+                    "/runs/waiting",
+                    "/extensions",
+                    "/themes",
+                    "/approvals",
+                    "/tool-connections",
+                    "/git",
+                    "/voice/options",
+                    "/phone-connections/",
+                    "/sandbox-secrets",
+                    "/files/rules",
+                    "/connectors",
+                    "/secrets",
+                    "/decision-model",
+                ]
+            ]
+            paths += [
+                f"/api/spaces/{space}/bots/{bot}" + s
+                for s in [
+                    "",
+                    "/definition",
+                    "/tools",
+                    "/initiative",
+                    "/threads",
+                    "/rules",
+                    "/rules/options",
+                    "/schedules",
+                    "/schedules/options",
+                    "/memory",
+                    "/plan",
+                    "/look/options",
+                    "/sandbox/options",
+                    "/git",
+                ]
+            ]
+            assert len(set(paths)) == 44
+            failed = []
+            for path in paths:
+                a = await dotnet.get(path)
+                b = await py.get(path)
+                if a.status_code != 200 or b.status_code != 200 or not equal(a.json(), b.json()):
+                    failed.append(re.sub("[a-f0-9-]{36}", "{}", path))
+            if failed:
+                raise AssertionError(f"Reference response mismatch on {failed}")
