@@ -455,8 +455,9 @@ async def test_successful_provider_create_is_compensated_when_vault_store_fails(
     )
 
 
+@pytest.mark.parametrize("shared", [False, True])
 async def test_handback_drains_screen_and_rejects_queued_input(
-    database: asyncpg.Connection, app_pool: DatabasePool
+    database: asyncpg.Connection, app_pool: DatabasePool, shared: bool
 ) -> None:
     from test_connectors_postgres import FixedAuthentication
     from test_connectors_postgres import _seed as seed_handover
@@ -491,6 +492,25 @@ async def test_handback_drains_screen_and_rejects_queued_input(
              sandbox_settings='{"network":"off","desktop":true}'::jsonb WHERE id=$1""",
         seed.bot,
     )
+    operator_bot = seed.bot
+    if shared:
+        operator_bot = uuid4()
+        await database.execute("UPDATE bots SET sandbox_policy='subtree' WHERE id=$1", seed.bot)
+        await database.execute(
+            """INSERT INTO bots(id,space_id,name,handle,description_for_bots,instructions,
+                model_connection_id,model,sandbox_policy,sandbox_settings,status,depth,created_by_user_id)
+               SELECT $1,space_id,'Child','child','','',model_connection_id,model,
+                sandbox_policy,sandbox_settings,status,1,created_by_user_id FROM bots WHERE id=$2""",
+            operator_bot,
+            seed.bot,
+        )
+        await database.execute(
+            """INSERT INTO bot_ancestors(space_id,descendant_bot_id,ancestor_bot_id,distance)
+               VALUES($1,$2,$2,0),($1,$2,$3,1)""",
+            seed.space,
+            operator_bot,
+            seed.bot,
+        )
     provider = BlockingProvider()
     vault = Vault([os.urandom(32)])
     runtime = ObservedRuntime(app_pool, vault, provider, DEFAULT, seed.space, seed.owner)
@@ -522,7 +542,7 @@ async def test_handback_drains_screen_and_rejects_queued_input(
             returning = asyncio.create_task(client.post(path, json={"done": True}))
             await releasing.wait()
             pending = asyncio.create_task(
-                runtime.input(seed.bot, SandboxInput(kind="click", x=2, y=4), operator=True)
+                runtime.input(operator_bot, SandboxInput(kind="click", x=2, y=4), operator=True)
             )
             await checked.wait()
             resume.set()

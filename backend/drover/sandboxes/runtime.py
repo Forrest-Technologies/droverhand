@@ -364,12 +364,19 @@ class SandboxRuntime:
                 )
             _, owner = await _bot_and_owner(work, bot_id)
             live = await _live(work, owner["id"])
+            # The outermost subtree owner is shared by every subtree bot below it.
+            # A handback through any of them invalidates queued input on this screen.
             pending = await work.connection.fetch(
                 """SELECT c.id FROM tool_calls c JOIN runs r ON r.id=c.run_id
-                   WHERE r.bot_id=$1 AND c.status='pending_approval'
-                    AND c.tool_name=ANY($2::text[]) ORDER BY c.id""",
-                bot_id,
+                   JOIN bots b ON b.id=r.bot_id
+                   WHERE c.status='pending_approval' AND c.tool_name=ANY($2::text[])
+                     AND (b.id=$1 OR ($3 AND b.sandbox_policy='subtree' AND EXISTS (
+                        SELECT 1 FROM bot_ancestors path
+                        WHERE path.descendant_bot_id=b.id AND path.ancestor_bot_id=$1)))
+                   ORDER BY c.id""",
+                owner["id"],
                 list(HANDOVERS),
+                owner["sandbox_policy"] == "subtree",
             )
             return (live["id"] if live else None, [r["id"] for r in pending])
 
