@@ -74,6 +74,7 @@ def status_routes(
     *,
     sandbox: bool,
     keys: bool,
+    push: bool,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -146,7 +147,13 @@ def status_routes(
                             "ok" if sandbox else "off",
                             "Configured." if sandbox else "Turned off.",
                         ),
-                        _row("Notifications", "off", "Push delivery is not configured."),
+                        _row(
+                            "Notifications",
+                            "ok" if push else "off",
+                            "Push delivery enabled."
+                            if push
+                            else "Push delivery is not configured.",
+                        ),
                     ]
                 )
             models = await db.fetch(

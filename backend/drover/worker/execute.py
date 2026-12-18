@@ -22,6 +22,7 @@ from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.data import DatabasePool, TenantWork
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
+from drover.push.jobs import PushQueue
 from drover.threads.service import message_view
 from drover.worker.delivery import place, queue_next
 from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify
@@ -68,7 +69,14 @@ class Step:
 
 
 class Runner:
-    def __init__(self, pool: DatabasePool, execute: Execute, policy: Policy = DEFAULT) -> None:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        execute: Execute,
+        policy: Policy = DEFAULT,
+        push: PushQueue | None = None,
+    ) -> None:
+        self.push = push
         self.policy = policy
         self.pool = pool
         self.execute = execute
@@ -341,3 +349,5 @@ class Runner:
                 await queue_next(self.pool, work, claim)
             await notify(work, claim, "approval.waiting" if status == "waiting" else "run.finished")
             await work.commit()
+        if self.push and not row["parent_run_id"] and row["trigger"] != "initiative":
+            self.push.submit(claim, status)

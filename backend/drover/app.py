@@ -15,6 +15,7 @@ from drover.accounts.routes import Authentication, account_routes
 from drover.accounts.service import Accounts
 from drover.approvals import approval_routes
 from drover.bots import bot_routes
+from drover.connectors import ScreenPreviews, connector_routes
 from drover.data import (
     DatabasePool,
     MigrationVerdict,
@@ -32,6 +33,8 @@ from drover.models.fallbacks import fallback_routes
 from drover.models.picker import picker_routes
 from drover.policy import DEFAULT, Policy
 from drover.projects import project_routes
+from drover.push.channel import Channel
+from drover.push.routes import push_routes
 from drover.rules.routes import rule_routes
 from drover.runs.routes import run_routes
 from drover.runs.usage import usage_routes
@@ -58,6 +61,7 @@ def create_app(
     policy: Policy = DEFAULT,
     vault: Vault | None = None,
     setup_code: str | None = None,
+    push: Channel | None = None,
     sandbox_provider: SandboxProvider | None = None,
 ) -> FastAPI:
     scheduler = SchedulerStatus()
@@ -113,8 +117,11 @@ def create_app(
             scheduler,
             sandbox=sandbox_provider is not None,
             keys=vault is not None,
+            push=push is not None,
         )
     )
+    app.include_router(push_routes(auth, pool, policy, push))
+    app.include_router(connector_routes(auth, pool, tickets, policy, previews=ScreenPreviews()))
     app.include_router(space_routes(auth, pool))
     app.include_router(thread_routes(auth, pool, files, policy))
     app.include_router(version_routes(auth, pool))

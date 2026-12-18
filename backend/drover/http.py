@@ -21,6 +21,7 @@ _CSP = (
 )
 _ACCOUNT_PATHS = frozenset(
     {
+        "/api/push/device/test",
         "/api/setup",
         "/api/sign-in",
         "/api/register",

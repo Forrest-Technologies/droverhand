@@ -22,6 +22,7 @@ from drover.models.catalog import project
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
+from drover.push.jobs import PushQueue
 from drover.rules.runtime import RuleRuntime
 from drover.signins import load_signed_in_provider
 from drover.vault import Vault
@@ -159,8 +160,8 @@ class Runtime:
                         else event
                     )
 
-    async def serve(self) -> None:
-        runner = Runner(self.pool, self.execute, self.policy)
+    async def serve(self, push: PushQueue | None = None) -> None:
+        runner = Runner(self.pool, self.execute, self.policy, push)
         while True:
             try:
                 if not await runner.run_one():

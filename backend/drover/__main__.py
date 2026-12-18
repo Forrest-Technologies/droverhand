@@ -13,6 +13,7 @@ from drover.app import create_app
 from drover.config import Database, runtime_database, secret, ticket_keys
 from drover.data import DatabasePool, inspect_database_role, require_safe_runtime_role
 from drover.policy import Policy
+from drover.push.channel import Channel
 from drover.sandboxes import docker_provider_from_environment
 from drover.schema import initialize
 from drover.vault import Vault
@@ -64,6 +65,7 @@ async def run() -> int:
             policy=policy,
             setup_code=setup_code,
             sandbox_provider=provider,
+            push=Channel.load(),
         )
         server = uvicorn.Server(
             uvicorn.Config(

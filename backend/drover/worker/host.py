@@ -9,6 +9,8 @@ import asyncpg
 
 from drover.files.cleanup import UploadCleanup
 from drover.files.settings import FileSettings
+from drover.push.channel import Channel
+from drover.push.jobs import PushQueue
 from drover.sandboxes import SandboxSweeper, docker_provider_from_environment
 from drover.schedules import InitiativeDispatcher, ScheduleDispatcher
 from drover.status import CHANNEL
@@ -33,7 +35,11 @@ async def serve(runtime: Runtime) -> None:
         if provider:
             resources.push_async_callback(provider.close)
             await provider.check()
-        tasks.create_task(runtime.serve(), name="runs")
+        channel = Channel.load()
+        push = PushQueue(runtime.pool, channel) if channel else None
+        if push:
+            tasks.create_task(push.serve(), name="push")
+        tasks.create_task(runtime.serve(push), name="runs")
         tasks.create_task(periodic(cleanup.sweep, 60), name="upload-cleanup")
         if provider is not None:
             sweeper = SandboxSweeper(runtime.pool, runtime.pool, runtime.vault, provider)

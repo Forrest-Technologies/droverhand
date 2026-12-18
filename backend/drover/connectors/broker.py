@@ -1,0 +1,422 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+from uuid import UUID
+
+import asyncpg
+
+from drover.connectors.auth import ConnectorIdentity
+from drover.connectors.contracts import (
+    ConnectorJobAssignment,
+    ConnectorJobOutputRequest,
+    ConnectorJobResultRequest,
+)
+from drover.connectors.previews import MAX_PICTURE_BYTES, ScreenPreviews
+from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.http import Problem
+from drover.ids import uuid7
+
+MAX_ACTIVE_JOBS = 8
+MAX_OUTPUT_BODY_BYTES = 256 * 1024
+MAX_RESULT_BYTES = 2 * 1024 * 1024
+CLAIM_SECONDS = 25.0
+LEASE = timedelta(seconds=45)
+_MAX_CAPTURED_OUTPUT = 1024 * 1024
+_KINDS = frozenset(
+    {
+        "run",
+        "read_file",
+        "write_file",
+        "list_files",
+        "agent",
+        "screen_windows",
+        "screen_look",
+        "screen_click",
+        "screen_type",
+        "screen_key",
+        "screen_scroll",
+        "screen_open",
+        "screen_clipboard_read",
+        "screen_clipboard_write",
+        "screen_notifications",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class JobResult:
+    result: object
+    is_error: bool
+    truncated: bool
+
+
+class ConnectorBroker:
+    """Durable connector leases with process-local wakes and bounded transient output."""
+
+    def __init__(self, pool: DatabasePool, previews: ScreenPreviews) -> None:
+        self._pool = pool
+        self._previews = previews
+        self._condition = asyncio.Condition()
+        self._generation = 0
+        self._outputs: dict[UUID, list[tuple[str, str]]] = defaultdict(list)
+        self._output_bytes: dict[UUID, int] = defaultdict(int)
+        self._truncated: set[UUID] = set()
+
+    def _scope(self, space_id: UUID, user_id: UUID) -> TenantScope:
+        return TenantScope(self._pool.raw_pool, TenantContext(space_id, user_id))
+
+    async def queue(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        connector_id: UUID,
+        tool_call_id: UUID,
+        kind: str,
+        request: object,
+        *,
+        bot_id: UUID | None = None,
+        unattended: bool = False,
+        shared: bool = False,
+    ) -> UUID:
+        if kind not in _KINDS:
+            raise ValueError("Unknown connector job kind.")
+        encoded = json.dumps(request, separators=(",", ":"), ensure_ascii=False)
+        if len(encoded.encode()) > MAX_RESULT_BYTES:
+            raise ValueError("A connector job request must be at most 2 MiB.")
+        job_id = uuid7()
+        async with self._scope(space_id, user_id).begin() as work:
+            connector = await work.connection.fetchrow(
+                """SELECT paired_at,only_chosen_bots,platform,last_seen_at
+                     FROM connectors WHERE id=$1 FOR UPDATE""",
+                connector_id,
+            )
+            if connector is None or connector["paired_at"] is None:
+                raise Problem(404, "That computer is no longer paired.")
+            browser_request = isinstance(request, dict) and isinstance(request.get("action"), str)
+            if (connector["platform"] == "browser") != browser_request:
+                raise Problem(400, "This connector cannot accept that kind of job.")
+            if browser_request and (unattended or shared):
+                raise Problem(403, "A paired browser cannot run unattended or shared work.")
+            last_seen = connector["last_seen_at"]
+            if last_seen is None or datetime.now(UTC) - last_seen > timedelta(seconds=60):
+                raise Problem(409, "That computer is not connected.")
+            if connector["only_chosen_bots"] and (
+                bot_id is None
+                or not await work.connection.fetchval(
+                    "SELECT true FROM connector_bots WHERE connector_id=$1 AND bot_id=$2",
+                    connector_id,
+                    bot_id,
+                )
+            ):
+                raise Problem(403, "That bot is not allowed to use this computer.")
+            count = await work.connection.fetchval(
+                "SELECT count(*) FROM connector_jobs WHERE connector_id=$1 AND status<>'done'",
+                connector_id,
+            )
+            if count >= MAX_ACTIVE_JOBS:
+                raise Problem(409, "That computer is busy.")
+            await work.connection.execute(
+                """INSERT INTO connector_jobs(id,space_id,audience_user_id,connector_id,tool_call_id,
+                       kind,request,status,unattended,shared,created_at)
+                   VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'queued',$8,$9,now())""",
+                job_id,
+                space_id,
+                user_id,
+                connector_id,
+                tool_call_id,
+                kind,
+                encoded.replace("\\u0000", "\\ufffd"),
+                unattended,
+                shared,
+            )
+            await work.commit()
+        await self._wake()
+        return job_id
+
+    async def claim(
+        self, identity: ConnectorIdentity, *, wait_seconds: float = CLAIM_SECONDS
+    ) -> ConnectorJobAssignment | None:
+        deadline = asyncio.get_running_loop().time() + max(wait_seconds, 0)
+        while True:
+            generation = self._generation
+            claimed = await self._try_claim(identity)
+            if claimed is not None:
+                return claimed
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return None
+            async with self._condition:
+                if generation != self._generation:
+                    continue
+                try:
+                    await asyncio.wait_for(self._condition.wait(), min(remaining, 5.0))
+                except TimeoutError:
+                    pass
+
+    async def heartbeat(self, identity: ConnectorIdentity, job_id: UUID, claim_id: UUID) -> bool:
+        async with self._scope(identity.space_id, identity.user_id).begin() as work:
+            job = await work.connection.fetchrow(
+                "SELECT * FROM connector_jobs WHERE id=$1 FOR UPDATE", job_id
+            )
+            if job is None:
+                return True
+            now = datetime.now(UTC)
+            if (
+                job["connector_id"] != identity.connector_id
+                or job["claim_id"] != claim_id
+                or job["status"] != "claimed"
+                or job["lease_expires_at"] is None
+                or job["lease_expires_at"] <= now
+            ):
+                raise Problem(409)
+            status = await work.connection.fetchval(
+                "SELECT status FROM tool_calls WHERE id=$1", job["tool_call_id"]
+            )
+            if status != "running":
+                await work.connection.execute("DELETE FROM connector_jobs WHERE id=$1", job_id)
+                await work.commit()
+                await self._wake()
+                return True
+            await work.connection.execute(
+                "UPDATE connector_jobs SET lease_expires_at=$1 WHERE id=$2",
+                now + LEASE,
+                job_id,
+            )
+            await self._touch(work.connection, identity.connector_id, now)
+            await work.commit()
+        return False
+
+    async def output(
+        self,
+        identity: ConnectorIdentity,
+        job_id: UUID,
+        request: ConnectorJobOutputRequest,
+    ) -> None:
+        stream = request.stream.strip()
+        if not stream or len(stream) > 32 or any(ord(character) < 32 for character in stream):
+            raise Problem(400, "Output stream name must be between 1 and 32 characters.")
+        if len(request.text.encode()) > MAX_OUTPUT_BODY_BYTES:
+            raise Problem(413, "A job output must be at most 256 KiB.")
+        await self._require_active(identity, job_id, request.claimId)
+        size = self._output_bytes[job_id] + len(request.text.encode())
+        if size <= _MAX_CAPTURED_OUTPUT:
+            self._outputs[job_id].append((stream, request.text))
+            self._output_bytes[job_id] = size
+        else:
+            self._truncated.add(job_id)
+
+    async def result(
+        self,
+        identity: ConnectorIdentity,
+        job_id: UUID,
+        request: ConnectorJobResultRequest,
+    ) -> None:
+        encoded = json.dumps(request.result, separators=(",", ":"), ensure_ascii=False)
+        if len(encoded.encode()) > MAX_RESULT_BYTES:
+            raise Problem(413, "A job result must be at most 2 MiB.")
+        if request.picture is not None:
+            if len(request.picture) > MAX_PICTURE_BYTES:
+                raise Problem(413, "A picture must be at most 4 MiB.")
+            if not self._picture_type(request.picture):
+                raise Problem(400, "A picture must be a PNG or a JPEG.")
+        async with self._scope(identity.space_id, identity.user_id).begin() as work:
+            job = await work.connection.fetchrow(
+                "SELECT * FROM connector_jobs WHERE id=$1 FOR UPDATE", job_id
+            )
+            self._check_active(job, identity.connector_id, request.claimId)
+            if job is None:
+                raise Problem(410)
+            stored = {
+                "result": request.result,
+                "isError": request.isError,
+                "truncated": job_id in self._truncated,
+            }
+            await work.connection.execute(
+                """UPDATE connector_jobs SET status='done',result=$1::jsonb,lease_expires_at=NULL
+                     WHERE id=$2""",
+                json.dumps(stored, ensure_ascii=False).replace("\\u0000", "\\ufffd"),
+                job_id,
+            )
+            await self._touch(work.connection, identity.connector_id, datetime.now(UTC))
+            await work.commit()
+        if request.picture is not None:
+            self._previews.keep(
+                identity.space_id, identity.user_id, job["tool_call_id"], request.picture
+            )
+        await self._wake()
+
+    async def wait_result(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        job_id: UUID,
+        *,
+        timeout_seconds: float = 90.0,
+    ) -> JobResult | None:
+        deadline = asyncio.get_running_loop().time() + max(timeout_seconds, 0)
+        while True:
+            generation = self._generation
+            async with self._scope(space_id, user_id).begin() as work:
+                row = await work.connection.fetchrow(
+                    "SELECT status,result::text result FROM connector_jobs WHERE id=$1 FOR UPDATE",
+                    job_id,
+                )
+                if row is not None and row["status"] == "done":
+                    value = json.loads(row["result"])
+                    await work.connection.execute("DELETE FROM connector_jobs WHERE id=$1", job_id)
+                    await work.commit()
+                    self.take_output(job_id)
+                    return JobResult(
+                        value["result"], value["isError"], value.get("truncated", False)
+                    )
+                await work.commit()
+            if row is None:
+                return None
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                async with self._scope(space_id, user_id).begin() as work:
+                    await work.connection.execute("DELETE FROM connector_jobs WHERE id=$1", job_id)
+                    await work.commit()
+                await self._wake()
+                return None
+            async with self._condition:
+                if generation != self._generation:
+                    continue
+                try:
+                    await asyncio.wait_for(self._condition.wait(), min(remaining, 5.0))
+                except TimeoutError:
+                    pass
+
+    def take_output(self, job_id: UUID) -> tuple[list[tuple[str, str]], bool]:
+        output = self._outputs.pop(job_id, [])
+        self._output_bytes.pop(job_id, None)
+        return output, job_id in self._truncated
+
+    async def _try_claim(self, identity: ConnectorIdentity) -> ConnectorJobAssignment | None:
+        now = datetime.now(UTC)
+        claim_id = uuid7()
+        lease = now + LEASE
+        async with self._scope(identity.space_id, identity.user_id).begin() as work:
+            connector = await work.connection.fetchrow(
+                "SELECT credential_stamp,paired_at FROM connectors WHERE id=$1 FOR UPDATE",
+                identity.connector_id,
+            )
+            if (
+                connector is None
+                or connector["paired_at"] is None
+                or connector["credential_stamp"] != identity.credential_stamp
+            ):
+                raise Problem(401)
+            job = await work.connection.fetchrow(
+                """WITH picked AS (
+                       SELECT id FROM connector_jobs WHERE connector_id=$1
+                         AND (status='queued' OR (status='claimed' AND lease_expires_at<=now()))
+                       ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                     UPDATE connector_jobs j SET status='claimed',claim_id=$2,lease_expires_at=$3
+                       FROM picked WHERE j.id=picked.id RETURNING j.*""",
+                identity.connector_id,
+                claim_id,
+                lease,
+            )
+            await self._touch(work.connection, identity.connector_id, now)
+            await work.commit()
+        return self._assignment(job) if job is not None else None
+
+    async def _require_active(
+        self, identity: ConnectorIdentity, job_id: UUID, claim_id: UUID
+    ) -> None:
+        async with self._scope(identity.space_id, identity.user_id).begin() as work:
+            job = await work.connection.fetchrow("SELECT * FROM connector_jobs WHERE id=$1", job_id)
+            self._check_active(job, identity.connector_id, claim_id)
+            await self._touch(work.connection, identity.connector_id, datetime.now(UTC))
+            await work.commit()
+
+    @staticmethod
+    def _check_active(job: asyncpg.Record | None, connector_id: UUID, claim_id: UUID) -> None:
+        if job is None:
+            raise Problem(410)
+        if (
+            job["connector_id"] != connector_id
+            or job["claim_id"] != claim_id
+            or job["status"] != "claimed"
+            or job["lease_expires_at"] is None
+            or job["lease_expires_at"] <= datetime.now(UTC)
+        ):
+            raise Problem(409)
+
+    @staticmethod
+    async def _touch(
+        connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        connector_id: UUID,
+        now: datetime,
+    ) -> None:
+        await connection.execute(
+            """UPDATE connectors SET last_seen_at=$1 WHERE id=$2
+                 AND (last_seen_at IS NULL OR last_seen_at<=$3)""",
+            now,
+            connector_id,
+            now - timedelta(seconds=20),
+        )
+
+    async def _wake(self) -> None:
+        async with self._condition:
+            self._generation += 1
+            self._condition.notify_all()
+
+    @staticmethod
+    def _assignment(row: asyncpg.Record) -> ConnectorJobAssignment:
+        request = json.loads(
+            row["request"] if isinstance(row["request"], str) else json.dumps(row["request"])
+        )
+        return ConnectorJobAssignment(
+            id=row["id"],
+            claimId=row["claim_id"],
+            kind=ConnectorBroker._wire_kind(row["kind"], request),
+            request=request,
+            unattended=row["unattended"],
+            shared=row["shared"],
+            leaseExpiresAt=row["lease_expires_at"],
+        )
+
+    @staticmethod
+    def _wire_kind(kind: str, request: object) -> str:
+        if isinstance(request, dict) and request.get("action") in {
+            "tabs",
+            "navigate",
+            "open",
+            "close",
+            "read",
+            "screenshot",
+            "console",
+            "network",
+            "click",
+            "doubleClick",
+            "move",
+            "drag",
+            "handoff",
+            "type",
+            "select",
+            "key",
+            "scroll",
+        }:
+            return "browser"
+        if kind == "screen_look" and isinstance(request, dict) and request.get("treeOnly") is True:
+            return "screen_tree"
+        if kind == "screen_click" and isinstance(request, dict) and "steps" in request:
+            return "screen_queue"
+        if kind == "screen_key" and isinstance(request, dict) and "repeat" in request:
+            return "screen_repeat"
+        return kind
+
+    @staticmethod
+    def _picture_type(content: bytes) -> Literal["image/png", "image/jpeg"] | None:
+        if content.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if content.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        return None
