@@ -57,11 +57,45 @@ async def test_concurrent_run_checks_share_a_durable_budget(
     )
     rules = RuleSet((rule,), DEFAULT)
     subject = RuleSubject("before_reply", text="private reply")
+    await database.executemany(
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_user_id,parts,withheld)
+           VALUES($1,$2,$3,$4,$5,'user',$6,$7::jsonb,$8)""",
+        [
+            (
+                uuid4(),
+                seed.space,
+                seed.owner,
+                seed.thread,
+                index,
+                user,
+                json.dumps([{"type": "text", "text": message}]),
+                hidden,
+            )
+            for index, (user, message, hidden) in enumerate(
+                (
+                    (seed.owner, "my instruction", False),
+                    (seed.other, "other instruction", False),
+                    (seed.owner, "withheld instruction", True),
+                ),
+                1,
+            )
+        ],
+    )
+    await database.execute(
+        """UPDATE tool_calls SET status='completed',finished_at=now(),result='{"ok":true}'
+                            WHERE id=$1""",
+        seed.call,
+    )
     calls = 0
 
     async def ask(*args: object, **kwargs: object) -> DecisionAnswer:
         nonlocal calls
         calls += 1
+        assert args[1] == {
+            "action": "private reply",
+            "person": "my instruction",
+            "evidence": 'computer.handover: {"ok": true}',
+        }
         return DecisionAnswer(
             {"q1": {"type": "noul", "noul": 0.9}, "q2": {"type": "noul", "noul": 0.1}}, 1000
         )

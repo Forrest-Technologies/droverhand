@@ -96,19 +96,21 @@ async def judgments(
         action = json.dumps(
             {"tool": subject.tool_name, "kind": subject.tool_kind, "arguments": subject.json}
         )
-    state = {
-        "action": redact(action)[:8000],
-        "person": redact(person)[-4000:],
-        "evidence": redact(evidence)[-8000:],
-    }
+    safe_action = redact(action)[:8000]
     out: dict[UUID, float | None] = {}
     blocking = {r.id for r in rules.rules if r.effect == "block"}
     for start in range(0, len(due), 32):
         batch = due[start : start + 32]
         current = await service.snapshot()
-        if not current or not await reserve(service, current[0]):
+        context = await reserve(service, current[0]) if current else None
+        if not current or context is None:
             await record(service, batch, subject.checkpoint, tool_call, None, 0, 0, {}, {})
             continue
+        state = {
+            "action": safe_action,
+            "person": redact(context[0] or person)[-4000:],
+            "evidence": redact(context[1] or evidence)[-8000:],
+        }
         questions: list[dict[str, object]] = []
         for item in batch:
             rule = redact(item.statement)
@@ -143,7 +145,7 @@ async def judgments(
                 out[item.rule_id] = None
             elif (
                 item.rule_id in blocking
-                and evidence
+                and state["evidence"]
                 and applies >= item.min_confidence
                 and met >= item.min_confidence
             ):

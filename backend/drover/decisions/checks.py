@@ -13,14 +13,14 @@ from drover.rules.runtime import JudgmentRequest
 from drover.worker.ledger import append
 
 
-async def reserve(service: Decisions, model: asyncpg.Record) -> bool:
+async def reserve(service: Decisions, model: asyncpg.Record) -> tuple[str, str] | None:
     claim = service.claim
     if not claim:
-        return True
+        return ("", "")
     async with service.scope.begin() as work:
         run = await claim.lock(work)
         if run["cancel_requested_at"] or run["bot_id"] != claim.bot:
-            return False
+            return None
         row = await work.connection.fetchrow(
             """SELECT b.run_limits,s.settings FROM bots b
                JOIN spaces s ON s.id=b.space_id
@@ -34,7 +34,7 @@ async def reserve(service: Decisions, model: asyncpg.Record) -> bool:
             model["revision"],
         )
         if not row:
-            return False
+            return None
         limit = Limits.resolve(service.policy, row["settings"], row["run_limits"])
         usage = json.loads(run["usage"])
         count = usage.get("judged_checks", 0)
@@ -42,7 +42,40 @@ async def reserve(service: Decisions, model: asyncpg.Record) -> bool:
             count >= limit.judged
             or usage.get("input_tokens", 0) + usage.get("output_tokens", 0) >= limit.tokens
         ):
-            return False
+            return None
+        # Restrict the candidate window before expanding text parts. Never send attachments,
+        # other authors' messages, withdrawn content or results from sibling runs.
+        context = await work.connection.fetchrow(
+            """WITH recent AS MATERIALIZED (
+                 SELECT position,parts,author_user_id,role,withheld,deleted_at FROM messages
+                  WHERE thread_id=$1 AND position IS NOT NULL AND shelved_at IS NULL
+                  ORDER BY position DESC LIMIT 30
+               ), own AS (
+                 SELECT position,parts FROM recent WHERE role='user' AND author_user_id=$2
+                  AND NOT withheld AND deleted_at IS NULL ORDER BY position DESC LIMIT 10
+               ), finished AS (
+                 SELECT coalesce(t.name,c.tool_name) AS name,c.finished_at,c.id,
+                        CASE WHEN c.result IS NULL THEN
+                          CASE WHEN c.result_file_id IS NULL THEN 'no result' ELSE 'a file' END
+                        WHEN length(c.result::text)>1000 THEN left(c.result::text,1000)||'[cut]'
+                        ELSE c.result::text END AS result
+                 FROM tool_calls c LEFT JOIN tools t ON t.id=c.tool_id
+                 WHERE c.run_id=$3 AND c.finished_at IS NOT NULL AND c.cleared_at IS NULL
+                 ORDER BY c.finished_at DESC,c.id DESC LIMIT 20
+               )
+               SELECT (SELECT string_agg(body,chr(10) ORDER BY position) FROM (
+                   SELECT position,string_agg(part->>'text',' ' ORDER BY n) AS body
+                   FROM own CROSS JOIN LATERAL jsonb_array_elements(parts)
+                     WITH ORDINALITY AS p(part,n)
+                   WHERE part->>'type'='text' GROUP BY position) AS lines) AS person,
+                   (SELECT string_agg(name||': '||result,chr(10) ORDER BY finished_at,id)
+                    FROM finished) AS evidence""",
+            claim.thread,
+            claim.user,
+            claim.run,
+        )
+        if context is None:
+            return None
         await work.connection.execute(
             """UPDATE runs SET usage=usage||jsonb_build_object('judged_checks',$2::int)
                WHERE id=$1""",
@@ -50,7 +83,7 @@ async def reserve(service: Decisions, model: asyncpg.Record) -> bool:
             count + 1,
         )
         await work.commit()
-        return True
+        return context["person"] or "", context["evidence"] or ""
 
 
 async def record(
