@@ -1,12 +1,15 @@
 """HTTP invariants shared by the backend routes."""
 
+import asyncio
+import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from http import HTTPStatus
 from time import monotonic
+from urllib.parse import urlsplit
 
 from fastapi import Request
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders, QueryParams
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -48,7 +51,15 @@ def problem_reply(request: Request, error: Exception) -> Response:
 
 
 class Boundary:
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        max_file_bytes: int = 25 * 1024 * 1024,
+        preview_origin: str | None = None,
+    ) -> None:
+        self._max_file_bytes = max_file_bytes
+        self._preview = urlsplit(preview_origin) if preview_origin else None
         self.app = app
         self._windows: OrderedDict[str, tuple[float, int]] = OrderedDict()
 
@@ -69,6 +80,35 @@ class Boundary:
             await self.app(scope, receive, send)
             return
         path = scope["path"]
+        headers_in = Headers(scope=scope)
+        if any(
+            len(headers_in.getlist(h)) > 1
+            for h in ("host", "authorization", "content-length", "x-xsrf-token")
+        ):
+            await Response(status_code=400)(scope, receive, send)
+            return
+        if self._preview:
+            try:
+                host = urlsplit("//" + headers_in.get("host", "")).hostname
+            except ValueError:
+                await Response(status_code=400)(scope, receive, send)
+                return
+            if host and host.rstrip(".") == self._preview.hostname:
+                if (
+                    path != "/preview/file"
+                    or scope["method"] != "GET"
+                    or scope.get("scheme") != self._preview.scheme
+                    or headers_in.get("host") != self._preview.netloc
+                    or "cookie" in headers_in
+                    or len(QueryParams(scope.get("query_string", b"")).getlist("grant")) != 1
+                ):
+                    await Response(status_code=404)(scope, receive, send)
+                    return
+                await self.app(scope, receive, send)
+                return
+        if path == "/preview" or path.startswith("/preview/"):
+            await Response(status_code=404)(scope, receive, send)
+            return
         api = path.lstrip("/").lower().split("/", 1)[0] == "api"
 
         async def respond(message: Message) -> None:
@@ -94,11 +134,44 @@ class Boundary:
             if not self._permitted(peer[0] if peer else "unknown"):
                 await Response(status_code=429)(scope, receive, respond)
                 return
+        if scope["method"] == "POST" and re.fullmatch(
+            r"/api/spaces/[a-fA-F0-9-]{32,36}/(?:threads|projects)/[a-fA-F0-9-]{32,36}/files",
+            scope["path"],
+        ):
+            length = headers_in.get("content-length")
+            if length is not None:
+                if not length.isascii() or not length.isdecimal() or len(length) > 19:
+                    await Response(status_code=400)(scope, receive, respond)
+                    return
+                if int(length) > self._max_file_bytes:
+                    await Response(status_code=413)(scope, receive, respond)
+                    return
+            total = 0
+
+            async def upload() -> Message:
+                nonlocal total
+                try:
+                    async with asyncio.timeout(30):
+                        chunk = await receive()
+                except TimeoutError as exc:
+                    raise Problem(408) from exc
+                total += len(chunk.get("body", b""))
+                if total > self._max_file_bytes:
+                    raise Problem(413)
+                return chunk
+
+            await self.app(scope, upload, respond)
+            return
         limit = 65536 if scope["path"] in _ACCOUNT_PATHS else 1048576
         if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}:
             body = bytearray()
             while True:
-                message = await receive()
+                try:
+                    async with asyncio.timeout(15):
+                        message = await receive()
+                except TimeoutError:
+                    await Response(status_code=408)(scope, receive, respond)
+                    return
                 if message["type"] == "http.disconnect":
                     return
                 part = message.get("body", b"")

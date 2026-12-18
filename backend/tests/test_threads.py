@@ -198,3 +198,41 @@ async def test_durable_send(database: asyncpg.Connection, app_pool: DatabasePool
         assert await database.fetchval("SELECT count(*) FROM agent_sessions") == 0
         assert len((await client.get(path + "/messages")).json()) == 5
         assert (await client.post(path + "/context/restore")).json()["contextFromPosition"] is None
+
+        side = await client.post(f"{prefix}/bots/{bot}/threads", json={"title": "Other"})
+        assert side.status_code == 201
+        assert (await client.get(f"{prefix}/bots/{bot}/side-chats")).json()["chats"][0][
+            "id"
+        ] == side.json()["id"]
+        quote = {"threadId": thread, "messageId": current}
+        references = [
+            {"kind": "bot", "id": str(bot), "start": 3, "length": 2},
+            {"kind": "conversation", "id": thread, "start": 6, "length": 2},
+        ]
+        sent = await client.post(
+            path + "/messages", json={"text": "🌻 @a #b", "quote": quote, "references": references}
+        )
+        assert sent.status_code == 202
+        parts = sent.json()["message"]["parts"]
+        assert [p["kind"] for p in parts] == [
+            "quote",
+            "text",
+            "bot_mention",
+            "text",
+            "thread_reference",
+        ]
+        assert parts[0]["text"] == "Queue"
+        assert parts[2]["botMention"]["botId"] == str(bot)
+        assert (await client.post(path + "/context/clear")).status_code == 409
+        pending = await client.post(path + "/messages", json={"text": "Later", "whenBusy": "queue"})
+        steer = path + "/messages/" + pending.json()["message"]["id"] + "/steer"
+        assert (await client.post(steer, params={"runId": sent.json()["run"]["id"]})).json()[
+            "steers"
+        ]
+        cancel = sent.headers["location"] + "/cancel"
+        assert (await client.post(cancel)).status_code == 200
+        assert (
+            await client.post(steer, params={"runId": sent.json()["run"]["id"]})
+        ).status_code == 409
+        assert await runner.run_one()
+        assert (await client.get(sent.headers["location"])).json()["status"] == "cancelled"

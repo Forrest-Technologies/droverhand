@@ -278,6 +278,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
+    { name = "types-regex" },
 ]
 
 [package.metadata]
@@ -299,6 +300,7 @@ dev = [
     { name = "pytest", specifier = ">=9,<10" },
     { name = "pytest-asyncio", specifier = ">=1.2,<2" },
     { name = "ruff", specifier = ">=0.14,<1" },
+    { name = "types-regex", specifier = ">=2026.12.10.20261216" },
 ]
 
 [[package]]
@@ -764,6 +766,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/0d/e7/b4198ec92a1126496adac10adad7b7dbfdd89177adc8d836d0c920113676/starlette-1.11.0.tar.gz", hash = "sha256:ca68fc7a0d5d20a43b12f006f184b6a4d92f4b02dbf0c5a473b17ab3535758fa", size = 2750348, upload-time = "2026-12-18T15:14:34.332Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/7c/92b0be7eacda6dc3203ae60091364d0ef3413cf7741c9ce039e3c413f142/starlette-1.11.0-py3-none-any.whl", hash = "sha256:8cb07cbf96149c297a2fd9221b9c1e37e4d1e5a2878945ce86f8bf97ef5b1c5b", size = 81078, upload-time = "2026-12-18T15:14:32.927Z" },
+]
+
+[[package]]
+name = "types-regex"
+version = "2026.12.10.20261216"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/40/8f/a2914313c887c0e3c8cb4552b3643db91576e7fa6217872dc3fe549e5c59/types_regex-2026.12.10.20261216.tar.gz", hash = "sha256:176ba6ea3cb3217552a4721dc8050fd58f55fae3361f4f588a44568bd6abf6dc", size = 14960, upload-time = "2026-12-16T12:57:01.142Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e5/e1/33e6c5c34a79150c12cea0c32d5dca6a61eadec0d8d784a0b4be5e6798bf/types_regex-2026.12.10.20261216-py3-none-any.whl", hash = "sha256:5d1429402ca0e88f8a497a223a1db699362670f9bda641dc96e3f65f9d6d6ecd", size = 11247, upload-time = "2026-12-16T12:57:00.372Z" },
 ]
 
 [[package]]

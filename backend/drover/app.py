@@ -21,13 +21,16 @@ from drover.data import (
     read_migration_state,
     require_safe_runtime_role,
 )
+from drover.files import FileSettings, PreviewGrants, file_routes, preview_routes
 from drover.http import Boundary, Problem, problem_reply
+from drover.memory import memory_routes
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
 from drover.policy import DEFAULT, Policy
 from drover.projects import project_routes
 from drover.runs.routes import run_routes
+from drover.runs.usage import usage_routes
 from drover.schema import MIGRATION_IDS
 from drover.spaces import space_routes
 from drover.threads.activity import activity_routes
@@ -40,6 +43,7 @@ def create_app(
     pool: DatabasePool,
     tickets: Tickets,
     *,
+    file_settings: FileSettings | None = None,
     policy: Policy = DEFAULT,
     vault: Vault | None = None,
     setup_code: str | None = None,
@@ -51,7 +55,11 @@ def create_app(
         yield
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, redirect_slashes=False)
-    app.add_middleware(Boundary)
+    files = file_settings or FileSettings.from_environment()
+    grants = PreviewGrants()
+    app.add_middleware(
+        Boundary, max_file_bytes=files.max_file_bytes, preview_origin=files.preview_origin
+    )
     app.add_exception_handler(Problem, problem_reply)
 
     @app.exception_handler(RequestValidationError)
@@ -76,7 +84,7 @@ def create_app(
     auth = Authentication(Accounts(pool), tickets)
     app.include_router(account_routes(auth, setup_code, policy))
     app.include_router(space_routes(auth, pool))
-    app.include_router(thread_routes(auth, pool))
+    app.include_router(thread_routes(auth, pool, files))
     app.include_router(run_routes(auth, pool))
     app.include_router(command_routes(auth, pool))
     app.include_router(model_routes(auth, pool, vault, policy))
@@ -84,6 +92,10 @@ def create_app(
     app.include_router(preference_routes(auth, pool))
     app.include_router(discovery_routes(auth, pool, vault, policy))
     app.include_router(bot_routes(auth, pool))
-    app.include_router(project_routes(auth, pool))
+    app.include_router(project_routes(auth, pool, files))
     app.include_router(activity_routes(auth, pool))
+    app.include_router(file_routes(auth, pool, files, grants))
+    app.include_router(preview_routes(pool, files, grants))
+    app.include_router(memory_routes(auth, pool, tickets))
+    app.include_router(usage_routes(auth, pool))
     return app

@@ -1,5 +1,6 @@
 """Space-bound conversation routes."""
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
@@ -7,8 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
+from drover.files import FileSettings
 from drover.http import Problem
 from drover.spaces import require_space
+from drover.threads.parts import Quote, Reference
 from drover.threads.service import Threads
 
 
@@ -23,11 +26,11 @@ class SendMessage(BaseModel):
     whenBusy: str | None = None
     fileIds: list[UUID] | None = None
     answer: dict[str, object] | None = None
-    references: list[dict[str, object]] | None = None
-    quote: dict[str, object] | None = None
+    references: list[Reference] | None = None
+    quote: Quote | None = None
 
 
-def thread_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+def thread_routes(auth: Authentication, pool: DatabasePool, settings: FileSettings) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def service(request: Request, space_id: UUID) -> Threads:
@@ -42,6 +45,27 @@ def thread_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     @router.get("/bots/{bot_id:uuid}/threads")
     async def by_bot(request: Request, space_id: UUID, bot_id: UUID) -> list[dict[str, object]]:
         return await (await service(request, space_id)).list_threads(bot=bot_id)
+
+    @router.get("/bots/{bot_id:uuid}/side-chats")
+    async def side_chats(
+        request: Request,
+        space_id: UUID,
+        bot_id: UUID,
+        beforeActivityAt: datetime | None = None,
+        beforeId: UUID | None = None,
+    ) -> dict[str, object]:
+        threads = await service(request, space_id)
+        if (beforeActivityAt is None) != (beforeId is None) or (
+            beforeActivityAt and not beforeActivityAt.tzinfo
+        ):
+            raise Problem(400, "A side chat page cursor needs both its activity time and id.")
+        return await threads.side_chats(bot_id, beforeActivityAt, beforeId)
+
+    @router.post("/threads/{thread_id:uuid}/messages/{message_id:uuid}/steer")
+    async def steer(
+        request: Request, space_id: UUID, thread_id: UUID, message_id: UUID, runId: UUID
+    ) -> dict[str, object]:
+        return await (await service(request, space_id)).steer(thread_id, message_id, runId)
 
     @router.get("/threads/{thread_id:uuid}")
     async def get(request: Request, space_id: UUID, thread_id: UUID) -> dict[str, object]:
@@ -86,9 +110,17 @@ def thread_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         threads = await service(request, space_id)
         if body.whenBusy not in {None, "steer", "queue"}:
             raise Problem(400, "whenBusy is 'steer' or 'queue'.")
-        if body.fileIds or body.answer is not None or body.references or body.quote is not None:
+        if body.answer is not None:
             raise Problem(400, "The message contains unsupported parts.")
-        run, view = await threads.send(thread_id, body.text or "", body.whenBusy != "queue")
+        run, view = await threads.send(
+            thread_id,
+            body.text or "",
+            body.whenBusy != "queue",
+            settings=settings,
+            files=body.fileIds or [],
+            quote=body.quote,
+            refs=body.references or [],
+        )
         response.headers["location"] = f"/api/spaces/{space_id}/runs/{run}"
         return view
 

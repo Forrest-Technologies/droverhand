@@ -4,6 +4,7 @@ import asyncio
 import binascii
 import hashlib
 import hmac
+import json
 import secrets
 import struct
 from base64 import b64decode, b64encode
@@ -95,5 +96,32 @@ class Tickets:
             if kind == purpose and stamp:
                 return Identity(UUID(user), UUID(session), stamp)
         except (InvalidToken, ValueError):
+            return None
+        return None
+
+    def protect(self, purpose: str, context: tuple[str, ...], payload: bytes) -> str:
+        header = json.dumps([purpose, *context], separators=(",", ":")).encode() + b"\0"
+        return self._keys.encrypt(header + payload).decode().rstrip("=")
+
+    def unprotect(
+        self,
+        purpose: str,
+        context: tuple[str, ...],
+        token: str | None,
+        *,
+        ttl: int,
+        max_length: int = 16_384,
+    ) -> bytes | None:
+        if not token or len(token) > max_length or not token.isascii():
+            return None
+        try:
+            plaintext = self._keys.decrypt(
+                (token + "=" * (-len(token) % 4)).encode(), ttl=ttl
+            )
+            header, separator, payload = plaintext.partition(b"\0")
+            expected = json.dumps([purpose, *context], separators=(",", ":")).encode()
+            if separator and hmac.compare_digest(header, expected):
+                return payload
+        except InvalidToken:
             return None
         return None

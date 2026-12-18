@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from drover.accounts.preferences import digest, units
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.files import FileSettings, cleanup_pending_project_files
 from drover.http import Problem
 from drover.spaces import require_space
 from drover.threads.service import Threads
@@ -71,7 +72,7 @@ async def audit(
     )
 
 
-def project_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+def project_routes(auth: Authentication, pool: DatabasePool, settings: FileSettings) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def access(request: Request, space: UUID, *, admin: bool = False) -> UUID:
@@ -240,5 +241,6 @@ def project_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             await db.execute("DELETE FROM projects WHERE id=$1", project_id)
             await audit(work, space_id, user, project_id, old, None)
             await work.commit()
+        await cleanup_pending_project_files(pool, settings, space_id, user, project_id)
 
     return router

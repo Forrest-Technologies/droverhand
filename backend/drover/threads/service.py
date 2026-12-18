@@ -1,15 +1,19 @@
 """Thread reads and single-writer queue transitions."""
 
 import json
+from datetime import datetime
 from uuid import UUID, uuid4
 
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.files import FileSettings, attach_message_files
+from drover.files.service import FileAttachmentError
 from drover.http import Problem
 from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import publish_user_signal
+from drover.threads.parts import Quote, Reference, assemble
 
 _FIELDS = """
 SELECT t.*, active.id active_id, recent.id finished_id, recent.status finished_status,
@@ -71,7 +75,19 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
     parts = []
     for item in json.loads(row["parts"]):
         kind = item["type"]
-        if kind not in {"text", "reasoning", "source", "quote", "tool_call", "tool_result"}:
+        if kind not in {
+            "text",
+            "reasoning",
+            "source",
+            "quote",
+            "tool_call",
+            "tool_result",
+            "image",
+            "file",
+            "bot_mention",
+            "thread_reference",
+            "call_body",
+        }:
             continue
         part: dict[str, object] = dict.fromkeys(
             (
@@ -94,7 +110,44 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
             )
         )
         part.update(kind=kind, isError=item.get("is_error", False))
-        if kind == "quote":
+        if kind in {"file", "image"}:
+            media = item["media_type"]
+            image = kind == "image"
+            file_kind = (
+                "image"
+                if image
+                else "text"
+                if media.startswith("text/")
+                or media in {"application/json", "application/xml", "application/yaml"}
+                else "other"
+            )
+            part.update(
+                fileId=item["file_id"],
+                mediaType=media,
+                text=item.get("alt_text") if image else item["name"],
+                file={
+                    "id": item["file_id"],
+                    "name": item.get("name") or "picture",
+                    "contentType": media,
+                    "kind": file_kind,
+                    "size": item.get("size", 0),
+                    "width": item.get("width"),
+                    "height": item.get("height"),
+                    "preview": item.get("preview"),
+                    "caption": item.get("caption"),
+                },
+            )
+        elif kind == "call_body":
+            part["text"] = item["text"]
+        elif kind == "bot_mention":
+            part["botMention"] = {"botId": item["bot_id"], "botName": item["bot_name"]}
+        elif kind == "thread_reference":
+            part["threadReference"] = {
+                "threadId": item["thread_id"],
+                "title": item["title"],
+                "cut": item.get("cut", False),
+            }
+        elif kind == "quote":
             part.update(
                 text=item.get("excerpt"),
                 quotedMessageId=item.get("message_id"),
@@ -106,9 +159,13 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
         else:
             part.update(
                 toolCallId=item.get("tool_call_id"),
-                toolName=item.get("name"),
-                arguments=item.get("arguments"),
-                result=item.get("result"),
+                toolName=item.get("tool_name"),
+                arguments=json.dumps(item["arguments"], separators=(",", ":"))
+                if "arguments" in item
+                else None,
+                result=json.dumps(item["result"], separators=(",", ":"))
+                if "result" in item
+                else None,
             )
         parts.append(part)
     return {
@@ -141,6 +198,75 @@ class Threads:
         self.space = space
         self.user = user
         self.scope = TenantScope(pool.raw_pool, TenantContext(space, user))
+
+    async def side_chats(
+        self, bot: UUID, before: datetime | None, cursor: UUID | None
+    ) -> dict[str, object]:
+        async with self.scope.begin() as work:
+            db = work.connection
+            if not await db.fetchval("SELECT true FROM bots WHERE id=$1", bot):
+                raise Problem(404)
+            query = (
+                _FIELDS.partition("ORDER BY t.last_activity_at")[0]
+                + """
+              AND NOT t.is_main AND t.project_id IS NULL AND t.origin<>'delegation'
+              AND ($4::timestamptz IS NULL OR (t.last_activity_at,t.id)<($4,$5::uuid))
+              ORDER BY t.last_activity_at DESC,t.id DESC LIMIT 31"""
+            )
+            rows = await db.fetch(query, None, bot, None, before, cursor)
+            return {
+                "chats": [summary(r) for r in rows[:30]],
+                "older": {"lastActivityAt": rows[29]["last_activity_at"], "id": rows[29]["id"]}
+                if len(rows) > 30
+                else None,
+            }
+
+    async def steer(self, thread: UUID, message: UUID, run: UUID) -> dict[str, object]:
+        async with self.scope.begin() as work:
+            db = work.connection
+            origin = await db.fetchval("SELECT origin FROM threads WHERE id=$1 FOR UPDATE", thread)
+            found = await db.fetchrow(
+                "SELECT * FROM messages WHERE id=$1 AND thread_id=$2 AND role='user' FOR UPDATE",
+                message,
+                thread,
+            )
+            if not origin or not found:
+                raise Problem(404)
+            if found["author_user_id"] != self.user:
+                raise Problem(403)
+            if origin in {"delegation", "initiative"}:
+                raise Problem(409, "This conversation is read-only.")
+            if found["withheld"] or any(
+                found[k] is not None
+                for k in ("position", "run_id", "schedule_id", "mark", "shelved_at", "deleted_at")
+            ):
+                raise Problem(409, "This message is no longer waiting to be sent.")
+            active = await db.fetchrow(
+                "SELECT * FROM runs WHERE id=$1 AND thread_id=$2 FOR UPDATE", run, thread
+            )
+            if not active:
+                raise Problem(404)
+            if (
+                active["parent_run_id"]
+                or active["status"] not in {"queued", "running", "waiting"}
+                or active["cancel_requested_at"]
+            ):
+                raise Problem(409, "That run is no longer available to steer.")
+            if active["principal_user_id"] != self.user:
+                raise Problem(403)
+            changed = await db.fetchrow(
+                "UPDATE messages SET steers=true WHERE id=$1 RETURNING *", message
+            )
+            if not changed:
+                raise Problem(404)
+            await work.commit()
+        await publish_user_signal(
+            self.pool,
+            self.space,
+            self.user,
+            UserSignal(kind="thread.changed", threadId=thread, runId=run),
+        )
+        return message_view(changed)
 
     async def assign(self, thread: UUID, project: UUID | None) -> dict[str, object]:
         async with self.scope.begin() as work:
@@ -347,8 +473,22 @@ class Threads:
         await work.connection.execute("SELECT pg_notify('drover_runs','')")
         return run
 
-    async def send(self, thread: UUID, text: str, steer: bool) -> tuple[UUID, dict[str, object]]:
-        if not text.strip() or len(text.encode("utf-16-le")) > 200000:
+    async def send(
+        self,
+        thread: UUID,
+        text: str,
+        steer: bool,
+        *,
+        settings: FileSettings | None = None,
+        files: list[UUID] | None = None,
+        quote: Quote | None = None,
+        refs: list[Reference] | None = None,
+    ) -> tuple[UUID, dict[str, object]]:
+        if files and (not settings or len(files) > settings.max_files_per_message):
+            raise Problem(400, "Attach up to 10 files.")
+        if files and len(files) != len(set(files)):
+            raise Problem(400, "The same file is attached twice.")
+        if (not text.strip() and not files and not refs) or len(text.encode("utf-16-le")) > 200000:
             raise Problem(400, "Write a message of up to 100000 characters.")
         async with self.scope.begin() as work:
             db = work.connection
@@ -378,6 +518,7 @@ class Threads:
                 and active["principal_user_id"] == self.user
                 and not active["cancel_requested_at"]
             )
+            parts = await assemble(work, row, self.user, text, refs or [], quote, files or [])
             message = uuid4()
             stored = await db.fetchrow(
                 """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
@@ -389,12 +530,21 @@ class Threads:
                 thread,
                 None if active else (last["position"] + 1 if last else 1),
                 self.user,
-                json.dumps([{"type": "text", "text": text}]),
+                json.dumps(parts),
                 steer and author_can_steer,
                 last["id"] if last else None,
             )
             if stored is None:
                 raise RuntimeError("Missing persisted message")
+            if files:
+                if not settings:
+                    raise Problem(400)
+                try:
+                    await attach_message_files(work, settings, thread, message, self.user, files)
+                except FileAttachmentError as exc:
+                    raise Problem(
+                        400, "The bot cannot open this attachment in this conversation."
+                    ) from exc
             run = active["id"] if active else await self.queue(work, row, message)
             await db.execute(
                 """UPDATE threads SET last_activity_at=clock_timestamp(),

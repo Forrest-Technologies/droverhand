@@ -121,6 +121,14 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         assert (await client.get(messages)).json()[-1]["parts"][0]["text"] == "Hello world"
         assert (await client.delete(target)).status_code == 204
         assert (await client.get(f"{prefix}/threads/{thread}")).json()["projectId"] is None
+        assert (await client.get(prefix + "/usage")).status_code == 400
+        period = {"period": "7d", "zone": "Europe/Berlin"}
+        report = await client.get(prefix + "/usage", params=period)
+        assert report.json()["crew"][0]["own"]["inputTokens"] == 9
+        details = await client.get(sent.headers["location"] + "/usage")
+        assert details.json()["own"]["leavesOutUnpriced"] and details.json()["tree"] is None
+        expensive = await client.get(prefix + f"/usage/bots/{bot}/runs", params=period)
+        assert expensive.json()["runs"][0]["usage"] == details.json()["own"]
         assert await database.fetchval("SELECT input_tokens FROM usage_records") == 9
         await database.execute(
             """UPDATE spaces SET settings=settings||'{"allow_private_addresses":false}'::jsonb"""

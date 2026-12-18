@@ -35,7 +35,9 @@ def test_registration_inventory() -> None:
     }
     missing = sorted(required.keys() - implementation)
     extra = sorted(
-        implementation - required.keys() - {("GET", "/health/live"), ("GET", "/health/ready")}
+        implementation
+        - required.keys()
+        - {("GET", "/preview/file"), ("GET", "/health/live"), ("GET", "/health/ready")}
     )
     print(f"{len(required) - len(missing)}/{len(required)} server route shapes registered")
     for key in missing:
