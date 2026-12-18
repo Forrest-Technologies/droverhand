@@ -18,6 +18,7 @@ The check runs strict TypeScript, Node tests and Metro release bundling for iOS 
 - Use this baseline commit as the common parent while #1838 is under review. Keep one branch and PR per issue. Target the dependency branch until it merges, then retarget to develop. Coordinate lockfile, root registration and shared types with the integration owner.
 - Hosts call `configureTransport` once before rendering. A test host can bind a fixture as demonstrated in [the transport test](tests/transport.test.mjs). The pilot entry point still expects the native Drover module. Keep platform helpers in `src/bridge.ts` or platform-specific counterparts. Only the temporary `pilotRequest` in `src/transport.ts` speaks gateway JSON.
 - `createApiTransport` speaks HTTP against `contracts/openapi/v1.json` for sign-in, session restore, bot listing, history, send, cancellation, and run-event resume. It is not wired from `index.js`. Replacing `pilotRequest` there drops every action that is not in `implementedActions`, so leave that registration until those screens have a mapping. A device host passes a secret store; a browser host passes `mode: 'browser'` and reads the `XSRF-TOKEN` cookie. Device refresh tokens are stored per origin under `drover.native.refresh:<origin>/` and are never sent to another origin.
+- A live call is not one of those actions. Hosts use [src/call](src/call/README.md) directly: an authenticated probe, then a WebSocket, with microphone, loudspeaker, and face supplied by the host. Do not register it on `pilotRequest` or `createApiTransport`, and do not parse call frames in a screen.
 - The [92 gateway actions](gateway-inventory.md) and view models are local to the pilot. Map them to the [HTTP contract](../contracts/openapi/README.md) and compare transformations against Drover.Client and the archived gateway. Keep all wire handling outside screens. Preserve account, origin and space scope in requests, subscriptions, drafts and caches.
 - No screen redesign is part of this extraction. Preserve the shared themes, character artwork and accessibility requirements. Review new layouts with realistic labeled fixtures before integration.
 
@@ -29,6 +30,7 @@ The check runs strict TypeScript, Node tests and Metro release bundling for iOS 
 | #1840 | Android head and platform bindings | Fixture entry first, then #1839 |
 | #1841 | Bot editor field and permission inventory | Start against the existing app |
 | #1842 | Voice and avatar lifecycle and protocol tests | [Voice contract](../contracts/voice/README.md), fixtures first |
+| #1848 | Shared live call session behind host ports | [Call lifecycle](src/call/README.md), on the #1842 contract. Not registered in the transport |
 | #1843 | Contract drift CI and SSE compatibility | Coordinate wire changes with #1839 |
 | #1844 | Apple and browser host replacement | Requires transport parity |
 | #1845 | Editor design, navigation and shared tokens | Consult #1841 before finalizing controls |
