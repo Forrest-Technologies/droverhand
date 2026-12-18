@@ -1,15 +1,19 @@
 import { AppRegistry } from 'react-native'
 import App from './src/App'
 import { configureTransport } from './src/client'
-import { createAndroidFixtureTransport } from './src/androidFixtureTransport'
-import { createAndroidSecureStorage, pickAndroidFile } from './src/bridge.android'
+import { createAndroidEntryTransport, createAndroidStreamingFetch } from './src/androidLiveEntry'
+import { androidHttpNative, androidLiveTransportEnabled, createAndroidSecureStorage, pickAndroidFile } from './src/bridge.android'
 
-// Isolated Android fixture transport while #1839 delivers the shared TypeScript HTTP client.
-// Replacing this line with the #1839 transport connects the Android head to live servers.
+// Opt-in live entry. The default debug build keeps the labeled sample fixture.
+// -Pdrover.liveTransport=true selects the shared HTTP client and fails closed
+// when the streaming adapter is missing.
+const live = androidLiveTransportEnabled()
 configureTransport(
-    createAndroidFixtureTransport({
+    createAndroidEntryTransport({
+        live,
         secureStorage: createAndroidSecureStorage(),
         pickFile: pickAndroidFile,
+        fetch: live ? createAndroidStreamingFetch(androidHttpNative()) : undefined,
     }),
 )
 

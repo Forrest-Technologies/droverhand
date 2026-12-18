@@ -22,6 +22,10 @@ val useMetroDevServer = providers.gradleProperty("drover.useMetro")
     .map { it.equals("true", ignoreCase = true) }
     .orElse(false)
 
+val liveTransport = providers.gradleProperty("drover.liveTransport")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+
 abstract class BundleAndroidJsTask @Inject constructor(
     private val execOperations: ExecOperations,
 ) : DefaultTask() {
@@ -100,7 +104,8 @@ android {
         versionName = "0.1.0-react-dev"
 
         buildConfigField("boolean", "USE_METRO_DEV_SERVER", useMetroDevServer.get().toString())
-        buildConfigField("boolean", "FIXTURE_TRANSPORT_ENABLED", "true")
+        buildConfigField("boolean", "LIVE_TRANSPORT", liveTransport.get().toString())
+        buildConfigField("boolean", "FIXTURE_TRANSPORT_ENABLED", (!liveTransport.get()).toString())
     }
 
     buildFeatures {
@@ -172,6 +177,7 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.window)
+    implementation(libs.okhttp)
 
     testImplementation(libs.testng)
 }

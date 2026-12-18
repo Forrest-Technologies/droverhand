@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { BackHandler, Linking, NativeEventEmitter, NativeModules } from 'react-native'
 import { createBackStack } from './androidBackStack'
+import type { AndroidStreamingNative } from './androidLiveEntry'
 
 export type SecureStorageStatus = {
     available: boolean
@@ -68,6 +69,18 @@ type NativeDroverAndroid = {
 
 const native = (NativeModules.Drover ?? undefined) as NativeDroverAndroid | undefined
 const events = native ? new NativeEventEmitter(native as never) : undefined
+const httpNative = (NativeModules.DroverHttp ?? undefined) as
+    | (AndroidStreamingNative & { liveTransport?: boolean })
+    | undefined
+
+export function androidLiveTransportEnabled(): boolean {
+    return httpNative?.liveTransport === true
+}
+
+export function androidHttpNative(): AndroidStreamingNative | undefined {
+    if (!httpNative?.open || !httpNative.read || !httpNative.cancel) return undefined
+    return httpNative
+}
 
 const backStack = createBackStack((depth) => {
     native?.setBackHandlingEnabled?.(depth > 0)

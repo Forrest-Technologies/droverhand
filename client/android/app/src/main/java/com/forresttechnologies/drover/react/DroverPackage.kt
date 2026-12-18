@@ -11,10 +11,10 @@ class DroverPackage(
 ) : BaseReactPackage() {
 
     override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
-        if (name == DroverModule.NAME) {
-            DroverModule(reactContext, secureStorage)
-        } else {
-            null
+        when (name) {
+            DroverModule.NAME -> DroverModule(reactContext, secureStorage)
+            DroverHttpModule.NAME -> DroverHttpModule(reactContext)
+            else -> null
         }
 
     override fun getReactModuleInfoProvider(): ReactModuleInfoProvider = ReactModuleInfoProvider {
@@ -22,6 +22,14 @@ class DroverPackage(
             DroverModule.NAME to ReactModuleInfo(
                 name = DroverModule.NAME,
                 className = DroverModule::class.java.name,
+                canOverrideExistingModule = false,
+                needsEagerInit = false,
+                isCxxModule = false,
+                isTurboModule = false,
+            ),
+            DroverHttpModule.NAME to ReactModuleInfo(
+                name = DroverHttpModule.NAME,
+                className = DroverHttpModule::class.java.name,
                 canOverrideExistingModule = false,
                 needsEagerInit = false,
                 isCxxModule = false,

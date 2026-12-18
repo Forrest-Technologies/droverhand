@@ -164,6 +164,14 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 | Metro 0.87.4, @react-native/metro-config and @react-native/babel-preset 0.88.2 | MIT | Metro and React Native contributors | Direct development bundler, resolver and transforms |
 | TypeScript 5.9.3 and @types/react 19.3.4 | Apache-2.0 and MIT respectively | Microsoft and DefinitelyTyped contributors | Direct static checks and React declarations |
 
+## Android host for the shared React client
+
+Direct Maven dependencies of `client/android`. Versions are pinned in `client/android/gradle/libs.versions.toml`. `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved POM licenses, including parents, against `licenses/allowed.json`.
+
+| Dependency | License | Maintainer and standing | Use | Wrapped? |
+| --- | --- | --- | --- | --- |
+| `com.squareup.okhttp3:okhttp` 4.9.2, with Okio 2.9.0 | Apache-2.0 | Square; this is the version `react-android` 0.88.2 already resolves | Streaming HTTP for the opt-in live Android entry: readable response body, cancellation, no cookie jar, redirects left to the caller | Direct. The platform's `HttpURLConnection` collapses duplicate `Set-Cookie` headers. OkHttp is already on this classpath through React Native. |
+
 ## Considered and rejected
 
 | Dependency | Reason |
