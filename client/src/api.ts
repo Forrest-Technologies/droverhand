@@ -57,7 +57,7 @@ export function createDroverClient(options: ClientOptions & { sleep?: (ms: numbe
         },
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
-        origin: () => session.origin,
+        origin: () => session.address(),
         signIn: async (email: string, password: string) => {
             const previous = session.person
             const current = session.origin
