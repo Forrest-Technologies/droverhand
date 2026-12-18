@@ -28,6 +28,7 @@ from drover.http import Boundary, Problem, problem_reply
 from drover.policy import DEFAULT, Policy
 from drover.sandboxes.routes import sandbox_routes
 from drover.schedules import schedule_routes
+from drover.spaces import require_space
 from drover.vault import Vault
 
 
@@ -42,8 +43,13 @@ class Seed:
 
 
 class FixedAuthentication(Authentication):
-    def __init__(self, identity: Identity) -> None:
+    def __init__(self, identity: Identity, pool: DatabasePool | None = None) -> None:
+        self._pool = pool
         self._identity = identity
+
+    async def require_member(self, request: Request, space: UUID) -> tuple[Identity, str]:
+        assert self._pool
+        return self._identity, await require_space(self._pool, self._identity, space)
 
     async def require(self, request: Request) -> Identity:
         del request
@@ -143,7 +149,7 @@ def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
     app = FastAPI(redirect_slashes=False)
     app.add_middleware(Boundary)
     app.add_exception_handler(Problem, problem_reply)
-    auth = FixedAuthentication(identity)
+    auth = FixedAuthentication(identity, pool)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_body(request: Request, error: RequestValidationError) -> Response:

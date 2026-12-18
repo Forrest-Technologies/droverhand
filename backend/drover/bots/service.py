@@ -261,17 +261,15 @@ class Bots:
     async def detail(self, access: Access, bot_id: UUID) -> BotDetail | None:
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
-                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1 AND b.status <> 'removed'",  # noqa: S608
-                bot_id,
-            )
-            shares = await work.connection.fetch(
-                """SELECT s.shared_with_bot_id FROM bot_sandbox_shares s
-                     JOIN bots b ON b.id=s.shared_with_bot_id AND b.status <> 'removed'
-                    WHERE s.bot_id=$1 ORDER BY s.shared_with_bot_id""",
+                f"""SELECT {_BOT_COLUMNS}, ARRAY(
+                       SELECT s.shared_with_bot_id FROM bot_sandbox_shares s
+                       JOIN bots peer ON peer.id=s.shared_with_bot_id AND peer.status <> 'removed'
+                       WHERE s.bot_id=b.id ORDER BY s.shared_with_bot_id
+                    ) AS shares FROM bots b WHERE b.id=$1 AND b.status <> 'removed'""",  # noqa: S608
                 bot_id,
             )
             await work.commit()
-        return _detail(row, [item["shared_with_bot_id"] for item in shares]) if row else None
+        return _detail(row, row["shares"]) if row else None
 
     async def create(
         self,

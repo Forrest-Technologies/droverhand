@@ -55,17 +55,37 @@ class Authentication:
         self.tickets = tickets
 
     async def identify(self, request: Request, *, cookie_only: bool = False) -> Identity | None:
+        identity, _ = await self._identify(request, cookie_only=cookie_only)
+        return identity
+
+    async def require_member(self, request: Request, space: UUID) -> tuple[Identity, str]:
+        identity, role = await self._identify(request, space=space)
+        if not identity:
+            raise Problem(401)
+        if not space.int or role not in {"member", "owner", "admin"} or role is None:
+            raise Problem(404)
+        return identity, role
+
+    async def _identify(
+        self, request: Request, *, cookie_only: bool = False, space: UUID | None = None
+    ) -> tuple[Identity | None, str | None]:
         authorization = request.headers.get("authorization", "")
         if not cookie_only and authorization.lower().startswith("bearer "):
             identity = self.tickets.read("access", authorization[7:])
-            if not identity or not await self.accounts.current(identity):
+            if not identity:
                 raise Problem(401)
-            return identity
+            valid, role = await self.accounts.check_session(identity, space=space)
+            if not valid:
+                raise Problem(401)
+            return identity, role
         token = request.cookies.get(_SESSION, "")
         identity = self.tickets.read("session", token)
         renew = identity is not None and self.tickets.due_for_renewal(token)
-        if identity and not await self.accounts.current(identity, renew=renew):
-            identity = None
+        role = None
+        if identity:
+            valid, role = await self.accounts.check_session(identity, space=space, renew=renew)
+            if not valid:
+                identity = None
         if request.scope["type"] == "http" and request.method not in {"GET", "HEAD", "OPTIONS"}:
             proof = self.tickets.read("csrf", request.headers.get("x-xsrf-token"))
             browser = request.cookies.get(_ANTIFORGERY, "")
@@ -98,7 +118,7 @@ class Authentication:
                     "XSRF-TOKEN", self.tickets.issue("csrf", proof), secure=True, samesite="strict"
                 )
             request.state.session_renewal = renewal.headers.getlist("set-cookie")
-        return identity
+        return identity, role
 
     async def require(self, request: Request) -> Identity:
         identity = await self.identify(request)

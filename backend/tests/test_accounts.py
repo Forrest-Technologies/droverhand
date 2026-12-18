@@ -96,6 +96,8 @@ async def test_first_account(database: asyncpg.Connection, app_pool: DatabasePoo
         assert space["role"] == "owner"
         path = "/api/spaces/" + space["id"]
         assert (await client.get(path)).json() == space
+        assert (await client.get(path + "/bots")).status_code == 200
+        assert (await client.get(f"/api/spaces/{uuid4()}/bots")).status_code == 404
         assert (await client.get(path + "/secrets")).json() == []
         assert (await client.get(f"/api/spaces/{uuid4()}")).status_code == 404
         assert (
@@ -230,3 +232,32 @@ async def test_cookie_renewal_and_recovery_wire(
             await client.post("/api/password-reset", headers=headers, json=body)
         ).status_code == 400
         assert await accounts.sign_in(email, third, None)
+
+
+async def test_bot_reads_recheck_session_and_membership(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from drover.accounts.service import Accounts
+
+    accounts = Accounts(app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    user = await accounts.create_first(
+        f"{uuid4()}@example.test", "Person", secrets.token_urlsafe(24)
+    )
+    space = await database.fetchval("SELECT id FROM spaces")
+    path = f"/api/spaces/{space}/bots"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        base_url="https://localhost",
+        headers={"authorization": "Bearer " + tickets.issue("access", user)},
+    ) as client:
+        assert (await client.get(path)).status_code == 200
+        assert (await client.get(f"/api/spaces/{uuid4()}/bots")).status_code == 404
+        await database.execute(
+            "UPDATE memberships SET role='member' WHERE user_id=$1", user.user_id
+        )
+        assert (await client.get(f"{path}/{uuid4()}/definition")).status_code == 403
+        await database.execute("DELETE FROM memberships WHERE user_id=$1", user.user_id)
+        assert (await client.get(path)).status_code == 404
+        await accounts.end(user)
+        assert (await client.get(path)).status_code == 401

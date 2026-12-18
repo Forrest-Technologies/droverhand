@@ -196,27 +196,37 @@ class Accounts:
         )
 
     async def current(self, identity: Identity, *, renew: bool = False) -> bool:
+        valid, _ = await self.check_session(identity, renew=renew)
+        return valid
+
+    async def check_session(
+        self, identity: Identity, *, space: UUID | None = None, renew: bool = False
+    ) -> tuple[bool, str | None]:
+        # Only the caller's user scope is active. The requested space is still untrusted.
         async with self._begin(identity.user_id) as work:
             row = await work.connection.fetchrow(
-                """SELECT u.security_stamp FROM users u JOIN user_sessions s ON s.user_id=u.id
+                """SELECT u.security_stamp, m.role FROM users u JOIN user_sessions s ON s.user_id=u.id
+                   LEFT JOIN memberships m ON m.user_id=u.id AND m.space_id=$3
                    WHERE s.id=$1 AND u.id=$2 AND s.last_seen_at > now() - interval '14 days'""",
                 identity.session_id,
                 identity.user_id,
+                space,
             )
             if (
                 not row
                 or not row["security_stamp"]
                 or not hmac.compare_digest(identity.stamp.encode(), row["security_stamp"].encode())
             ):
-                return False
+                return False, None
             if renew:
                 touched = await work.connection.fetchval(
                     "UPDATE user_sessions SET last_seen_at=now() WHERE id=$1 RETURNING true",
                     identity.session_id,
                 )
+                if not touched:
+                    return False, None
                 await work.commit()
-                return bool(touched)
-            return True
+            return True, row["role"]
 
     async def end(self, identity: Identity) -> None:
         async with self._begin(identity.user_id) as work:

@@ -25,7 +25,6 @@ from drover.http import Problem
 from drover.limits import UNLIMITED, Limits
 from drover.policy import DEFAULT, Policy
 from drover.sandboxes.protocol import SandboxProvider
-from drover.spaces import require_space
 
 
 def bot_routes(
@@ -39,8 +38,7 @@ def bot_routes(
     bots = Bots(pool, policy, files, sandbox)
 
     async def access(request: Request, space_id: UUID, *, admin: bool = False) -> Access:
-        identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
+        identity, role = await auth.require_member(request, space_id)
         if admin and role not in {"owner", "admin"}:
             raise Problem(403)
         return Access(space_id, identity.user_id)
