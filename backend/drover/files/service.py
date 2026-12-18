@@ -205,6 +205,26 @@ class Files:
             created_by_bot=bot,
         )
 
+    async def upload_sandbox(
+        self,
+        thread: UUID,
+        bot: UUID,
+        name: str,
+        chunks: AsyncIterator[bytes],
+        declared_length: int,
+        *,
+        expect_image: bool = False,
+    ) -> UploadResult:
+        """Stage sandbox output for later attachment by the governed worker."""
+        return await self._upload(
+            "sandbox_image" if expect_image else "sandbox",
+            thread,
+            name,
+            chunks,
+            declared_length,
+            created_by_bot=bot,
+        )
+
     async def _upload(
         self,
         owner_kind: str,
@@ -271,14 +291,28 @@ class Files:
     ) -> StoredFile | bool | str | None:
         async with self.scope.begin() as work:
             db = work.connection
-            if owner_kind in {"thread", "generated"}:
+            if owner_kind in {"thread", "generated", "sandbox", "sandbox_image"}:
                 parent = await db.fetchrow(
                     "SELECT id,audience_user_id,bot_id FROM threads WHERE id=$1 FOR UPDATE", owner
                 )
                 audience = parent["audience_user_id"] if parent else None
                 if owner_kind == "generated":
-                    if parent is None or parent["bot_id"] != created_by_bot or facts.kind != "image":
+                    if (
+                        parent is None
+                        or parent["bot_id"] != created_by_bot
+                        or facts.kind != "image"
+                    ):
                         return None
+                elif owner_kind in {"sandbox", "sandbox_image"}:
+                    abilities = await _abilities(db, owner, self.settings)
+                    if (
+                        parent is None
+                        or parent["bot_id"] != created_by_bot
+                        or abilities is None
+                        or not abilities.accepts_sandbox_files
+                        or (owner_kind == "sandbox_image" and facts.kind != "image")
+                    ):
+                        return "private_conversation"
                 else:
                     abilities = await _abilities(db, owner, self.settings)
                     if abilities is None:
@@ -311,13 +345,15 @@ class Files:
                 self.space,
                 audience,
                 key,
-                owner if owner_kind in {"thread", "generated"} else None,
+                owner
+                if owner_kind in {"thread", "generated", "sandbox", "sandbox_image"}
+                else None,
                 owner if owner_kind == "project" else None,
                 name,
                 facts.content_type,
                 saved.size,
                 saved.sha256,
-                None if owner_kind == "generated" else self.user,
+                None if owner_kind in {"generated", "sandbox", "sandbox_image"} else self.user,
                 facts.width,
                 facts.height,
                 facts.preview,
@@ -333,7 +369,8 @@ class Files:
         async with self.scope.begin() as work:
             row = await work.connection.fetchrow(
                 f"""SELECT {_FILE_COLUMNS} FROM files
-                    WHERE id=$1 AND ($2::uuid IS NULL OR project_id=$2)""",  # noqa: S608
+                    WHERE id=$1 AND ($2::uuid IS NULL OR project_id=$2)
+                      AND NOT(message_id IS NULL AND created_by_bot_id IS NOT NULL)""",  # noqa: S608
                 file,
                 project,
             )

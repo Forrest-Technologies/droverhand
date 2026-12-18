@@ -24,6 +24,7 @@ from drover.files.settings import FileSettings
 from drover.http import Problem
 from drover.limits import UNLIMITED, Limits
 from drover.policy import DEFAULT, Policy
+from drover.sandboxes.protocol import SandboxProvider
 from drover.spaces import require_space
 
 
@@ -32,9 +33,10 @@ def bot_routes(
     pool: DatabasePool,
     policy: Policy = DEFAULT,
     files: FileSettings | None = None,
+    sandbox: SandboxProvider | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots")
-    bots = Bots(pool, policy, files)
+    bots = Bots(pool, policy, files, sandbox)
 
     async def access(request: Request, space_id: UUID, *, admin: bool = False) -> Access:
         identity = await auth.require(request)

@@ -61,7 +61,10 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 "principal_user_id"
             ] != user:
                 raise Problem(403)
-            if source != "mcp" and call["tool_name"] not in ENABLED:
+            if source != "mcp" and (
+                call["tool_name"] not in ENABLED
+                or call["tool_name"] in {"computer.ask_secret", "computer.handover"}
+            ):
                 raise Problem(409, "This call needs its own decision handler.")
             reason = (body.reason or "").strip()[:1000]
             declined = "The person declined this call." + (

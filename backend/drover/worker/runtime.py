@@ -25,6 +25,7 @@ from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
 from drover.push.jobs import PushQueue
 from drover.rules.runtime import RuleRuntime
+from drover.sandboxes import SandboxBroker
 from drover.signins import load_signed_in_provider
 from drover.vault import Vault
 from drover.worker.execute import Runner, StagedSession, Terminal
@@ -41,14 +42,17 @@ class Runtime:
         self.pool = pool
         self.vault = vault
         self.policy = policy
+        self.sandbox: SandboxBroker | None = None
         self.memory: MemoryFeed | None = None
 
     async def _run_child(self, claim: Claim) -> None:
-        await Runner(self.pool, self.execute, self.policy).run(claim)
+        await Runner(self.pool, self.execute, self.policy, sandbox=self.sandbox).run(claim)
 
     async def execute(self, claim: Claim) -> AsyncIterator[AgentEvent]:
         service = Decisions(self.pool, self.policy, self.vault, claim.space, claim.user)
-        governor = Governor(self.pool, claim, self.policy, service, self._run_child)
+        governor = Governor(
+            self.pool, claim, self.policy, service, self._run_child, sandbox=self.sandbox
+        )
         await governor.resume_children()
         async with claim.begin(self.pool) as work:
             db = work.connection
@@ -173,7 +177,9 @@ class Runtime:
                     )
 
     async def serve(self, push: PushQueue | None = None) -> None:
-        runner = Runner(self.pool, self.execute, self.policy, push, memory=self.memory)
+        runner = Runner(
+            self.pool, self.execute, self.policy, push, memory=self.memory, sandbox=self.sandbox
+        )
         while True:
             try:
                 if not await runner.run_one():

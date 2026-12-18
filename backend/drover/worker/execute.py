@@ -24,6 +24,7 @@ from drover.data import DatabasePool, TenantWork
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
 from drover.push.jobs import PushQueue
+from drover.sandboxes import SandboxBroker
 from drover.threads.service import message_view
 from drover.worker.delivery import place, queue_next
 from drover.worker.feed import MemoryFeed
@@ -80,9 +81,11 @@ class Runner:
         push: PushQueue | None = None,
         *,
         memory: MemoryFeed | None = None,
+        sandbox: SandboxBroker | None = None,
     ) -> None:
         self.push = push
         self.memory = memory
+        self.sandbox = sandbox
         self.policy = policy
         self.pool = pool
         self.execute = execute
@@ -123,6 +126,14 @@ class Runner:
                 "SELECT true FROM memberships WHERE space_id=$1 AND user_id=$2",
                 claim.space,
                 claim.user,
+            )
+            # A live private input holds the advisory lock checked by sys.claim_runs.
+            # Recover a crashed input as indeterminate without retyping the value.
+            await work.connection.execute(
+                """UPDATE tool_calls SET status='completed',finished_at=now(),
+                result='{"typed":false,"note":"The value was not confirmed typed."}'::jsonb
+                WHERE run_id=$1 AND status='claimed' AND tool_name='computer.ask_secret'""",
+                claim.run,
             )
             cancelled = row["cancel_requested_at"] is not None
             active = await work.connection.fetchval(
@@ -178,7 +189,9 @@ class Runner:
                         )
                         return
                     case ApprovalRequested():
-                        await Governor(self.pool, claim, self.policy).wait(event)
+                        await Governor(self.pool, claim, self.policy, sandbox=self.sandbox).wait(
+                            event
+                        )
                     case ToolCallRequested() | ToolCallFinished():
                         # The governor commits these events in the transaction that handles the call.
                         continue
@@ -316,6 +329,19 @@ class Runner:
                 status, reason = "cancelled", "cancelled_by_user"
             elif checkpoint and status in {"waiting", "completed"}:
                 await checkpoint.publish(work)
+                await work.connection.execute(
+                    """UPDATE tool_calls SET cleared_at=now()
+                    WHERE run_id=$1 AND approval_request_id IS NOT NULL AND cleared_at IS NULL
+                    AND status IN ('denied','completed','failed')""",
+                    claim.run,
+                )
+            if status == "waiting" and await work.connection.fetchval(
+                """SELECT true FROM tool_calls
+                WHERE run_id=$1 AND status='pending_approval'
+                AND tool_name IN ('computer.handover','computer.ask_secret')""",
+                claim.run,
+            ):
+                reason = "awaiting_takeover"
             if step and step.parts:
                 if status == "completed":
                     await self._persist(work, claim, step)

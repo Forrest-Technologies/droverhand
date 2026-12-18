@@ -176,9 +176,7 @@ async def test_add_change_and_keep_descendant_are_atomic(
         },
     )
     grandchild_id = UUID(cast(str, cast(dict[str, object], grandchild.result)["id"]))
-    refused = await _call(
-        app_pool, seed, claim, "crew.remove", {"bot_id": str(child)}
-    )
+    refused = await _call(app_pool, seed, claim, "crew.remove", {"bot_id": str(child)})
     assert refused.is_error
     assert await database.fetchval("SELECT status FROM bots WHERE id=$1", child) == "paused"
 

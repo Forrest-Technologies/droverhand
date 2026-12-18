@@ -31,6 +31,15 @@ from drover.rules.runtime import RuleRuntime
 from drover.rules.store import RuleStore
 from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
 from drover.rules.types import Rule, RuleDecision, RuleSubject, ToolKind
+from drover.sandboxes import (
+    ALL_SANDBOX_NAMES,
+    GovernedSandbox,
+    SandboxAuthorizationError,
+    SandboxBroker,
+    SandboxCallStamp,
+    SandboxRunContext,
+    sandbox_tools,
+)
 from drover.voice.tools import PhoneToolError
 from drover.worker import delegation
 from drover.worker.conversations import conversation
@@ -109,7 +118,13 @@ class Governor:
         policy: Policy = DEFAULT,
         service: Decisions | None = None,
         run_child: Callable[[Claim], Awaitable[None]] | None = None,
+        *,
+        sandbox: SandboxBroker | None = None,
     ) -> None:
+        self.sandbox = sandbox
+        self.catalog = _CATALOG | {
+            t.name: t for t in sandbox_tools(sandbox.provider if sandbox else None, policy)
+        }
         self.service = service
         self.run_child = run_child
         self.scores: dict[str, tuple[str, str, tuple[Rule, ...], dict[UUID, float | None]]] = {}
@@ -124,7 +139,8 @@ class Governor:
             return {}
         level = await bot_limit(work, c.bot, self.policy)
         rows = await work.connection.fetch(
-            """SELECT t.id,t.name,t.definition_hash,g.effect,m.role,
+            """SELECT t.id,t.name,t.definition_hash,g.effect,m.role,b.sandbox_policy,
+            b.sandbox_settings->'desktop'='true'::jsonb as desktop,
             (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
             (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM bot_initiative i
                 WHERE i.bot_id=b.id AND i.audience_user_id=$2 AND i.level='off')) AS plans,
@@ -139,7 +155,7 @@ class Governor:
             c.bot,
             c.user,
             c.thread,
-            list(ENABLED),
+            list(self.catalog),
         )
         rules = await RuleRuntime(self.policy).load(work, c.bot)
         ask = enabled(rules, "before_tool", ask=True) or any(
@@ -151,7 +167,13 @@ class Governor:
         )
         grants = {}
         for row in rows:
-            tool = _CATALOG[row["name"]]
+            tool = self.catalog[row["name"]]
+            if tool.name in ALL_SANDBOX_NAMES and (
+                row["sandbox_policy"] == "none"
+                or not row["reviewed"]
+                or (tool.name.startswith("computer.") and not row["desktop"])
+            ):
+                continue
             if row["definition_hash"] != tool.definitionHash or (
                 tool.name in NAMES and not row["memory"]
             ):
@@ -190,6 +212,10 @@ class Governor:
                 or run["tainted"]
                 or run["trigger"] == "initiative",
             )
+            if tool.name in ALL_SANDBOX_NAMES and (
+                row["effect"] == "ask" or run["requires_call_approval"] or tool.holdsForAPerson
+            ):
+                current = "ask"
             grant = Grant(row["id"], tool, "ask" if ask or tool.name == "crew.change" else current)
             grants[grant.model_name] = grant
         if self.policy.enabled("AllowToolConnections"):
@@ -209,7 +235,8 @@ class Governor:
             grants = await self.grants(work)
             decisions = await work.connection.fetch(
                 """SELECT approval_request_id,status FROM tool_calls WHERE run_id=$1
-                   AND approval_request_id IS NOT NULL AND status IN ('approved','denied')
+                   AND approval_request_id IS NOT NULL AND (status IN ('approved','denied')
+                       OR (status='completed' AND tool_name='computer.ask_secret'))
                    AND cleared_at IS NULL ORDER BY id""",
                 self.claim.run,
             )
@@ -224,7 +251,7 @@ class Governor:
                 for g in grants.values()
             ]
             return tools, [
-                ApprovalResponse(r["approval_request_id"], r["status"] == "approved")
+                ApprovalResponse(r["approval_request_id"], r["status"] in {"approved", "completed"})
                 for r in decisions
             ]
 
@@ -334,6 +361,20 @@ class Governor:
             ):
                 raise ValueError("Duplicate tool request")
             row = await self._record(work, grant, event.call_id, event.arguments, event.request_id)
+            if grant.tool.name == "computer.ask_secret":
+                if not self.sandbox:
+                    raise ValueError("Sandbox unavailable")
+                await GovernedSandbox(self.sandbox).bind_pending_hold(
+                    work,
+                    SandboxRunContext(c.run, c.bot, c.thread, c.space, c.user, c.owner, c.attempt),
+                    SandboxCallStamp(
+                        row["id"],
+                        grant.id,
+                        grant.tool.name,
+                        grant.tool.definitionHash,
+                        json.loads(event.arguments),
+                    ),
+                )
             await append(
                 work,
                 c,
@@ -389,6 +430,22 @@ class Governor:
                 args,
             )
             if row:
+                if (
+                    request.approved
+                    and not grant.remote_name
+                    and grant.tool.name == "computer.ask_secret"
+                    and row["status"] == "completed"
+                    and row["approval_request_id"]
+                    and row["same_args"]
+                    and row["tool_definition_hash"] == grant.tool.definitionHash
+                    and row["tool_id"] == grant.id
+                    and row["decided_at"]
+                    and not row["cleared_at"]
+                ):
+                    recorded = json.loads(row["result"])
+                    return ToolOutcome(
+                        {"typed": isinstance(recorded, dict) and recorded.get("typed") is True}
+                    )
                 if not (
                     request.approved
                     and row["status"] == "approved"
@@ -428,7 +485,10 @@ class Governor:
                 return await self.report(grant, request, row["id"], child)
             if grant.remote_name or grant.tool.name in EXTERNAL:
                 remote = Remote(
-                    self.pool, self.policy, self.service.vault if self.service else None
+                    self.pool,
+                    self.policy,
+                    self.service.vault if self.service else None,
+                    self.sandbox,
                 )
 
                 # The MCP bridge verifies the approval state before marking it dispatched.
@@ -438,7 +498,10 @@ class Governor:
                         row["id"],
                     )
 
-                if not grant.remote_name:
+                verify_first = grant.remote_name is not None or (
+                    grant.tool.name in ALL_SANDBOX_NAMES and request.approved
+                )
+                if not verify_first:
                     await running()
                 try:
                     operation = await remote.prepare(
@@ -450,9 +513,9 @@ class Governor:
                         source,
                         mcp=grant.remote_name is not None,
                     )
-                except (McpAuthorizationError, PhoneToolError):
+                except (McpAuthorizationError, PhoneToolError, SandboxAuthorizationError):
                     return await self._complete(work, row["id"], request, refused)
-                if grant.remote_name:
+                if verify_first:
                     await running()
                 # A replay can no longer dispatch the same external effect.
                 await work.commit()

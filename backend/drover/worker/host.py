@@ -13,10 +13,11 @@ from drover.memory.honcho import Honcho
 from drover.memory.retry import ForgetRetry
 from drover.push.channel import Channel
 from drover.push.jobs import PushQueue
-from drover.sandboxes import SandboxSweeper, docker_provider_from_environment
+from drover.sandboxes import SandboxBroker, SandboxSweeper, docker_provider_from_environment
 from drover.schedules import InitiativeDispatcher, ScheduleDispatcher
 from drover.status import CHANNEL
 from drover.worker.feed import MemoryFeed
+from drover.worker.renewal import SignInRenewal
 from drover.worker.runtime import Runtime
 
 _LOG = logging.getLogger(__name__)
@@ -38,12 +39,20 @@ async def serve(runtime: Runtime) -> None:
         if provider:
             resources.push_async_callback(provider.close)
             await provider.check()
+            runtime.sandbox = SandboxBroker(runtime.pool, runtime.vault, provider, runtime.policy)
         memory = Honcho.load(runtime.policy)
         if memory:
             resources.push_async_callback(memory.transport.aclose)
             runtime.memory = MemoryFeed(runtime.pool, memory)
             retry = ForgetRetry(runtime.pool, memory)
             tasks.create_task(periodic(retry.sweep, 3600), name="memory-forget")
+        renewal = SignInRenewal(runtime.pool, runtime.vault, runtime.policy)
+        tasks.create_task(periodic(renewal.renew_models, 3600), name="model-sign-in-renewal")
+        if runtime.policy.enabled("AllowToolConnections"):
+            tasks.create_task(
+                periodic(renewal.renew_tools, renewal.tool_interval_seconds),
+                name="tool-sign-in-renewal",
+            )
         channel = Channel.load()
         push = PushQueue(runtime.pool, channel) if channel else None
         if push:

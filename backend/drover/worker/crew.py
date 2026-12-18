@@ -114,9 +114,7 @@ async def crew_requires_approval(
         return False
 
 
-async def _authorize(
-    work: TenantWork, claim: Claim, policy: Policy
-) -> asyncpg.Record:
+async def _authorize(work: TenantWork, claim: Claim, policy: Policy) -> asyncpg.Record:
     if not policy.enabled("AllowBotsBuildingBots"):
         raise BotProblem("This server does not let bots make or manage bots.")
     row = await work.connection.fetchrow(
@@ -169,7 +167,9 @@ async def _add(
     service._validate_text(name, description, instructions)
     parent_id = _optional_uuid(args, "parent_id") or claim.bot
     parent = caller if parent_id == claim.bot else await _target(work, claim.bot, parent_id)
-    settings = _object(await work.connection.fetchval("SELECT settings FROM spaces WHERE id=$1", claim.space))
+    settings = _object(
+        await work.connection.fetchval("SELECT settings FROM spaces WHERE id=$1", claim.space)
+    )
     await service._require_bot_room(work.connection, claim.space)
     await service._check_tree_room(work.connection, parent, settings)
     model = await _resolve_model(work, caller, args, settings, adding=True)
@@ -240,7 +240,9 @@ async def _change(
         instructions if instructions is not None else cast(str, target["instructions"])
     )
     service._validate_text(current_name, current_description, current_instructions)
-    settings = _object(await work.connection.fetchval("SELECT settings FROM spaces WHERE id=$1", claim.space))
+    settings = _object(
+        await work.connection.fetchval("SELECT settings FROM spaces WHERE id=$1", claim.space)
+    )
     model = await _resolve_model(work, target, args, settings, adding=False)
     requested = _tools(args)
     grants = await _resolve_tools(work, claim.bot, parent["id"], requested, policy)
@@ -277,7 +279,9 @@ async def _change(
     await _write_grants(work, claim, target["id"], grants)
     await _audit(work, claim, "bot.updated", target["id"])
     if status != target["status"]:
-        await _audit(work, claim, "bot.resumed" if status == "active" else "bot.paused", target["id"])
+        await _audit(
+            work, claim, "bot.resumed" if status == "active" else "bot.paused", target["id"]
+        )
     changed = await work.connection.fetchrow("SELECT * FROM bots WHERE id=$1", target["id"])
     if changed is None:
         raise RuntimeError("The changed bot could not be read.")
@@ -311,7 +315,9 @@ async def _remove(
         )
         moved = [row["descendant_bot_id"] for row in descendants]
         removed = [target["id"], *moved]
-        await work.connection.execute("UPDATE bots SET status='removed' WHERE id=ANY($1::uuid[])", removed)
+        await work.connection.execute(
+            "UPDATE bots SET status='removed' WHERE id=ANY($1::uuid[])", removed
+        )
         await work.connection.execute(
             "DELETE FROM bot_sandbox_shares WHERE bot_id=ANY($1::uuid[]) OR shared_with_bot_id=ANY($1::uuid[])",
             removed,
@@ -382,7 +388,9 @@ async def _resolve_model(
             if isinstance(raw_connection, str)
             else cast(UUID, fallback["model_connection_id"])
         )
-        model = raw_model if isinstance(raw_model, str) and raw_model else cast(str, fallback["model"])
+        model = (
+            raw_model if isinstance(raw_model, str) and raw_model else cast(str, fallback["model"])
+        )
         row = await work.connection.fetchrow(
             "SELECT id,name FROM model_connections WHERE id=$1", connection_id
         )
@@ -431,9 +439,7 @@ async def _resolve_model(
         preferred = fallback["model"]
         candidates = [row for row in catalog if row["model"] == preferred]
         if not candidates and selected[0]["default_model"]:
-            candidates = [
-                row for row in catalog if row["model"] == selected[0]["default_model"]
-            ]
+            candidates = [row for row in catalog if row["model"] == selected[0]["default_model"]]
         if not candidates and len(catalog) == 1:
             candidates = catalog
     if len(candidates) != 1:

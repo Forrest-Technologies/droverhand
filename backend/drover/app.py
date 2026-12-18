@@ -184,7 +184,7 @@ def create_app(
     app.include_router(rule_routes(auth, pool, policy, vault=vault))
     app.include_router(approval_routes(auth, pool, policy))
     app.include_router(default_routes(auth, pool, policy))
-    app.include_router(bot_routes(auth, pool, policy, files))
+    app.include_router(bot_routes(auth, pool, policy, files, sandbox_provider))
     app.include_router(look_routes(auth, pool, files, policy, vault))
     app.include_router(project_routes(auth, pool, files))
     app.include_router(activity_routes(auth, pool, policy))

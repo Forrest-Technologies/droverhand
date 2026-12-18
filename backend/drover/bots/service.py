@@ -36,6 +36,7 @@ from drover.files.storage import LocalFiles
 from drover.ids import uuid7
 from drover.models.fallbacks import validate_fallbacks
 from drover.policy import DEFAULT, Policy
+from drover.sandboxes import SandboxProvider, ensure_sandbox_tools, sandbox_tools
 
 _TREE_LOCK_SEED = 0x44524F5645520005
 _HANDLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
@@ -227,8 +228,13 @@ _BOT_COLUMNS = """
 
 class Bots:
     def __init__(
-        self, pool: DatabasePool, policy: Policy = DEFAULT, files: FileSettings | None = None
+        self,
+        pool: DatabasePool,
+        policy: Policy = DEFAULT,
+        files: FileSettings | None = None,
+        sandbox: SandboxProvider | None = None,
     ) -> None:
+        self.sandbox = sandbox
         self.files = files
         self._pool = pool
         self.policy = policy
@@ -916,6 +922,8 @@ class Bots:
             if bot is None:
                 await work.commit()
                 return None
+            if self.sandbox:
+                await ensure_sandbox_tools(work, access.space_id, self.sandbox, self.policy)
             tools = await self._tool_rows(work.connection, bot_id, bot["parent_bot_id"])
             await work.commit()
         return [self._tool(row) for row in tools]
@@ -1212,9 +1220,9 @@ class Bots:
             result.append(_ViewRecord(row, ceiling=ceiling, parent_name=parent_name))
         return result
 
-    @staticmethod
-    def _tool(row: _ViewRecord) -> BotToolEntry:
+    def _tool(self, row: _ViewRecord) -> BotToolEntry:
         metadata = {item.name: item for item in builtins()}
+        metadata.update({t.name: t for t in sandbox_tools(self.sandbox, self.policy)})
         reviewed = _json(row["reviewed_text"])
         snapshot = None
         if reviewed:

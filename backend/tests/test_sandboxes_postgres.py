@@ -310,12 +310,17 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
             )
         )
         await asyncio.wait_for(provider.secret_started.wait(), timeout=2)
-        command_during_secret = asyncio.create_task(
-            owner_client.post(path + "/commands", json={"command": "printf focused"})
-        )
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(provider.run_started.wait()), timeout=0.05)
-        provider.secret_release.set()
+        try:
+            assert not await database.fetchval(
+                "SELECT true FROM sys.claim_runs('competing-worker',1)"
+            )
+            command_during_secret = asyncio.create_task(
+                owner_client.post(path + "/commands", json={"command": "printf focused"})
+            )
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(provider.run_started.wait()), timeout=0.05)
+        finally:
+            provider.secret_release.set()
         submitted = await submission
         assert (await command_during_secret).status_code == 200
         assert submitted.status_code == 204, submitted.text

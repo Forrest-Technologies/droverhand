@@ -19,6 +19,14 @@ from drover.http import Problem
 from drover.mcp import GovernedMcp, McpCallStamp, McpError, McpRunContext
 from drover.mcp.names import names
 from drover.policy import Policy
+from drover.sandboxes import (
+    ALL_SANDBOX_NAMES,
+    GovernedSandbox,
+    SandboxAuthorizationError,
+    SandboxBroker,
+    SandboxCallStamp,
+    SandboxRunContext,
+)
 from drover.vault import Vault
 from drover.voice.providers import BlandPhoneProvider
 from drover.voice.relay import CellularRelayClient
@@ -37,7 +45,7 @@ SCREEN = LOCAL - {
     "local.write_file",
     "local.list_files",
 }
-EXTERNAL = LOCAL | {"web.fetch", "image.create"} | set(PHONE_TOOL_NAMES)
+EXTERNAL = set(ALL_SANDBOX_NAMES) | LOCAL | {"web.fetch", "image.create"} | set(PHONE_TOOL_NAMES)
 type Operation = Callable[[], Awaitable[ToolOutcome | PendingFile]]
 
 
@@ -86,7 +94,14 @@ async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin
 
 
 class Remote:
-    def __init__(self, pool: DatabasePool, policy: Policy, vault: Vault | None) -> None:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        policy: Policy,
+        vault: Vault | None,
+        sandbox: SandboxBroker | None = None,
+    ) -> None:
+        self.sandbox = sandbox
         self.taints = True
         self.pool = pool
         self.policy = policy
@@ -131,6 +146,33 @@ class Remote:
                     )
 
             return invoke
+        if tool.name in ALL_SANDBOX_NAMES:
+            if not self.sandbox:
+                raise SandboxAuthorizationError("Sandbox unavailable")
+            executor = GovernedSandbox(self.sandbox)
+            job = await executor.prepare(
+                work,
+                SandboxRunContext(c.run, c.bot, c.thread, c.space, c.user, c.owner, c.attempt),
+                SandboxCallStamp(
+                    call,
+                    UUID(request.tool_id),
+                    tool.name,
+                    tool.definitionHash,
+                    dict(request.arguments),
+                    request.approved,
+                ),
+            )
+
+            async def execute_sandbox() -> ToolOutcome | PendingFile:
+                answer = await executor.invoke(job)
+                self.taints = answer.taints_run
+                if answer.file or answer.picture:
+                    from drover.sandboxes.publication import stage
+
+                    return await stage(self.pool, self.policy, c, call, source, answer)
+                return ToolOutcome(cast("JsonValue", answer.result), answer.is_error)
+
+            return execute_sandbox
         if tool.name == "image.create":
             self.taints = False
             image = ImageTool(self.pool, self.vault, FileSettings.from_environment(), self.policy)

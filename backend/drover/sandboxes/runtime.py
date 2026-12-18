@@ -9,6 +9,7 @@ import struct
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
@@ -80,6 +81,16 @@ _LOCKS: WeakValueDictionary[tuple[UUID, UUID], asyncio.Lock] = WeakValueDictiona
 _OPERATIONS = asyncio.Semaphore(4)
 
 
+@dataclass(frozen=True, slots=True)
+class RawSandboxResult:
+    stdout: bytes
+    stderr: bytes
+    exit_code: int | None
+    timed_out: bool
+    truncated: bool
+    new_sandbox: bool
+
+
 def sandbox_lock(space_id: UUID, identifier: UUID) -> asyncio.Lock:
     key = (space_id, identifier)
     lock = _LOCKS.get(key)
@@ -91,7 +102,7 @@ def sandbox_lock(space_id: UUID, identifier: UUID) -> asyncio.Lock:
 
 @asynccontextmanager
 async def sandbox_operation(
-    pool: DatabasePool, space_id: UUID, identifier: UUID
+    pool: DatabasePool, space_id: UUID, identifier: UUID, *, secret_run: UUID | None = None
 ) -> AsyncIterator[None]:
     async with _OPERATIONS, sandbox_lock(space_id, identifier), pool.acquire() as connection:
         await connection.execute(
@@ -100,7 +111,21 @@ async def sandbox_operation(
             _LOCK_SEED,
         )
         try:
-            yield
+            # sys.claim_runs probes this same run-specific lock before recovering
+            # an interrupted secret input. Keep it across the external call.
+            if secret_run:
+                await connection.execute(
+                    "SELECT pg_advisory_lock(hashtextextended($1::text,4923084574618157069))",
+                    str(secret_run),
+                )
+            try:
+                yield
+            finally:
+                if secret_run:
+                    await connection.execute(
+                        "SELECT pg_advisory_unlock(hashtextextended($1::text,4923084574618157069))",
+                        str(secret_run),
+                    )
         finally:
             unlock = asyncio.create_task(
                 connection.execute(
@@ -295,6 +320,30 @@ class SandboxRuntime:
 
     async def run(self, bot_id: UUID, command: str) -> dict[str, object]:
         _validate_command(command)
+        timeout = min(300, _limit(self._policy.values["MaxSandboxCommandSeconds"]))
+        result = await self.execute(
+            bot_id,
+            Command("/bin/bash", ("-l", "-c", command), timeout),
+        )
+        return {
+            "exitStatus": None if result.timed_out else result.exit_code,
+            "stdout": result.stdout.decode("utf-8", "replace"),
+            "stderr": result.stderr.decode("utf-8", "replace"),
+            "truncated": result.truncated,
+            "timedOut": result.timed_out,
+            "newSandbox": result.new_sandbox,
+        }
+
+    async def execute(
+        self,
+        bot_id: UUID,
+        request: Command,
+        *,
+        output_limit: int = _MAX_OUTPUT,
+    ) -> RawSandboxResult:
+        """Run one already-structured command with bounded raw output."""
+        if not 1 <= output_limit <= 2 * 1024 * 1024:
+            raise SandboxRefusal(400, "The sandbox output limit is invalid.")
         row, handle = await self._acquire(bot_id, create=True)
         if row is None or handle is None:
             raise SandboxRefusal(409, "The sandbox could not be made.")
@@ -302,8 +351,19 @@ class SandboxRuntime:
         stderr = bytearray()
         truncated = timed_out = False
         exit_code: int | None = None
-        timeout = min(300, _limit(self._policy.values["MaxSandboxCommandSeconds"]))
-        request = Command("/bin/bash", ("-l", "-c", command), timeout)
+        timeout = min(
+            request.timeout_seconds,
+            300,
+            _limit(self._policy.values["MaxSandboxCommandSeconds"]),
+        )
+        bounded = Command(
+            request.program,
+            request.arguments,
+            timeout,
+            request.stdin,
+            request.working_directory,
+            request.environment,
+        )
         async with sandbox_operation(self._pool, self._space, row["id"]):
             if row["state"] == "paused":
                 handle = await self._call(
@@ -312,11 +372,11 @@ class SandboxRuntime:
                 await self._replace_handle(row, handle, "running", None)
             try:
                 async with asyncio.timeout(timeout + 5):
-                    async for output in self._provider_required().run(handle, request):
+                    async for output in self._provider_required().run(handle, bounded):
                         if output.stream == "stdout":
-                            truncated |= _append(stdout, output.data)
+                            truncated |= _append(stdout, output.data, output_limit)
                         elif output.stream == "stderr":
-                            truncated |= _append(stderr, output.data)
+                            truncated |= _append(stderr, output.data, output_limit)
                         elif output.stream == "exit":
                             exit_code = output.exit_code
                             timed_out = output.timed_out
@@ -332,14 +392,14 @@ class SandboxRuntime:
         if token:
             stdout = bytearray(bytes(stdout).replace(token, b"[secret]"))
             stderr = bytearray(bytes(stderr).replace(token, b"[secret]"))
-        return {
-            "exitStatus": None if timed_out else exit_code,
-            "stdout": stdout.decode("utf-8", "replace"),
-            "stderr": stderr.decode("utf-8", "replace"),
-            "truncated": truncated,
-            "timedOut": timed_out,
-            "newSandbox": row["id"] in self._created,
-        }
+        return RawSandboxResult(
+            bytes(stdout),
+            bytes(stderr),
+            exit_code,
+            timed_out,
+            truncated,
+            row["id"] in self._created,
+        )
 
     async def secret_card(self, bot_id: UUID, tool_call_id: UUID) -> dict[str, object]:
         async with self._scope().begin() as work:
@@ -381,7 +441,9 @@ class SandboxRuntime:
         async with self._scope().begin() as work:
             pending = await _secret_call(work, bot_id, tool_call_id, self._user, "pending_approval")
             sandbox_id = pending["sandbox_id"]
-        async with sandbox_operation(self._pool, self._space, sandbox_id):
+        async with sandbox_operation(
+            self._pool, self._space, sandbox_id, secret_run=pending["run_id"]
+        ):
             async with self._scope().begin() as work:
                 found = await _secret_call(
                     work, bot_id, tool_call_id, self._user, "pending_approval", lock=True
@@ -1001,8 +1063,8 @@ def _validate_picture(picture: Picture) -> None:
         raise SandboxRefusal(409, "The sandbox returned an invalid screen image.")
 
 
-def _append(target: bytearray, value: bytes) -> bool:
-    remaining = _MAX_OUTPUT - len(target)
+def _append(target: bytearray, value: bytes, limit: int = _MAX_OUTPUT) -> bool:
+    remaining = limit - len(target)
     target.extend(value[:remaining])
     return len(value) > remaining
 
