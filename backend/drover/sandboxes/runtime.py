@@ -150,6 +150,14 @@ class SandboxRefusal(ValueError):
         self.status = status
 
 
+@dataclass(frozen=True, slots=True)
+class ControlState:
+    sandbox: UUID | None
+    state: str | None
+    handle_version: str | None
+    pending: tuple[UUID, ...]
+
+
 class SandboxRuntime:
     def __init__(
         self,
@@ -351,7 +359,7 @@ class SandboxRuntime:
                 ) from error
             yield
 
-    async def _control_state(self, bot_id: UUID) -> tuple[UUID | None, list[UUID]]:
+    async def _control_state(self, bot_id: UUID) -> ControlState:
         async with self._scope().begin() as work:
             role = await work.connection.fetchval(
                 "SELECT role FROM memberships WHERE user_id=$1 AND space_id=$2",
@@ -363,7 +371,14 @@ class SandboxRuntime:
                     403, "Owners and admins of this space use its bots' sandboxes."
                 )
             _, owner = await _bot_and_owner(work, bot_id)
-            live = await _live(work, owner["id"])
+            # A restart can reuse the provider ID. Replacing the handle rewrites
+            # its secret, whereas ordinary pointer activity updates only last_used_at.
+            live = await work.connection.fetchrow(
+                """SELECT s.id,s.state,k.xmin::text AS handle_version
+                   FROM sandboxes s LEFT JOIN secrets k ON k.id=s.access_secret_id
+                   WHERE s.owner_bot_id=$1 AND s.state IN ('creating','running','paused')""",
+                owner["id"],
+            )
             # The outermost subtree owner is shared by every subtree bot below it.
             # A handback through any of them invalidates queued input on this screen.
             pending = await work.connection.fetch(
@@ -378,7 +393,12 @@ class SandboxRuntime:
                 list(HANDOVERS),
                 owner["sandbox_policy"] == "subtree",
             )
-            return (live["id"] if live else None, [r["id"] for r in pending])
+            return ControlState(
+                live["id"] if live else None,
+                live["state"] if live else None,
+                live["handle_version"] if live else None,
+                tuple(r["id"] for r in pending),
+            )
 
     async def input(self, bot_id: UUID, body: SandboxInput, *, operator: bool = False) -> None:
         action = _input_action(body)
@@ -390,7 +410,7 @@ class SandboxRuntime:
             )
         async with sandbox_operation(self._pool, self._space, row["id"]):
             if before is not None and (
-                before[0] != row["id"] or await self._control_state(bot_id) != before
+                before.sandbox != row["id"] or await self._control_state(bot_id) != before
             ):
                 raise SandboxRefusal(409, "The screen changed while this input was waiting.")
             if row["state"] == "paused":

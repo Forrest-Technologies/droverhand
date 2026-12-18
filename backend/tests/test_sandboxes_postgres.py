@@ -30,7 +30,7 @@ from drover.sandboxes.protocol import (
     SecretPayload,
     Spec,
 )
-from drover.sandboxes.runtime import SandboxRuntime
+from drover.sandboxes.runtime import ControlState, SandboxRuntime
 from drover.vault import Vault
 
 
@@ -481,7 +481,7 @@ async def test_handback_drains_screen_and_rejects_queued_input(
             await super().input(handle, action)
 
     class ObservedRuntime(SandboxRuntime):
-        async def _control_state(self, bot_id: UUID) -> tuple[UUID | None, list[UUID]]:
+        async def _control_state(self, bot_id: UUID) -> ControlState:
             state = await super()._control_state(bot_id)
             checked.set()
             return state
@@ -592,3 +592,45 @@ async def test_operator_input_reserves_release_capacity_and_recovers_after_cance
             tg.create_task(client.post(path, json=body))
             assert await entered.get() == kind
         resume.set()
+
+
+@pytest.mark.parametrize("operation", ["pause", "restart"])
+async def test_power_change_invalidates_operator_input(
+    database: asyncpg.Connection, app_pool: DatabasePool, operation: str
+) -> None:
+    from drover.sandboxes.contracts import SandboxInput
+    from drover.sandboxes.runtime import SandboxRefusal
+
+    owner, _, space, bot = await _seed(database, app_pool)
+    provider = SyntheticProvider()
+    checked, release = asyncio.Event(), asyncio.Event()
+
+    class DelayedRuntime(SandboxRuntime):
+        async def _acquire(
+            self, bot_id: UUID, *, create: bool
+        ) -> tuple[asyncpg.Record | None, Handle | None]:
+            acquired = await super()._acquire(bot_id, create=create)
+            if not create:
+                checked.set()
+                await release.wait()
+            return acquired
+
+    vault = Vault([os.urandom(32)])
+    power = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    operator = DelayedRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    await power.run(bot, "echo synthetic")
+    async with asyncio.timeout(10):
+        pending = asyncio.create_task(
+            operator.input(bot, SandboxInput(kind="click", x=2, y=4), operator=True)
+        )
+        await checked.wait()
+        try:
+            if operation == "pause":
+                await power.pause(bot)
+            else:
+                await power.restart(bot)
+        finally:
+            release.set()
+        with pytest.raises(SandboxRefusal, match="screen changed"):
+            await pending
+    assert not provider.inputs

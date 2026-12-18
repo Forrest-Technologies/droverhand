@@ -9,7 +9,7 @@ git status -sb
 git fetch origin feature/python-backend feature/python-backend-implementation
 git rev-parse HEAD origin/feature/python-backend origin/feature/python-backend-implementation
 git log -8 --oneline
-git log --oneline 1c8b6cbb0..HEAD -- backend
+git log --oneline d73203189..HEAD -- backend
 gh run list --branch feature/python-backend-implementation --limit 4
 ```
 
@@ -24,8 +24,10 @@ Check local changes and unpublished commits before editing. Preserve others' wor
 - [x] Independent static re-review cleared the shared-screen fix in `2e8ca4a87`. Its CI image job passed. The extended .NET differential suite passed in 25.73s on retry after an SDK workload initialization failure. It verifies takeover, handback with and without notes, completion, persisted answers and duplicate submissions. Python returns the committed cursor while .NET handback returns the preceding cursor.
 - [x] Reference comparison landed in `bd6d4512b`. Watchdog marker checks and guest button operations now share a lock. Twelve Docker adapter tests and a local stub simulation of replacement, failed lift, retry and timer release passed. The simulation substituted guest utilities and did not exercise a real desktop.
 - [x] Watchdog locking landed in `762c5ae18`. Per-space operator admission now reserves four separate release slots alongside four other inputs per API instance. Focused HTTP test passed for saturation, release capacity and cancellation recovery.
-- [ ] Match session-specific holds and immediate role-loss release. Inspect power transitions for pending input under the same sandbox gate. The guest timer is a fallback.
-- [ ] Collect the full test rerun or rerun below. Test role loss and watchdog races on an isolated desktop image against SandboxPointerHolds.cs and SandboxControlService.cs. No physical desktop actions.
+- [x] Full suite launched at `1c8b6cbb0` passed 481 tests in 376.50s with 292 wire rows. Later commits have separate focused evidence. Admission control landed in `d73203189`.
+- [x] Reproduced stale queued operator input after pause and same-ID restart. Rechecked state and the handle secret row version under the sandbox gate. Both failing cases now pass, all eight sandbox PostgreSQL tests passed, Ruff and mypy passed.
+- [ ] Next match session-specific holds and immediate role-loss release. Inspect sandbox power transitions for held buttons, including pause while pressed and failed provider release. The guest timer is a fallback.
+- [ ] Rerun the full suite on the final commit. Test role loss and watchdog races on an isolated desktop image against SandboxPointerHolds.cs and SandboxControlService.cs. No physical desktop actions.
 - [ ] Extend differential cases for untested errors, authorization, cancellation, consent and concurrent replay. Reconcile all rows in the inventories against implementation, background jobs, policy enforcement and packaging. Keep the .NET oracle until verified. Track any intentional logic changes with regression tests.
 - [ ] Finish live avatar transport in drover/voice. Signaling and selection use fake peers in tests. VoiceProviders.avatar_peer defaults to None and returns avatar_unavailable. Verify ICE address restrictions, revocation and real media after dependency decision.
 - [ ] Rehearse account and key transitions, data migration and rollback on disposable data only. Resolve license gate below. Verify all four runtime images and CI on final head.
