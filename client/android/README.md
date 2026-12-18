@@ -61,9 +61,9 @@ To build the opt-in live entry instead of the labeled sample:
 
 ## Remaining integration work
 
-The shared screens call these actions on the way into a conversation. `createApiTransport` currently maps `address`, `login`, `logout`, `resume`, `bots`, `history`, `send`, `stop`, `watch`, and `unwatch`. The Android head does not add the missing names; that mapping belongs in the shared client.
+The shared client maps sign-in, account appearance, inbox, live signals, opening a conversation, message history, drafts, read status, sending, cancellation and run replay. The Android host supplies storage and streaming HTTP. See `client/src/actions.ts` for the current action list.
 
-1. **Startup actions still unmapped.** `themes` runs before sign-in (the screen catches the failure and keeps the default palette). After sign-in, `appearance` is caught and the screen says account settings could not be read. The chats tab loads `bots` and `inbox` together, so the unmapped `inbox` call fails the whole load. `signals` (live inbox) and `picture` (avatars) are also unmapped. Opening a conversation needs `open`, which is unmapped, so `history` and `watch` are not reached from the screen.
+1. **Themes and pictures.** Startup loads Daybreak locally before sign-in. Extension themes and the `picture` action for avatars still need integration.
 2. **No saved origin on a cold start.** `address` returns the shared client's in-memory origin, which is null until `login` binds one. The refresh token is stored by that client under `drover.native.refresh:<origin>/`. The head does not remember the origin itself. `resume` therefore does not run until the shared client restores the last origin.
 3. **File picker.** `pickAndroidFile` is on the bridge and the sample transport calls it for `attach` and `choosePortrait`. The shared action map does not call it, and the head does not implement those actions.
 4. **Session-only storage.** When secure storage reports `sessionOnly`, the device store's `set` fails so the shared session marks the refresh token volatile. The value is not written.
