@@ -1,0 +1,17 @@
+# Backend contract checks
+
+Compare both servers with the same synthetic requests. Preserve existing routes and media types. Space paths below use the prefix `/api/spaces/{spaceId}`.
+
+1. Preserve cookie antiforgery validation, including XSRF-TOKEN and X-XSRF-TOKEN. POST /api/native/session requires cookie authentication. POST /api/native/refresh uses the explicit refresh credential. Test expiry, revocation and concurrent refresh.
+2. PUT /bots/{botId}/main-thread, then POST /threads/{threadId}/messages. Match Drover.Contracts/Threads/SendMessageRequest including files, quotes, references and card answers. Preserve UTF-16 span semantics with emoji fixtures. Default busy behavior is steer, queue is explicit. The response contains message and run, possibly the already active run. Compare stored effects after a dropped response.
+3. GET /runs/{runId}/events with the root ID. Verify incremental UTF-8 SSE delivery and comment heartbeats. The id is the root sequence. The event is the type. The data contains seq, runId, type, data and createdAt. Inner data is JSON **text**. Keep the decimal cursor lossless. Last-Event-ID wins over ?after=. Test a malformed header (400), invisible run (404), expiry mid-stream and proxies that buffer. Verify ordered replay after disconnect and worker restart. Child terminal events must leave the root stream active. Compare terminal status and lastEventSeq with GET /runs/{runId}. A disconnect never cancels a job.
+4. GET /stream carries per-user signals without replay IDs. Never emit the client-only reconnected signal. Read GET /runs/waiting and submit POST /tool-calls/{toolCallId}/decision with approved and optional reason. Preserve takeover, handback, explicit run cancel and retry as separate commands. Test concurrent decisions. Keep voice and cellular WebSockets, uploads, redirects, connector authentication and binary flows separate.
+5. Supply versioned schemas and redacted synthetic success and failure traces. Compare Drover.Contracts/Runs with actual server frames.
+
+## Optional AG-UI adapter
+
+[Microsoft's integration](https://learn.microsoft.com/en-us/agent-framework/integrations/ag-ui/) translates framework activity into [AG-UI events](https://docs.ag-ui.com/concepts/events). SSE alone does not implement AG-UI. Add a versioned adapter only for a demonstrated consumer. Feed it the same authorized persisted events. Emit one RUN_STARTED per logical root, even if cancelled before claim. Treat repeated run.started after recovery as attempts and child starts as nested activity. Correlate tool IDs, preserve failure versus cancellation and expose waits, child IDs, discards, usage and decisions via documented extensions.
+
+In the server projection, key partial content by messageId and partIndex. Bracket only text deltas as text. Keep authorized reasoning separate. Retract partial output on step.discarded and replace it with canonical content on message.completed. Test both across reconnects. Preserve source sequence plus fragment index if one event expands. Test replay from every fragment and full state reconstruction. Filter payloads by audience before projection.
+
+Route every command through existing services. Reject client-supplied identity, tool authority, invented history and unvalidated state patches. Never expose a raw framework execution endpoint or treat a client tool result as authorization. Keep Drover's API available for all non-agent features.
