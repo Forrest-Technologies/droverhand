@@ -64,7 +64,15 @@ jobs:
           python3 scripts/test-android-release-notes.py
           python3 scripts/test-android-play-release.py
           python3 scripts/android-release-metadata.py
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          # One protected preview of the conversation redesign, with only this workflow changed.
+          if [[ "$GITHUB_REF" == refs/tags/v0.1.0-android-preview.22 ]]; then
+            source=425011f5087fd8c8a03c15266fe5b872d3ccb9dd
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_PROTECTED" == true ]] || exit 1
+            [[ "$GITHUB_REPOSITORY_ID" == 1453320200 && "$GITHUB_ACTOR_ID" == 176184446 ]] || exit 1
+            [[ "$GITHUB_TRIGGERING_ACTOR" == steven-forresttechnologies && "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+            [[ "$(git show -s --format=%P "$GITHUB_SHA")" == "$source" ]] || exit 1
+            git diff --quiet "$source" "$GITHUB_SHA" -- . ':(exclude).github/workflows/android-build.yml' || exit 1
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
             git merge-base --is-ancestor HEAD refs/remotes/origin/main || \
               git merge-base --is-ancestor HEAD refs/remotes/origin/develop
           fi
