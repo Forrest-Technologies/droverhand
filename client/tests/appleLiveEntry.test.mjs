@@ -34,6 +34,9 @@ test('Apple entry uses the shared client and does not invent a sample origin', a
             fetched += 1
             throw new Error('themes does not use the network')
         },
+        attachmentFetch: async () => {
+            throw new Error('themes does not upload a file')
+        },
     })
     assert.equal(await transport('address'), null)
     const themes = await transport('themes')
@@ -49,6 +52,19 @@ test('Apple entry fails closed when appleFetch is missing', () => {
                 secureStorage: memoryStorage(),
             }),
         /Apple streaming HTTP is unavailable/,
+    )
+})
+
+test('Apple entry fails closed when appleAttachmentFetch is missing', () => {
+    assert.throws(
+        () =>
+            createAppleEntryTransport({
+                secureStorage: memoryStorage(),
+                fetch: async () => {
+                    throw new Error('JSON fetch is not enough for attachments')
+                },
+            }),
+        /Apple attachment HTTP is unavailable/,
     )
 })
 

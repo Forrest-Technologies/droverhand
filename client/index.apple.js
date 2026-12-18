@@ -4,6 +4,7 @@ import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
 import { createAppleSecureStorage } from './src/bridge.apple'
+import { appleAttachmentFetch } from './src/appleAttachmentFetch'
 import { appleFetch, bindAppleHttp } from './src/appleFetch'
 
 bindAppleHttp(NativeModules.DroverHttp)
@@ -11,6 +12,7 @@ configureTransport(
     createAppleEntryTransport({
         secureStorage: createAppleSecureStorage(),
         fetch: appleFetch,
+        attachmentFetch: appleAttachmentFetch,
         files: createAppleFileOperations(NativeModules.DroverFiles),
     }),
 )

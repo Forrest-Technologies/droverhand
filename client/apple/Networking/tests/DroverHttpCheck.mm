@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -36,6 +37,44 @@ static std::string readHeaders(int fd) {
         }
     }
     return text;
+}
+
+static size_t contentLengthOf(const std::string &headers) {
+    std::string lower = headers;
+    for (char &c : lower) {
+        if (c >= 'A' && c <= 'Z') {
+            c = (char)(c - 'A' + 'a');
+        }
+    }
+    auto at = lower.find("content-length:");
+    if (at == std::string::npos) {
+        return 0;
+    }
+    at += 15;
+    while (at < lower.size() && (lower[at] == ' ' || lower[at] == '\t')) {
+        at++;
+    }
+    size_t length = 0;
+    while (at < lower.size() && lower[at] >= '0' && lower[at] <= '9') {
+        length = length * 10 + (size_t)(lower[at] - '0');
+        at++;
+    }
+    return length;
+}
+
+static std::string readExact(int fd, size_t length) {
+    std::string body;
+    body.resize(length);
+    size_t got = 0;
+    while (got < length) {
+        ssize_t n = recv(fd, body.data() + got, length - got, 0);
+        if (n <= 0) {
+            body.resize(got);
+            break;
+        }
+        got += (size_t)n;
+    }
+    return body;
 }
 
 static void writeAll(int fd, const std::string &text) {
@@ -85,6 +124,7 @@ class LocalHttpServer {
     int port = 0;
     std::mutex mutex;
     std::vector<std::string> requests;
+    std::vector<std::string> bodies;
     std::mutex gateMutex;
     std::condition_variable gate;
     bool released = false;
@@ -109,9 +149,11 @@ class LocalHttpServer {
             }
             std::thread([this, fd] {
                 std::string request = readHeaders(fd);
+                std::string body = readExact(fd, contentLengthOf(request));
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     requests.push_back(request);
+                    bodies.push_back(body);
                 }
                 handler(request, fd, this);
                 close(fd);
@@ -449,6 +491,157 @@ static void testFailClosed() {
     [sessions close];
 }
 
+static const unsigned char kBinaryPayload[] = {0x00, 0xff, 0x80, 0xc3, 0x28, 0x0a, 0x7f, 0xfe, 0x01, 0x00};
+
+static void handleBinaryEcho(const std::string &request, int fd, LocalHttpServer *server) {
+    std::string body;
+    {
+        std::lock_guard<std::mutex> lock(server->mutex);
+        if (!server->bodies.empty()) {
+            body = server->bodies.back();
+        }
+    }
+    if (request.find("POST /api/upload") != std::string::npos) {
+        std::string response = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+        writeAll(fd, response);
+        return;
+    }
+    std::string payload(reinterpret_cast<const char *>(kBinaryPayload), sizeof(kBinaryPayload));
+    std::string response = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " +
+                           std::to_string(payload.size()) + "\r\nConnection: close\r\n\r\n" + payload;
+    writeAll(fd, response);
+}
+
+static void testBinaryFidelity() {
+    NSData *decoded = DroverHttpDecodeBodyBase64(@"AP+AwygKf/4BAA==");
+    expect(decoded != nil && decoded.length == sizeof(kBinaryPayload), "base64 decode keeps non-UTF8 bytes");
+    expect(decoded != nil && memcmp(decoded.bytes, kBinaryPayload, sizeof(kBinaryPayload)) == 0, "decoded payload matches");
+    expect(DroverHttpDecodeBodyBase64(@"@@@") == nil, "invalid base64 is refused");
+    expect(DroverHttpDecodeBodyBase64(@"AP+AwygKf/4BAA======") == nil, "padded junk is refused");
+
+    LocalHttpServer server(handleBinaryEcho);
+    DroverHttpSessions *sessions = [DroverHttpSessions new];
+    NSData *payload = [NSData dataWithBytes:kBinaryPayload length:sizeof(kBinaryPayload)];
+    NSError *error = nil;
+    DroverHttpHead *posted = [sessions open:@"bin-up"
+                                        url:[origin(server.port) stringByAppendingString:@"/api/upload"]
+                                     method:@"POST"
+                                    headers:@{
+                                        @"Content-Type" : @"application/octet-stream",
+                                        @"Content-Length" : [NSString stringWithFormat:@"%lu", (unsigned long)payload.length],
+                                        @"Authorization" : @"Bearer secret-token",
+                                    }
+                                       body:payload
+                                      error:&error];
+    expect(error == nil && posted.status == 201, "binary upload opened");
+    NSString *reply = [[NSString alloc] initWithData:readAll(sessions, @"bin-up") encoding:NSUTF8StringEncoding];
+    expect([reply isEqualToString:@"{\"ok\":true}"], "binary upload JSON reply");
+
+    DroverHttpHead *downloaded = [sessions open:@"bin-down"
+                                            url:[origin(server.port) stringByAppendingString:@"/api/file"]
+                                         method:@"GET"
+                                        headers:@{@"Accept" : @"*/*"}
+                                           body:nil
+                                          error:&error];
+    expect(error == nil && downloaded.status == 200, "binary download opened");
+    NSData *got = readAll(sessions, @"bin-down");
+    expect(got.length == sizeof(kBinaryPayload) && memcmp(got.bytes, kBinaryPayload, sizeof(kBinaryPayload)) == 0,
+           "download preserves non-UTF8 bytes");
+    [sessions close];
+
+    std::lock_guard<std::mutex> lock(server.mutex);
+    expect(server.requests.size() == 2, "upload and download reached the server");
+    if (server.bodies.size() >= 1) {
+        expect(server.bodies[0].size() == sizeof(kBinaryPayload), "server received the declared length");
+        expect(server.bodies[0] == std::string(reinterpret_cast<const char *>(kBinaryPayload), sizeof(kBinaryPayload)),
+               "server received the exact upload bytes");
+        expect(server.requests[0].find("Authorization: Bearer secret-token") != std::string::npos, "caller bearer is sent");
+    }
+}
+
+static void handleJsonPost(const std::string &, int fd, LocalHttpServer *) {
+    writeAll(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+}
+
+static void testJsonBodyStillUtf8() {
+    LocalHttpServer server(handleJsonPost);
+    DroverHttpSessions *sessions = [DroverHttpSessions new];
+    NSData *body = [@"{\"email\":\"ada@example.com\"}" dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *error = nil;
+    DroverHttpHead *head = [sessions open:@"json"
+                                      url:[origin(server.port) stringByAppendingString:@"/api/session"]
+                                   method:@"POST"
+                                  headers:@{@"Content-Type" : @"application/json"}
+                                     body:body
+                                    error:&error];
+    expect(error == nil && head.status == 200, "json post opened");
+    expect(readAll(sessions, @"json").length == 2, "json post reply");
+    [sessions close];
+    std::lock_guard<std::mutex> lock(server.mutex);
+    expect(server.bodies.size() == 1 && server.bodies[0] == "{\"email\":\"ada@example.com\"}", "json body stays UTF-8");
+}
+
+static void testBinaryRedirectAndCancel() {
+    LocalHttpServer redirect(handleRedirect);
+    DroverHttpSessions *sessions = [DroverHttpSessions new];
+    NSData *payload = [NSData dataWithBytes:kBinaryPayload length:sizeof(kBinaryPayload)];
+    NSError *error = nil;
+    DroverHttpHead *head = [sessions open:@"bin-redir"
+                                      url:[origin(redirect.port) stringByAppendingString:@"/api/upload"]
+                                   method:@"POST"
+                                  headers:@{@"Content-Type" : @"application/octet-stream"}
+                                     body:payload
+                                    error:&error];
+    expect(error == nil && head.status == 302, "binary upload redirect status is returned");
+    [sessions close];
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    {
+        std::lock_guard<std::mutex> lock(redirect.mutex);
+        expect(redirect.requests.size() == 1, "binary upload redirect is not followed");
+    }
+
+    LocalHttpServer held(handleHold);
+    sessions = [DroverHttpSessions new];
+    std::atomic<bool> cancelled{false};
+    std::thread worker([&] {
+        NSError *openError = nil;
+        DroverHttpHead *opened = [sessions open:@"bin-held"
+                                            url:[origin(held.port) stringByAppendingString:@"/api/upload"]
+                                         method:@"POST"
+                                        headers:@{@"Authorization" : @"Bearer secret-token"}
+                                           body:payload
+                                          error:&openError];
+        cancelled = opened == nil && [openError.localizedDescription isEqualToString:DroverHttpCancelledMessage];
+        expect(![openError.localizedDescription containsString:@"secret"], "cancel error hides the bearer");
+    });
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        std::lock_guard<std::mutex> lock(held.mutex);
+        if (!held.requests.empty()) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    [sessions cancel:@"bin-held"];
+    worker.join();
+    expect(cancelled.load(), "cancel stops a binary upload before headers");
+    [sessions close];
+}
+
+static void testOversizedBinaryRefused() {
+    DroverHttpSessions *sessions = [DroverHttpSessions new];
+    NSMutableData *huge = [NSMutableData dataWithLength:DroverHttpMaxBodyBytes + 1];
+    NSError *error = nil;
+    DroverHttpHead *head = [sessions open:@"huge"
+                                      url:@"http://127.0.0.1:9/api/upload"
+                                   method:@"POST"
+                                  headers:@{}
+                                     body:huge
+                                    error:&error];
+    expect(head == nil && [error.localizedDescription isEqualToString:DroverHttpOpenFailedMessage], "oversized body refused");
+    [sessions close];
+}
+
 int main() {
     @autoreleasepool {
         testSplitCookies();
@@ -460,6 +653,10 @@ int main() {
         testEarlyCancel();
         testBoundedReads();
         testFailClosed();
+        testBinaryFidelity();
+        testJsonBodyStillUtf8();
+        testBinaryRedirectAndCancel();
+        testOversizedBinaryRefused();
         if (failures == 0) {
             fprintf(stdout, "DroverHttpCheck passed\n");
             return 0;

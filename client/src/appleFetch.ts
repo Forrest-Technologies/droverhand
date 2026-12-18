@@ -7,6 +7,7 @@ export type AppleStreamingNative = {
         method: string
         headers: Record<string, string>
         body?: string
+        bodyBase64?: string
     }): Promise<{
         id: string
         status: number
@@ -46,12 +47,32 @@ export function appleHttpNative(): AppleStreamingNative | undefined {
 /** Fetch port for ClientOptions.fetch. Fails closed when the Apple streaming module is missing. */
 export const appleFetch: FetchLike = async (url, init) => createAppleStreamingFetch(appleHttpNative())(url, init)
 
+export type AppleHttpInit = {
+    method: string
+    headers: Headers
+    body?: string
+    bodyBase64?: string
+    redirect: 'manual'
+    credentials: 'include' | 'omit'
+    signal: AbortSignal
+}
+
 export function createAppleStreamingFetch(native: AppleStreamingNative | undefined): FetchLike {
+    const send = createAppleNativeFetch(native)
+    return (url, init) => send(url, init)
+}
+
+export function createAppleNativeFetch(
+    native: AppleStreamingNative | undefined,
+): (url: string, init: AppleHttpInit) => Promise<FetchResponse> {
     if (typeof native?.open !== 'function' || typeof native.read !== 'function' || typeof native.cancel !== 'function') {
         throw new Error(unavailable)
     }
     let nextId = 0
     return async (url, init) => {
+        if (init.body != null && init.bodyBase64 != null) {
+            throw new Error('The request could not be sent.')
+        }
         nextId += 1
         const id = `drover-http-${nextId}`
         const headers: Record<string, string> = {}
@@ -78,6 +99,7 @@ export function createAppleStreamingFetch(native: AppleStreamingNative | undefin
                 method: init.method,
                 headers,
                 body: init.body,
+                bodyBase64: init.bodyBase64,
             })
         } catch (error) {
             init.signal.removeEventListener('abort', onAbort)
@@ -178,7 +200,23 @@ function decodeUtf8(bytes: Uint8Array): string {
     return new codec().decode(bytes)
 }
 
-function bytesFromBase64(value: string): Uint8Array {
+export function bytesToBase64(bytes: Uint8Array): string {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+    let out = ''
+    for (let index = 0; index < bytes.byteLength; index += 3) {
+        const a = bytes[index] ?? 0
+        const b = bytes[index + 1]
+        const c = bytes[index + 2]
+        const triple = (a << 16) | ((b ?? 0) << 8) | (c ?? 0)
+        out += alphabet[(triple >> 18) & 63]
+        out += alphabet[(triple >> 12) & 63]
+        out += b === undefined ? '=' : alphabet[(triple >> 6) & 63]
+        out += c === undefined ? '=' : alphabet[triple & 63]
+    }
+    return out
+}
+
+export function bytesFromBase64(value: string): Uint8Array {
     if (value.length === 0) return new Uint8Array()
     if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
         throw new Error('The response could not be read.')

@@ -135,11 +135,11 @@ A handle is bound to the origin, account, space, and generation that accepted it
 
 ## Apple files
 
-The Apple development host compiles `client/apple/Files/DroverFiles.mm` and passes `createAppleFileOperations(NativeModules.DroverFiles)` as `files`.
+The Apple development host compiles `client/apple/Files/DroverFiles.mm` and passes `createAppleFileOperations(NativeModules.DroverFiles)` as `files`. It also passes `appleAttachmentFetch` so upload and download bytes stay binary. `appleFetch` remains the JSON and SSE port and still accepts only string bodies.
 
 ## Gaps
 
 - Android live entry does not yet pass `files` or a binary upload body. Sample fixture `attach` is unchanged.
-- Apple HTTP still needs a binary upload adapter.
+- Apple uploads use `appleAttachmentFetch`, which sends exact bytes through `DroverHttp` and does not cast `appleFetch` to a binary platform fetch.
 - Browser drop and paste still need a host `files.pick` (or a drop path that returns a handle).
 - `choosePortrait`, project files, and `picture` stay on the pilot gateway.
