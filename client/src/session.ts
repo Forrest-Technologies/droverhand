@@ -1,6 +1,14 @@
 import { cookieJar, type CookieJar } from './cookies.ts'
 import { ApiError, openHttp, sendHttp, type FetchLike, type HttpResult } from './http.ts'
 import { parseOrigin } from './origin.ts'
+import {
+    assertHold,
+    captureHold,
+    originKey,
+    pageOriginOf,
+    parseStoredOrigin,
+    type SessionScope,
+} from './sessionScope.ts'
 
 export type SecretStore = {
     get(key: string): Promise<string | null>
@@ -25,17 +33,29 @@ export type ClientOptions = {
     readAntiforgery?: (origin: string) => string | null
     now?: () => number
     timeoutMs?: number
+    /** Browser page origin. When omitted, `location.origin` is used when it exists. */
+    pageOrigin?: string
+}
+
+export type SessionAuthorization = {
+    bearer: string | null
+    cookie: string | null
+    antiforgery: string | null
+    credentials: 'include' | 'omit'
 }
 
 type Access = { origin: string; token: string; expiresAt: number }
 
 const refreshSkewMs = 30_000
 const antiforgeryCookie = 'XSRF-TOKEN'
+const browserLocked = 'The browser stays on this server.'
 
 /** Same key NativeSession writes: the origin's absolute URI, with its trailing slash. */
 export function refreshKey(origin: string): string {
     return `drover.native.refresh:${origin}/`
 }
+
+export { originKey }
 
 export function memoryStore(): SecretStore {
     const values = new Map<string, string>()
@@ -59,11 +79,14 @@ export function createSession(options: ClientOptions) {
     const jar: CookieJar = cookieJar()
     const memory = new Map<string, string>()
     const resets = new Set<() => void>()
-    let origin: string | null = null
+    const lockedOrigin = options.mode === 'browser' ? pageOriginOf(options.pageOrigin) : null
+    let origin: string | null = lockedOrigin
     let access: Access | null = null
     let person: WireSession | null = null
     let spaceId: string | null = null
     let generation = 0
+    let addressLoad = 0
+    let authEpoch = 0
     const volatile = new Set<string>()
     let refreshing: { origin: string; promise: Promise<string | null> } | null = null
 
@@ -77,42 +100,87 @@ export function createSession(options: ClientOptions) {
         notify()
     }
 
+    function snapshot() {
+        return { origin, person, spaceId, generation }
+    }
+
     function changed(current: string) {
         if (origin !== current) throw new Error('The server changed before the request was sent.')
+    }
+
+    function holdNow() {
+        const hold = captureHold(snapshot())
+        if (!hold) throw new Error('Choose a server first.')
+        return hold
+    }
+
+    function checkHold(hold: ReturnType<typeof holdNow>) {
+        assertHold(snapshot(), hold)
+    }
+
+    async function readStore(key: string, failed: string): Promise<string | null> {
+        if (!options.store) return null
+        try {
+            return await options.store.get(key)
+        } catch {
+            throw new Error(failed)
+        }
+    }
+
+    async function writeStore(key: string, value: string): Promise<boolean> {
+        if (!options.store) return false
+        try {
+            await options.store.set(key, value)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    async function removeStore(key: string) {
+        if (!options.store) return
+        try {
+            await options.store.remove(key)
+        } catch {
+            // The sign-out still stands. The next restore reports a keychain that cannot be read.
+        }
     }
 
     async function readRefresh(current: string): Promise<string | null> {
         const remembered = memory.get(current)
         if (remembered) return remembered
-        if (!options.store) return null
-        try {
-            return await options.store.get(refreshKey(current))
-        } catch {
-            throw new Error('The device could not read the saved DroverHand session.')
-        }
+        return readStore(refreshKey(current), 'The device could not read the saved DroverHand session.')
     }
 
     async function saveRefresh(current: string, token: string) {
         memory.set(current, token)
         if (!options.store) return
-        try {
-            await options.store.set(refreshKey(current), token)
-            volatile.delete(current)
-        } catch {
-            volatile.add(current)
-        }
+        if (await writeStore(refreshKey(current), token)) volatile.delete(current)
+        else volatile.add(current)
     }
 
     async function forget(current: string) {
         memory.delete(current)
         volatile.delete(current)
         if (access?.origin === current) access = null
-        if (!options.store) return
+        await removeStore(refreshKey(current))
+    }
+
+    async function rememberOrigin(current: string) {
+        if (options.mode !== 'device') return
+        await writeStore(originKey(), current)
+    }
+
+    async function forgetOrigin(current: string) {
+        if (options.mode !== 'device' || !options.store) return
+        let saved: string | null = null
         try {
-            await options.store.remove(refreshKey(current))
+            saved = parseStoredOrigin(await readStore(originKey(), 'The device could not read the saved DroverHand session.'))
         } catch {
-            // The sign-out still stands. The next restore reports a keychain that cannot be read.
+            saved = null
         }
+        if (saved && saved !== current) return
+        await removeStore(originKey())
     }
 
     function tokenOf(current: string): string | null {
@@ -126,10 +194,15 @@ export function createSession(options: ClientOptions) {
         body: unknown,
         anonymous: boolean,
         bare = false,
+        hold = false,
+        pin = false,
     ): Promise<HttpResult> {
+        const stamp = hold ? holdNow() : null
         const bearer = anonymous ? null : await authorization(current)
-        changed(current)
-        const antiforgery = bare ? null : await ensureAntiforgery(current, bearer, method)
+        if (!pin) changed(current)
+        if (stamp) checkHold(stamp)
+        const antiforgery = bare ? null : await ensureAntiforgery(current, bearer, method, pin)
+        if (stamp) checkHold(stamp)
         const result = await sendHttp({
             origin: current,
             path,
@@ -143,19 +216,21 @@ export function createSession(options: ClientOptions) {
             timeoutMs,
         })
         for (const cookie of result.cookies) jar.store(current, cookie)
+        if (!pin) changed(current)
+        if (stamp) checkHold(stamp)
         return result
     }
 
-    async function issue(current: string) {
-        const result = await raw('GET', current, '/api/antiforgery', undefined, true)
+    async function issue(current: string, pin = false) {
+        const result = await raw('GET', current, '/api/antiforgery', undefined, true, false, false, pin)
         if (!tokenOf(current) && result.cookies.length === 0 && !options.readAntiforgery?.(current)) {
             throw new Error('DroverHand did not issue a request token.')
         }
     }
 
-    async function ensureAntiforgery(current: string, bearer: string | null, method: string): Promise<string | null> {
+    async function ensureAntiforgery(current: string, bearer: string | null, method: string, pin = false): Promise<string | null> {
         if (bearer || method === 'GET' || method === 'HEAD') return null
-        if (!tokenOf(current)) await issue(current)
+        if (!tokenOf(current)) await issue(current, pin)
         const token = tokenOf(current)
         if (!token) throw new Error('DroverHand did not issue a request token.')
         return token
@@ -176,15 +251,17 @@ export function createSession(options: ClientOptions) {
     }
 
     async function refresh(current: string): Promise<string | null> {
+        const stamp = authEpoch
         if (access?.origin === current) access = null
         const refreshToken = await readRefresh(current)
         if (!refreshToken) return null
         try {
-            const result = await raw('POST', current, '/api/native/refresh', { refreshToken }, true, true)
+            const result = await raw('POST', current, '/api/native/refresh', { refreshToken }, true, true, false, true)
             const issued = readTokens(result.value)
             await saveRefresh(current, issued.refreshToken)
             const next = { origin: current, token: issued.accessToken, expiresAt: now() + issued.expiresIn * 1000 }
-            if (origin === current) access = next
+            if (origin === current && stamp === authEpoch) access = next
+            if (stamp !== authEpoch && origin === current) return null
             return next.token
         } catch (error) {
             if (error instanceof ApiError && error.status === 401) {
@@ -208,7 +285,69 @@ export function createSession(options: ClientOptions) {
         }
     }
 
+    function bindOrigin(next: string) {
+        const parsed = parseOrigin(next)
+        if (options.mode === 'browser') {
+            const locked = lockedOrigin ?? origin
+            if (locked && parsed !== locked) throw new Error(browserLocked)
+        }
+        if (parsed === origin) return
+        addressLoad += 1
+        authEpoch += 1
+        origin = parsed
+        access = null
+        person = null
+        dropScope()
+    }
+
+    async function authorize(scope: SessionScope, method: string): Promise<SessionAuthorization | null> {
+        let wanted: string
+        try {
+            wanted = parseOrigin(scope.origin)
+        } catch {
+            return null
+        }
+        if (wanted !== scope.origin) return null
+        if (origin === wanted) {
+            if (!person) return null
+            if (person.userId !== scope.userId || person.email !== scope.email) return null
+        }
+        const bearer = await authorization(wanted)
+        if (origin === wanted) {
+            if (!person || person.userId !== scope.userId || person.email !== scope.email) return null
+        } else if (options.mode === 'browser') {
+            return null
+        }
+        if (bearer && access && access.origin !== wanted) return null
+        if (options.mode === 'device' && !bearer && origin !== wanted && !jar.header(wanted) && !(await readRefresh(wanted))) {
+            return null
+        }
+        const antiforgery =
+            bearer || method === 'GET' || method === 'HEAD' ? null : await ensureAntiforgery(wanted, bearer, method, origin !== wanted)
+        if (origin === wanted) {
+            if (!person || person.userId !== scope.userId || person.email !== scope.email) return null
+            if (access && access.origin !== wanted) return null
+        } else if (options.mode === 'browser') {
+            return null
+        } else if (bearer && access && access.origin !== wanted) {
+            return null
+        }
+        if (options.mode === 'browser') {
+            if (origin !== wanted) return null
+            return { bearer: null, cookie: null, antiforgery, credentials: 'include' }
+        }
+        return {
+            bearer,
+            cookie: bearer ? null : jar.header(wanted),
+            antiforgery,
+            credentials: 'omit',
+        }
+    }
+
     return {
+        get mode() {
+            return options.mode
+        },
         get origin() {
             return origin
         },
@@ -228,12 +367,24 @@ export function createSession(options: ClientOptions) {
             }
         },
         bind(next: string) {
-            const parsed = parseOrigin(next)
-            if (parsed === origin) return
-            origin = parsed
-            access = null
-            person = null
-            dropScope()
+            bindOrigin(next)
+        },
+        async address(): Promise<string | null> {
+            if (origin) return origin
+            if (options.mode === 'browser') return lockedOrigin
+            const stamp = ++addressLoad
+            let saved: string | null
+            try {
+                saved = parseStoredOrigin(await readStore(originKey(), 'The device could not read the saved DroverHand session.'))
+            } catch (error) {
+                if (stamp !== addressLoad) return origin
+                throw error
+            }
+            if (stamp !== addressLoad) return origin
+            if (!saved) return null
+            if (origin) return origin
+            origin = saved
+            return origin
         },
         useSpace(account: string, space: string) {
             if (!person || !origin) throw new Error('Sign in before continuing.')
@@ -247,81 +398,122 @@ export function createSession(options: ClientOptions) {
             spaceId = space
             notify()
         },
+        cookie(current = origin): string | null {
+            if (!current || options.mode !== 'device') return null
+            if (access?.origin === current) return null
+            return jar.header(current)
+        },
+        authorize,
         async signIn(email: string, password: string): Promise<WireSession> {
             if (!origin) throw new Error('Choose a server first.')
             if (!email.trim() || !password) throw new Error('Enter an email and a password.')
             const current = origin
+            authEpoch += 1
+            const stamp = authEpoch
             await issue(current)
             changed(current)
             const result = await raw('POST', current, '/api/sign-in', { email, password }, true)
             changed(current)
+            if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
             const signed = readSession(result.value)
             let sessionOnly = false
             if (options.mode === 'device') {
                 const exchanged = await exchange(current)
                 changed(current)
+                if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
                 sessionOnly = !exchanged || volatile.has(current)
                 if (exchanged) jar.clear(current)
             }
             person = { ...signed, sessionOnly }
             dropScope()
+            await rememberOrigin(current)
+            if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
             return person
         },
         async restore(): Promise<WireSession | null> {
             if (!origin) throw new Error('Choose a server first.')
             const current = origin
+            const stamp = authEpoch
             try {
                 const result = await raw('GET', current, '/api/session', undefined, false)
                 changed(current)
+                if (stamp !== authEpoch) return null
                 person = { ...readSession(result.value), sessionOnly: options.mode === 'device' && volatile.has(current) }
+                await rememberOrigin(current)
+                if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
                 return person
             } catch (error) {
+                if (stamp !== authEpoch) return null
                 if (!(error instanceof ApiError) || error.status !== 401) throw error
                 if (options.mode === 'device') {
                     const renewed = await authorization(current, access?.token)
-                    if (renewed && origin === current) {
+                    if (renewed && origin === current && stamp === authEpoch) {
                         try {
                             const result = await raw('GET', current, '/api/session', undefined, false)
                             changed(current)
+                            if (stamp !== authEpoch) return null
                             person = { ...readSession(result.value), sessionOnly: volatile.has(current) }
+                            await rememberOrigin(current)
+                            if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
                             return person
                         } catch (retry) {
+                            if (stamp !== authEpoch) return null
                             if (!(retry instanceof ApiError) || retry.status !== 401) throw retry
                         }
                     }
                 }
+                if (stamp !== authEpoch) return null
                 person = null
                 access = null
                 return null
             }
         },
         async signOut() {
-            if (!origin) {
-                person = null
-                access = null
-                dropScope()
-                return
-            }
             const current = origin
-            try {
-                await raw('POST', current, '/api/sign-out', undefined, false)
-            } catch (error) {
-                if (!(error instanceof ApiError && error.status === 401)) throw error
+            const bearer = current && options.mode === 'device' && access?.origin === current ? access.token : null
+            const cookie = current && options.mode === 'device' && !bearer ? jar.header(current) : null
+            let antiforgery: string | null = null
+            if (current && !bearer) {
+                try {
+                    antiforgery = await ensureAntiforgery(current, null, 'POST')
+                } catch {
+                    antiforgery = tokenOf(current)
+                }
             }
+            authEpoch += 1
             access = null
-            if (origin === current) person = null
+            person = null
+            dropScope()
+            if (!current) return
             jar.clear(current)
             await forget(current)
-            if (origin === current) dropScope()
+            await forgetOrigin(current)
+            try {
+                await sendHttp({
+                    origin: current,
+                    path: '/api/sign-out',
+                    method: 'POST',
+                    bearer,
+                    cookie,
+                    antiforgery,
+                    credentials: options.mode === 'browser' ? 'include' : 'omit',
+                    fetch: fetchImpl,
+                    timeoutMs,
+                })
+            } catch {
+                // Local credentials already left, including when the server cannot be reached.
+            }
         },
         async openStream(path: string, lastSeq: number | null, signal: AbortSignal) {
             const current = origin
             if (!current) throw new Error('Choose a server first.')
+            const stamp = holdNow()
             const bearer = await authorization(current)
             changed(current)
+            checkHold(stamp)
             const headers: Record<string, string> = {}
             if (typeof lastSeq === 'number') headers['Last-Event-ID'] = String(lastSeq)
-            return openHttp({
+            const opened = await openHttp({
                 origin: current,
                 path,
                 method: 'GET',
@@ -335,14 +527,23 @@ export function createSession(options: ClientOptions) {
                 signal,
                 stream: true,
             })
+            if (signal.aborted) {
+                opened.release()
+                throw signal.reason instanceof Error ? signal.reason : new Error('The request was cancelled.')
+            }
+            changed(current)
+            checkHold(stamp)
+            return opened
         },
         request(method: string, path: string, body?: unknown) {
             const current = origin
             if (!current) return Promise.reject(new Error('Choose a server first.'))
-            return raw(method, current, path, body, false)
+            return raw(method, current, path, body, false, false, true)
         },
     }
 }
+
+export type Session = ReturnType<typeof createSession>
 
 function readSession(value: unknown): Omit<WireSession, 'sessionOnly'> {
     const record = objectOf(value)
