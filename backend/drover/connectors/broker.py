@@ -20,6 +20,7 @@ from drover.connectors.contracts import (
 from drover.connectors.pictures import receive_picture
 from drover.connectors.previews import MAX_PICTURE_BYTES, ScreenPreviews
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data.wakes import JOB_CHANNEL
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
@@ -165,8 +166,7 @@ class ConnectorBroker:
         self._policy = policy
         self._pool = pool
         self._previews = previews
-        self._condition = asyncio.Condition()
-        self._generation = 0
+        self._wakes = pool.job_wakes
         self._outputs: dict[UUID, list[tuple[str, str]]] = defaultdict(list)
         self._output_bytes: dict[UUID, int] = defaultdict(int)
         self._truncated: set[UUID] = set()
@@ -248,27 +248,26 @@ class ConnectorBroker:
                 unattended,
                 shared,
             )
+            await work.connection.execute("SELECT pg_notify($1,$2)", JOB_CHANNEL, connector_id.hex)
             await work.commit()
-        await self._wake()
+        self._wakes.wake(connector_id)
         return job_id
 
     async def claim(
         self, identity: ConnectorIdentity, *, wait_seconds: float = CLAIM_SECONDS
     ) -> ConnectorJobAssignment | None:
         deadline = asyncio.get_running_loop().time() + max(wait_seconds, 0)
-        while True:
-            generation = self._generation
-            claimed = await self._try_claim(identity)
-            if claimed is not None:
-                return claimed
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                return None
-            async with self._condition:
-                if generation != self._generation:
-                    continue
+        async with self._wakes.listen(identity.connector_id, remote=wait_seconds > 0) as wake:
+            while True:
+                wake.clear()
+                claimed = await self._try_claim(identity)
+                if claimed is not None:
+                    return claimed
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    return None
                 try:
-                    await asyncio.wait_for(self._condition.wait(), min(remaining, 5.0))
+                    await asyncio.wait_for(wake.wait(), min(remaining, 5.0))
                 except TimeoutError:
                     pass
 
@@ -312,9 +311,10 @@ class ConnectorBroker:
                 )
             ):
                 await work.connection.execute("DELETE FROM connector_jobs WHERE id=$1", job_id)
+                await work.connection.execute("SELECT pg_notify($1,$2)", JOB_CHANNEL, job_id.hex)
                 await work.commit()
                 self._clear_output(job_id)
-                await self._wake()
+                self._wakes.wake(job_id)
                 return True
             await work.connection.execute(
                 "UPDATE connector_jobs SET lease_expires_at=$1 WHERE id=$2",
@@ -393,6 +393,7 @@ class ConnectorBroker:
                 job_id,
             )
             await self._touch(work.connection, identity.connector_id, datetime.now(UTC))
+            await work.connection.execute("SELECT pg_notify($1,$2)", JOB_CHANNEL, job_id.hex)
             await work.commit()
             if request.picture is not None:
                 self._previews.keep(
@@ -403,7 +404,7 @@ class ConnectorBroker:
                     job=job_id,
                 )
         self._clear_output(job_id)
-        await self._wake()
+        self._wakes.wake(job_id)
 
     async def wait_result(
         self,
@@ -413,10 +414,21 @@ class ConnectorBroker:
         *,
         timeout_seconds: float = 90.0,
     ) -> JobResult | None:
+        async with self._wakes.listen(job_id, remote=timeout_seconds > 0) as wake:
+            return await self._poll_result(space_id, user_id, job_id, timeout_seconds, wake)
+
+    async def _poll_result(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        job_id: UUID,
+        timeout_seconds: float,
+        wake: asyncio.Event,
+    ) -> JobResult | None:
         try:
             deadline = asyncio.get_running_loop().time() + max(timeout_seconds, 0)
             while True:
-                generation = self._generation
+                wake.clear()
                 async with self._scope(space_id, user_id).begin() as work:
                     # Polling must not lock pending work. A connector claims with SKIP LOCKED.
                     # Only the transaction consuming the completed result can return its payload.
@@ -462,20 +474,17 @@ class ConnectorBroker:
                             "DELETE FROM connector_jobs WHERE id=$1", job_id
                         )
                         await work.commit()
-                    await self._wake()
+                    self._wakes.wake(job_id)
                     return None
-                async with self._condition:
-                    if generation != self._generation:
-                        continue
-                    try:
-                        await asyncio.wait_for(self._condition.wait(), min(remaining, 5.0))
-                    except TimeoutError:
-                        pass
+                try:
+                    await asyncio.wait_for(wake.wait(), min(remaining, 5.0))
+                except TimeoutError:
+                    pass
         except asyncio.CancelledError:
             async with self._scope(space_id, user_id).begin() as work:
                 await work.connection.execute("DELETE FROM connector_jobs WHERE id=$1", job_id)
                 await work.commit()
-            await self._wake()
+            self._wakes.wake(job_id)
             raise
         finally:
             self._clear_output(job_id)
@@ -630,11 +639,6 @@ class ConnectorBroker:
             connector_id,
             now - timedelta(seconds=20),
         )
-
-    async def _wake(self) -> None:
-        async with self._condition:
-            self._generation += 1
-            self._condition.notify_all()
 
     @staticmethod
     def _assignment(row: asyncpg.Record) -> ConnectorJobAssignment:

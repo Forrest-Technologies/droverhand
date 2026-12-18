@@ -894,3 +894,48 @@ async def test_result_poll_does_not_hide_queued_job_from_claim(
     monkeypatch.setattr(TenantWork, "commit", before_commit)
     assert await broker.wait_result(seed.space, seed.owner, job, timeout_seconds=0) is None
     assert checked
+
+
+async def test_connector_wakes_cross_independent_listeners_without_broadcasting(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    paired, _ = await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
+    worker_pool = DatabasePool(app_pool.raw_pool)
+    producer = ConnectorBroker(worker_pool, ScreenPreviews())
+    relay = ConnectorBroker(app_pool, ScreenPreviews())
+    connector = paired.identity.connector_id
+    async with (
+        app_pool.job_wakes.listen(connector, remote=True) as queued,
+        app_pool.job_wakes.listen(uuid4(), remote=True) as unrelated,
+    ):
+        job = await producer.queue(
+            seed.space,
+            seed.owner,
+            connector,
+            seed.call,
+            "screen_look",
+            {"treeOnly": True},
+            bot_id=seed.bot,
+        )
+        await asyncio.wait_for(queued.wait(), 2)
+        assert not unrelated.is_set()
+        assignment = await relay.claim(paired.identity, wait_seconds=0)
+        assert assignment is not None
+        async with worker_pool.job_wakes.listen(job, remote=True) as done:
+            await relay.result(
+                paired.identity,
+                job,
+                ConnectorJobResultRequest(claimId=assignment.claimId, result={"tree": "ready"}),
+            )
+            await asyncio.wait_for(done.wait(), 2)
+            assert not unrelated.is_set()
+            result = await producer.wait_result(seed.space, seed.owner, job, timeout_seconds=0)
+            assert result is not None and result.result == {"tree": "ready"}
+    assert app_pool.raw_pool.get_idle_size() == app_pool.raw_pool.get_size()

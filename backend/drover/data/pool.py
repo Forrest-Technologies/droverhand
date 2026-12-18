@@ -7,12 +7,15 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 
+from drover.data.wakes import JobWakes
+
 
 class DatabasePool:
     """Own a bounded pool without exposing its connection string after startup."""
 
     def __init__(self, pool: asyncpg.Pool[asyncpg.Record]) -> None:
         self._pool = pool
+        self.job_wakes = JobWakes(pool)
 
     @classmethod
     async def open(

@@ -41,3 +41,11 @@ This is one initial state. It does not cover writes, negative cases, streaming,
 provider calls, or latency. The default suite separately checks successful HTTP
 exchanges against the exported contracts. Its coverage report counts route
 observations by status. A refusal proves only the refusal case.
+
+## API and worker relays
+
+The worker queues connector jobs in PostgreSQL. The API claims and completes them. Each process shares one on-demand listener per database pool when the pool has at least four connections. Notifications carry only a connector ID or a job ID. Every wake causes a new tenant-scoped database read. A missing notification, or a smaller pool, falls back to polling at most five seconds apart during a wait. The worker consumes a finished result atomically. Polls leave pending rows available to concurrent claims.
+
+For connector screenshots and cellular calls, run the API and worker under the same service UID. Mount a shared private runtime directory owned by that UID with mode `0700`. Set both processes to the same absolute paths, for example `DROVER_PICTURE_SOCKET=/run/drover/pictures.sock` and `DROVER_CELLULAR_SOCKET=/run/drover/cellular.sock`. Use distinct paths under 100 bytes. The API owns the listeners with mode `0600`. Allow one API listener per path. A different API replica cannot serve frames held in another process.
+
+Pictures stay in API memory for up to ten minutes with a 4 MiB limit per frame and 64 MiB total. The worker must match the space, user, tool call and connector job. The database result identifies picture availability without carrying the frame. Without the relay the worker cannot retrieve a remote frame. Cellular calls additionally require a vault and enabled phone policy.
