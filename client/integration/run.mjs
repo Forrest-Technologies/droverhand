@@ -68,7 +68,7 @@ async function main() {
     })
     await waitForReady(origin, owned.server)
     const setupCode = await waitForSetupCode(serverLog)
-    await seedSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
+    const connection = await seedSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
 
     const store = memoryStore()
     const request = createApiTransport({ mode: 'device', store })
@@ -86,6 +86,7 @@ async function main() {
     check(again?.account === sampleEmail, 'session restore account', sampleEmail, again?.account)
     evidence.push('session restore returned the sample account')
 
+    await exerciseEditor(request, scope, connection)
     const bots = await request('bots', scope)
     const bot = bots.find((item) => item.name === sampleBot)
     check(Boolean(bot), 'sample bot listed', sampleBot, bots.map((item) => item.name).join(', ') || '(none)')
@@ -208,17 +209,29 @@ async function seedSampleSpace(origin, setupCode, password, modelBaseUrl) {
     })
     check(refreshed.status === 200, 'model refresh status', 200, refreshed.status, refreshed.value)
 
-    const bot = await call(origin, 'POST', `/api/spaces/${space}/bots`, {
-        bearer,
-        body: {
-            name: sampleBot,
-            instructions: 'Reply with the sample text only.',
-            modelConnectionId: connectionId,
-            model: sampleModelId,
-        },
+    return connectionId
+}
+
+async function exerciseEditor(request, scope, connection) {
+    const connections = await request('connections', scope)
+    check(connections.some(item => item.id === connection), 'listed sample connection', true)
+    const catalog = await request('catalog', { ...scope, connection })
+    check(catalog.some(item => item.model === sampleModelId), 'listed sample model', true)
+    const policy = await request('approvals', scope)
+    check(policy.levels.some(level => level.allowed), 'available approval level', true)
+    const made = await request('makeBot', {
+        ...scope, key: await request('newBot', scope), name: sampleBot,
+        connection, model: sampleModelId, instructions: 'Sample initial instructions.',
     })
-    check(bot.status === 201, 'bot create status', 201, bot.status, bot.value)
-    evidence.push(`seeded sample account, connection ${connectionId}, bot ${bot.value.id}`)
+    const target = { ...scope, bot: made.summary.id }
+    const { saved } = await request('definition', target)
+    const instructions = 'Reply with the sample text only.'
+    await request('updateBot', { ...target, saved, instructions })
+    const reloaded = await request('definition', target)
+    check(reloaded.instructions === instructions, 'saved instructions', instructions, reloaded.instructions)
+    check(reloaded.modelConnectionId === connection, 'preserved connection', connection, reloaded.modelConnectionId)
+    check(reloaded.model === sampleModelId, 'preserved model', sampleModelId, reloaded.model)
+    evidence.push('created, edited and reloaded the sample bot through the shared client')
 }
 
 async function issueAntiforgery(origin, jar) {

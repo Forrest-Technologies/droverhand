@@ -38,7 +38,7 @@ Through `createApiTransport` in device mode:
 9. Marking the thread seen
 10. Sign-out, after which restore returns no session
 
-Setup, the model connection, and the bot are created with the HTTP API, because those actions are not on `createApiTransport`. The daily-chat checks themselves go through the shared transport.
+Only initial setup and model connection provisioning use direct HTTP. Before opening chat, the shared transport lists connections, checks catalog and approval choices, creates a bot, edits its instructions and reloads it to verify the instructions, model and connection.
 
 ## Failures and cleanup
 
@@ -51,5 +51,5 @@ Cleanup always runs: the server process, the sample model, the named PostgreSQL 
 - Browser-mode cookies and antiforgery as a page would send them
 - Native device hosts, push, and live calls
 - A second space, a second account, or tenant isolation
-- Attachments, cancellation, and bot-definition actions
+- Attachments, cancellation, and bot lifecycle actions such as pause or move
 - Production wiring of `createApiTransport` into `index.js` (that stays until #1844)
