@@ -116,6 +116,9 @@ class AgentRuntime:
                         if decision is not None and decision.verdict == "refuse":
                             automatic.append(ApprovalResponse(event.request_id, False))
                             continue
+                        if decision is not None and decision.reuse_consent:
+                            automatic.append(ApprovalResponse(event.request_id, True))
+                            continue
                         waiting = True
                     yield event
             if not automatic:

@@ -67,6 +67,16 @@ async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
         seed.run,
     )
     paired, _ = await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
+    await database.execute(
+        """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,
+           audience_user_id,approved_by,scope) VALUES($1,$2,$3,$4,$5,$5,$6)""",
+        seed.space,
+        paired.identity.connector_id,
+        seed.thread,
+        seed.bot,
+        seed.owner,
+        "screen",
+    )
     claim = Claim(
         seed.run, seed.space, seed.owner, "worker-1", 1, seed.thread, seed.bot, seed.owner
     )

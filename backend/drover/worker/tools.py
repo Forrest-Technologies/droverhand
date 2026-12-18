@@ -21,6 +21,7 @@ from drover.agents import (
 from drover.agents.governance import ChildWaiting, JsonValue
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
+from drover.connectors import consent
 from drover.connectors.pilot_plan import PilotPlanError
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.judge import judgments
@@ -267,7 +268,7 @@ class Governor:
                     g.model_name,
                     g.tool.description,
                     g.tool.inputSchema,
-                    g.effect == "ask",
+                    g.effect == "ask" or consent.scope_of(g.tool.name) is not None,
                 )
                 for g in grants.values()
             ]
@@ -294,7 +295,7 @@ class Governor:
             )
             if not self.service or not rules.judgments_due(subject):
                 decision = await tool_rule(work, self.claim, rules, grant.tool, args)
-                return self.verdict(decision)
+                return await self._resolve(work, grant, request, decision)
         scores = await judgments(self.service, rules, subject)
         async with self.claim.begin(self.pool) as work:
             if (await self.grants(work)).get(request.tool_name) != grant:
@@ -303,7 +304,7 @@ class Governor:
             if live.rules != rules.rules:
                 return denied
             decision = await tool_rule(work, self.claim, rules, grant.tool, args, scores=scores)
-            verdict = self.verdict(decision)
+            verdict = await self._resolve(work, grant, request, decision)
             if verdict.verdict == "run":
                 encoded = json.dumps(
                     dict(verdict.arguments if verdict.arguments is not None else args),
@@ -312,6 +313,31 @@ class Governor:
                 )
                 self.scores[request.call_id] = (grant.model_name, encoded, live.rules, scores)
             return verdict
+
+    async def _resolve(
+        self,
+        work: TenantWork,
+        grant: Grant,
+        request: ToolCallRequest,
+        decision: RuleDecision | None,
+    ) -> ToolCallDecision:
+        verdict = self.verdict(decision)
+        if grant.remote_name or not consent.scope_of(grant.tool.name) or verdict.verdict != "run":
+            return verdict
+        args = dict(request.arguments if verdict.arguments is None else verdict.arguments)
+        computer = await consent.resolve(work, self.claim.run, grant.tool.name, args)
+        if not computer or (computer.routine and grant.effect != "allow"):
+            return ToolCallDecision(
+                "refuse", "No allowed connected computer can run this call.", {}
+            )
+        args["computer"] = computer.name
+        return ToolCallDecision(
+            "run",
+            arguments=args,
+            reuse_consent=computer.allowed
+            and grant.effect == "allow"
+            and not (decision and decision.effect == "ask"),
+        )
 
     @staticmethod
     def verdict(decision: RuleDecision | None) -> ToolCallDecision:
@@ -372,7 +398,14 @@ class Governor:
                 "SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread
             )
             grant = (await self.grants(work)).get(event.tool_name)
-            if not grant or grant.effect != "ask":
+            details = None
+            if grant and not grant.remote_name and consent.scope_of(grant.tool.name):
+                arguments = json.loads(event.arguments)
+                target = await consent.resolve(work, c.run, grant.tool.name, arguments)
+                if not target or target.routine or arguments.get("computer") != target.name:
+                    raise ValueError("The requested computer changed before approval")
+                details = target.details()
+            elif not grant or grant.effect != "ask":
                 raise ValueError("Grant changed during approval")
             if await work.connection.fetchval(
                 "SELECT true FROM tool_calls WHERE run_id=$1 AND (model_call_id=$2 OR approval_request_id=$3)",
@@ -404,7 +437,7 @@ class Governor:
                     "toolCallId": row["id"],
                     "requestId": event.request_id,
                     "callId": event.call_id,
-                    "details": None,
+                    "details": details,
                 },
             )
             await work.commit()
@@ -442,6 +475,15 @@ class Governor:
                 )
             ):
                 return refused
+            local = not grant.remote_name and consent.scope_of(grant.tool.name) is not None
+            if local:
+                target = await consent.resolve(work, c.run, grant.tool.name, request.arguments)
+                if (
+                    not target
+                    or not target.allowed
+                    or request.arguments.get("computer") != target.name
+                ):
+                    return refused
             args = json.dumps(dict(request.arguments), allow_nan=False)
             row = await db.fetchrow(
                 """SELECT *,arguments=$3::jsonb AS same_args FROM tool_calls
@@ -478,7 +520,9 @@ class Governor:
                     and not row["cleared_at"]
                 ):
                     return refused
-            elif grant.effect == "allow" and not request.approved:
+            elif grant.effect == "allow" and (
+                not request.approved or (local and not (decision and decision.effect == "ask"))
+            ):
                 row = await self._record(work, grant, request.call_id, args, None)
             else:
                 return refused

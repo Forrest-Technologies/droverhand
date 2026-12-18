@@ -13,6 +13,7 @@ from drover.catalog import Builtin, builtins
 from drover.connectors.broker import ConnectorBroker
 from drover.connectors.execution import ConnectorCall, ConnectorExecution
 from drover.connectors.pilot import LocalPilot, PilotContext
+from drover.connectors.pilot_plan import PilotPlanError
 from drover.connectors.previews import ScreenPreviews
 from drover.data import DatabasePool, TenantWork
 from drover.files.settings import FileSettings
@@ -207,7 +208,15 @@ class Remote:
 
             return dial
         if tool.name in LOCAL:
-            run = await c.lock(work)
+            await c.lock(work)
+            root = await work.connection.fetchrow(
+                """SELECT r.trigger,h.audience_user_id FROM runs r JOIN threads h ON h.id=r.thread_id
+                   WHERE r.id=$1 AND r.principal_user_id=$2""",
+                c.root or c.run,
+                c.user,
+            )
+            if not root:
+                raise PilotPlanError("The root conversation is no longer available.")
             if tool.name == "local.pilot":
                 pilot = LocalPilot(
                     self.pool,
@@ -227,8 +236,8 @@ class Remote:
                         call,
                         c.owner,
                         c.attempt,
-                        unattended=run["trigger"] != "message",
-                        shared=c.audience != c.user,
+                        unattended=root["trigger"] != "message",
+                        shared=root["audience_user_id"] != c.user,
                     ),
                     request.arguments,
                 )
@@ -243,8 +252,8 @@ class Remote:
                 call,
                 tool.name,
                 request.arguments,
-                unattended=run["trigger"] != "message",
-                shared=c.audience != c.user,
+                unattended=root["trigger"] != "message",
+                shared=root["audience_user_id"] != c.user,
             )
 
             async def dispatch() -> ToolOutcome:

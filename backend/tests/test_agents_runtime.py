@@ -414,3 +414,28 @@ async def test_duplicate_tool_names_fail_before_a_model_call() -> None:
         await _collect(AgentRuntime(), request, client, _Governor(), MemorySessionStore())
 
     assert client.requests == []
+
+
+async def test_reusable_consent_invokes_only_the_bound_call_without_another_card() -> None:
+    client = _ScriptedChatClient(
+        [
+            [Content.from_function_call("call-1", "lookup", arguments={"query": "requested"})],
+            [Content.from_text("Finished.")],
+        ]
+    )
+    governor = _Governor(
+        decisions={
+            "lookup": ToolCallDecision("run", arguments={"query": "bound"}, reuse_consent=True)
+        }
+    )
+    events = await _collect(
+        AgentRuntime(),
+        _request(tools=[_tool(requires_approval=True)]),
+        client,
+        governor,
+        MemorySessionStore(),
+    )
+    assert not any(isinstance(event, ApprovalRequested) for event in events)
+    assert len(governor.invoked) == 1
+    assert governor.invoked[0].arguments == {"query": "bound"}
+    assert events[-1] == RunFinished("completed")

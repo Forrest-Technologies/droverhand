@@ -705,6 +705,16 @@ async def test_authorized_local_call_runs_through_broker_without_holding_databas
     await database.execute(
         "UPDATE tool_calls SET status='running',tool_name='local.run' WHERE id=$1", seed.call
     )
+    await database.execute(
+        """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,
+           audience_user_id,approved_by,scope) VALUES($1,$2,$3,$4,$5,$5,$6)""",
+        seed.space,
+        paired.identity.connector_id,
+        seed.thread,
+        seed.bot,
+        seed.owner,
+        "folder",
+    )
     execution = ConnectorExecution(app_pool, broker)
     pending = asyncio.create_task(
         execution.execute(

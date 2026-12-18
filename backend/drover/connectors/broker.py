@@ -11,6 +11,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.connectors import consent
 from drover.connectors.auth import ConnectorIdentity
 from drover.connectors.contracts import (
     ConnectorJobAssignment,
@@ -564,7 +565,7 @@ class ConnectorBroker:
         only_chosen_bots: bool,
     ) -> bool:
         authority = await connection.fetchrow(
-            """SELECT c.status call_status,r.status run_status,r.cancel_requested_at,
+            """SELECT c.status call_status,c.tool_name,c.run_id,c.arguments,r.status run_status,r.cancel_requested_at,
                       root.status root_status,root.cancel_requested_at root_cancel_requested_at,
                       r.lease_owner,r.lease_expires_at,
                       EXISTS(SELECT 1 FROM effective_grants(r.bot_id) g
@@ -587,6 +588,15 @@ class ConnectorBroker:
             only_chosen_bots,
             self._policy.enabled("AllowScreenPilot"),
         )
+        if authority and consent.scope_of(authority["tool_name"]):
+            target = await consent.resolve_connection(
+                connection,
+                authority["run_id"],
+                authority["tool_name"],
+                json.loads(authority["arguments"]),
+            )
+            if not target or target.id != connector_id or not target.allowed:
+                return False
         return bool(
             authority is not None
             and authority["call_status"] == "running"

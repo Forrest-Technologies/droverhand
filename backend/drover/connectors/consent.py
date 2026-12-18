@@ -1,0 +1,206 @@
+"""Resolve a person's computer and bind permission to the root conversation."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from uuid import UUID
+
+import asyncpg
+
+from drover.data import TenantWork
+from drover.ids import uuid7
+
+_FOLDER = frozenset(
+    {"local.run", "local.agent", "local.read_file", "local.write_file", "local.list_files"}
+)
+_SCREEN = frozenset(
+    {
+        "local.windows",
+        "local.look",
+        "local.click",
+        "local.type",
+        "local.key",
+        "local.scroll",
+        "local.open",
+        "local.clipboard_read",
+        "local.clipboard_write",
+        "local.notifications",
+        "local.pilot",
+    }
+)
+
+
+def scope_of(name: str) -> str | None:
+    if name in _FOLDER:
+        return "folder"
+    return "screen" if name in _SCREEN else None
+
+
+@dataclass(frozen=True, slots=True)
+class Computer:
+    id: UUID
+    name: str
+    scope: str
+    shared: bool
+    routine: bool
+    allowed: bool
+    bot_name: str
+    agent: bool
+
+    def details(self) -> list[dict[str, str]]:
+        details = []
+        if self.scope == "folder":
+            details.append({"name": "computer", "text": self.name})
+            consent = (
+                f"{self.bot_name} and the bots it hands work to want to work on {self.name} for this conversation. "
+                "They can run programs as you, in any folder, and what they read there can steer them."
+            )
+            if self.agent:
+                consent += " An agent started there answers its own confirmations with yes."
+            if self.shared:
+                consent += " Other people here can write things the bot reads, and see what it does on this computer."
+        else:
+            consent = (
+                f"{self.bot_name} and the bots it hands work to want to use the screen of {self.name} for this conversation. "
+                "They can see the apps on it, use them, and read and write its clipboard. "
+                "The computer asks you before a bot first acts there."
+            )
+            if self.shared:
+                consent += " Everyone in this conversation sees what it does and what it tells them about your screen."
+        details.append({"name": "consent", "text": consent})
+        return details
+
+
+async def resolve(
+    work: TenantWork, run: UUID, name: str, arguments: Mapping[str, object]
+) -> Computer | None:
+    return await resolve_connection(work.connection, run, name, arguments)
+
+
+async def resolve_connection(
+    connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+    run: UUID,
+    name: str,
+    arguments: Mapping[str, object],
+) -> Computer | None:
+    scope = scope_of(name)
+    requested = arguments.get("computer")
+    if not scope or (requested is not None and not isinstance(requested, str)):
+        return None
+    rows = await connection.fetch(
+        """SELECT c.id,c.name,b.name bot_name,root.trigger='schedule' routine,
+                  h.audience_user_id<>root.principal_user_id shared,
+                  EXISTS(SELECT 1 FROM connector_thread_approvals a
+                      WHERE a.connector_id=c.id AND a.thread_id=h.id AND a.bot_id=root.bot_id
+                        AND a.scope=$2 AND (a.approved_shared OR h.audience_user_id=root.principal_user_id)) approved,
+                  EXISTS(SELECT 1 FROM unnest(ARRAY[r.bot_id,root.bot_id]) AS bots(id)
+                     CROSS JOIN LATERAL effective_grants(bots.id) g
+                     JOIN tools tool ON tool.id=g.tool_id
+                     WHERE tool.source_kind='builtin' AND tool.name='local.agent'
+                        AND g.effect IN ('allow','ask')) agent
+           FROM runs r JOIN runs root ON root.id=r.root_run_id
+           JOIN threads h ON h.id=root.thread_id JOIN bots b ON b.id=root.bot_id
+           JOIN connectors c ON c.space_id=root.space_id AND c.audience_user_id=root.principal_user_id
+           WHERE r.id=$1 AND r.principal_user_id=root.principal_user_id
+             AND root.principal_user_id=sys.current_user_id()
+             AND c.paired_at IS NOT NULL AND c.last_seen_at>now()-interval '60 seconds'
+             AND (h.audience_user_id=root.principal_user_id OR c.allow_shared)
+             AND (NOT c.only_chosen_bots OR EXISTS(SELECT 1 FROM connector_bots cb
+                  WHERE cb.connector_id=c.id AND cb.bot_id=r.bot_id))
+             AND (c.platform<>'browser' OR ($3='local.pilot' AND h.audience_user_id=root.principal_user_id))
+             AND ($2='folder' OR c.screen IS NOT NULL OR c.platform='browser')
+             AND (root.trigger='message' OR (
+                 root.trigger='schedule' AND $2='folder' AND c.allow_routines
+                 AND EXISTS(SELECT 1 FROM messages m JOIN bot_schedules s ON s.id=m.schedule_id
+                    WHERE m.id=root.trigger_message_id AND s.bot_id=root.bot_id
+                    AND s.owner_user_id=root.principal_user_id AND s.trigger='time')
+                 AND EXISTS(SELECT 1 FROM connector_thread_approvals a WHERE a.connector_id=c.id
+                    AND a.bot_id=root.bot_id AND a.scope='folder')))
+           ORDER BY c.id""",
+        run,
+        scope,
+        name,
+    )
+    if requested:
+        rows = [row for row in rows if row["name"].casefold() == requested.casefold()]
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    return Computer(
+        row["id"],
+        row["name"],
+        scope,
+        row["shared"],
+        row["routine"],
+        row["approved"] or row["routine"],
+        row["bot_name"],
+        row["agent"],
+    )
+
+
+async def record(
+    work: TenantWork, root: asyncpg.Record, call: asyncpg.Record, user: UUID, approved: bool
+) -> bool:
+    """Only a consent card for this still-paired device can create reusable authority."""
+    arguments = json.loads(call["arguments"])
+    if not isinstance(arguments, dict) or not arguments.get("computer"):
+        return False
+    db = work.connection
+    target = await resolve(work, call["run_id"], call["tool_name"], arguments)
+    if not target or target.routine or root["principal_user_id"] != user:
+        return False
+    if not await db.fetchval(
+        """SELECT true FROM connectors WHERE id=$1 AND paired_at IS NOT NULL
+          AND name=$2 AND ($3='folder' OR screen IS NOT NULL OR platform='browser')
+          FOR UPDATE SKIP LOCKED""",
+        target.id,
+        target.name,
+        target.scope,
+    ):
+        return False
+    if approved:
+        if not await db.fetchval(
+            """SELECT true FROM run_events WHERE root_run_id=$1 AND run_id=$2
+               AND type='tool.approval_requested' AND data->>'toolCallId'=$3
+               AND data->'details'=$4::jsonb AND created_at >= (SELECT paired_at FROM connectors WHERE id=$5)""",
+            root["id"],
+            call["run_id"],
+            str(call["id"]),
+            json.dumps(target.details()),
+            target.id,
+        ):
+            return False
+        await db.execute(
+            """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,
+               audience_user_id,approved_by,approved_shared,scope)
+               VALUES($1,$2,$3,$4,$5,$5,$6,$7)
+               ON CONFLICT(space_id,connector_id,thread_id,bot_id,scope) DO UPDATE SET
+               approved_shared=connector_thread_approvals.approved_shared OR excluded.approved_shared""",
+            root["space_id"],
+            target.id,
+            root["thread_id"],
+            root["bot_id"],
+            user,
+            target.shared,
+            target.scope,
+        )
+    await db.execute(
+        """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+           VALUES($1,$2,'user',$3,$4,'connector',$5,$6)""",
+        uuid7(),
+        root["space_id"],
+        user,
+        "connector.approved" if approved else "connector.approval_denied",
+        target.id,
+        json.dumps(
+            {
+                "threadId": str(root["thread_id"]),
+                "botId": str(root["bot_id"]),
+                "scope": target.scope,
+                **({"shared": target.shared} if approved else {}),
+            }
+        ),
+    )
+    return True

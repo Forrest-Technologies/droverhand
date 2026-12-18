@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
 
 from drover.accounts.routes import Authentication
+from drover.connectors import consent
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 from drover.ids import uuid7
@@ -94,6 +95,10 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 )
             if not secret and source != "mcp" and name not in ENABLED:
                 raise Problem(409, "This call needs its own decision handler.")
+            if source == "builtin" and consent.scope_of(name):
+                recorded = await consent.record(work, run, call, user, body.approved)
+                if body.approved and not recorded:
+                    raise Problem(409, "The computer or conversation changed. Ask again.")
             result = None
             if secret:
                 # Only the dedicated secret endpoint can type. Never retain free text here.

@@ -43,6 +43,7 @@ class ToolCallDecision:
     verdict: Literal["run", "refuse"]
     reason: str | None = None
     arguments: Mapping[str, JsonValue] | None = None
+    reuse_consent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
