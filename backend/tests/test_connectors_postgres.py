@@ -387,6 +387,9 @@ async def test_job_lease_reclaim_result_preview_and_cross_user_denial(
     ) as client:
         hidden = await client.get(f"/api/spaces/{seed.space}/connectors/screens/{seed.call}")
     assert hidden.status_code == 404
+    async with httpx.AsyncClient(transport=transport, base_url="https://test") as connector:
+        assert (await connector.delete("/api/connector", headers=headers)).status_code == 204
+        assert (await connector.delete("/api/connector", headers=headers)).status_code == 401
 
 
 async def test_fast_use_and_handback_require_authority_and_settle_once(

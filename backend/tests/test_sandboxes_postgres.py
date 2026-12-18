@@ -369,6 +369,10 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert paused.json()["state"] == "paused"
         asleep = await owner_client.post(path + "/screen?wake=false")
         assert asleep.status_code == 409
+        assert (await member_client.post(path + "/resume")).status_code == 403
+        resumed = await owner_client.post(path + "/resume")
+        assert resumed.status_code == 200 and resumed.json()["state"] == "running"
+        assert (await owner_client.post(path + "/pause")).status_code == 200
         screen = await owner_client.post(path + "/screen")
         assert screen.status_code == 200 and screen.headers["content-type"] == "image/png"
         assert screen.headers["cache-control"] == "no-store"
@@ -377,9 +381,13 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert clicked.status_code == 204
         assert provider.inputs == [{"kind": "click", "x": 2, "y": 3, "twice": False}]
         assert (await owner_client.post(path + "/restart")).status_code == 200
+        assert (await member_client.post(path + "/rebuild")).status_code == 403
+        rebuilt = await owner_client.post(path + "/rebuild")
+        assert rebuilt.status_code == 200 and rebuilt.json()["state"] == "running"
+        assert len(provider.created) == 2 and len(provider.destroyed) == 1
         off = await owner_client.post(path + "/turn-off")
         assert off.status_code == 200 and off.json()["state"] == "none"
-        assert len(provider.destroyed) == 1
+        assert len(provider.destroyed) == 2
 
     sandbox = await database.fetchrow(
         "SELECT state,access_secret_id,provider_sandbox_id FROM sandboxes WHERE owner_bot_id=$1",
