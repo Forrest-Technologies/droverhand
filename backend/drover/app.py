@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.responses import PlainTextResponse, Response
 
 from drover.accounts.credentials import Tickets
+from drover.accounts.preferences import preference_routes
 from drover.accounts.routes import Authentication, account_routes
 from drover.accounts.service import Accounts
 from drover.data import (
@@ -74,4 +75,5 @@ def create_app(
     app.include_router(command_routes(auth, pool))
     app.include_router(model_routes(auth, pool, vault))
     app.include_router(catalog_routes(auth, pool))
+    app.include_router(preference_routes(auth, pool))
     return app

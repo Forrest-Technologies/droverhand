@@ -22,6 +22,8 @@ _ACCOUNT_PATHS = frozenset(
         "/api/sign-in",
         "/api/register",
         "/api/account/password",
+        "/api/account/appearance",
+        "/api/account/style",
         "/api/password-reset",
         "/api/native/session",
         "/api/native/refresh",

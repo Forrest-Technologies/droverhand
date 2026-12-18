@@ -127,3 +127,54 @@ async def test_password_and_single_use_recovery(app_pool: DatabasePool) -> None:
     with pytest.raises(Problem):
         await service.redeem_reset(email, code, second)
     assert await service.sign_in(email, third, None)
+
+
+async def test_preferences(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
+    from drover.accounts.service import Accounts
+
+    tickets = Tickets([Fernet.generate_key()])
+    user = await Accounts(app_pool).create_first(
+        f"{uuid4()}@example.test", "Person", secrets.token_urlsafe(24)
+    )
+    space = await database.fetchval("SELECT id FROM spaces")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        base_url="https://localhost",
+        headers={"authorization": "Bearer " + tickets.issue("access", user)},
+    ) as client:
+        look = "/api/account/appearance"
+        assert (await client.get(look)).status_code == 404
+        assert (await client.put(look, json={"themeId": "1", "mode": "light"})).status_code == 400
+        assert (
+            await client.put(look, json={"themeId": "test-theme", "mode": "black"})
+        ).status_code == 204
+        assert (await client.get(look)).json() == {
+            "themeId": "test-theme",
+            "mode": "black",
+            "accent": "theme",
+            "liveness": "trail-ticker",
+        }
+        style = "/api/account/style"
+        assert (await client.put(style, json={"text": "🌻" * 2001})).status_code == 400
+        assert (await client.put(style, json={"text": " Brief "})).status_code == 204
+        assert (await client.get(style)).json() == {"text": "Brief"}
+        assert (await client.put(style, json={})).status_code == 204
+        assert (await client.get(style)).json() == {"text": ""}
+        path = f"/api/spaces/{space}/instructions"
+        secret_text = secrets.token_urlsafe(20)
+        block = {"name": "Example", "text": secret_text}
+        assert (await client.put(path, json={"blocks": [block, block]})).status_code == 400
+        saved = (
+            await client.put(path, json={"blocks": [block], "defaultStyle": "Friendly"})
+        ).json()
+        assert saved["blocks"][0]["id"]
+        assert saved["blocks"][0]["enabled"]
+        assert (await client.get(path)).json() == saved
+        assert secret_text not in await database.fetchval(
+            "SELECT data FROM audit_log WHERE action='space.instructions_changed'"
+        )
+        assert (await client.put(path, json={"blocks": []})).json() == {
+            "defaultStyle": "Friendly",
+            "blocks": [],
+        }
+        assert (await client.put(path, json=saved)).status_code == 400
