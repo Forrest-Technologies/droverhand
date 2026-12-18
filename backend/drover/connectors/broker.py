@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import posixpath
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -50,6 +51,98 @@ _KINDS = frozenset(
         "screen_notifications",
     }
 )
+_SCREEN_KINDS = frozenset(kind for kind in _KINDS if kind.startswith("screen_"))
+
+
+def connector_job_allowed(connector: asyncpg.Record, job: asyncpg.Record) -> bool:
+    """Recheck mutable connector capabilities against one persisted job."""
+    if connector["paired_at"] is None or connector["last_seen_at"] is None:
+        return False
+    if datetime.now(UTC) - connector["last_seen_at"] > timedelta(seconds=60):
+        return False
+    if job["unattended"] and not connector["allow_routines"]:
+        return False
+    if job["shared"] and not connector["allow_shared"]:
+        return False
+    kind = str(job["kind"])
+    request = _json_object(job["request"])
+    if kind == "browser":
+        return connector["platform"] == "browser" and isinstance(request.get("action"), str)
+    if connector["platform"] == "browser":
+        return False
+    if kind in _SCREEN_KINDS:
+        return connector["screen"] is not None
+    folders = _json_list(connector["folders"])
+    if not folders:
+        return False
+    if kind == "agent":
+        agents = [str(item) for item in _json_list(connector["agents"]) if isinstance(item, str)]
+        requested = request.get("agent")
+        if requested is not None and (
+            not isinstance(requested, str)
+            or requested.casefold() not in {agent.casefold() for agent in agents}
+        ):
+            return False
+        if not agents:
+            return False
+        return _folder_allowed(
+            request.get("folder"), folders, str(connector["platform"]), allow_relative=False
+        )
+    if kind == "run":
+        return _folder_allowed(
+            request.get("folder"), folders, str(connector["platform"]), allow_relative=False
+        )
+    if kind in {"read_file", "write_file", "list_files"}:
+        return _folder_allowed(request.get("path"), folders, str(connector["platform"]))
+    return False
+
+
+def _json_object(value: object) -> dict[str, object]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _json_list(value: object) -> list[object]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return []
+    return value if isinstance(value, list) else []
+
+
+def _folder_allowed(
+    value: object, folders: list[object], platform: str, *, allow_relative: bool = True
+) -> bool:
+    available = [item for item in folders if isinstance(item, dict)]
+    if value is None:
+        return bool(available)
+    if not isinstance(value, str) or not value:
+        return False
+    folded = value.casefold()
+    if any(str(item.get("name", "")).casefold() == folded for item in available):
+        return True
+    candidate = value.replace("\\", "/")
+    absolute = candidate.startswith("/") or (
+        len(candidate) >= 3 and candidate[1] == ":" and candidate[2] == "/"
+    )
+    normalized = posixpath.normpath(candidate)
+    if not absolute:
+        return allow_relative and normalized != ".." and not normalized.startswith("../")
+    if platform == "windows":
+        normalized = normalized.casefold()
+    for item in available:
+        root = str(item.get("path", "")).replace("\\", "/")
+        root = posixpath.normpath(root)
+        if platform == "windows":
+            root = root.casefold()
+        if normalized == root or normalized.startswith(f"{root.rstrip('/')}/"):
+            return True
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +261,9 @@ class ConnectorBroker:
     async def heartbeat(self, identity: ConnectorIdentity, job_id: UUID, claim_id: UUID) -> bool:
         async with self._scope(identity.space_id, identity.user_id).begin() as work:
             connector = await work.connection.fetchrow(
-                "SELECT credential_stamp,paired_at,only_chosen_bots FROM connectors WHERE id=$1 FOR UPDATE",
+                """SELECT credential_stamp,paired_at,only_chosen_bots,platform,last_seen_at,
+                          folders,agents,screen,allow_routines,allow_shared
+                     FROM connectors WHERE id=$1 FOR UPDATE""",
                 identity.connector_id,
             )
             if (
@@ -192,7 +287,7 @@ class ConnectorBroker:
                 or job["lease_expires_at"] <= now
             ):
                 raise Problem(409)
-            if not await self._authorized(
+            if not connector_job_allowed(connector, job) or not await self._authorized(
                 work.connection,
                 job["tool_call_id"],
                 identity.connector_id,
@@ -368,7 +463,9 @@ class ConnectorBroker:
         lease = now + LEASE
         async with self._scope(identity.space_id, identity.user_id).begin() as work:
             connector = await work.connection.fetchrow(
-                "SELECT credential_stamp,paired_at,only_chosen_bots FROM connectors WHERE id=$1 FOR UPDATE",
+                """SELECT credential_stamp,paired_at,only_chosen_bots,platform,last_seen_at,
+                          folders,agents,screen,allow_routines,allow_shared
+                     FROM connectors WHERE id=$1 FOR UPDATE""",
                 identity.connector_id,
             )
             if (
@@ -387,7 +484,7 @@ class ConnectorBroker:
                 )
                 if candidate is None:
                     break
-                if not await self._authorized(
+                if not connector_job_allowed(connector, candidate) or not await self._authorized(
                     work.connection,
                     candidate["tool_call_id"],
                     identity.connector_id,
@@ -508,8 +605,10 @@ class ConnectorBroker:
 
     @staticmethod
     def _wire_kind(kind: str, request: object) -> str:
-        if kind == "browser" and isinstance(request, dict) and isinstance(
-            request.get("action"), str
+        if (
+            kind == "browser"
+            and isinstance(request, dict)
+            and isinstance(request.get("action"), str)
         ):
             return "browser"
         if kind == "screen_look" and isinstance(request, dict) and request.get("treeOnly") is True:

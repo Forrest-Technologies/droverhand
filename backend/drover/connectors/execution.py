@@ -157,7 +157,7 @@ class ConnectorExecution:
         if call.shared and not row["allow_shared"]:
             return False
         if call.tool_name == "local.browser":
-            return row["platform"] == "browser"
+            return bool(row["platform"] == "browser")
         if row["platform"] == "browser":
             return False
         if call.tool_name in _SCREEN_TOOLS:
@@ -231,7 +231,9 @@ class ConnectorExecution:
             return ToolOutcome(
                 cast("JsonValue", {"computer": computer.name, "result": result.result})
             )
-        value = dict(result.result) if isinstance(result.result, dict) else {"result": result.result}
+        value = (
+            dict(result.result) if isinstance(result.result, dict) else {"result": result.result}
+        )
         value = {"computer": computer.name, **value}
         if result.truncated:
             value["truncated"] = True

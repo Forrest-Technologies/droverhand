@@ -11,6 +11,7 @@ from uuid import UUID
 import asyncpg
 
 from drover.connectors.auth import ConnectorIdentity
+from drover.connectors.broker import connector_job_allowed
 from drover.connectors.contracts import (
     ConnectorBot,
     ConnectorBotsRequest,
@@ -233,6 +234,21 @@ class Connectors:
                 seen,
                 identity.connector_id,
             )
+            current = await work.connection.fetchrow(
+                "SELECT * FROM connectors WHERE id=$1", identity.connector_id
+            )
+            if current is None:
+                raise Problem(401)
+            jobs = await work.connection.fetch(
+                """SELECT * FROM connector_jobs WHERE connector_id=$1 AND status<>'done'
+                     FOR UPDATE""",
+                identity.connector_id,
+            )
+            incompatible = [job["id"] for job in jobs if not connector_job_allowed(current, job)]
+            if incompatible:
+                await work.connection.execute(
+                    "DELETE FROM connector_jobs WHERE id=ANY($1::uuid[])", incompatible
+                )
             await work.commit()
 
     async def set_bots(

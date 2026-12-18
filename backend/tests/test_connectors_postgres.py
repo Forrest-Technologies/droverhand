@@ -20,8 +20,10 @@ from drover.connectors import ConnectorBroker, ScreenPreviews, connector_routes
 from drover.connectors.auth import ConnectorAuthentication
 from drover.connectors.contracts import (
     ConnectorBotsRequest,
+    ConnectorFolder,
     ConnectorJobOutputRequest,
     ConnectorJobResultRequest,
+    ConnectorScreen,
     ConnectorStateRequest,
     PairConnectorRequest,
 )
@@ -200,6 +202,17 @@ async def _paired(
             platform="macos",
             version="1.0",
         )
+    )
+    await Connectors(pool, DEFAULT).update_state(
+        paired.identity,
+        ConnectorStateRequest(
+            folders=[ConnectorFolder(name="Work", path="/work")],
+            agents=["codex"],
+            version="1.0",
+            allowRoutines=True,
+            allowShared=True,
+            screen=ConnectorScreen(width=1280, height=720, platform="macos"),
+        ),
     )
     return paired, ConnectorAuthentication(pool, tickets).issue(paired.identity)
 
@@ -595,9 +608,7 @@ async def test_claim_and_renewal_recheck_call_and_run_authority(
     await database.execute(
         "DELETE FROM tool_grants WHERE bot_id=$1 AND tool_id=$2", seed.bot, seed.tool
     )
-    assert await broker.heartbeat(
-        paired.identity, revoked, revoked_assignment.claimId
-    )
+    assert await broker.heartbeat(paired.identity, revoked, revoked_assignment.claimId)
     assert await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", revoked) == 0
 
     await database.execute(
@@ -638,12 +649,12 @@ async def test_authorized_local_call_runs_through_broker_without_holding_databas
     await Connectors(app_pool, DEFAULT).update_state(
         paired.identity,
         ConnectorStateRequest(
-            folders=[{"name": "Work", "path": "/work"}],
+            folders=[ConnectorFolder(name="Work", path="/work")],
             agents=["codex"],
             version="1.1",
             allowRoutines=False,
             allowShared=False,
-            screen={"width": 1280, "height": 720, "platform": "macos"},
+            screen=ConnectorScreen(width=1280, height=720, platform="macos"),
         ),
     )
     await database.execute(
@@ -709,3 +720,71 @@ async def test_authorized_local_call_runs_through_broker_without_holding_databas
         "stderr": "",
         "platform": "macos",
     }
+
+
+async def test_connector_capability_changes_cancel_jobs_before_claim_and_renewal(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    tickets = Tickets([Fernet.generate_key()])
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    service = Connectors(app_pool, DEFAULT)
+    paired, _ = await _paired(app_pool, tickets, seed)
+    offered = ConnectorStateRequest(
+        folders=[ConnectorFolder(name="Work", path="/work")],
+        agents=["codex"],
+        version="1.1",
+        allowRoutines=True,
+        allowShared=True,
+        screen=ConnectorScreen(width=1280, height=720, platform="macos"),
+    )
+    await service.update_state(paired.identity, offered)
+    await database.execute(
+        """UPDATE runs SET status='running',lease_owner='test',
+             lease_expires_at=now()+interval '5 minutes' WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
+
+    stale_folder = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "run",
+        {"command": "true", "folder": "Work", "timeoutSeconds": 1},
+        bot_id=seed.bot,
+        unattended=True,
+    )
+    await service.update_state(
+        paired.identity,
+        offered.model_copy(update={"folders": [ConnectorFolder(name="Other", path="/other")]}),
+    )
+    assert (
+        await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", stale_folder)
+        == 0
+    )
+    assert await broker.claim(paired.identity, wait_seconds=0) is None
+
+    await service.update_state(paired.identity, offered)
+    active_screen = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "screen_look",
+        {"run": seed.run.hex, "conversation": seed.thread.hex, "window": "main"},
+        bot_id=seed.bot,
+        shared=True,
+    )
+    assignment = await broker.claim(paired.identity, wait_seconds=0)
+    assert assignment is not None
+    await service.update_state(
+        paired.identity,
+        offered.model_copy(update={"screen": None}),
+    )
+    assert (
+        await database.fetchval("SELECT count(*) FROM connector_jobs WHERE id=$1", active_screen)
+        == 0
+    )
+    assert await broker.heartbeat(paired.identity, active_screen, assignment.claimId)
