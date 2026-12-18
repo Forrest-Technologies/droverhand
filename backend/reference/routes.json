@@ -1,0 +1,2051 @@
+[
+  {
+    "path": "/api/account/appearance/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetAppearance"
+  },
+  {
+    "path": "/api/account/appearance/",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetAppearance"
+  },
+  {
+    "path": "/api/account/password",
+    "methods": [
+      "POST"
+    ],
+    "name": "ChangePassword"
+  },
+  {
+    "path": "/api/account/style/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetOutputStyle"
+  },
+  {
+    "path": "/api/account/style/",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetOutputStyle"
+  },
+  {
+    "path": "/api/agent-runtimes",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListAgentRuntimes"
+  },
+  {
+    "path": "/api/antiforgery",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetAntiforgeryToken"
+  },
+  {
+    "path": "/api/calls/{routineKey}",
+    "methods": [
+      "POST"
+    ],
+    "name": null
+  },
+  {
+    "path": "/api/connector/",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveSelfConnector"
+  },
+  {
+    "path": "/api/connector/cellular/v1/call",
+    "methods": [
+      "GET"
+    ],
+    "name": "ConnectBotCellularCall"
+  },
+  {
+    "path": "/api/connector/cellular/v1/media",
+    "methods": [
+      "GET"
+    ],
+    "name": "ConnectCellularMedia"
+  },
+  {
+    "path": "/api/connector/cellular/v1/offer",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetCellularOffer"
+  },
+  {
+    "path": "/api/connector/cellular/v1/poll",
+    "methods": [
+      "POST"
+    ],
+    "name": "PollCellularCalls"
+  },
+  {
+    "path": "/api/connector/jobs/claim",
+    "methods": [
+      "POST"
+    ],
+    "name": "ClaimConnectorJob"
+  },
+  {
+    "path": "/api/connector/jobs/{jobId:guid}/heartbeat",
+    "methods": [
+      "POST"
+    ],
+    "name": "HeartbeatConnectorJob"
+  },
+  {
+    "path": "/api/connector/jobs/{jobId:guid}/output",
+    "methods": [
+      "POST"
+    ],
+    "name": "PostConnectorJobOutput"
+  },
+  {
+    "path": "/api/connector/jobs/{jobId:guid}/result",
+    "methods": [
+      "POST"
+    ],
+    "name": "PostConnectorJobResult"
+  },
+  {
+    "path": "/api/connector/pair",
+    "methods": [
+      "POST"
+    ],
+    "name": "PairConnector"
+  },
+  {
+    "path": "/api/connector/refresh",
+    "methods": [
+      "POST"
+    ],
+    "name": "RefreshConnector"
+  },
+  {
+    "path": "/api/connector/state",
+    "methods": [
+      "PUT"
+    ],
+    "name": "UpdateConnectorState"
+  },
+  {
+    "path": "/api/model-provider-kinds",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListModelProviderKinds"
+  },
+  {
+    "path": "/api/model-sign-in/return/{attemptId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": null
+  },
+  {
+    "path": "/api/native/refresh",
+    "methods": [
+      "POST"
+    ],
+    "name": "RefreshNativeSession"
+  },
+  {
+    "path": "/api/native/session",
+    "methods": [
+      "POST"
+    ],
+    "name": "StartNativeSession"
+  },
+  {
+    "path": "/api/password-reset",
+    "methods": [
+      "POST"
+    ],
+    "name": "ResetPassword"
+  },
+  {
+    "path": "/api/push/device",
+    "methods": [
+      "PUT"
+    ],
+    "name": "TurnOnPush"
+  },
+  {
+    "path": "/api/push/device/move",
+    "methods": [
+      "POST"
+    ],
+    "name": "MovePushDevice"
+  },
+  {
+    "path": "/api/push/device/off",
+    "methods": [
+      "POST"
+    ],
+    "name": "TurnOffPush"
+  },
+  {
+    "path": "/api/push/device/state",
+    "methods": [
+      "POST"
+    ],
+    "name": "GetPushDeviceState"
+  },
+  {
+    "path": "/api/push/device/test",
+    "methods": [
+      "POST"
+    ],
+    "name": "TestPushDevice"
+  },
+  {
+    "path": "/api/push/key",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetPushKey"
+  },
+  {
+    "path": "/api/push/wake",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetPushWakeText"
+  },
+  {
+    "path": "/api/register/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetRegistrationStatus"
+  },
+  {
+    "path": "/api/register/",
+    "methods": [
+      "POST"
+    ],
+    "name": "Register"
+  },
+  {
+    "path": "/api/session",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSession"
+  },
+  {
+    "path": "/api/setup/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSetupStatus"
+  },
+  {
+    "path": "/api/setup/",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateFirstAccount"
+  },
+  {
+    "path": "/api/sign-in",
+    "methods": [
+      "POST"
+    ],
+    "name": "SignIn"
+  },
+  {
+    "path": "/api/sign-out",
+    "methods": [
+      "POST"
+    ],
+    "name": "SignOut"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSpace"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/approvals",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSpaceApprovals"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/approvals",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetSpaceApprovals"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bot-defaults",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotDefaults"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bot-defaults",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetBotDefaults"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bot-defaults/apply",
+    "methods": [
+      "POST"
+    ],
+    "name": "ApplyBotDefaults"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bot-defaults/apply/{setting}",
+    "methods": [
+      "GET"
+    ],
+    "name": "PreviewBotDefaults"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bot-defaults/preview",
+    "methods": [
+      "POST"
+    ],
+    "name": "PreviewBotDefaultsSave"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListBots"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/import",
+    "methods": [
+      "POST"
+    ],
+    "name": "ImportBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/import/preview",
+    "methods": [
+      "POST"
+    ],
+    "name": "PreviewBotImport"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/definition",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotDefinition"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/definition",
+    "methods": [
+      "PUT"
+    ],
+    "name": "UpdateBotDefinition"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/duplicate",
+    "methods": [
+      "POST"
+    ],
+    "name": "DuplicateBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/export",
+    "methods": [
+      "GET"
+    ],
+    "name": "ExportBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/files",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListExchangedFiles"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/git",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListBotGitAccess"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/initiative",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotInitiative"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/initiative",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetBotInitiative"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/initiative/pause",
+    "methods": [
+      "PUT"
+    ],
+    "name": "PauseBotInitiative"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/limits/options",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotRunLimitOptions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveBotPicture"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/animation",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveBotAnimation"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/animation",
+    "methods": [
+      "POST"
+    ],
+    "name": "StartBotAnimation"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/animation/job",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DiscardBotAnimation"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/animation/job",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotAnimationJob"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/animation/job/accept",
+    "methods": [
+      "POST"
+    ],
+    "name": "AcceptBotAnimation"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/files/{fileId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveUnkeptBotPicture"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/generate",
+    "methods": [
+      "POST"
+    ],
+    "name": "GenerateBotLookOptions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/options",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotLookOptions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/picture",
+    "methods": [
+      "POST"
+    ],
+    "name": "UploadBotPicture"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/look/sheet",
+    "methods": [
+      "POST"
+    ],
+    "name": "UploadBotSheet"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/main-thread",
+    "methods": [
+      "PUT"
+    ],
+    "name": "OpenMainThread"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/memory",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListMemoryNotes"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/memory/notes",
+    "methods": [
+      "POST"
+    ],
+    "name": "AddMemoryNote"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/memory/notes/restore",
+    "methods": [
+      "POST"
+    ],
+    "name": "RestoreMemoryNote"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/memory/notes/{noteId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveMemoryNote"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/memory/notes/{noteId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ChangeMemoryNote"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/memory/notes/{noteId:guid}/forget",
+    "methods": [
+      "POST"
+    ],
+    "name": "ForgetMemoryNote"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/model-chain",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotModelChain"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/notify",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotNotify"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/notify",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetBotNotify"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/parent",
+    "methods": [
+      "PUT"
+    ],
+    "name": "MoveBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/pause",
+    "methods": [
+      "POST"
+    ],
+    "name": "PauseBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/plan",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotPlan"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/plan",
+    "methods": [
+      "POST"
+    ],
+    "name": "AddBotPlanEntry"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/plan/{entryId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveBotPlanEntry"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/plan/{entryId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ChangeBotPlanEntry"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/resume",
+    "methods": [
+      "POST"
+    ],
+    "name": "ResumeBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/rules",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListBotRules"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/rules",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateBotRule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/rules/options",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotRuleOptions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/rules/read-sentence",
+    "methods": [
+      "POST"
+    ],
+    "name": "ReadBotRuleSentence"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/rules/try",
+    "methods": [
+      "POST"
+    ],
+    "name": "TryBotRules"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/rules/{ruleId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveBotRule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/rules/{ruleId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "UpdateBotRule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotSandbox"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/commands",
+    "methods": [
+      "POST"
+    ],
+    "name": "RunBotSandboxCommand"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/input",
+    "methods": [
+      "POST"
+    ],
+    "name": "SendBotSandboxInput"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/options",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotSandboxOptions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/pause",
+    "methods": [
+      "POST"
+    ],
+    "name": "PauseBotSandbox"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/rebuild",
+    "methods": [
+      "POST"
+    ],
+    "name": "RebuildBotSandbox"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/restart",
+    "methods": [
+      "POST"
+    ],
+    "name": "RestartBotSandbox"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/resume",
+    "methods": [
+      "POST"
+    ],
+    "name": "ResumeBotSandbox"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/screen",
+    "methods": [
+      "POST"
+    ],
+    "name": "GetBotSandboxScreen"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/secret-input",
+    "methods": [
+      "POST"
+    ],
+    "name": "SendBotSandboxSecretInput"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/secret-input/card",
+    "methods": [
+      "POST"
+    ],
+    "name": "GetBotSandboxSecretInput"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/secrets",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListBotSandboxSecretNames"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/sandbox/turn-off",
+    "methods": [
+      "POST"
+    ],
+    "name": "TurnOffBotSandbox"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListBotSchedules"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateBotSchedule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/call-presets",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListRoutineCallPresets"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/check",
+    "methods": [
+      "POST"
+    ],
+    "name": "CheckBotSchedule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/options",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetBotRoutineOptions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/{scheduleId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveBotSchedule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/{scheduleId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "UpdateBotSchedule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/{scheduleId:guid}/accepting-calls",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetScheduleAcceptingCalls"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/{scheduleId:guid}/call-secret",
+    "methods": [
+      "POST"
+    ],
+    "name": "ReplaceBotScheduleCallSecret"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/{scheduleId:guid}/deliveries",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListScheduleDeliveries"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/schedules/{scheduleId:guid}/run-once",
+    "methods": [
+      "POST"
+    ],
+    "name": "RunBotScheduleOnce"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/side-chats",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSideChats"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/space-rules/{ruleId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetSpaceRuleForBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/threads",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListThreads"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/threads",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateThread"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/tools",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListBotTools"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/tools",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetBotToolGrants"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/bots/{botId:guid}/tools/{toolId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetBotToolGrant"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/connectors/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListConnectors"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/connectors/pairing",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateConnectorPairing"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/connectors/screens/{callId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetScreenPreview"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/connectors/{connectorId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveConnector"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/connectors/{connectorId:guid}/bots",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetConnectorBots"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/decision-model/",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DisconnectDecisionModel"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/decision-model/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetDecisionModel"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/decision-model/",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetDecisionModel"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/decision-model/fast-computer-use",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetFastComputerUse"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/decision-model/key",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ReplaceDecisionModelKey"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/decision-model/test",
+    "methods": [
+      "POST"
+    ],
+    "name": "TestDecisionModel"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/extensions/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListExtensions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/extensions/",
+    "methods": [
+      "POST"
+    ],
+    "name": "ImportExtension"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/extensions/preview",
+    "methods": [
+      "POST"
+    ],
+    "name": "PreviewExtension"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/extensions/{extensionId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveExtension"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/extensions/{extensionId:guid}/connection",
+    "methods": [
+      "POST"
+    ],
+    "name": "ConnectExtension"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/files/rules",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetFileRules"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/files/{fileId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemovePendingFile"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/files/{fileId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "DownloadFile"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/files/{fileId:guid}/native-preview",
+    "methods": [
+      "GET"
+    ],
+    "name": "ReadNativeFilePreview"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/files/{fileId:guid}/preview",
+    "methods": [
+      "POST"
+    ],
+    "name": "MintFilePreview"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/files/{fileId:guid}/preview/revoke",
+    "methods": [
+      "POST"
+    ],
+    "name": "RevokeFilePreview"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/git/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetGitOverview"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/git/accounts",
+    "methods": [
+      "POST"
+    ],
+    "name": "ConnectGitAccount"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/git/accounts/{accountId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DisconnectGitAccount"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/git/accounts/{accountId:guid}/access",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetGitAccess"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/git/accounts/{accountId:guid}/repositories",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListGitRepositories"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/git/sign-in",
+    "methods": [
+      "POST"
+    ],
+    "name": "StartGitSignIn"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/git/sign-in/{attemptId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "CheckGitSignIn"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/git/token",
+    "methods": [
+      "POST"
+    ],
+    "name": "CheckGitToken"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/instructions",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSpaceInstructions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/instructions",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetSpaceInstructions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListModelConnections"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateModelConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/sign-in",
+    "methods": [
+      "POST"
+    ],
+    "name": "StartModelSignIn"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/sign-in/{attemptId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "CancelModelSignIn"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/sign-in/{attemptId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "ReadModelSignIn"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/sign-in/{attemptId:guid}/finish",
+    "methods": [
+      "POST"
+    ],
+    "name": "FinishModelSignIn"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DeleteModelConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/key",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ReplaceModelKey"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/model-settings",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "ClearModelSettings"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/model-settings",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetModelSettings"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/models",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListModels"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/models/refresh",
+    "methods": [
+      "POST"
+    ],
+    "name": "RefreshModels"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/models/vision",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetModelVision"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/models/voice",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetModelVoice"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/sign-in",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "SignOutOfModelConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-connections/{connectionId:guid}/test",
+    "methods": [
+      "POST"
+    ],
+    "name": "TestModelConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-fallbacks",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSpaceModelFallbacks"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-fallbacks",
+    "methods": [
+      "PUT"
+    ],
+    "name": "UpdateSpaceModelFallbacks"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/model-favorites",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetModelFavorite"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/models",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSpaceModels"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/phone-connections/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetPhoneConnections"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/phone-connections/",
+    "methods": [
+      "POST"
+    ],
+    "name": "ConnectPhoneConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/phone-connections/{kind}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DisconnectPhoneConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/phone-connections/{kind}/key",
+    "methods": [
+      "POST"
+    ],
+    "name": "ReplacePhoneConnectionKey"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/phone-connections/{kind}/test",
+    "methods": [
+      "POST"
+    ],
+    "name": "TestPhoneConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListProjects"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateProject"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/{projectId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveProject"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/{projectId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetProject"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/{projectId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "UpdateProject"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/{projectId:guid}/files",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListProjectFiles"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/{projectId:guid}/files",
+    "methods": [
+      "POST"
+    ],
+    "name": "UploadProjectFile"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/{projectId:guid}/files/{fileId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveProjectFile"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/{projectId:guid}/files/{fileId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "DownloadProjectFile"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/projects/{projectId:guid}/threads",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListProjectThreads"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/rule-suggestions/{suggestionId:guid}/answer",
+    "methods": [
+      "POST"
+    ],
+    "name": "AnswerRuleSuggestion"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/rules/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSpaceRules"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/rules/",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateSpaceRule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/rules/options",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSpaceRuleOptions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/rules/{ruleId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveSpaceRule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/rules/{ruleId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "UpdateSpaceRule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/runs/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSpaceRuns"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/runs/waiting",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListWaitingOnCaller"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/runs/{runId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetRun"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/runs/{runId:guid}/cancel",
+    "methods": [
+      "POST"
+    ],
+    "name": "CancelRun"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/runs/{runId:guid}/events",
+    "methods": [
+      "GET"
+    ],
+    "name": "WatchRun"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/runs/{runId:guid}/retry",
+    "methods": [
+      "POST"
+    ],
+    "name": "RetryRun"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/runs/{runId:guid}/usage",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetRunUsage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/sandbox-secrets/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSandboxSecrets"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/sandbox-secrets/",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateSandboxSecret"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/sandbox-secrets/{secretId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DeleteSandboxSecret"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/sandbox-secrets/{secretId:guid}/binding",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ChangeSandboxSecretBinding"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/sandbox-secrets/{secretId:guid}/description",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ChangeSandboxSecretDescription"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/sandbox-secrets/{secretId:guid}/history",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSandboxSecretHistory"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/sandbox-secrets/{secretId:guid}/scope",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ChangeSandboxSecretScope"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/sandbox-secrets/{secretId:guid}/value",
+    "methods": [
+      "PUT"
+    ],
+    "name": "RotateSandboxSecret"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/schedules/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSpaceSchedules"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/schedules/call-limit",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetSpaceRoutineCallLimit"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/schedules/mine",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListMySchedules"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/schedules/mine/{scheduleId:guid}/turn-off",
+    "methods": [
+      "POST"
+    ],
+    "name": "TurnOffMySchedule"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/schedules/page",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSpaceSchedulePage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/secrets",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSecrets"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/status",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSpaceStatus"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/stream",
+    "methods": [
+      "GET"
+    ],
+    "name": "WatchSignals"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/themes",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSpaceThemes"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListOwnedThreads"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/search",
+    "methods": [
+      "POST"
+    ],
+    "name": "SearchMessages"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DeleteSideChat"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetThread"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/attachment-rules",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetAttachmentRules"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/call",
+    "methods": [
+      "GET"
+    ],
+    "name": "CallBot"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/context/clear",
+    "methods": [
+      "POST"
+    ],
+    "name": "ClearConversationContext"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/context/restore",
+    "methods": [
+      "POST"
+    ],
+    "name": "RestoreConversationContext"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/export",
+    "methods": [
+      "GET"
+    ],
+    "name": "ExportConversation"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/files",
+    "methods": [
+      "POST"
+    ],
+    "name": "UploadFile"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListMessages"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages",
+    "methods": [
+      "POST"
+    ],
+    "name": "PostMessage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/page",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListMessagePage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DeleteMessage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ChangeMessage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/edit",
+    "methods": [
+      "POST"
+    ],
+    "name": "EditMessage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/fork",
+    "methods": [
+      "POST"
+    ],
+    "name": "ForkConversation"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/outreach/dismiss",
+    "methods": [
+      "POST"
+    ],
+    "name": "DismissOutreach"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/outreach/feedback",
+    "methods": [
+      "PUT"
+    ],
+    "name": "GiveOutreachFeedback"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/reactions",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListReactions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/reactions/{key}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveReaction"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/reactions/{key}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "AddReaction"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/regenerate",
+    "methods": [
+      "POST"
+    ],
+    "name": "RegenerateReply"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/restore",
+    "methods": [
+      "POST"
+    ],
+    "name": "RestoreMessage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/show",
+    "methods": [
+      "POST"
+    ],
+    "name": "ShowMessageVersion"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/messages/{messageId:guid}/steer",
+    "methods": [
+      "POST"
+    ],
+    "name": "SteerMessage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/model",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ChooseConversationModel"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/models",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetConversationModels"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/project",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SetThreadProject"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/seen",
+    "methods": [
+      "PUT"
+    ],
+    "name": "MarkThreadSeen"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/summary",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetConversationSummary"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/threads/{threadId:guid}/tool-events",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListToolEvents"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-calls/{toolCallId:guid}/decision",
+    "methods": [
+      "POST"
+    ],
+    "name": "DecideToolCall"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-calls/{toolCallId:guid}/handback",
+    "methods": [
+      "POST"
+    ],
+    "name": "HandBackScreen"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-calls/{toolCallId:guid}/takeover",
+    "methods": [
+      "POST"
+    ],
+    "name": "TakeOverScreen"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListToolConnections"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/",
+    "methods": [
+      "POST"
+    ],
+    "name": "CreateToolConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/{connectionId:guid}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveToolConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/{connectionId:guid}",
+    "methods": [
+      "PUT"
+    ],
+    "name": "UpdateToolConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/{connectionId:guid}/header",
+    "methods": [
+      "PUT"
+    ],
+    "name": "ReplaceToolHeader"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/{connectionId:guid}/refresh",
+    "methods": [
+      "POST"
+    ],
+    "name": "RefreshToolConnection"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/{connectionId:guid}/sign-in",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "RemoveToolSignIn"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/{connectionId:guid}/sign-in",
+    "methods": [
+      "POST"
+    ],
+    "name": "BeginToolSignIn"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/{connectionId:guid}/tools",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListConnectionTools"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/tool-connections/{connectionId:guid}/tools/{toolId:guid}/review",
+    "methods": [
+      "POST"
+    ],
+    "name": "ConfirmToolReview"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/usage",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetCrewUsage"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/usage/bots/{botId:guid}/runs",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListCostliestRuns"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/cellular",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SaveCellularVoice"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/live-sample",
+    "methods": [
+      "POST"
+    ],
+    "name": "SampleLiveVoice"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/options",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetVoiceOptions"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/settings",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SaveVoiceSettings"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/simli/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetSimliSettings"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/simli/faces",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListSimliFaces"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/simli/key",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DeleteSimliKey"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/simli/key",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SaveSimliKey"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/speak",
+    "methods": [
+      "POST"
+    ],
+    "name": "SpeakText"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/talking-avatar/",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetTalkingAvatarSettings"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/talking-avatar/key",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "DeleteTalkingAvatarKey"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/talking-avatar/key",
+    "methods": [
+      "PUT"
+    ],
+    "name": "SaveTalkingAvatarKey"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/transcribe",
+    "methods": [
+      "POST"
+    ],
+    "name": "TranscribeRecording"
+  },
+  {
+    "path": "/api/spaces/{spaceId:guid}/voice/voices",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListVoices"
+  },
+  {
+    "path": "/api/status",
+    "methods": [
+      "GET"
+    ],
+    "name": "GetStatus"
+  },
+  {
+    "path": "/api/time-zones",
+    "methods": [
+      "GET"
+    ],
+    "name": "ListTimeZones"
+  },
+  {
+    "path": "/api/tool-sign-ins/finish",
+    "methods": [
+      "POST"
+    ],
+    "name": "FinishToolSignIn"
+  },
+  {
+    "path": "/api/{*path:nonfile}",
+    "methods": null,
+    "name": null
+  },
+  {
+    "path": "/oauth/client.json",
+    "methods": [
+      "GET"
+    ],
+    "name": null
+  },
+  {
+    "path": "/oauth/mcp/callback",
+    "methods": [
+      "GET"
+    ],
+    "name": null
+  }
+]
