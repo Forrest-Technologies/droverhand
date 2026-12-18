@@ -79,7 +79,7 @@ const gateway = {
 
 `AttachmentGateway` requires `authorize(scope, method)` with the same bearer, cookie, and antiforgery rules as `request` and `openStream`. A native bearer sends `Authorization` and neither the cookie nor `X-XSRF-TOKEN`. A browser POST or DELETE sends `X-XSRF-TOKEN` and `credentials: 'include'`.
 
-#1839 adds `session.authorize(scope, method)` exactly in that shape. This change does not edit `session.ts`. The gateway uses `session.authorize` when it is present. Until then a host may pass `authorize` on `createApiTransport` / `createDroverClient`. If neither exists, every file call fails closed with `Sign in before continuing.` Screens never receive `authorize`.
+The shared session authorizes file operations for the captured origin, user, space and generation. The host supplies storage and file operations only.
 
 ## Actions
 
@@ -135,12 +135,11 @@ A handle is bound to the origin, account, space, and generation that accepted it
 
 ## Apple files
 
-`client/apple/Files/DroverFiles.mm` is the document picker, staged read, release, and save module `DroverFiles`. `client/src/appleFiles.ts` turns that module into `HostFileOperations`. The Apple project owner adds the `.mm` file to the host target and passes `createAppleFileOperations(NativeModules.DroverFiles)` as `files`. This change does not edit the Apple project, networking, media, or entry point.
+The Apple development host compiles `client/apple/Files/DroverFiles.mm` and passes `createAppleFileOperations(NativeModules.DroverFiles)` as `files`.
 
 ## Gaps
 
-- `session.authorize` is not on this branch. File calls fail closed until #1839 lands, unless a host injects `authorize`.
 - Android live entry does not yet pass `files` or a binary upload body. Sample fixture `attach` is unchanged.
-- Apple project registration of `DroverFiles` is owned by the Apple host.
+- Apple HTTP still needs a binary upload adapter.
 - Browser drop and paste still need a host `files.pick` (or a drop path that returns a handle).
 - `choosePortrait`, project files, and `picture` stay on the pilot gateway.

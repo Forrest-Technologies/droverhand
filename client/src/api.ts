@@ -1,5 +1,5 @@
 import { createBoundedAttachmentFetch, type AttachmentPlatformFetch } from './attachmentFetch.ts'
-import { createAttachmentGateway, type AttachmentAuthorize } from './attachmentGateway.ts'
+import { createAttachmentGateway } from './sessionGateway.ts'
 import {
     createAttachmentHandlers,
     type AttachmentFetch,
@@ -50,11 +50,6 @@ export type DroverClientOptions = ClientOptions & {
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
     files?: HostFileOperations
     attachmentFetch?: AttachmentFetch
-    /**
-     * Temporary mint used until #1839 adds `session.authorize(scope, method)`.
-     * Screens never receive this. A missing mint fails closed.
-     */
-    authorize?: AttachmentAuthorize
 }
 
 export function createDroverClient(options: DroverClientOptions) {
@@ -63,7 +58,6 @@ export function createDroverClient(options: DroverClientOptions) {
     const attachments = createAttachmentHandlers(
         createAttachmentGateway(session, {
             fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
-            authorize: options.authorize,
             timeoutMs: options.timeoutMs,
         }),
     )

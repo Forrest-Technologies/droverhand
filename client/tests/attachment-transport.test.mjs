@@ -61,15 +61,11 @@ function send(res, status, value, { type = 'application/json', headers = {} } = 
     res.end(typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value))
 }
 
-function deviceAuth() {
-    return async () => ({ bearer: 'access-1', cookie: null, antiforgery: null, credentials: 'omit' })
-}
 
 async function signedIn(server, extras = {}) {
     const request = createApiTransport({
         mode: 'device',
         store: memoryStore(),
-        authorize: deviceAuth(),
         files: extras.files,
         timeoutMs: extras.timeoutMs,
         ...extras.options,
@@ -197,7 +193,6 @@ test('attach, detach, preview, and download stay on the shared transport', async
         const client = createDroverClient({
             mode: 'device',
             store: memoryStore(),
-            authorize: deviceAuth(),
             files: {
                 async pick() {
                     return null
@@ -221,7 +216,7 @@ test('attach, detach, preview, and download stay on the shared transport', async
     }
 })
 
-test('a cancelled picker returns null and a missing mint never posts a file', async () => {
+test('a cancelled picker returns null and sign-out never posts a file', async () => {
     const server = await fileServer()
     try {
         const cancelled = await signedIn(server, {
@@ -243,6 +238,7 @@ test('a cancelled picker returns null and a missing mint never posts a file', as
             },
         })
         await closed('login', { address: server.origin, email: user.email, password })
+        await closed('logout')
         await assert.rejects(closed('attach', { account: user.email, space, thread, count: 0 }), /Sign in before continuing/)
         assert.equal(server.seen.some((call) => call.path.includes('/files')), false)
     } finally {
@@ -284,7 +280,6 @@ test('upload refusal, abort, and a space switch stay scoped', async () => {
     const client = createDroverClient({
         mode: 'device',
         store: memoryStore(),
-        authorize: deviceAuth(),
         timeoutMs: 5_000,
     })
     try {
@@ -327,7 +322,6 @@ test('preview of a project file and a download past the cap fail without keeping
     const client = createDroverClient({
         mode: 'device',
         store: memoryStore(),
-        authorize: deviceAuth(),
     })
     try {
         client.bind(server.origin)

@@ -38,7 +38,7 @@ test('Apple entry uses the shared client and does not invent a sample origin', a
     assert.equal(await transport('address'), null)
     const themes = await transport('themes')
     assert.equal(themes[0].id, 'daybreak')
-    await assert.rejects(() => transport('attach', { space: 's', account: 'a' }), /no HTTP mapping for 'attach'/)
+    await assert.rejects(() => transport('attach', { space: 's', account: 'a' }), /Sign in before continuing/)
     assert.equal(fetched, 0)
 })
 

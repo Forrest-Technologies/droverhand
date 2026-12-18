@@ -1,3 +1,4 @@
+import { createAppleFileOperations } from './src/appleFiles'
 import { AppRegistry, NativeModules } from 'react-native'
 import App from './src/App'
 import { configureTransport } from './src/client'
@@ -10,6 +11,7 @@ configureTransport(
     createAppleEntryTransport({
         secureStorage: createAppleSecureStorage(),
         fetch: appleFetch,
+        files: createAppleFileOperations(NativeModules.DroverFiles),
     }),
 )
 

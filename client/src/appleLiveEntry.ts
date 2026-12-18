@@ -1,3 +1,4 @@
+import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
 import type { Request } from './client.ts'
 import type { FetchLike } from './http.ts'
@@ -19,6 +20,7 @@ export type AppleSecureStorage = {
 export type AppleEntryHost = {
     secureStorage: AppleSecureStorage
     fetch?: FetchLike
+    files?: HostFileOperations
 }
 
 const unavailable = 'Apple streaming HTTP is unavailable on this host.'
@@ -34,6 +36,7 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
         mode: 'device',
         store: appleDeviceStore(host.secureStorage),
         fetch: host.fetch,
+        files: host.files,
     })
 }
 

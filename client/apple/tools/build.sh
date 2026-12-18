@@ -28,7 +28,7 @@ fi
 sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm")
 shopt -s nullglob
 # #1851 drops self-registering modules here. #1853 drops Media modules here.
-for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm; do
+for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm; do
   sources+=("$extra")
 done
 shopt -u nullglob
@@ -101,7 +101,7 @@ xcrun --sdk "$sdkname" clang++ \
   -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
   "${objects[@]}" \
   "${includes[@]}" \
-  -framework UIKit -framework Foundation -framework Security -framework CoreGraphics \
+  -framework AVFoundation -framework AVFAudio -framework AudioToolbox -framework ImageIO -framework UniformTypeIdentifiers -framework UIKit -framework Foundation -framework Security -framework CoreGraphics \
   -framework React -framework ReactNativeDependencies -framework hermesvm \
   -ObjC \
   -Wl,-rpath,"$rpath" \

@@ -1,6 +1,5 @@
 // Apple document picker and bounded file reads for the shared React client.
-// The Apple project owner adds this file to the host target. It does not speak
-// HTTP, hold credentials, or register itself.
+// The host compiles this module alongside the networking and media modules.
 
 #import <React/RCTBridgeModule.h>
 #import <React/RCTUtils.h>
