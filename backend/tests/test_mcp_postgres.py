@@ -561,6 +561,91 @@ async def test_dynamic_oauth_client_store_rechecks_admin_after_registration(
     )
 
 
+async def test_personal_signout_cancels_begin_waiting_for_discovery(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@mcp.test", "Owner", "correct horse battery staple"
+    )
+    space = cast(
+        UUID,
+        await database.fetchval("SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id),
+    )
+    vault = Vault([b"p" * 32])
+    service = McpConnections(app_pool, vault, DEFAULT)
+    created = await service.create(
+        space,
+        owner.user_id,
+        ConnectionBody(
+            name="Personal OAuth",
+            url="https://tools.example.test/mcp",
+            authKind="oauth",
+            clientId="personal-client",
+            issuer="https://login.example.test",
+            signInScope="per_user",
+        ),
+    )
+    connection = cast(UUID, created.connection["id"])
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
+        del issuer, allow_private_network
+        started.set()
+        await release.wait()
+        return OAuthMetadata(
+            "https://login.example.test",
+            "https://login.example.test/authorize",
+            "https://login.example.test/token",
+        )
+
+    monkeypatch.setattr("drover.mcp.routes.discover_oauth", discover)
+    tickets = Tickets([Fernet.generate_key()])
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        mcp_routes(
+            Authentication(accounts, tickets),
+            app_pool,
+            vault,
+            DEFAULT,
+            public_base_url="https://drover.example.test",
+        )
+    )
+    authorization = {"authorization": "Bearer " + tickets.issue("access", owner)}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://drover.example.test"
+    ) as client:
+        beginning = asyncio.create_task(
+            client.post(
+                f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+                headers=authorization,
+            )
+        )
+        await started.wait()
+        assert await database.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM oauth_flows WHERE tool_connection_id=$1)", connection
+        )
+        signed_out = await client.delete(
+            f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+            headers=authorization,
+        )
+        assert signed_out.status_code == 204
+        release.set()
+        assert (await beginning).status_code == 403
+
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM oauth_flows WHERE tool_connection_id=$1)", connection
+    )
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM tool_connection_credentials WHERE tool_connection_id=$1)",
+        connection,
+    )
+
+
 async def test_connection_http_contract_reports_caller_sign_in_and_enforces_scope(
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
@@ -657,13 +742,28 @@ async def test_connection_http_contract_reports_caller_sign_in_and_enforces_scop
                 "name": "Header tools",
                 "url": "https://tools.example.test/mcp",
                 "authKind": "header",
-                "headerName": "Authorization",
-                "headerValue": "Bearer synthetic",
+                "headerName": "X-Test-Key",
+                "headerValue": "synthetic-one",
             },
             headers=authorization(owner),
         )
         assert header.status_code == 201
         header_id = UUID(header.json()["connection"]["id"])
+        updated = await client.put(
+            f"/api/spaces/{space}/tool-connections/{header_id}",
+            json={"trust": "trusted", "protocolMode": "stateless_only"},
+            headers=authorization(owner),
+        )
+        assert updated.status_code == 200
+        assert updated.json()["trust"] == "trusted"
+        assert updated.json()["protocolMode"] == "stateless_only"
+        replaced_header = await client.put(
+            f"/api/spaces/{space}/tool-connections/{header_id}/header",
+            json={"headerName": "X-Test-Key", "headerValue": "synthetic-two"},
+            headers=authorization(owner),
+        )
+        assert replaced_header.status_code == 200
+        assert replaced_header.json()["authKind"] == "header"
         invalid_header = await client.put(
             f"/api/spaces/{space}/tool-connections/{header_id}/header",
             json={"headerName": "Authorization", "headerValue": "Bearer secret\n"},

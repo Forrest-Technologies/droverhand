@@ -533,10 +533,13 @@ class McpConnections:
         config: dict[str, object],
         client_secret: str | None,
         attempt: OAuthAttempt,
+        state_hash: str,
     ) -> OAuthAttempt:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await _oauth_context(work, space, user, connection_id, lock=True)
-            if not _oauth_attempt_matches(row, user, attempt):
+            if not _oauth_attempt_matches(row, user, attempt) or not await _oauth_flow_active(
+                work, user, connection_id, state_hash, lock=True
+            ):
                 raise PermissionError("The OAuth connection changed during sign-in.")
             if client_secret is not None:
                 config["clientSecretId"] = str(
@@ -560,11 +563,14 @@ class McpConnections:
         connection_id: UUID,
         secret_id: UUID,
         attempt: OAuthAttempt,
+        state_hash: str,
     ) -> str:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await _oauth_context(work, space, user, connection_id, lock=False)
-            if attempt.config.get("clientSecretId") != str(secret_id) or not _oauth_attempt_matches(
-                row, user, attempt
+            if (
+                attempt.config.get("clientSecretId") != str(secret_id)
+                or not _oauth_attempt_matches(row, user, attempt)
+                or not await _oauth_flow_active(work, user, connection_id, state_hash, lock=False)
             ):
                 raise PermissionError("The OAuth connection changed during sign-in.")
             return await self._vault.reveal(
@@ -739,6 +745,39 @@ class McpConnections:
                 await work.connection.execute(
                     "UPDATE tool_connections SET oauth=oauth WHERE id=$1", connection_id
                 )
+            await work.connection.execute(
+                """INSERT INTO oauth_flows
+                   (state_hash,space_id,audience_user_id,tool_connection_id,expires_at)
+                   VALUES($1,$2,$3,$4,now()+interval '10 minutes')""",
+                state_hash,
+                space,
+                user,
+                connection_id,
+            )
+            updated = await _oauth_context(work, space, user, connection_id, lock=False)
+            await work.commit()
+            return _oauth_attempt(updated, user)
+
+    async def replace_oauth_flow(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        old_state_hash: str,
+        state_hash: str,
+        attempt: OAuthAttempt,
+    ) -> OAuthAttempt:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await _oauth_context(work, space, user, connection_id, lock=True)
+            if not _oauth_attempt_matches(row, user, attempt) or not await work.connection.fetchval(
+                """DELETE FROM oauth_flows
+                    WHERE state_hash=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+                      AND expires_at>now() RETURNING true""",
+                old_state_hash,
+                connection_id,
+                user,
+            ):
+                raise PermissionError("The OAuth sign-in attempt is no longer active.")
             await work.connection.execute(
                 """INSERT INTO oauth_flows
                    (state_hash,space_id,audience_user_id,tool_connection_id,expires_at)
@@ -982,6 +1021,27 @@ def _oauth_attempt_matches(row: asyncpg.Record, user: UUID, attempt: OAuthAttemp
         and _oauth_configuration_hash(row) == attempt.configuration_hash
         and (audience != _SHARED or str(row["generation"]) == attempt.generation)
     )
+
+
+async def _oauth_flow_active(
+    work: TenantWork,
+    user: UUID,
+    connection_id: UUID,
+    state_hash: str,
+    *,
+    lock: bool,
+) -> bool:
+    query = (
+        """SELECT true FROM oauth_flows
+            WHERE state_hash=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+              AND expires_at>now()
+            FOR UPDATE"""
+        if lock
+        else """SELECT true FROM oauth_flows
+                  WHERE state_hash=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+                    AND expires_at>now()"""
+    )
+    return bool(await work.connection.fetchval(query, state_hash, connection_id, user))
 
 
 def _validate(

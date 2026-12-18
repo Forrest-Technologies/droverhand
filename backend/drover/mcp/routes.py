@@ -265,6 +265,13 @@ def mcp_routes(
             status = await service.sign_in_status(space_id, user, connection_id)
             if status is not None and status[1] == "signed_in":
                 return {"step": "connected", "authorizationUrl": None, "problem": None}
+            marker_hash = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
+            attempt_context = await service.put_oauth_flow(
+                space_id, user, connection_id, marker_hash, attempt_context
+            )
+            account = (user, connection_id)
+            if (earlier := by_account.pop(account, None)) is not None:
+                pending.pop(earlier, None)
             metadata = await discover_oauth(
                 str(config.get("issuer") or config["resource"]),
                 allow_private_network=await service.private_allowed(space_id, user),
@@ -286,6 +293,7 @@ def mcp_routes(
                     config,
                     client_secret,
                     attempt_context,
+                    marker_hash,
                 )
             elif isinstance(config.get("clientSecretId"), str):
                 client_secret = await service.reveal_oauth_sign_in_client_secret(
@@ -294,16 +302,18 @@ def mcp_routes(
                     connection_id,
                     UUID(str(config["clientSecretId"])),
                     attempt_context,
+                    marker_hash,
                 )
             attempt = begin_oauth(metadata, client_id=client_id, redirect_uri=redirect_uri)
             state_hash = hashlib.sha256(attempt.state.encode()).hexdigest()
-            attempt_context = await service.put_oauth_flow(
-                space_id, user, connection_id, state_hash, attempt_context
+            attempt_context = await service.replace_oauth_flow(
+                space_id,
+                user,
+                connection_id,
+                marker_hash,
+                state_hash,
+                attempt_context,
             )
-            account = (user, connection_id)
-            if (earlier := by_account.pop(account, None)) is not None:
-                pending.pop(earlier, None)
-                await service.discard_oauth_flow(space_id, user, connection_id, earlier)
             by_account[account] = state_hash
             pending[state_hash] = _Pending(
                 space_id,
