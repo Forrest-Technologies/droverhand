@@ -10,9 +10,9 @@ from typing import cast
 from uuid import UUID, uuid4
 
 import asyncpg
-from agent_framework import Content, Message
 
 from drover.agents.events import UsageRecorded
+from drover.agents.summary import SummaryAnswer, summarize
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.limits import Selection
 from drover.models.catalog import project
@@ -54,14 +54,6 @@ class SummaryPlan:
     previous_through: int | None
     through: int
     covered: tuple[SummaryMessage, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class SummaryAnswer:
-    text: str
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cached_tokens: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,30 +217,8 @@ class ConversationSummarizer:
             if pending.sign_in
             else ProviderClientFactory.create(cast("ProviderConfig", pending.config))
         )
-        messages = [
-            Message(role="system", contents=[Content.from_text(INSTRUCTION)]),
-            Message(role="user", contents=[Content.from_text(prompt)]),
-        ]
         async with provider as client:
-            response = await client.get_response(
-                messages, options={"max_tokens": MAX_SUMMARY_TOKENS, "tools": []}
-            )
-        text = "".join(message.text or "" for message in response.messages)
-        usage: Mapping[str, object] = next(
-            (
-                content.usage_details
-                for message in response.messages
-                for content in message.contents
-                if content.type == "usage" and content.usage_details is not None
-            ),
-            {},
-        )
-        return SummaryAnswer(
-            text,
-            _nonnegative_int(usage.get("input_token_count")),
-            _nonnegative_int(usage.get("output_token_count")),
-            _nonnegative_int(usage.get("cache_read_input_token_count")),
-        )
+            return await summarize(client, INSTRUCTION, prompt, MAX_SUMMARY_TOKENS)
 
     async def _store(
         self,
@@ -517,7 +487,3 @@ def _compaction_threshold(
     if percent is not None and 0 < percent <= 100:
         return max(1, usable * percent // 100)
     return max(1, min(64_000, usable * 50 // 100))
-
-
-def _nonnegative_int(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0

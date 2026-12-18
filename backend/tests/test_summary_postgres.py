@@ -7,9 +7,10 @@ import asyncpg
 import pytest
 from test_image_tool import _seed
 
+from drover.agents.summary import SummaryAnswer
 from drover.data import DatabasePool
 from drover.vault import Vault
-from drover.worker.summaries import ConversationSummarizer, SummaryAnswer
+from drover.worker.summaries import ConversationSummarizer
 
 
 @pytest.mark.parametrize("withdraw", [False, True])
