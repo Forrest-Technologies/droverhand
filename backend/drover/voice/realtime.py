@@ -289,6 +289,12 @@ class RealtimeCallProvider:
         self._resolver = resolver
         self._wire = wire or open_realtime_wire
 
+    async def check_call(self, space: UUID, user: UUID, thread: UUID) -> None:
+        try:
+            await self._resolver.call(space, user, thread)
+        except (RealtimeUnavailable, ProviderError, ValueError) as error:
+            raise VoiceProviderError(_safe_failure(error), status=409) from error
+
     def voices(self, kind: str, model: str) -> tuple[VoiceOption, ...]:
         return _live_voices(kind, model)
 
@@ -771,6 +777,7 @@ async def _conversation(
     sender = asyncio.create_task(_send_inputs(wire, incoming, stop, cellular=cellular))
     spoken: list[str] = []
     deadline = plan.max_seconds
+    receiving = None
     ended_by_user = False
     try:
         yield {
@@ -813,10 +820,11 @@ async def _conversation(
         return
     finally:
         stop.set()
-        if not sender.done():
-            sender.cancel()
-        with suppress(asyncio.CancelledError, StopAsyncIteration):
-            await sender
+        pending = [sender] if receiving is None else [sender, receiving]
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         await wire.close()
     yield {"type": "ended", "reason": "hung_up" if ended_by_user else "provider"}
 

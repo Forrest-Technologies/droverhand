@@ -66,7 +66,7 @@ class Authentication:
         renew = identity is not None and self.tickets.due_for_renewal(token)
         if identity and not await self.accounts.current(identity, renew=renew):
             identity = None
-        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if request.scope["type"] == "http" and request.method not in {"GET", "HEAD", "OPTIONS"}:
             proof = self.tickets.read("csrf", request.headers.get("x-xsrf-token"))
             browser = request.cookies.get(_ANTIFORGERY, "")
             if (

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -10,13 +12,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 
+from drover.accounts.credentials import Identity
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.spaces import require_space
 from drover.voice.protocols import LiveCallInput, LiveCallProvider
+from drover.voice.providers import VoiceProviderError
+from drover.voice.realtime import RealtimeCallProvider
 
+_CHECK_SECONDS = 15.0
 _MAX_AUDIO_FRAME = 1024 * 1024
 _MAX_COMMAND = 64 * 1024
 _MAX_TRANSCRIPT = 200_000
@@ -24,7 +30,7 @@ _MAX_TRANSCRIPT = 200_000
 
 @dataclass(frozen=True, slots=True)
 class _CallAccess:
-    user: UUID
+    identity: Identity
     audience: UUID
     bot: UUID
 
@@ -56,15 +62,25 @@ def call_routes(
 
     @router.get("/call")
     async def readiness(request: Request, space_id: UUID, thread_id: UUID) -> Response:
-        await _access(auth, pool, request, space_id, thread_id)
+        access = await _access(auth, pool, request, space_id, thread_id)
         _origin(request.headers.get("origin"), request.url.scheme, request.url.netloc)
         if provider is None:
             raise Problem(409, "No live voice provider is configured.")
-        return Response(status_code=426, headers={"Upgrade": "websocket"})
+        if isinstance(provider, RealtimeCallProvider):
+            try:
+                await provider.check_call(space_id, access.identity.user_id, thread_id)
+            except VoiceProviderError as error:
+                raise Problem(error.status, str(error)) from error
+        raise Problem(426, "Open a live call as a WebSocket.")
 
     async def call(websocket: WebSocket, space_id: UUID, thread_id: UUID) -> None:
         try:
             access = await _access(auth, pool, websocket, space_id, thread_id)  # type: ignore[arg-type]
+            if any(
+                len(websocket.headers.getlist(key)) > 1
+                for key in ("origin", "host", "authorization", "cookie")
+            ):
+                raise Problem(403)
             _origin(websocket.headers.get("origin"), websocket.url.scheme, websocket.url.netloc)
         except Problem:
             await websocket.close(code=1008)
@@ -72,11 +88,14 @@ def call_routes(
         if provider is None:
             await websocket.close(code=1013)
             return
-        await websocket.accept()
+
         transcript = _CallTranscript()
         model: str | None = None
 
+        accepted = asyncio.Event()
+
         async def incoming() -> AsyncIterator[LiveCallInput]:
+            await accepted.wait()
             while True:
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect":
@@ -95,13 +114,24 @@ def call_routes(
                     raise TypeError("command frame")
                 yield value
 
-        try:
-            async for frame in provider.connect(space_id, access.user, thread_id, incoming()):
-                if isinstance(frame, bytes):
-                    if len(frame) > _MAX_AUDIO_FRAME:
-                        raise ValueError("provider audio frame")
-                    await websocket.send_bytes(frame)
-                else:
+        async def stream(source: LiveCallProvider) -> None:
+            nonlocal model
+            started = False
+            events = source.connect(space_id, access.identity.user_id, thread_id, incoming())
+            try:
+                async for frame in events:
+                    if not started:
+                        if isinstance(frame, dict) and frame.get("type") == "failed":
+                            await websocket.close(code=1013)
+                            return
+                        await websocket.accept()
+                        accepted.set()
+                        started = True
+                    if isinstance(frame, bytes):
+                        if len(frame) > _MAX_AUDIO_FRAME:
+                            raise ValueError("provider audio frame")
+                        await websocket.send_bytes(frame)
+                        continue
                     model_value = frame.get("model")
                     if frame.get("type") == "ready" and isinstance(model_value, str):
                         model = model_value
@@ -112,8 +142,33 @@ def call_routes(
                     if len(encoded) > _MAX_COMMAND:
                         raise ValueError("provider command frame")
                     await websocket.send_text(encoded)
-        except (ValueError, TypeError, json.JSONDecodeError, WebSocketDisconnect):
+                await websocket.close(code=1000 if started else 1013)
+            finally:
+                if hasattr(events, "aclose"):
+                    await events.aclose()
+
+        task = asyncio.create_task(stream(provider))
+        try:
+            while not task.done():
+                done, _ = await asyncio.wait({task}, timeout=_CHECK_SECONDS)
+                if not done:
+                    async with asyncio.timeout(5):
+                        if not await auth.accounts.current(access.identity):
+                            raise Problem(401)
+                        current = await _visible(pool, access.identity, space_id, thread_id)
+                    if current != access:
+                        raise Problem(403)
+            await task
+        except (Problem, TimeoutError, ValueError, TypeError):
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
             await websocket.close(code=1008)
+        except WebSocketDisconnect:
+            return
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
     router.add_api_websocket_route("/call", call)
     return router
@@ -126,7 +181,12 @@ async def _access(
     space: UUID,
     thread: UUID,
 ) -> _CallAccess:
-    identity = await auth.require(request)
+    return await _visible(pool, await auth.require(request), space, thread)
+
+
+async def _visible(
+    pool: DatabasePool, identity: Identity, space: UUID, thread: UUID
+) -> _CallAccess:
     await require_space(pool, identity, space)
     async with TenantScope(pool.raw_pool, TenantContext(space, identity.user_id)).begin() as work:
         found = await work.connection.fetchrow(
@@ -135,7 +195,7 @@ async def _access(
         )
         if found is None:
             raise Problem(404, "This conversation is not here.")
-    return _CallAccess(identity.user_id, found["audience_user_id"], found["bot_id"])
+    return _CallAccess(identity, found["audience_user_id"], found["bot_id"])
 
 
 async def _persist_exchange(
@@ -149,13 +209,19 @@ async def _persist_exchange(
 ) -> None:
     if not person or not bot or len(person) > _MAX_TRANSCRIPT or len(bot) > _MAX_TRANSCRIPT:
         return
-    async with TenantScope(pool.raw_pool, TenantContext(space, access.user)).begin() as work:
+    async with TenantScope(
+        pool.raw_pool, TenantContext(space, access.identity.user_id)
+    ).begin() as work:
         locked = await work.connection.fetchrow(
             """SELECT id FROM threads WHERE id=$1 AND audience_user_id=$2 AND bot_id=$3
-                 AND archived_at IS NULL FOR UPDATE""",
+                 AND archived_at IS NULL
+                 AND EXISTS(SELECT 1 FROM memberships WHERE space_id=$4 AND user_id=$5)
+                 FOR UPDATE""",
             thread,
             access.audience,
             access.bot,
+            space,
+            access.identity.user_id,
         )
         if locked is None:
             return
@@ -176,7 +242,7 @@ async def _persist_exchange(
             access.audience,
             thread,
             position,
-            access.user,
+            access.identity.user_id,
             json.dumps([{"type": "text", "text": person}]),
             parent,
         )
@@ -203,7 +269,27 @@ async def _persist_exchange(
 def _origin(origin: str | None, scheme: str, authority: str) -> None:
     if not origin:
         return
-    parsed = urlsplit(origin)
     expected = "https" if scheme in {"https", "wss"} else "http"
-    if parsed.scheme != expected or parsed.netloc.casefold() != authority.casefold():
-        raise Problem(403, "A live call can only be opened from DroverHand itself.")
+
+    def address(value: str) -> tuple[str, str | None, int]:
+        parsed = urlsplit(value)
+        if (
+            parsed.username is not None
+            or parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+        ):
+            raise ValueError
+        return (
+            parsed.scheme,
+            parsed.hostname,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+        )
+
+    try:
+        actual = address(origin)
+        public = os.getenv("DROVER_PUBLIC_URL", "")
+        if actual == address(f"{expected}://{authority}") or public and actual == address(public):
+            return
+    except ValueError:
+        pass
+    raise Problem(403, "A live call can only be opened from DroverHand itself.")
