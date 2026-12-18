@@ -10,7 +10,8 @@ import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI, Request
-from starlette.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from starlette.responses import Response
 
 from drover.accounts.credentials import Identity
 from drover.accounts.routes import Authentication
@@ -19,7 +20,8 @@ from drover.bots.contracts import CreateBotRequest, ToolGrantChange
 from drover.bots.service import Access, BotProblem, Bots
 from drover.catalog import builtins
 from drover.data import DatabasePool
-from drover.http import Problem
+from drover.http import Boundary, Problem, problem_reply
+from drover.schedules import schedule_routes
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,14 +132,19 @@ async def _seed(database: asyncpg.Connection[Any]) -> Seed:
     return seed
 
 
-async def _problem_handler(_: Request, problem: Problem) -> JSONResponse:
-    return JSONResponse({"title": problem.title}, status_code=problem.status)
-
-
 def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
-    app = FastAPI()
-    app.add_exception_handler(Problem, _problem_handler)  # type: ignore[arg-type]
-    app.include_router(bot_routes(FixedAuthentication(identity), pool))
+    app = FastAPI(redirect_slashes=False)
+    app.add_middleware(Boundary)
+    app.add_exception_handler(Problem, problem_reply)
+    auth = FixedAuthentication(identity)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_body(request: Request, error: RequestValidationError) -> Response:
+        del error
+        return problem_reply(request, Problem(400))
+
+    app.include_router(bot_routes(auth, pool))
+    app.include_router(schedule_routes(auth, pool))
     return app
 
 
@@ -308,3 +315,144 @@ async def test_duplicate_move_and_remove_preserve_tree_invariants(
     assert kept_now.parentBotId is None
     assert kept_now.depth == 0
     assert await bots.get(access, parent.id) is None
+
+
+async def test_production_http_bot_editor_routes_match_contracts(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    owner = Identity(seed.owner_id, uuid4(), "owner-stamp")
+    member = Identity(seed.member_id, uuid4(), "member-stamp")
+    root = f"/api/spaces/{seed.space_id}/bots"
+    owner_transport = httpx.ASGITransport(app=_app(app_pool, owner))
+    member_transport = httpx.ASGITransport(app=_app(app_pool, member))
+    async with (
+        httpx.AsyncClient(transport=owner_transport, base_url="https://test") as owner_client,
+        httpx.AsyncClient(transport=member_transport, base_url="https://test") as member_client,
+    ):
+        created = await owner_client.post(
+            f"{root}/", json={"name": "Editor", "instructions": "Work safely."}
+        )
+        assert created.status_code == 201
+        bot_id = UUID(created.json()["id"])
+        assert created.json()["modelConnectionId"] == str(seed.connection_id)
+
+        child = await owner_client.post(
+            root,
+            json={
+                "name": "Child",
+                "instructions": "Help.",
+                "modelConnectionId": str(seed.connection_id),
+                "parentBotId": str(bot_id),
+            },
+        )
+        assert child.status_code == 201
+        child_id = UUID(child.json()["id"])
+
+        visible = await member_client.get(f"{root}/{bot_id}")
+        definition_for_member = await member_client.get(f"{root}/{bot_id}/definition")
+        definition = await owner_client.get(f"{root}/{bot_id}/definition")
+        changed = await owner_client.put(
+            f"{root}/{bot_id}/definition",
+            json={"name": "Editor renamed", "descriptionForBots": "Coordinates work."},
+        )
+        assert visible.status_code == 200
+        assert definition_for_member.status_code == 403
+        assert definition.status_code == 200
+        assert changed.status_code == 200
+        assert changed.json()["name"] == "Editor renamed"
+        assert changed.json()["descriptionForBots"] == "Coordinates work."
+
+        paused = await owner_client.post(f"{root}/{bot_id}/pause")
+        resumed = await owner_client.post(f"{root}/{bot_id}/resume")
+        copied = await owner_client.post(f"{root}/{bot_id}/duplicate")
+        assert paused.status_code == 200 and paused.json()["status"] == "paused"
+        assert resumed.status_code == 200 and resumed.json()["status"] == "active"
+        assert copied.status_code == 201
+        assert copied.headers["location"].endswith("/definition")
+
+        tools = await owner_client.get(f"{root}/{bot_id}/tools")
+        missing_grant = await owner_client.put(
+            f"{root}/{bot_id}/tools/{seed.connected_tool_id}", json={}
+        )
+        granted = await owner_client.put(
+            f"{root}/{bot_id}/tools/{seed.connected_tool_id}", json={"grant": "allow"}
+        )
+        empty_batch = await owner_client.put(f"{root}/{bot_id}/tools", json={})
+        await owner_client.put(
+            f"{root}/{bot_id}/tools/{seed.builtin_tool_id}", json={"grant": "ask"}
+        )
+        above_ceiling = await owner_client.put(
+            f"{root}/{child_id}/tools/{seed.builtin_tool_id}", json={"grant": "allow"}
+        )
+        assert tools.status_code == 200
+        assert {item["toolId"] for item in tools.json()} == {
+            str(seed.builtin_tool_id),
+            str(seed.connected_tool_id),
+        }
+        assert missing_grant.status_code == 400
+        assert missing_grant.json()["title"] == "Set a tool to off, ask, or allow."
+        assert granted.status_code == 200 and granted.json()["grant"] == "allow"
+        assert empty_batch.status_code == 400
+        assert above_ceiling.status_code == 409
+
+        initiative = await member_client.get(f"{root}/{bot_id}/initiative?zone=UTC")
+        initiative_body = {
+            "level": "draft",
+            "sources": ["conversations", "notes"],
+            "quietHours": {"start": "21:00", "end": "07:00", "timeZone": "UTC"},
+            "briefTime": "08:00",
+            "dailyBudget": {"tokens": 1000},
+            "actAfterUntrusted": "ask",
+            "mutedTopics": [],
+            "kinds": {"morningBrief": True, "headsUp": True, "readyDraft": True},
+            "dreamApply": "review",
+            "changeFeeds": [],
+        }
+        initiative_set = await member_client.put(
+            f"{root}/{bot_id}/initiative", json=initiative_body
+        )
+        initiative_paused = await member_client.put(
+            f"{root}/{bot_id}/initiative/pause",
+            json={"paused": True, "timeZone": "UTC"},
+        )
+        initiative_invalid = await member_client.put(
+            f"{root}/{bot_id}/initiative", json={**initiative_body, "level": "invalid"}
+        )
+        assert initiative.status_code == 200
+        assert initiative_set.status_code == 200
+        assert initiative_set.json()["level"] == "draft"
+        assert initiative_paused.status_code == 200
+        assert initiative_paused.json()["pausedUntil"] is not None
+        assert initiative_invalid.status_code == 400
+
+        moved = await owner_client.put(f"{root}/{child_id}/parent", json={})
+        assert moved.status_code == 200 and moved.json()["parentBotId"] is None
+        dependent = await owner_client.post(
+            root,
+            json={
+                "name": "Dependent",
+                "instructions": "Depend.",
+                "modelConnectionId": str(seed.connection_id),
+                "parentBotId": str(bot_id),
+            },
+        )
+        dependent_id = UUID(dependent.json()["id"])
+        invalid_delete = await owner_client.delete(f"{root}/{bot_id}/?beneath=other")
+        needs_choice = await owner_client.delete(f"{root}/{bot_id}/")
+        removed = await owner_client.delete(f"{root}/{bot_id}/?beneath=keep")
+        deleted = await owner_client.get(f"{root}/{bot_id}")
+        kept = await owner_client.get(f"{root}/{dependent_id}/definition")
+        removed_again = await owner_client.delete(f"{root}/{bot_id}/")
+        assert invalid_delete.status_code == 400
+        assert needs_choice.status_code == 400
+        assert removed.status_code == 204
+        assert deleted.status_code == 404
+        assert kept.status_code == 200 and kept.json()["parentBotId"] is None
+        assert removed_again.status_code == 404
+
+        missing = uuid4()
+        assert (await owner_client.get(f"{root}/{missing}")).status_code == 404
+        assert (await owner_client.get(f"{root}/{missing}/definition")).status_code == 404
+        assert (await owner_client.get(f"{root}/{missing}/tools")).status_code == 404
+        assert (await member_client.get(f"{root}/{missing}/initiative")).status_code == 404

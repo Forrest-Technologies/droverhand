@@ -20,7 +20,7 @@ class WireModel(BaseModel):
 class CreateBotRequest(WireModel):
     name: str | None = None
     instructions: str | None = None
-    modelConnectionId: WireUuid
+    modelConnectionId: WireUuid = UUID(int=0)
     model: str | None = None
     parentBotId: WireUuid | None = None
     requestId: WireUuid | None = None
@@ -183,16 +183,16 @@ class MoveBotRequest(WireModel):
 
 
 class SetToolGrantRequest(WireModel):
-    grant: Literal["off", "ask", "allow"] | None
+    grant: Literal["off", "ask", "allow"] | None = None
 
 
 class ToolGrantChange(WireModel):
     toolId: WireUuid
-    grant: Literal["off", "ask", "allow"] | None
+    grant: Literal["off", "ask", "allow"] | None = None
 
 
 class SetToolGrantsRequest(WireModel):
-    grants: list[ToolGrantChange]
+    grants: list[ToolGrantChange] = Field(default_factory=list)
 
 
 class ToolDefinitionSnapshot(WireModel):
