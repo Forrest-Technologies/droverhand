@@ -3,6 +3,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from PIL import Image
+from pypdf import PdfWriter, Transformation
 from test_documents import pdf
 
 from drover.files.inspection import inspect
@@ -17,6 +19,32 @@ def archive(parts: dict[str, str]) -> bytes:
         for name, xml in parts.items():
             output.writestr(name, xml)
     return buffer.getvalue()
+
+
+def scanned_pdf(sizes: list[tuple[int, int]]) -> bytes:
+    images = [Image.new("L", size, 128 + index) for index, size in enumerate(sizes)]
+    try:
+        output = io.BytesIO()
+        images[0].save(output, format="PDF", save_all=True, append_images=images[1:])
+        return output.getvalue()
+    finally:
+        for image in images:
+            image.close()
+
+
+def scanned_pdf_with_two_images() -> bytes:
+    parts = [scanned_pdf([(200, 100)]), scanned_pdf([(2_400, 1_200)])]
+    writer = PdfWriter()
+    for part in parts:
+        writer.append(io.BytesIO(part))
+    writer.pages[0].merge_transformed_page(
+        writer.pages[1], Transformation().translate(250, 0), over=True
+    )
+    combined = PdfWriter()
+    combined.add_page(writer.pages[0])
+    output = io.BytesIO()
+    combined.write(output)
+    return output.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -93,3 +121,69 @@ async def test_bounded_pages_controls_and_entities(tmp_path: Path) -> None:
             read.note(False)
             == "A bot cannot read it: it is damaged, or not the kind of file its name says."
         )
+
+
+async def test_scanned_pdf_uses_largest_page_picture_and_strips_metadata(tmp_path: Path) -> None:
+    content = scanned_pdf_with_two_images()
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(content)
+
+    reading = await extract(path, "application/pdf", len(content), 5, max_images=1)
+
+    assert reading.reason is None
+    assert reading.text == ""
+    assert reading.read == reading.total == 1
+    assert len(reading.pictures) == 1
+    picture, width, height = reading.pictures[0]
+    assert (width, height) == (1_568, 784)
+    assert len(picture) <= 3_750_000
+    with Image.open(io.BytesIO(picture)) as opened:
+        assert opened.format == "JPEG"
+        assert opened.size == (width, height)
+        assert not opened.getexif()
+        assert "icc_profile" not in opened.info
+    assert (
+        reading.for_model("scan.pdf")
+        == "[The person attached scan.pdf, a PDF document of 1 page. It has no text, "
+        "so pictures of its pages follow, from the first.]"
+    )
+
+
+async def test_scanned_pdf_picture_count_and_decoded_budgets(tmp_path: Path) -> None:
+    small = scanned_pdf([(64, 64)] * 21)
+    path = tmp_path / "many.pdf"
+    path.write_bytes(small)
+    limited = await extract(path, "application/pdf", len(small), 21, max_images=100)
+    assert len(limited.pictures) == 20
+    assert limited.total == 21
+    assert "Only 20 of its 21 pages are shown." in limited.for_model("many.pdf")
+
+    decoded = scanned_pdf([(1_024, 1_024)] * 17)
+    path.write_bytes(decoded)
+    bounded = await extract(path, "application/pdf", len(decoded), 17, max_images=20)
+    assert len(bounded.pictures) == 16
+    assert sum(len(picture) for picture, _, _ in bounded.pictures) <= 10 << 20
+
+
+async def test_scanned_pdf_picture_opt_in_and_hostile_dimensions(tmp_path: Path) -> None:
+    content = scanned_pdf([(200, 100)])
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(content)
+    text_only = await extract(path, "application/pdf", len(content), 1)
+    assert text_only.pictures == ()
+
+    with_text = pdf(1)
+    path.write_bytes(with_text)
+    readable = await extract(path, "application/pdf", len(with_text), 1, max_images=1)
+    assert readable.text == "[Page 1]\nhello"
+    assert readable.pictures == ()
+
+    oversized = scanned_pdf([(4_097, 4_097)])
+    path.write_bytes(oversized)
+    rejected = await extract(path, "application/pdf", len(oversized), 1, max_images=1)
+    assert rejected.reason is None
+    assert rejected.pictures == ()
+
+    path.write_bytes(b"%PDF-1.7\nnot a pdf")
+    damaged = await extract(path, "application/pdf", 4096, 1, max_images=1)
+    assert damaged.reason == "it is damaged, or not the kind of file its name says"

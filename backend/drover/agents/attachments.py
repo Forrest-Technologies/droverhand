@@ -6,7 +6,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
-from drover.agents.history import CanonicalMessage, TextPart
+from drover.agents.history import CanonicalMessage, ImagePart, TextPart
+from drover.agents.images import ImageBudget
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.reading import extract
 from drover.files.service import StoredFile
@@ -63,6 +64,7 @@ async def hydrate_documents(
     space: UUID,
     user: UUID,
     thread: UUID,
+    image_budget: ImageBudget | None = None,
 ) -> tuple[list[CanonicalMessage], DocumentCheck | None]:
     refs: dict[tuple[UUID, UUID], tuple[int, int]] = {}
     for i in reversed(range(len(history))):
@@ -85,6 +87,7 @@ async def hydrate_documents(
     retained: dict[tuple[UUID, UUID], str] = {}
     store = LocalFiles(settings.root)
     remaining = 400000
+    additions: dict[int, list[ImagePart]] = {}
     for key, (i, j) in refs.items():
         file = available.get(key)
         if file is None or file.size > settings.max_file_bytes:
@@ -92,12 +95,34 @@ async def hydrate_documents(
         path = store.path(space, file.storage_key)
         if path is None:
             continue
+        pictures: list[ImagePart] = []
         if file.content_type == "application/pdf" or file.content_type.startswith(
             "application/vnd.openxmlformats-officedocument."
         ):
             reading = await extract(
-                path, file.content_type, settings.max_file_bytes, settings.max_document_pages
+                path,
+                file.content_type,
+                settings.max_file_bytes,
+                settings.max_document_pages,
+                max_images=image_budget.remaining if image_budget else 0,
             )
+            if image_budget:
+                for number, (data, width, height) in enumerate(reading.pictures, 1):
+                    if not image_budget.take(data, width, height):
+                        break
+                    pictures.append(
+                        ImagePart(
+                            key[0],
+                            f"{file.name} ({number})",
+                            "image/jpeg",
+                            len(data),
+                            width,
+                            height,
+                            data,
+                            pdf_page=True,
+                        )
+                    )
+                reading = replace(reading, pictures=reading.pictures[: len(pictures)])
             text = reading.for_model(file.name)
         elif file.content_type.startswith("text/") or file.content_type in {
             "application/json",
@@ -116,4 +141,9 @@ async def hydrate_documents(
         )
         result[i] = replace(result[i], parts=parts)
         retained[key] = file.sha256
+        if pictures:
+            additions.setdefault(i, []).extend(pictures)
+    for index, pages in additions.items():
+        message = result[index]
+        result[index] = replace(message, parts=[*message.parts, *pages])
     return result, replace(check, bindings=retained) if retained else None

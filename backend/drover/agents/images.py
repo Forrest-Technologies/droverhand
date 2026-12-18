@@ -26,6 +26,22 @@ class _ReadableFiles(Protocol):
     async def read_bounded(self, file: StoredFile, limit: int) -> bytes | None: ...
 
 
+@dataclass(slots=True)
+class ImageBudget:
+    remaining: int = _MAX_IMAGES
+    encoded: int = _MAX_ENCODED_BYTES
+    decoded: int = _MAX_DECODED_BYTES
+
+    def take(self, data: bytes, width: int, height: int) -> bool:
+        pixels = width * height * 4
+        if self.remaining <= 0 or len(data) > self.encoded or pixels > self.decoded:
+            return False
+        self.remaining -= 1
+        self.encoded -= len(data)
+        self.decoded -= pixels
+        return True
+
+
 @dataclass(frozen=True, slots=True)
 class ImagePermissionCheck:
     """Recheck model ability and exact attachment bindings before every inference."""
@@ -37,7 +53,7 @@ class ImagePermissionCheck:
     bot_id: UUID
     connection_id: UUID
     model: str
-    bindings: tuple[tuple[UUID, UUID], ...]
+    bindings: tuple[tuple[UUID, UUID, bool], ...]
 
     @classmethod
     def for_messages(
@@ -53,7 +69,7 @@ class ImagePermissionCheck:
         messages: Sequence[CanonicalMessage],
     ) -> ImagePermissionCheck | None:
         bindings = {
-            (part.file_id, message_id)
+            (part.file_id, message_id, part.pdf_page)
             for message in messages
             if message.role == "user" and (message_id := _uuid(message.message_id)) is not None
             for part in message.parts
@@ -96,7 +112,7 @@ class ImagePermissionCheck:
             if not allowed:
                 raise PermissionError("Image input is no longer authorized.")
             count = await work.connection.fetchval(
-                """SELECT count(*) FROM unnest($1::uuid[],$2::uuid[]) wanted(file_id,message_id)
+                """SELECT count(*) FROM unnest($1::uuid[],$2::uuid[],$4::boolean[]) wanted(file_id,message_id,pdf)
                    JOIN files f ON f.id=wanted.file_id AND f.message_id=wanted.message_id
                    JOIN messages m ON m.id=f.message_id AND m.thread_id=$3 AND m.role='user'
                    JOIN threads t ON t.id=m.thread_id
@@ -104,10 +120,12 @@ class ImagePermissionCheck:
                        AND m.shelved_at IS NULL AND m.deleted_at IS NULL AND NOT m.withheld
                   WHERE f.thread_id=$3 AND f.project_id IS NULL AND f.bot_id IS NULL
                     AND f.created_by_user_id IS NOT NULL AND f.created_by_bot_id IS NULL
-                    AND f.content_type LIKE 'image/%'""",
+                    AND CASE WHEN wanted.pdf THEN f.content_type='application/pdf'
+                             ELSE f.content_type LIKE 'image/%' END""",
                 file_ids,
                 message_ids,
                 self.thread_id,
+                [binding[2] for binding in self.bindings],
             )
             if count != len(self.bindings):
                 raise PermissionError("Image input is no longer authorized.")
@@ -123,12 +141,13 @@ async def hydrate_user_images(
     user_id: UUID,
     thread_id: UUID,
     model_reads_images: bool,
+    budget: ImageBudget | None = None,
 ) -> list[CanonicalMessage]:
     """Attach bytes only after tenant-scoped metadata reads have closed."""
     if not model_reads_images:
         return list(messages)
     files = Files(pool, _effective_settings(settings, policy), space_id, user_id)
-    return await _hydrate(messages, files, thread_id, files.settings)
+    return await _hydrate(messages, files, thread_id, files.settings, budget)
 
 
 async def _hydrate(
@@ -136,6 +155,7 @@ async def _hydrate(
     files: _ReadableFiles,
     thread_id: UUID,
     settings: FileSettings,
+    budget: ImageBudget | None = None,
 ) -> list[CanonicalMessage]:
     hydrated = list(messages)
     refs: list[tuple[int, int, UUID, ImagePart]] = []
@@ -145,7 +165,7 @@ async def _hydrate(
         image_parts = [
             (part_index, part)
             for part_index, part in enumerate(message.parts)
-            if isinstance(part, ImagePart)
+            if isinstance(part, ImagePart) and not part.pdf_page
         ]
         if len(image_parts) > settings.max_files_per_message:
             continue
@@ -153,12 +173,10 @@ async def _hydrate(
             (message_index, part_index, message_id, part) for part_index, part in image_parts
         )
 
-    remaining_images = _MAX_IMAGES
-    remaining_encoded = _MAX_ENCODED_BYTES
-    remaining_decoded = _MAX_DECODED_BYTES
+    budget = budget or ImageBudget()
     replacements: dict[tuple[int, int], ImagePart] = {}
     for message_index, part_index, message_id, part in reversed(refs):
-        if remaining_images == 0:
+        if budget.remaining == 0:
             break
         stored = await files.find(part.file_id)
         if not _belongs_to_user_message(stored, thread_id, message_id):
@@ -172,8 +190,7 @@ async def _hydrate(
         if fitted is None:
             continue
         data, media_type, width, height = fitted
-        decoded = width * height * 4
-        if len(data) > remaining_encoded or decoded > remaining_decoded:
+        if not budget.take(data, width, height):
             continue
         replacements[(message_index, part_index)] = replace(
             part,
@@ -184,9 +201,6 @@ async def _hydrate(
             height=height,
             data=data,
         )
-        remaining_images -= 1
-        remaining_encoded -= len(data)
-        remaining_decoded -= decoded
 
     for message_index, message in enumerate(messages):
         parts = [

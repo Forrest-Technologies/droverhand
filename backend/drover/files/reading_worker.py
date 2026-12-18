@@ -1,19 +1,29 @@
 """Extract document text without resolving external relationships or writing archive members."""
 
+import base64
 import io
 import json
 import posixpath
 import resource
 import sys
+import warnings
 import zipfile
 from xml.etree.ElementTree import Element, TreeBuilder
 from xml.parsers import expat
 
-from pypdf import PdfReader, apply_configuration
+from PIL import Image, ImageOps
+from pypdf import PageObject, PdfReader, apply_configuration
 from pypdf.errors import LimitReachedError
 
 MAX_UNITS = 100_000
 MAX_EXPANDED = 64 << 20
+MAX_PICTURES = 20
+MAX_PICTURE_EDGE = 1_568
+MAX_PICTURE_BYTES = 3_750_000
+MAX_PICTURE_BYTES_TOTAL = 10 << 20
+MAX_DECODED_BYTES = 64 << 20
+MAX_SOURCE_PIXELS = MAX_DECODED_BYTES // 4
+JPEG_QUALITY = 85
 
 
 class Collected:
@@ -163,7 +173,78 @@ def office(data: bytes, kind: str, limit: int) -> dict[str, object]:
         return out.result(unit, read, len(parts))
 
 
-def pdf(data: bytes, limit: int) -> dict[str, object]:
+def _largest_picture(page: PageObject) -> Image.Image | None:
+    largest: Image.Image | None = None
+    area = 0
+    for item in page.images:
+        image = item.image
+        if image is None:
+            continue
+        raw = item.data
+        if raw is not None and raw.startswith(b"\xff\xd8\xff") and len(raw) > MAX_PICTURE_BYTES:
+            image.close()
+            raise ValueError
+        width, height = image.size
+        pixels = width * height
+        if pixels > area:
+            if largest is not None:
+                largest.close()
+            largest, area = image, pixels
+        else:
+            image.close()
+    return largest
+
+
+def page_pictures(reader: PdfReader, pages: int) -> list[dict[str, object]]:
+    pictures: list[dict[str, object]] = []
+    encoded_total = decoded_total = 0
+    Image.MAX_IMAGE_PIXELS = MAX_SOURCE_PIXELS
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        for page in reader.pages[: min(pages, MAX_PICTURES)]:
+            source = _largest_picture(page)
+            if source is None:
+                continue
+            try:
+                width, height = source.size
+                pixels = width * height
+                decoded = pixels * 4
+                if (
+                    width <= 0
+                    or height <= 0
+                    or pixels > MAX_SOURCE_PIXELS
+                    or decoded_total + decoded > MAX_DECODED_BYTES
+                ):
+                    break
+                fitted = ImageOps.exif_transpose(source).convert("RGB")
+                try:
+                    fitted.info.clear()
+                    fitted.thumbnail((MAX_PICTURE_EDGE, MAX_PICTURE_EDGE), Image.Resampling.LANCZOS)
+                    output = io.BytesIO()
+                    fitted.save(output, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+                    content = output.getvalue()
+                    if (
+                        len(content) > MAX_PICTURE_BYTES
+                        or encoded_total + len(content) > MAX_PICTURE_BYTES_TOTAL
+                    ):
+                        break
+                    pictures.append(
+                        {
+                            "data": base64.b64encode(content).decode("ascii"),
+                            "width": fitted.width,
+                            "height": fitted.height,
+                        }
+                    )
+                    encoded_total += len(content)
+                    decoded_total += decoded
+                finally:
+                    fitted.close()
+            finally:
+                source.close()
+    return pictures
+
+
+def pdf(data: bytes, limit: int, max_images: int) -> dict[str, object]:
     with apply_configuration(
         jbig2dec_binary=None,
         maximum_declared_stream_length=MAX_EXPANDED,
@@ -189,7 +270,19 @@ def pdf(data: bytes, limit: int) -> dict[str, object]:
             read += 1
             if text:
                 out.add(f"[Page {read}]\n{text}\n\n")
-        return out.result("pages", read, total)
+        result = out.result("pages", read, total)
+        if not result["text"] and max_images > 0:
+            try:
+                result["pictures"] = page_pictures(reader, min(read, max_images, MAX_PICTURES))
+            except (
+                Image.DecompressionBombError,
+                Image.DecompressionBombWarning,
+                OSError,
+                TypeError,
+                ValueError,
+            ):
+                result["pictures"] = []
+        return result
 
 
 def main() -> None:
@@ -199,11 +292,12 @@ def main() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))
     kind = sys.argv[1]
     limit = int(sys.argv[2])
+    max_images = min(MAX_PICTURES, max(0, int(sys.argv[3]))) if len(sys.argv) > 3 else 0
     data = sys.stdin.buffer.read(MAX_EXPANDED + 1)
     if len(data) > MAX_EXPANDED:
         raise ValueError
     try:
-        result = pdf(data, limit) if kind == "pdf" else office(data, kind, limit)
+        result = pdf(data, limit, max_images) if kind == "pdf" else office(data, kind, limit)
     except LimitReachedError:
         result = {"error": "expanded"}
     print(json.dumps(result))

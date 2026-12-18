@@ -37,6 +37,7 @@ class ImagePart:
     width: int | None = None
     height: int | None = None
     data: bytes | None = field(default=None, repr=False, compare=False)
+    pdf_page: bool = False
 
 
 @dataclass(frozen=True, slots=True)

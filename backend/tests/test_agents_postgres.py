@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
@@ -23,6 +24,7 @@ from agent_framework import (
     ResponseStream,
 )
 from agent_framework.observability import ChatTelemetryLayer
+from PIL import Image
 
 from drover.accounts.credentials import hash_password
 from drover.agents import (
@@ -45,7 +47,7 @@ from drover.agents import (
     ToolResultPart,
 )
 from drover.agents.attachments import DocumentCheck, hydrate_documents
-from drover.agents.images import ImagePermissionCheck
+from drover.agents.images import ImageBudget, ImagePermissionCheck
 from drover.data import DatabasePool
 from drover.files.settings import FileSettings
 from drover.files.storage import storage_key
@@ -341,7 +343,9 @@ async def test_postgres_history_keeps_user_image_references_but_not_assistant_fi
     assert all(not isinstance(part, ImagePart) for part in history[1].parts)
 
 
+@pytest.mark.parametrize("pdf", [False, True])
 async def test_image_permission_rechecks_model_and_attachment_before_inference(
+    pdf: bool,
     database: asyncpg.Connection[asyncpg.Record],
     app_pool: DatabasePool,
 ) -> None:
@@ -374,10 +378,12 @@ async def test_image_permission_rechecks_model_and_attachment_before_inference(
         world.thread,
         message,
     )
+    if pdf:
+        await database.execute("UPDATE files SET content_type='application/pdf' WHERE id=$1", file)
     hydrated = [
         CanonicalMessage(
             "user",
-            [ImagePart(file, "picture.png", "image/png", 10, 2, 3, b"image")],
+            [ImagePart(file, "picture.png", "image/png", 10, 2, 3, b"image", pdf_page=pdf)],
             str(message),
         )
     ]
@@ -412,6 +418,15 @@ async def test_image_permission_rechecks_model_and_attachment_before_inference(
     with pytest.raises(PermissionError):
         await check.before_inference()
     await database.execute("UPDATE messages SET withheld=false WHERE id=$1", message)
+    await check.before_inference()
+    await database.execute("UPDATE files SET content_type='text/plain' WHERE id=$1", file)
+    with pytest.raises(PermissionError):
+        await check.before_inference()
+    await database.execute(
+        "UPDATE files SET content_type=$2 WHERE id=$1",
+        file,
+        "application/pdf" if pdf else "image/png",
+    )
     await check.before_inference()
     await database.execute("UPDATE files SET message_id=NULL WHERE id=$1", file)
     with pytest.raises(PermissionError, match="no longer authorized"):
@@ -514,7 +529,9 @@ async def test_document_is_bound_to_the_visible_user_message_until_inference(
     )
     history = await PostgresCanonicalHistory(app_pool, world.key, str(world.run)).load()
 
-    async def open_files() -> tuple[list[CanonicalMessage], DocumentCheck | None]:
+    async def open_files(
+        budget: ImageBudget | None = None,
+    ) -> tuple[list[CanonicalMessage], DocumentCheck | None]:
         return await hydrate_documents(
             app_pool,
             FileSettings(tmp_path),
@@ -522,6 +539,7 @@ async def test_document_is_bound_to_the_visible_user_message_until_inference(
             space=world.space,
             user=world.user,
             thread=world.thread,
+            image_budget=budget,
         )
 
     opened, check = await open_files()
@@ -538,7 +556,33 @@ async def test_document_is_bound_to_the_visible_user_message_until_inference(
         await check.before_inference()
     await database.execute("UPDATE messages SET withheld=false WHERE id=$1", message)
     await check.before_inference()
+    buffer = io.BytesIO()
+    Image.new("RGB", (24, 16), "red").save(buffer, format="PDF")
+    path.write_bytes(buffer.getvalue())
+    await database.execute(
+        """UPDATE files SET name='scan.pdf', content_type='application/pdf',
+           size=$2, sha256=$3 WHERE id=$1""",
+        file,
+        buffer.tell(),
+        "1" * 64,
+    )
+    with pytest.raises(PermissionError):
+        await check.before_inference()
+    for cap in [None, ImageBudget(remaining=0), ImageBudget(encoded=1), ImageBudget(decoded=1)]:
+        without, _ = await open_files(cap)
+        assert not any(isinstance(p, ImagePart) for p in without[0].parts)
+    budget = ImageBudget(remaining=1)
+    scanned, scan_check = await open_files(budget)
+    assert scan_check and not budget.remaining
+    await scan_check.before_inference()
+    picture = scanned[0].parts[-1]
+    assert isinstance(picture, ImagePart) and picture.pdf_page and picture.file_id == file
+    assert picture.data and picture.data.startswith(b"\xff\xd8")
+    assert (picture.width, picture.height) == (24, 16)
+    assert not any(isinstance(p, ImagePart) for p in history[0].parts)
     await database.execute("UPDATE files SET message_id=NULL WHERE id=$1", file)
+    with pytest.raises(PermissionError):
+        await scan_check.before_inference()
     with pytest.raises(PermissionError):
         await check.before_inference()
     unavailable, missing_check = await open_files()

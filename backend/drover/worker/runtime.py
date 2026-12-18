@@ -17,7 +17,7 @@ from drover.agents import (
 )
 from drover.agents.attachments import hydrate_documents
 from drover.agents.events import ReasoningDelta, RunFinished, TextDelta, UsageRecorded
-from drover.agents.images import ImagePermissionCheck, hydrate_user_images
+from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user_images
 from drover.data import DatabasePool
 from drover.decisions.service import Decisions
 from drover.files.settings import FileSettings
@@ -130,8 +130,15 @@ class Runtime:
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
         settings = FileSettings.from_environment().constrained(self.policy)
+        budget = ImageBudget() if model_reads_images else None
         opened, document_check = await hydrate_documents(
-            self.pool, settings, history, space=claim.space, user=claim.user, thread=claim.thread
+            self.pool,
+            settings,
+            history,
+            space=claim.space,
+            user=claim.user,
+            thread=claim.thread,
+            image_budget=budget,
         )
         guarded_messages = await guarded_history(rules, opened, counts, service)
         hydrated = await hydrate_user_images(
@@ -143,6 +150,7 @@ class Runtime:
             user_id=claim.user,
             thread_id=claim.thread,
             model_reads_images=model_reads_images,
+            budget=budget,
         )
         messages.extend(hydrated)
         image_check = ImagePermissionCheck.for_messages(
