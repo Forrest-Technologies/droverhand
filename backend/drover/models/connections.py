@@ -12,6 +12,7 @@ from pydantic import BaseModel, SecretStr
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
+from drover.policy import Policy
 from drover.spaces import require_space
 from drover.vault import Vault
 
@@ -89,7 +90,9 @@ def _view(row: asyncpg.Record) -> dict[str, object]:
     }
 
 
-def model_routes(auth: Authentication, pool: DatabasePool, vault: Vault | None) -> APIRouter:
+def model_routes(
+    auth: Authentication, pool: DatabasePool, vault: Vault | None, policy: Policy
+) -> APIRouter:
     router = APIRouter(prefix="/api")
     path = "/spaces/{space_id:uuid}/model-connections"
 
@@ -103,7 +106,7 @@ def model_routes(auth: Authentication, pool: DatabasePool, vault: Vault | None) 
     @router.get("/model-provider-kinds")
     async def providers(request: Request) -> list[dict[str, object]]:
         await auth.require(request)
-        return _KINDS
+        return [k for k in _KINDS if policy.offers(str(k["kind"]))]
 
     @router.get(path)
     async def connections(request: Request, space_id: UUID) -> list[dict[str, object]]:
@@ -125,7 +128,7 @@ def model_routes(auth: Authentication, pool: DatabasePool, vault: Vault | None) 
     ) -> dict[str, object]:
         user = await access(request, space_id, write=True)
         provider = _API.get(body.kind)
-        if not provider:
+        if not provider or not policy.offers(body.kind):
             raise Problem(400, "Choose an available API provider.")
         name = body.name.strip()
         if not name or len(name) > 200:

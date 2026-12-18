@@ -7,6 +7,8 @@ import secrets
 import time
 from uuid import UUID, uuid4
 
+import asyncpg
+
 from drover.accounts.credentials import Identity, PasswordChecks, hash_password
 from drover.catalog import seed_tools
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
@@ -26,6 +28,19 @@ class Accounts:
             return bool(await work.connection.fetchval("SELECT user_count = 0 FROM sys.health()"))
 
     async def create_first(self, email: str, display_name: str, password: str) -> Identity:
+        return await self._create(email, display_name, password, first=True, terms=None)
+
+    async def register(
+        self, email: str, display_name: str, password: str, terms: str | None
+    ) -> Identity:
+        try:
+            return await self._create(email, display_name, password, first=False, terms=terms)
+        except asyncpg.UniqueViolationError as exc:
+            raise Problem(400, "That email cannot be used to register.") from exc
+
+    async def _create(
+        self, email: str, display_name: str, password: str, *, first: bool, terms: str | None
+    ) -> Identity:
         if not display_name.strip() or len(display_name.encode("utf-16-le")) > 400:
             raise Problem(400, "A display name of up to 200 characters is required.")
         if (
@@ -47,7 +62,7 @@ class Accounts:
         async with self._begin(identity.user_id, space) as work:
             db = work.connection
             await db.execute("SELECT pg_advisory_xact_lock($1)", 0x44524F5645520002)
-            if await db.fetchval("SELECT user_count FROM sys.health()"):
+            if bool(await db.fetchval("SELECT user_count FROM sys.health()")) == first:
                 raise Problem(404)
             await db.execute(
                 """INSERT INTO users(id,email,normalized_email,user_name,normalized_user_name,
@@ -61,6 +76,12 @@ class Accounts:
                 identity.stamp,
                 str(uuid4()),
             )
+            if terms is not None:
+                await db.execute(
+                    "UPDATE users SET terms_version=$2,terms_accepted_at=now() WHERE id=$1",
+                    identity.user_id,
+                    terms,
+                )
             await db.execute(
                 "INSERT INTO user_profiles(user_id,display_name) VALUES($1,$2)",
                 identity.user_id,

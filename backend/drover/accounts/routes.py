@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 from drover.accounts.credentials import LIFETIME, Identity, Tickets
 from drover.accounts.service import Accounts
 from drover.http import Problem
+from drover.policy import DEFAULT, Policy
 
 _SESSION = "__Host-Drover.Session"
 _BROWSER = "__Host-Drover.Known"
@@ -21,6 +22,11 @@ class SignIn(BaseModel):
     model_config = ConfigDict(strict=True)
     email: str
     password: SecretStr
+
+
+class Registration(SignIn):
+    displayName: str
+    acceptedTermsVersion: str | None = None
 
 
 class Setup(SignIn):
@@ -117,12 +123,44 @@ class Authentication:
         }
 
 
-def account_routes(auth: Authentication, setup_code: str | None) -> APIRouter:
+def account_routes(
+    auth: Authentication, setup_code: str | None, policy: Policy = DEFAULT
+) -> APIRouter:
     router = APIRouter(prefix="/api")
 
     @router.get("/antiforgery", status_code=204)
     async def antiforgery(request: Request, response: Response) -> None:
         auth.antiforgery(response, await auth.identify(request))
+
+    @router.get("/status")
+    async def status(request: Request) -> dict[str, object]:
+        await auth.require(request)
+        return policy.status()
+
+    @router.get("/register")
+    async def registration() -> dict[str, str | None]:
+        if not policy.enabled("OpenRegistration") or await auth.accounts.setup_open():
+            raise Problem(404)
+        return {"termsVersion": policy.terms if policy.enabled("RequireTermsAcceptance") else None}
+
+    @router.post("/register", status_code=201)
+    async def register(
+        request: Request, response: Response, body: Registration
+    ) -> dict[str, object]:
+        await auth.identify(request, cookie_only=True)
+        terms = (await registration())["termsVersion"]
+        if policy.enabled("RequireEmailVerification"):
+            raise Problem(
+                501, "Registration needs email verification, and this server cannot send email yet."
+            )
+        if terms is not None and terms != body.acceptedTermsVersion:
+            raise Problem(400, f"You need to accept the current terms of service, version {terms}.")
+        identity = await auth.accounts.register(
+            body.email, body.displayName, body.password.get_secret_value(), terms
+        )
+        auth.cookies(response, identity)
+        response.headers["location"] = "/api/session"
+        return await auth.accounts.session(identity)
 
     @router.get("/setup")
     async def setup() -> dict[str, bool]:

@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from starlette.responses import JSONResponse
+
+from drover.accounts.credentials import Identity
+from drover.accounts.routes import Authentication
+from drover.bots import bot_routes
+from drover.bots.contracts import CreateBotRequest, ToolGrantChange
+from drover.bots.service import Access, BotProblem, Bots
+from drover.catalog import builtins
+from drover.data import DatabasePool
+from drover.http import Problem
+
+
+@dataclass(frozen=True, slots=True)
+class Seed:
+    space_id: UUID
+    owner_id: UUID
+    member_id: UUID
+    connection_id: UUID
+    builtin_tool_id: UUID
+    connected_tool_id: UUID
+
+
+class FixedAuthentication(Authentication):
+    def __init__(self, identity: Identity) -> None:
+        self._identity = identity
+
+    async def require(self, request: Request) -> Identity:
+        del request
+        return self._identity
+
+
+async def _seed(database: asyncpg.Connection[Any]) -> Seed:
+    seed = Seed(uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4())
+    tool_connection_id = uuid4()
+    await database.executemany(
+        """
+        INSERT INTO users (
+            id, user_name, normalized_user_name, email, normalized_email, email_confirmed,
+            security_stamp, concurrency_stamp, phone_number_confirmed, two_factor_enabled,
+            lockout_enabled, access_failed_count)
+        VALUES (
+            $1, $2::varchar, upper($2::varchar), $3::varchar, upper($3::varchar), true,
+            $4, $5, false, false, false, 0)
+        """,
+        [
+            (seed.owner_id, "owner", "owner@example.test", uuid4().hex, uuid4().hex),
+            (seed.member_id, "member", "member@example.test", uuid4().hex, uuid4().hex),
+        ],
+    )
+    await database.execute(
+        "INSERT INTO spaces (id, kind, name, slug) VALUES ($1,'shared','Bots',$2)",
+        seed.space_id,
+        f"bots-{seed.space_id.hex}",
+    )
+    await database.executemany(
+        "INSERT INTO memberships (id, space_id, user_id, role) VALUES ($1,$2,$3,$4)",
+        [
+            (uuid4(), seed.space_id, seed.owner_id, "owner"),
+            (uuid4(), seed.space_id, seed.member_id, "member"),
+        ],
+    )
+    await database.execute(
+        """
+        INSERT INTO model_connections
+            (id, space_id, name, kind, auth_kind, credential_scope, default_model, status)
+        VALUES ($1,$2,'Primary','openai','none','space','test-model','ready')
+        """,
+        seed.connection_id,
+        seed.space_id,
+    )
+    await database.execute(
+        """
+        INSERT INTO tool_connections
+            (id, space_id, name, slug, url, transport, auth_kind, credential_scope,
+             trust, status, protocol_mode)
+        VALUES
+            ($1,$2,'Connected','connected','https://tools.example.test','streamable_http',
+             'none','space','trusted','ready','automatic')
+        """,
+        tool_connection_id,
+        seed.space_id,
+    )
+    builtin = next(item for item in builtins() if item.defaultAllow and not item.alwaysAsks)
+    await database.executemany(
+        """
+        INSERT INTO tools
+            (id, space_id, source_kind, tool_connection_id, name, title, description,
+             input_schema, definition_hash, sensitivity, state, first_seen_at, last_seen_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,'available',now(),now())
+        """,
+        [
+            (
+                seed.builtin_tool_id,
+                seed.space_id,
+                "builtin",
+                None,
+                builtin.name,
+                builtin.title,
+                builtin.description,
+                json.dumps(builtin.inputSchema),
+                builtin.definitionHash,
+                builtin.sensitivity.lower(),
+            ),
+            (
+                seed.connected_tool_id,
+                seed.space_id,
+                "mcp",
+                tool_connection_id,
+                "connected.read",
+                "Connected read",
+                "Reads from the connected service.",
+                "{}",
+                "connected-hash",
+                "read",
+            ),
+        ],
+    )
+    return seed
+
+
+async def _problem_handler(_: Request, problem: Problem) -> JSONResponse:
+    return JSONResponse({"title": problem.title}, status_code=problem.status)
+
+
+def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
+    app = FastAPI()
+    app.add_exception_handler(Problem, _problem_handler)  # type: ignore[arg-type]
+    app.include_router(bot_routes(FixedAuthentication(identity), pool))
+    return app
+
+
+def _request(seed: Seed, name: str, request_id: UUID | None = None) -> CreateBotRequest:
+    return CreateBotRequest(
+        name=name,
+        instructions="Answer briefly.",
+        modelConnectionId=seed.connection_id,
+        model=None,
+        requestId=request_id,
+    )
+
+
+async def test_create_is_idempotent_under_concurrency_and_handles_are_unique(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    bots = Bots(app_pool)
+    access = Access(seed.space_id, seed.owner_id)
+    request_id = uuid4()
+
+    first, replay = await asyncio.gather(
+        bots.create(access, _request(seed, "Writer", request_id)),
+        bots.create(access, _request(seed, "Changed on retry", request_id)),
+    )
+    second = await bots.create(access, _request(seed, "Writer"))
+
+    assert first.id == replay.id
+    assert first.name == replay.name
+    assert second.id != first.id
+    assert {first.handle, second.handle} == {"writer", "writer-2"}
+    assert first.id.version == 8
+    assert second.id.version == 7
+    assert len(await bots.list_bots(access)) == 2
+
+
+async def test_child_grants_obey_builtin_ceiling_but_connected_grants_are_direct(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    bots = Bots(app_pool)
+    access = Access(seed.space_id, seed.owner_id)
+    parent = await bots.create(access, _request(seed, "Parent"))
+    await bots.set_grants(
+        access,
+        parent.id,
+        [ToolGrantChange(toolId=seed.builtin_tool_id, grant="ask")],
+    )
+    child_request = _request(seed, "Child").model_copy(update={"parentBotId": parent.id})
+    child = await bots.create(access, child_request)
+
+    tools = await bots.list_tools(access, child.id)
+    assert tools is not None
+    builtin = next(tool for tool in tools if tool.toolId == seed.builtin_tool_id)
+    assert builtin.grant == "ask"
+    assert builtin.ceiling == "ask"
+    assert builtin.ceilingBotName == "Parent"
+
+    with pytest.raises(BotProblem) as conflict:
+        await bots.set_grants(
+            access,
+            child.id,
+            [ToolGrantChange(toolId=seed.builtin_tool_id, grant="allow")],
+        )
+    assert conflict.value.status == 409
+
+    connected = await bots.set_grants(
+        access,
+        child.id,
+        [ToolGrantChange(toolId=seed.connected_tool_id, grant="allow")],
+    )
+    assert connected is not None
+    assert connected[0].grant == "allow"
+    assert connected[0].ceiling == "allow"
+    direct = await database.fetchval(
+        "SELECT is_direct FROM tool_grants WHERE bot_id=$1 AND tool_id=$2",
+        child.id,
+        seed.connected_tool_id,
+    )
+    assert direct is True
+
+
+async def test_route_roles_crud_and_atomic_batch_validation(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    owner = Identity(seed.owner_id, uuid4(), "owner-stamp")
+    member = Identity(seed.member_id, uuid4(), "member-stamp")
+    owner_transport = httpx.ASGITransport(app=_app(app_pool, owner))
+    member_transport = httpx.ASGITransport(app=_app(app_pool, member))
+    path = f"/api/spaces/{seed.space_id}/bots"
+    body = {
+        "name": "Helper",
+        "instructions": "Help.",
+        "modelConnectionId": str(seed.connection_id),
+        "model": None,
+    }
+    async with (
+        httpx.AsyncClient(transport=owner_transport, base_url="https://test") as owner_client,
+        httpx.AsyncClient(transport=member_transport, base_url="https://test") as member_client,
+    ):
+        refused = await member_client.post(path, json=body)
+        created = await owner_client.post(path, json=body)
+        bot_id = UUID(created.json()["id"])
+        visible = await member_client.get(path)
+        paused = await owner_client.post(f"{path}/{bot_id}/pause")
+        invalid_batch = await owner_client.put(
+            f"{path}/{bot_id}/tools",
+            json={
+                "grants": [
+                    {"toolId": str(seed.builtin_tool_id), "grant": "ask"},
+                    {"toolId": str(seed.builtin_tool_id), "grant": "allow"},
+                ]
+            },
+        )
+
+    assert refused.status_code == 403
+    assert created.status_code == 201
+    assert created.headers["location"].endswith(str(bot_id))
+    assert visible.status_code == 200
+    assert visible.json()[0]["id"] == str(bot_id)
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+    assert invalid_batch.status_code == 400
+    effect = await database.fetchval(
+        "SELECT effect FROM tool_grants WHERE bot_id=$1 AND tool_id=$2",
+        bot_id,
+        seed.builtin_tool_id,
+    )
+    assert effect == "allow"

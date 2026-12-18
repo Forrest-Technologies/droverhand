@@ -1,0 +1,177 @@
+"""Discover models outside tenant transactions, checking connection identity on return."""
+
+import json
+from uuid import UUID
+
+import asyncpg
+from fastapi import APIRouter, Request
+
+from drover.accounts.routes import Authentication
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.http import Problem
+from drover.models.catalog import project
+from drover.models.connections import _view
+from drover.policy import Policy
+from drover.providers import ProviderClientFactory, ProviderConfig, ProviderError
+from drover.spaces import require_space
+from drover.vault import Vault
+
+
+async def provider_config(
+    work: TenantWork,
+    space: UUID,
+    row: asyncpg.Record,
+    vault: Vault | None,
+    model: str,
+    policy: Policy,
+) -> ProviderConfig:
+    if (
+        not policy.offers(row["kind"])
+        or row["kind"] != "openai_compatible"
+        or row["status"] == "disabled"
+        or not row["base_url"]
+    ):
+        raise ProviderError("Unavailable model connection.")
+    key = None
+    if row["auth_kind"] == "api_key":
+        if vault is None or not row["secret_id"]:
+            raise ProviderError("Missing provider key.")
+        key = await vault.reveal(work, space, row["secret_id"], "model_key")
+    elif row["auth_kind"] != "none":
+        raise ProviderError("Unsupported credential type.")
+    settings = await work.connection.fetchval("SELECT settings FROM spaces WHERE id=$1", space)
+    if not settings:
+        raise ProviderError("Unknown space.")
+    private = (
+        policy.enabled("AllowPrivateAddresses")
+        and json.loads(settings).get("allow_private_addresses") is not False
+    )
+    return ProviderConfig(
+        "openai_compatible", model, row["base_url"], key, allow_private_network=private
+    )
+
+
+def discovery_routes(
+    auth: Authentication, pool: DatabasePool, vault: Vault | None, policy: Policy
+) -> APIRouter:
+    router = APIRouter(prefix="/api/spaces/{space_id:uuid}/model-connections/{connection_id:uuid}")
+
+    async def inspect(
+        request: Request, space: UUID, connection: UUID, *, test: bool
+    ) -> dict[str, object]:
+        identity = await auth.require(request)
+        if await require_space(pool, identity, space) not in {"admin", "owner"}:
+            raise Problem(403)
+        scope = TenantScope(pool.raw_pool, TenantContext(space, identity.user_id))
+        names: list[str] = []
+        success = False
+        message = None
+        async with scope.begin() as work:
+            original = await work.connection.fetchrow(
+                "SELECT * FROM model_connections WHERE id=$1", connection
+            )
+            if not original:
+                raise Problem(404)
+            try:
+                config = await provider_config(
+                    work, space, original, vault, original["default_model"] or "discovery", policy
+                )
+            except (ValueError, ProviderError):
+                config = None
+        if config is not None:
+            try:
+                async with ProviderClientFactory.create(config) as client:
+                    models = await client.list_models()
+                    names = list(
+                        dict.fromkeys(
+                            m.model_id
+                            for m in models
+                            if 0 < len(m.model_id) <= 200 and "\0" not in m.model_id
+                        )
+                    )[:5000]
+                    success = True
+                    if test:
+                        message = f"Connected. The endpoint lists {len(models)} models."
+            except (ValueError, OSError, ProviderError):
+                success = False
+        if not success:
+            message = "The provider could not be reached. Check the connection and try again."
+        async with scope.begin() as work:
+            db = work.connection
+            if not await db.fetchval(
+                "SELECT true FROM memberships WHERE space_id=$1 AND user_id=$2 AND role IN ('admin','owner') FOR SHARE",
+                space,
+                identity.user_id,
+            ):
+                raise Problem(403)
+            current = await db.fetchrow(
+                "SELECT * FROM model_connections WHERE id=$1 FOR UPDATE", connection
+            )
+            if not current:
+                raise Problem(404)
+            if any(
+                original[key] != current[key]
+                for key in (
+                    "kind",
+                    "base_url",
+                    "secret_id",
+                    "auth_kind",
+                    "status",
+                    "last_checked_at",
+                )
+            ):
+                raise Problem(409, "The connection changed. Try again.")
+            if success:
+                await db.execute(
+                    "UPDATE model_catalog SET state='missing' WHERE model_connection_id=$1 AND NOT (model=ANY($2::text[]))",
+                    connection,
+                    names,
+                )
+                await db.execute(
+                    """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,last_seen_at)
+                    SELECT $1,$2,n,n,'available',now() FROM unnest($3::text[]) AS n
+                    ON CONFLICT(space_id,model_connection_id,model) DO UPDATE SET state='available',last_seen_at=now()""",
+                    space,
+                    connection,
+                    names,
+                )
+            result: dict[str, object] = {
+                "succeeded": success,
+                "failure": None if success else "unreachable",
+                "message": message,
+            }
+            if test:
+                if current["status"] != "disabled":
+                    await db.execute(
+                        "UPDATE model_connections SET last_checked_at=now(),status=$2 WHERE id=$1",
+                        connection,
+                        "ready" if success else "failed",
+                    )
+                changed = await db.fetchrow(
+                    "SELECT * FROM model_connections WHERE id=$1", connection
+                )
+                if not changed:
+                    raise Problem(404)
+                result["connection"] = _view(changed)
+            else:
+                result["models"] = [
+                    project(r)
+                    for r in await db.fetch(
+                        "SELECT * FROM model_catalog WHERE model_connection_id=$1 ORDER BY model",
+                        connection,
+                    )
+                ]
+            await work.commit()
+            return result
+
+    @router.post("/test")
+    async def test_connection(
+        request: Request, space_id: UUID, connection_id: UUID
+    ) -> dict[str, object]:
+        return await inspect(request, space_id, connection_id, test=True)
+
+    @router.post("/models/refresh")
+    async def refresh(request: Request, space_id: UUID, connection_id: UUID) -> dict[str, object]:
+        return await inspect(request, space_id, connection_id, test=False)
+
+    return router

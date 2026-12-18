@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Request, Response
+
+from drover.accounts.routes import Authentication
+from drover.bots.contracts import (
+    BotDetail,
+    BotSummary,
+    BotToolEntry,
+    CreateBotRequest,
+    MoveBotRequest,
+    SetToolGrantRequest,
+    SetToolGrantsRequest,
+    ToolGrantChange,
+    UpdateBotRequest,
+)
+from drover.bots.service import Access, BotProblem, Bots
+from drover.data import DatabasePool
+from drover.http import Problem
+from drover.spaces import require_space
+
+
+def bot_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+    router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots")
+    bots = Bots(pool)
+
+    async def access(request: Request, space_id: UUID, *, admin: bool = False) -> Access:
+        identity = await auth.require(request)
+        role = await require_space(pool, identity, space_id)
+        if admin and role not in {"owner", "admin"}:
+            raise Problem(403)
+        return Access(space_id, identity.user_id)
+
+    @router.get("", response_model=list[BotSummary])
+    async def list_bots(request: Request, space_id: UUID) -> list[BotSummary]:
+        return await bots.list_bots(await access(request, space_id))
+
+    @router.post("", response_model=BotSummary, status_code=201)
+    async def create_bot(
+        request: Request, space_id: UUID, body: CreateBotRequest, response: Response
+    ) -> BotSummary:
+        try:
+            created = await bots.create(await access(request, space_id, admin=True), body)
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        response.headers["Location"] = f"/api/spaces/{space_id}/bots/{created.id}"
+        return created
+
+    @router.get("/{bot_id:uuid}", response_model=BotSummary)
+    async def get_bot(request: Request, space_id: UUID, bot_id: UUID) -> BotSummary:
+        found = await bots.get(await access(request, space_id), bot_id)
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.get("/{bot_id:uuid}/definition", response_model=BotDetail)
+    async def get_definition(request: Request, space_id: UUID, bot_id: UUID) -> BotDetail:
+        found = await bots.detail(await access(request, space_id, admin=True), bot_id)
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.put("/{bot_id:uuid}/definition", response_model=BotDetail)
+    async def update_definition(
+        request: Request, space_id: UUID, bot_id: UUID, body: UpdateBotRequest
+    ) -> BotDetail:
+        try:
+            found = await bots.update(
+                await access(request, space_id, admin=True), bot_id, body
+            )
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.post("/{bot_id:uuid}/pause", response_model=BotDetail)
+    async def pause(request: Request, space_id: UUID, bot_id: UUID) -> BotDetail:
+        found = await bots.set_status(
+            await access(request, space_id, admin=True), bot_id, "paused"
+        )
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.post("/{bot_id:uuid}/resume", response_model=BotDetail)
+    async def resume(request: Request, space_id: UUID, bot_id: UUID) -> BotDetail:
+        found = await bots.set_status(
+            await access(request, space_id, admin=True), bot_id, "active"
+        )
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.put("/{bot_id:uuid}/parent", response_model=BotDetail)
+    async def move(
+        request: Request, space_id: UUID, bot_id: UUID, body: MoveBotRequest
+    ) -> BotDetail:
+        try:
+            found = await bots.move(
+                await access(request, space_id, admin=True), bot_id, body.parentBotId
+            )
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.post("/{bot_id:uuid}/duplicate", response_model=BotDetail, status_code=201)
+    async def duplicate(
+        request: Request, space_id: UUID, bot_id: UUID, response: Response
+    ) -> BotDetail:
+        try:
+            found = await bots.duplicate(await access(request, space_id, admin=True), bot_id)
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        if found is None:
+            raise Problem(404)
+        response.headers["Location"] = (
+            f"/api/spaces/{space_id}/bots/{found.id}/definition"
+        )
+        return found
+
+    @router.delete("/{bot_id:uuid}", status_code=204)
+    async def remove(
+        request: Request,
+        space_id: UUID,
+        bot_id: UUID,
+        beneath: str | None = None,
+    ) -> Response:
+        if beneath is not None and beneath not in {"remove", "keep"}:
+            raise Problem(400, "Choose remove or keep for the bots beneath it.")
+        choice: Literal["remove", "keep"] | None = (
+            "remove" if beneath == "remove" else "keep" if beneath == "keep" else None
+        )
+        try:
+            removed = await bots.remove(
+                await access(request, space_id, admin=True),
+                bot_id,
+                choice,
+            )
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        if not removed:
+            raise Problem(404)
+        return Response(status_code=204)
+
+    @router.get("/{bot_id:uuid}/tools", response_model=list[BotToolEntry])
+    async def list_tools(
+        request: Request, space_id: UUID, bot_id: UUID
+    ) -> list[BotToolEntry]:
+        found = await bots.list_tools(await access(request, space_id, admin=True), bot_id)
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.put("/{bot_id:uuid}/tools", response_model=list[BotToolEntry])
+    async def set_grants(
+        request: Request, space_id: UUID, bot_id: UUID, body: SetToolGrantsRequest
+    ) -> list[BotToolEntry]:
+        if not body.grants or len({item.toolId for item in body.grants}) != len(body.grants):
+            raise Problem(400, "Name each tool once, and at least one.")
+        if any(item.grant is None for item in body.grants):
+            raise Problem(400, "Set a tool to off, ask, or allow.")
+        try:
+            found = await bots.set_grants(
+                await access(request, space_id, admin=True), bot_id, body.grants
+            )
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        if found is None:
+            raise Problem(404)
+        return found
+
+    @router.put("/{bot_id:uuid}/tools/{tool_id:uuid}", response_model=BotToolEntry)
+    async def set_grant(
+        request: Request,
+        space_id: UUID,
+        bot_id: UUID,
+        tool_id: UUID,
+        body: SetToolGrantRequest,
+    ) -> BotToolEntry:
+        if body.grant is None:
+            raise Problem(400, "Set a tool to off, ask, or allow.")
+        try:
+            found = await bots.set_grants(
+                await access(request, space_id, admin=True),
+                bot_id,
+                [ToolGrantChange(toolId=tool_id, grant=body.grant)],
+            )
+        except BotProblem as problem:
+            raise Problem(problem.status, problem.title) from problem
+        if found is None:
+            raise Problem(404)
+        return found[0]
+
+    return router

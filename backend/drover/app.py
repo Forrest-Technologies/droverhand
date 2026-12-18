@@ -13,6 +13,7 @@ from drover.accounts.credentials import Tickets
 from drover.accounts.preferences import preference_routes
 from drover.accounts.routes import Authentication, account_routes
 from drover.accounts.service import Accounts
+from drover.bots import bot_routes
 from drover.data import (
     DatabasePool,
     MigrationVerdict,
@@ -23,6 +24,8 @@ from drover.data import (
 from drover.http import Boundary, Problem, problem_reply
 from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
+from drover.models.discovery import discovery_routes
+from drover.policy import DEFAULT, Policy
 from drover.runs.routes import run_routes
 from drover.schema import MIGRATION_IDS
 from drover.spaces import space_routes
@@ -35,6 +38,7 @@ def create_app(
     pool: DatabasePool,
     tickets: Tickets,
     *,
+    policy: Policy = DEFAULT,
     vault: Vault | None = None,
     setup_code: str | None = None,
 ) -> FastAPI:
@@ -68,12 +72,14 @@ def create_app(
         return PlainTextResponse("Unhealthy", status_code=503)
 
     auth = Authentication(Accounts(pool), tickets)
-    app.include_router(account_routes(auth, setup_code))
+    app.include_router(account_routes(auth, setup_code, policy))
     app.include_router(space_routes(auth, pool))
     app.include_router(thread_routes(auth, pool))
     app.include_router(run_routes(auth, pool))
     app.include_router(command_routes(auth, pool))
-    app.include_router(model_routes(auth, pool, vault))
+    app.include_router(model_routes(auth, pool, vault, policy))
     app.include_router(catalog_routes(auth, pool))
     app.include_router(preference_routes(auth, pool))
+    app.include_router(discovery_routes(auth, pool, vault, policy))
+    app.include_router(bot_routes(auth, pool))
     return app

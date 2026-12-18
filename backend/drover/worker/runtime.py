@@ -1,0 +1,91 @@
+"""Compose the production model, framework checkpoint and durable tool governor."""
+
+import asyncio
+from collections.abc import AsyncIterator
+
+import asyncpg
+
+from drover.accounts.preferences import load_instructions
+from drover.agents import (
+    AgentEvent,
+    AgentRuntime,
+    CanonicalMessage,
+    PostgresCanonicalHistory,
+    PostgresSessionStore,
+    RunRequest,
+    SessionKey,
+    TextPart,
+)
+from drover.data import DatabasePool
+from drover.models.discovery import provider_config
+from drover.policy import DEFAULT, Policy
+from drover.providers import ProviderClientFactory
+from drover.vault import Vault
+from drover.worker.execute import Runner
+from drover.worker.ledger import Claim, LeaseLost
+from drover.worker.tools import Governor
+
+
+class Runtime:
+    def __init__(self, pool: DatabasePool, vault: Vault, policy: Policy = DEFAULT) -> None:
+        self.pool = pool
+        self.vault = vault
+        self.policy = policy
+
+    async def execute(self, claim: Claim) -> AsyncIterator[AgentEvent]:
+        async with claim.begin(self.pool) as work:
+            db = work.connection
+            run = await claim.lock(work)
+            if (
+                run["trigger"] != "message"
+                or run["requires_call_approval"]
+                or run["cancel_requested_at"]
+            ):
+                raise ValueError("Unavailable run")
+            row = await db.fetchrow(
+                """SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
+                (SELECT text FROM user_output_styles WHERE user_id=$3) AS style
+                FROM threads t JOIN bots b ON b.id=t.bot_id AND b.status='active'
+                JOIN model_connections c ON c.id=coalesce(t.model_connection_id,b.model_connection_id)
+                JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$3
+                WHERE t.id=$1 AND b.id=$2 AND NOT EXISTS
+                (SELECT 1 FROM bot_rules WHERE enabled AND (bot_id=b.id OR bot_id IS NULL))""",
+                claim.thread,
+                claim.bot,
+                claim.user,
+            )
+            if not row:
+                raise ValueError("Bot unavailable")
+            config = await provider_config(
+                work, claim.space, row, self.vault, row["chosen_model"], self.policy
+            )
+            instructions = await load_instructions(work, claim.space)
+        prompt = [
+            b.text
+            for b in instructions.blocks or []
+            if b.enabled and b.text and not row["ignores_space_instructions"]
+        ]
+        prompt.extend([row["instructions"], row["style"] or instructions.defaultStyle or ""])
+        key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
+        history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
+        messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
+        messages.extend(history)
+        governor = Governor(self.pool, claim)
+        tools, approvals = await governor.prepare()
+        request = RunRequest(str(claim.run), key, messages, tools, approvals)
+        async with ProviderClientFactory.create(config) as client:
+            async for event in AgentRuntime().execute(
+                request, client, governor, PostgresSessionStore(self.pool)
+            ):
+                yield event
+
+    async def serve(self) -> None:
+        runner = Runner(self.pool, self.execute)
+        while True:
+            try:
+                if not await runner.run_one():
+                    await asyncio.sleep(0.5)
+            except LeaseLost:
+                continue
+            except (asyncpg.PostgresConnectionError, OSError, TimeoutError):
+                await asyncio.sleep(2)

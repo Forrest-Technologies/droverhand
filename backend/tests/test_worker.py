@@ -1,0 +1,108 @@
+"""Exercise actual HTTP provider transport with a loopback-only synthetic server."""
+
+import json
+import secrets
+from uuid import UUID, uuid4
+
+import asyncpg
+import httpx
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from cryptography.fernet import Fernet
+
+from drover.accounts.credentials import Tickets
+from drover.accounts.service import Accounts
+from drover.app import create_app
+from drover.data import DatabasePool
+from drover.vault import Vault
+from drover.worker.execute import Runner
+from drover.worker.runtime import Runtime
+
+
+async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
+    provider = web.Application()
+    secret = secrets.token_urlsafe(32)
+    called = []
+
+    async def models(request: web.Request) -> web.Response:
+        assert request.headers["Authorization"] == "Bearer " + secret
+        return web.json_response({"data": [{"id": "local-test"}, {"id": "local-test"}]})
+
+    async def reply(request: web.Request) -> web.Response:
+        assert request.headers["Authorization"] == "Bearer " + secret
+        called.append(await request.json())
+        chunks = [
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": "Hello "},
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            {"choices": [{"index": 0, "delta": {"content": "world"}, "finish_reason": "stop"}]},
+            {
+                "choices": [],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11},
+            },
+        ]
+        body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        return web.Response(text=body, content_type="text/event-stream")
+
+    provider.router.add_get("/v1/models", models)
+    provider.router.add_post("/v1/chat/completions", reply)
+    tickets = Tickets([Fernet.generate_key()])
+    vault = Vault([secrets.token_bytes(32)])
+    user = await Accounts(app_pool).create_first(
+        f"{uuid4()}@example.test", "Example", secrets.token_urlsafe(24)
+    )
+    space = await database.fetchval("SELECT id FROM spaces")
+    prefix = f"/api/spaces/{space}"
+    async with (
+        TestServer(provider, host="127.0.0.1") as remote,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app_pool, tickets, vault=vault)),
+            base_url="https://localhost",
+            headers={"authorization": "Bearer " + tickets.issue("access", user)},
+        ) as client,
+    ):
+        create = await client.post(
+            prefix + "/model-connections",
+            json={
+                "kind": "openai_compatible",
+                "name": "Loopback",
+                "baseUrl": str(remote.make_url("/v1")),
+                "apiKey": secret,
+            },
+        )
+        cid = UUID(create.json()["id"])
+        path = f"{prefix}/model-connections/{cid}"
+        assert (await client.post(path + "/test")).json()["succeeded"]
+        assert len((await client.post(path + "/models/refresh")).json()["models"]) == 1
+        created = await client.post(
+            prefix + "/bots",
+            json={
+                "name": "Example",
+                "instructions": "Be clear.",
+                "modelConnectionId": str(cid),
+                "model": "local-test",
+            },
+        )
+        assert created.status_code == 201, created.text
+        bot = created.json()["id"]
+        thread = (await client.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
+        messages = f"{prefix}/threads/{thread}/messages"
+        sent = await client.post(messages, json={"text": "Hi"})
+        assert sent.status_code == 202
+        assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
+        assert len(called) == 1
+        assert [m["content"] for m in called[0]["messages"]] == ["Be clear.", "Hi"]
+        state = (await client.get(sent.headers["location"])).json()
+        assert state["status"] == "completed"
+        assert (await client.get(messages)).json()[-1]["parts"][0]["text"] == "Hello world"
+        assert await database.fetchval("SELECT input_tokens FROM usage_records") == 9
+        await database.execute(
+            """UPDATE spaces SET settings=settings||'{"allow_private_addresses":false}'::jsonb"""
+        )
+        assert not (await client.post(path + "/test")).json()["succeeded"]

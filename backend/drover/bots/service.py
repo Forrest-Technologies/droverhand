@@ -1,0 +1,1115 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import time
+from dataclasses import dataclass
+from typing import Any, Literal
+from uuid import UUID
+
+import asyncpg
+
+from drover.bots.contracts import (
+    BotDetail,
+    BotSummary,
+    BotToolEntry,
+    CreateBotRequest,
+    ToolDefinitionSnapshot,
+    ToolGrantChange,
+    UpdateBotRequest,
+)
+from drover.catalog import builtins
+from drover.data import DatabasePool, TenantContext, TenantScope
+
+_TREE_LOCK_SEED = 0x44524F5645520005
+_HANDLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
+_EFFECT_RANK = {"deny": 0, "ask": 1, "allow": 2}
+_MAX_BOTS = 1000
+
+
+class BotProblem(Exception):
+    def __init__(self, title: str, status: int = 400) -> None:
+        super().__init__(title)
+        self.title = title
+        self.status = status
+
+
+@dataclass(frozen=True, slots=True)
+class Access:
+    space_id: UUID
+    user_id: UUID
+
+
+def _uuid7() -> UUID:
+    milliseconds = int(time.time() * 1000) & ((1 << 48) - 1)
+    value = milliseconds << 80
+    value |= 7 << 76
+    value |= secrets.randbits(12) << 64
+    value |= 2 << 62
+    value |= secrets.randbits(62)
+    return UUID(int=value)
+
+
+def _request_id(space_id: UUID, user_id: UUID, request_id: UUID) -> UUID:
+    digest = bytearray(
+        hashlib.sha256(
+            space_id.bytes_le + user_id.bytes_le + UUID(int=0).bytes_le + request_id.bytes_le
+        ).digest()[:16]
+    )
+    digest[6] = (digest[6] & 0x0F) | 0x80
+    digest[8] = (digest[8] & 0x3F) | 0x80
+    return UUID(bytes=bytes(digest))
+
+
+def _json(value: str | None) -> dict[str, object]:
+    if value is None:
+        return {}
+    parsed = json.loads(value)
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _camel(name: str) -> str:
+    head, *tail = name.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in tail)
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def _keys(value: object, transform: Any) -> object:
+    if isinstance(value, dict):
+        return {transform(str(key)): _keys(item, transform) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_keys(item, transform) for item in value]
+    return value
+
+
+def _api_json(raw: str | None, defaults: dict[str, object]) -> dict[str, object]:
+    converted = _keys(_json(raw), _camel)
+    if not isinstance(converted, dict):
+        raise TypeError("Bot JSON must be an object.")
+    return {**defaults, **converted}
+
+
+def _stored(value: dict[str, object]) -> str:
+    return json.dumps(_keys(value, _snake), separators=(",", ":"))
+
+
+def _avatar(raw: str | None) -> dict[str, object]:
+    avatar = _api_json(
+        raw,
+        {"emoji": None, "fileId": None, "sheetFileId": None, "sheet": None},
+    )
+    avatar["liveFace"] = bool(avatar.get("simliFaceId") or avatar.get("talkingAvatarId"))
+    avatar.pop("simliFaceId", None)
+    avatar.pop("talkingAvatarId", None)
+    return avatar
+
+
+def _summary(row: asyncpg.Record) -> BotSummary:
+    return BotSummary(
+        id=row["id"],
+        name=row["name"],
+        handle=row["handle"],
+        instructions=row["instructions"],
+        modelConnectionId=row["model_connection_id"],
+        model=row["model"],
+        status=row["status"],
+        parentBotId=row["parent_bot_id"],
+        madeByBotId=row["created_by_bot_id"],
+        avatar=_avatar(row["avatar_text"]),
+    )
+
+
+def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
+    summary = _summary(row)
+    return BotDetail(
+        **summary.model_dump(),
+        descriptionForBots=row["description_for_bots"],
+        modelSettings=_api_json(
+            row["model_settings_text"],
+            {
+                "temperature": None,
+                "maxOutputTokens": None,
+                "reasoningEffort": None,
+                "webSearch": "off",
+                "structuredOutput": False,
+                "fallbacks": [],
+                "useSpaceFallbacks": True,
+            },
+        ),
+        memorySettings=_api_json(
+            row["memory_settings_text"],
+            {
+                "enabled": False,
+                "compaction": "summarization",
+                "compactAtTokens": None,
+                "keepRecentMessages": None,
+                "maxNoteCharacters": None,
+                "maxNotesCharacters": None,
+                "compactAtPercent": None,
+            },
+        ),
+        sandboxPolicy=row["sandbox_policy"],
+        sandboxSettings=_api_json(
+            row["sandbox_settings_text"],
+            {
+                "network": "off",
+                "allowedHosts": [],
+                "idleTimeoutMinutes": None,
+                "desktop": False,
+                "screenReader": None,
+                "size": None,
+                "cpu": None,
+                "memoryMb": None,
+            },
+        ),
+        sandboxSharedWith=shares,
+        depth=row["depth"],
+        buildLimits=_api_json(
+            row["build_limits_text"], {"maxChildren": None, "maxDepthBelow": None}
+        ),
+        runLimits=_api_json(
+            row["run_limits_text"],
+            {
+                "maxSteps": None,
+                "maxTokens": None,
+                "maxDelegations": None,
+                "maxJudgedChecks": None,
+            },
+        ),
+        createdByUserId=row["created_by_user_id"],
+        createdByBotId=row["created_by_bot_id"],
+        handleChosen=row["handle_chosen"],
+        acceptsBotRequests=row["accepts_bot_requests"],
+        suggestRules=row["suggest_rules"],
+        initiativeAllowed=row["initiative_allowed"],
+        voice=_api_json(row["voice_text"], {}) if row["voice_text"] is not None else None,
+        ignoresSpaceInstructions=row["ignores_space_instructions"],
+        approvalLevel=row["approval_level"] or "space",
+    )
+
+
+_BOT_COLUMNS = """
+    b.*, b.avatar::text AS avatar_text, b.model_settings::text AS model_settings_text,
+    b.memory_settings::text AS memory_settings_text,
+    b.sandbox_settings::text AS sandbox_settings_text,
+    b.build_limits::text AS build_limits_text, b.run_limits::text AS run_limits_text,
+    b.voice::text AS voice_text
+"""
+
+
+class Bots:
+    def __init__(self, pool: DatabasePool) -> None:
+        self._pool = pool
+
+    def _scope(self, access: Access) -> TenantScope:
+        return TenantScope(self._pool.raw_pool, TenantContext(access.space_id, access.user_id))
+
+    async def list_bots(self, access: Access) -> list[BotSummary]:
+        async with self._scope(access).begin() as work:
+            rows = await work.connection.fetch(
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.status <> 'removed' ORDER BY b.name, b.id"  # noqa: S608
+            )
+            await work.commit()
+        return [_summary(row) for row in rows]
+
+    async def get(self, access: Access, bot_id: UUID) -> BotSummary | None:
+        async with self._scope(access).begin() as work:
+            row = await work.connection.fetchrow(
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1 AND b.status <> 'removed'",  # noqa: S608
+                bot_id,
+            )
+            await work.commit()
+        return _summary(row) if row is not None else None
+
+    async def detail(self, access: Access, bot_id: UUID) -> BotDetail | None:
+        async with self._scope(access).begin() as work:
+            row = await work.connection.fetchrow(
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1 AND b.status <> 'removed'",  # noqa: S608
+                bot_id,
+            )
+            shares = await work.connection.fetch(
+                """SELECT s.shared_with_bot_id FROM bot_sandbox_shares s
+                     JOIN bots b ON b.id=s.shared_with_bot_id AND b.status <> 'removed'
+                    WHERE s.bot_id=$1 ORDER BY s.shared_with_bot_id""",
+                bot_id,
+            )
+            await work.commit()
+        return _detail(row, [item["shared_with_bot_id"] for item in shares]) if row else None
+
+    async def create(self, access: Access, request: CreateBotRequest) -> BotSummary:
+        async with self._scope(access).begin() as work:
+            await self._lock_tree(work.connection, access.space_id)
+            identifier = (
+                _request_id(access.space_id, access.user_id, request.requestId)
+                if request.requestId is not None
+                else _uuid7()
+            )
+            if request.requestId is not None and not request.requestId.int:
+                raise BotProblem("Choose a request id that is not empty.")
+            replay = await work.connection.fetchrow(
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1", identifier  # noqa: S608
+            )
+            if replay is not None:
+                if replay["status"] == "removed":
+                    raise BotProblem(
+                        "That request was already used for a bot that was removed. Start the bot again."
+                    )
+                await work.commit()
+                return _summary(replay)
+
+            name = (request.name or "").strip()
+            instructions = request.instructions or ""
+            self._validate_text(name, "", instructions)
+            settings = _json(
+                await work.connection.fetchval(
+                    "SELECT settings::text FROM spaces WHERE id=$1", access.space_id
+                )
+            )
+            defaults = settings.get("bot_defaults")
+            defaults = defaults if isinstance(defaults, dict) else {}
+            connection_id, requested_model = request.modelConnectionId, request.model
+            if not connection_id.int:
+                configured = defaults.get("model_connection_id")
+                if isinstance(configured, str):
+                    connection_id = UUID(configured)
+                    requested_model = (
+                        defaults.get("model")
+                        if isinstance(defaults.get("model"), str)
+                        else requested_model
+                    )
+                else:
+                    first = await work.connection.fetchrow(
+                        "SELECT id, default_model FROM model_connections ORDER BY name, id LIMIT 1"
+                    )
+                    if first is not None:
+                        connection_id = first["id"]
+            connection = await work.connection.fetchrow(
+                "SELECT id, default_model FROM model_connections WHERE id=$1", connection_id
+            )
+            if connection is None:
+                raise BotProblem("Choose a model connection of this space.")
+            model = (requested_model or connection["default_model"] or "").strip()
+            if not model or len(model) > 200:
+                raise BotProblem("Choose a model for the bot.")
+
+            cap = settings.get("max_bots")
+            maximum = min(cap, _MAX_BOTS) if isinstance(cap, int) and cap > 0 else _MAX_BOTS
+            live = await work.connection.fetchval(
+                "SELECT count(*) FROM bots WHERE status <> 'removed'"
+            )
+            if live >= maximum:
+                raise BotProblem(f"This space may have at most {maximum} bots.")
+
+            parent = None
+            if request.parentBotId is not None:
+                parent = await work.connection.fetchrow(
+                    "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE",
+                    request.parentBotId,
+                )
+                if parent is None:
+                    raise BotProblem("Choose a parent bot of this space.")
+                await self._check_tree_room(work.connection, parent, settings)
+
+            handle = await self._free_handle(work.connection, name)
+            memory = {"enabled": bool(defaults.get("memory_enabled", False))}
+            sandbox_policy = str(defaults.get("sandbox_policy", "none"))
+            sandbox = {
+                "network": defaults.get("sandbox_network", "off"),
+                "desktop": bool(defaults.get("sandbox_desktop", False)),
+            }
+            run_limits = {
+                key: defaults[key]
+                for key in ("max_steps", "max_tokens", "max_delegations")
+                if key in defaults
+            }
+            await work.connection.execute(
+                """
+                INSERT INTO bots
+                    (id, space_id, parent_bot_id, name, handle, description_for_bots,
+                     instructions, model_connection_id, model, memory_settings,
+                     sandbox_policy, sandbox_settings, status, depth, run_limits,
+                     created_by_user_id)
+                VALUES
+                    ($1,$2,$3,$4,$5,'',$6,$7,$8,$9::jsonb,$10,$11::jsonb,'active',$12,
+                     $13::jsonb,$14)
+                """,
+                identifier,
+                access.space_id,
+                parent["id"] if parent else None,
+                name,
+                handle,
+                instructions,
+                connection_id,
+                model,
+                json.dumps(memory),
+                sandbox_policy,
+                json.dumps(sandbox),
+                parent["depth"] + 1 if parent else 0,
+                json.dumps(run_limits),
+                access.user_id,
+            )
+            await self._add_tree(work.connection, access.space_id, identifier, parent)
+            await self._grant_defaults(work.connection, access, identifier, parent)
+            await self._audit(work.connection, access, "bot.created", identifier)
+            created = await work.connection.fetchrow(
+                f"SELECT {_BOT_COLUMNS} FROM bots b WHERE b.id=$1", identifier  # noqa: S608
+            )
+            await work.commit()
+        if created is None:
+            raise RuntimeError("The created bot could not be read.")
+        return _summary(created)
+
+    async def set_status(
+        self, access: Access, bot_id: UUID, status: Literal["active", "paused"]
+    ) -> BotDetail | None:
+        async with self._scope(access).begin() as work:
+            row = await work.connection.fetchrow(
+                """UPDATE bots SET status=$2 WHERE id=$1 AND status <> 'removed'
+                   RETURNING *""",
+                bot_id,
+                status,
+            )
+            if row is not None:
+                await self._audit(
+                    work.connection,
+                    access,
+                    "bot.resumed" if status == "active" else "bot.paused",
+                    bot_id,
+                )
+            await work.commit()
+        return await self.detail(access, bot_id) if row is not None else None
+
+    async def duplicate(self, access: Access, bot_id: UUID) -> BotDetail | None:
+        async with self._scope(access).begin() as work:
+            await self._lock_tree(work.connection, access.space_id)
+            source = await work.connection.fetchrow(
+                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+            )
+            if source is None:
+                await work.commit()
+                return None
+            await self._require_bot_room(work.connection, access.space_id)
+            identifier = _uuid7()
+            name = f"{source['name'][:195]} copy"
+            handle = await self._free_handle(work.connection, name)
+            await work.connection.execute(
+                """
+                INSERT INTO bots
+                    (id, space_id, parent_bot_id, name, handle, handle_chosen, avatar,
+                     description_for_bots, instructions, model_connection_id, model,
+                     model_settings, memory_settings, sandbox_policy, sandbox_settings,
+                     status, depth, build_limits, run_limits, created_by_user_id,
+                     accepts_bot_requests, suggest_rules, initiative_allowed, voice,
+                     ignores_space_instructions, approval_level)
+                SELECT $2, space_id, NULL, $3, $4, false,
+                       avatar - 'simli_face_id' - 'talking_avatar_id',
+                       description_for_bots, instructions, model_connection_id, model,
+                       model_settings, memory_settings, sandbox_policy, sandbox_settings,
+                       status, 0, build_limits, run_limits, $5,
+                       accepts_bot_requests, suggest_rules, initiative_allowed, voice,
+                       ignores_space_instructions, approval_level
+                  FROM bots WHERE id=$1
+                """,
+                bot_id,
+                identifier,
+                name,
+                handle,
+                access.user_id,
+            )
+            await self._add_tree(work.connection, access.space_id, identifier, None)
+            await work.connection.execute(
+                """
+                INSERT INTO bot_sandbox_shares(space_id, bot_id, shared_with_bot_id)
+                SELECT s.space_id, $2, s.shared_with_bot_id
+                  FROM bot_sandbox_shares s
+                  JOIN bots b ON b.id=s.shared_with_bot_id AND b.status <> 'removed'
+                 WHERE s.bot_id=$1
+                """,
+                bot_id,
+                identifier,
+            )
+            await work.connection.execute(
+                """
+                INSERT INTO tool_grants
+                    (space_id, bot_id, tool_id, effect, review_state, granted_by_user_id)
+                SELECT g.space_id, $2, g.tool_id,
+                       CASE WHEN e.effect='ask' AND g.effect='allow' THEN 'ask' ELSE g.effect END,
+                       g.review_state, $3
+                  FROM tool_grants g
+                  JOIN effective_grants($1) e ON e.tool_id=g.tool_id
+                 WHERE g.bot_id=$1
+                """,
+                bot_id,
+                identifier,
+                access.user_id,
+            )
+            await self._audit(work.connection, access, "bot.duplicated", identifier)
+            await work.commit()
+        return await self.detail(access, identifier)
+
+    async def move(
+        self, access: Access, bot_id: UUID, new_parent_id: UUID | None
+    ) -> BotDetail | None:
+        async with self._scope(access).begin() as work:
+            settings = _json(
+                await work.connection.fetchval(
+                    "SELECT settings::text FROM spaces WHERE id=$1", access.space_id
+                )
+            )
+            await self._lock_tree(work.connection, access.space_id)
+            bot = await work.connection.fetchrow(
+                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+            )
+            if bot is None:
+                await work.commit()
+                return None
+            if bot["parent_bot_id"] == new_parent_id:
+                await work.commit()
+                return await self.detail(access, bot_id)
+            parent = None
+            if new_parent_id is not None:
+                if new_parent_id == bot_id or await work.connection.fetchval(
+                    """SELECT EXISTS(SELECT 1 FROM bot_ancestors
+                                        WHERE ancestor_bot_id=$1 AND descendant_bot_id=$2
+                                          AND distance>0)""",
+                    bot_id,
+                    new_parent_id,
+                ):
+                    raise BotProblem(
+                        f"{bot['name']} cannot go beneath itself or a bot beneath it."
+                    )
+                parent = await work.connection.fetchrow(
+                    "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE",
+                    new_parent_id,
+                )
+                if parent is None:
+                    raise BotProblem("Choose a parent bot of this space.")
+                await self._check_tree_room(work.connection, parent, settings)
+                relative_depth = await work.connection.fetchval(
+                    """SELECT coalesce(max(b.depth),$2)-$2 FROM bots b
+                          JOIN bot_ancestors a ON a.descendant_bot_id=b.id
+                         WHERE a.ancestor_bot_id=$1""",
+                    bot_id,
+                    bot["depth"],
+                )
+                depth_cap = settings.get("max_bot_depth")
+                if isinstance(depth_cap, int) and parent["depth"] + 1 + relative_depth > depth_cap:
+                    raise BotProblem(f"This space allows bots at most {depth_cap} levels deep.")
+                parent_build = _json(parent["build_limits"])
+                beneath = parent_build.get("max_depth_below")
+                if isinstance(beneath, int) and relative_depth + 1 > beneath:
+                    raise BotProblem(
+                        f"{parent['name']} allows bots at most {beneath} levels beneath it."
+                    )
+            effective_before = {
+                row["tool_id"]: row["effect"]
+                for row in await work.connection.fetch(
+                    "SELECT tool_id, effect FROM effective_grants($1)", bot_id
+                )
+            }
+            branch = await work.connection.fetch(
+                """SELECT descendant_bot_id, distance FROM bot_ancestors
+                     WHERE ancestor_bot_id=$1""",
+                bot_id,
+            )
+            branch_ids = [row["descendant_bot_id"] for row in branch]
+            await work.connection.execute(
+                """DELETE FROM bot_ancestors
+                     WHERE descendant_bot_id=ANY($1::uuid[])
+                       AND NOT (ancestor_bot_id=ANY($1::uuid[]))""",
+                branch_ids,
+            )
+            if parent is not None:
+                await work.connection.executemany(
+                    """INSERT INTO bot_ancestors
+                           (space_id, ancestor_bot_id, descendant_bot_id, distance)
+                       SELECT space_id, ancestor_bot_id, $2, distance+$3
+                         FROM bot_ancestors WHERE descendant_bot_id=$1""",
+                    [
+                        (parent["id"], row["descendant_bot_id"], row["distance"] + 1)
+                        for row in branch
+                    ],
+                )
+            new_depth = parent["depth"] + 1 if parent is not None else 0
+            shift = new_depth - bot["depth"]
+            await work.connection.execute(
+                "UPDATE bots SET depth=depth+$2 WHERE id=ANY($1::uuid[])", branch_ids, shift
+            )
+            await work.connection.execute(
+                "UPDATE bots SET parent_bot_id=$2 WHERE id=$1", bot_id, new_parent_id
+            )
+            await self._constrain_grants(work.connection, bot_id, effective_before)
+            await self._audit(work.connection, access, "bot.moved", bot_id)
+            await work.commit()
+        return await self.detail(access, bot_id)
+
+    async def remove(
+        self, access: Access, bot_id: UUID, beneath: Literal["remove", "keep"] | None
+    ) -> bool:
+        async with self._scope(access).begin() as work:
+            await self._lock_tree(work.connection, access.space_id)
+            bot = await work.connection.fetchrow(
+                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+            )
+            if bot is None:
+                await work.commit()
+                return False
+            children = await work.connection.fetch(
+                """SELECT * FROM bots WHERE parent_bot_id=$1 AND status <> 'removed'
+                     ORDER BY name, id FOR UPDATE""",
+                bot_id,
+            )
+            if children and beneath is None:
+                noun = "bot" if len(children) == 1 else "bots"
+                raise BotProblem(
+                    f"{bot['name']} has {len(children)} {noun} directly beneath it. "
+                    "Choose whether they are removed with it or kept and moved up."
+                )
+            if beneath == "remove":
+                descendants = await work.connection.fetch(
+                    """SELECT descendant_bot_id FROM bot_ancestors
+                         WHERE ancestor_bot_id=$1 AND distance>0""",
+                    bot_id,
+                )
+                removed = [bot_id, *[row["descendant_bot_id"] for row in descendants]]
+                await work.connection.execute(
+                    "UPDATE bots SET status='removed' WHERE id=ANY($1::uuid[])", removed
+                )
+                await work.connection.execute(
+                    """DELETE FROM bot_sandbox_shares
+                         WHERE bot_id=ANY($1::uuid[]) OR shared_with_bot_id=ANY($1::uuid[])""",
+                    removed,
+                )
+            else:
+                ceilings = {
+                    row["tool_id"]: row["effect"]
+                    for row in await work.connection.fetch(
+                        "SELECT tool_id, effect FROM effective_grants($1)", bot_id
+                    )
+                }
+                for child in children:
+                    branch = await work.connection.fetch(
+                        """SELECT descendant_bot_id FROM bot_ancestors
+                             WHERE ancestor_bot_id=$1""",
+                        child["id"],
+                    )
+                    branch_ids = [row["descendant_bot_id"] for row in branch]
+                    await self._constrain_grants(work.connection, child["id"], ceilings)
+                    await work.connection.execute(
+                        """DELETE FROM bot_ancestors
+                             WHERE ancestor_bot_id=$1 AND descendant_bot_id=ANY($2::uuid[])""",
+                        bot_id,
+                        branch_ids,
+                    )
+                    await work.connection.execute(
+                        """UPDATE bot_ancestors SET distance=distance-1
+                             WHERE descendant_bot_id=ANY($1::uuid[])
+                               AND ancestor_bot_id IN (
+                                   SELECT ancestor_bot_id FROM bot_ancestors
+                                    WHERE descendant_bot_id=$2 AND distance>0)""",
+                        branch_ids,
+                        bot_id,
+                    )
+                    await work.connection.execute(
+                        "UPDATE bots SET depth=depth-1 WHERE id=ANY($1::uuid[])", branch_ids
+                    )
+                    await work.connection.execute(
+                        "UPDATE bots SET parent_bot_id=$2 WHERE id=$1",
+                        child["id"],
+                        bot["parent_bot_id"],
+                    )
+                await work.connection.execute(
+                    "UPDATE bots SET status='removed' WHERE id=$1", bot_id
+                )
+                await work.connection.execute(
+                    "DELETE FROM bot_sandbox_shares WHERE bot_id=$1 OR shared_with_bot_id=$1",
+                    bot_id,
+                )
+            await self._audit(work.connection, access, "bot.removed", bot_id)
+            await work.commit()
+        return True
+
+    async def update(
+        self, access: Access, bot_id: UUID, request: UpdateBotRequest
+    ) -> BotDetail | None:
+        async with self._scope(access).begin() as work:
+            await self._lock_tree(work.connection, access.space_id)
+            row = await work.connection.fetchrow(
+                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+            )
+            if row is None:
+                await work.commit()
+                return None
+            name = (request.name if request.name is not None else row["name"]).strip()
+            description = (
+                request.descriptionForBots
+                if request.descriptionForBots is not None
+                else row["description_for_bots"]
+            )
+            instructions = (
+                request.instructions if request.instructions is not None else row["instructions"]
+            )
+            self._validate_text(name, description, instructions)
+            handle = request.handle if request.handle is not None else row["handle"]
+            if not _HANDLE.fullmatch(handle):
+                raise BotProblem(
+                    "A handle is up to 100 lower-case letters, digits, and hyphens, and starts and ends with a letter or digit."
+                )
+            if handle != row["handle"] and await work.connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM bots WHERE handle=$1 AND id<>$2)", handle, bot_id
+            ):
+                raise BotProblem(f"Another bot already uses the handle {handle}. Choose a different one.")
+            connection_id = request.modelConnectionId or row["model_connection_id"]
+            if not await work.connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM model_connections WHERE id=$1)", connection_id
+            ):
+                raise BotProblem("Choose a model connection of this space.")
+            model = (request.model if request.model is not None else row["model"]).strip()
+            if not model or len(model) > 200:
+                raise BotProblem("Choose a model for the bot.")
+            policy = request.sandboxPolicy or row["sandbox_policy"]
+            if policy not in {"none", "private", "subtree", "named"}:
+                raise BotProblem("Choose how the sandbox is shared.")
+            approval = request.approvalLevel
+            if approval is not None and approval not in {
+                "space",
+                "writes",
+                "risky",
+                "never",
+                "ask_before_writes",
+                "ask_before_risky",
+                "never_ask",
+            }:
+                raise BotProblem("Choose space, writes, risky, or never for approval.")
+            if approval is None:
+                stored_approval = row["approval_level"]
+            else:
+                stored_approval = {
+                    "space": None,
+                    "writes": "ask_before_writes",
+                    "risky": "ask_before_risky",
+                    "never": "never_ask",
+                }.get(approval, approval)
+            avatar = request.avatar if request.avatar is not None else _json(row["avatar"])
+            model_settings = (
+                request.modelSettings
+                if request.modelSettings is not None
+                else _json(row["model_settings"])
+            )
+            memory_settings = (
+                request.memorySettings
+                if request.memorySettings is not None
+                else _json(row["memory_settings"])
+            )
+            sandbox_settings = (
+                request.sandboxSettings
+                if request.sandboxSettings is not None
+                else _json(row["sandbox_settings"])
+            )
+            build_limits = (
+                request.buildLimits if request.buildLimits is not None else _json(row["build_limits"])
+            )
+            run_limits = (
+                request.runLimits if request.runLimits is not None else _json(row["run_limits"])
+            )
+            await work.connection.execute(
+                """
+                UPDATE bots SET name=$2, handle=$3, handle_chosen=$4, avatar=$5::jsonb,
+                    description_for_bots=$6, instructions=$7, model_connection_id=$8,
+                    model=$9, model_settings=$10::jsonb, memory_settings=$11::jsonb,
+                    sandbox_policy=$12, sandbox_settings=$13::jsonb,
+                    build_limits=$14::jsonb, run_limits=$15::jsonb,
+                    accepts_bot_requests=coalesce($16, accepts_bot_requests),
+                    suggest_rules=coalesce($17, suggest_rules),
+                    initiative_allowed=coalesce($18, initiative_allowed),
+                    ignores_space_instructions=coalesce($19, ignores_space_instructions),
+                    approval_level=$20
+                WHERE id=$1
+                """,
+                bot_id,
+                name,
+                handle,
+                row["handle_chosen"]
+                if request.handleFollowsName is True
+                else row["handle_chosen"] or handle != row["handle"],
+                _stored(avatar),
+                description,
+                instructions,
+                connection_id,
+                model,
+                _stored(model_settings),
+                _stored(memory_settings),
+                policy,
+                _stored(sandbox_settings),
+                _stored(build_limits),
+                _stored(run_limits),
+                request.acceptsBotRequests,
+                request.suggestRules,
+                request.initiativeAllowed,
+                request.ignoresSpaceInstructions,
+                stored_approval,
+            )
+            if request.sandboxSharedWith is not None:
+                await self._replace_shares(
+                    work.connection,
+                    access.space_id,
+                    bot_id,
+                    request.sandboxSharedWith if policy == "named" else [],
+                )
+            await self._audit(work.connection, access, "bot.updated", bot_id)
+            await work.commit()
+        return await self.detail(access, bot_id)
+
+    async def list_tools(self, access: Access, bot_id: UUID) -> list[BotToolEntry] | None:
+        async with self._scope(access).begin() as work:
+            bot = await work.connection.fetchrow(
+                "SELECT id, parent_bot_id FROM bots WHERE id=$1 AND status <> 'removed'", bot_id
+            )
+            if bot is None:
+                await work.commit()
+                return None
+            tools = await self._tool_rows(work.connection, bot_id, bot["parent_bot_id"])
+            await work.commit()
+        return [self._tool(row) for row in tools]
+
+    async def set_grants(
+        self, access: Access, bot_id: UUID, changes: list[ToolGrantChange]
+    ) -> list[BotToolEntry] | None:
+        async with self._scope(access).begin() as work:
+            bot = await work.connection.fetchrow(
+                "SELECT * FROM bots WHERE id=$1 AND status <> 'removed' FOR UPDATE", bot_id
+            )
+            if bot is None:
+                await work.commit()
+                return None
+            identifiers = [change.toolId for change in changes]
+            rows = await work.connection.fetch(
+                "SELECT * FROM tools WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", identifiers
+            )
+            by_id = {row["id"]: row for row in rows}
+            if len(by_id) != len(set(identifiers)):
+                await work.commit()
+                return None
+            ceilings: dict[UUID, str] = {}
+            if bot["parent_bot_id"] is not None:
+                ceilings = {
+                    row["tool_id"]: row["effect"]
+                    for row in await work.connection.fetch(
+                        "SELECT tool_id, effect FROM effective_grants($1)",
+                        bot["parent_bot_id"],
+                    )
+                }
+                parent_name = await work.connection.fetchval(
+                    "SELECT name FROM bots WHERE id=$1", bot["parent_bot_id"]
+                )
+                for change in changes:
+                    tool = by_id[change.toolId]
+                    if tool["tool_connection_id"] is not None or change.grant in {None, "off"}:
+                        continue
+                    ceiling = ceilings.get(change.toolId)
+                    if ceiling is None or ceiling == "deny":
+                        raise BotProblem(
+                            f"{parent_name} does not have this tool. Give it to {parent_name} first.",
+                            409,
+                        )
+                    if change.grant == "allow" and ceiling == "ask":
+                        raise BotProblem(
+                            f"{parent_name} has this tool set to ask. Raise it on {parent_name} first.",
+                            409,
+                        )
+            for change in changes:
+                tool = by_id[change.toolId]
+                if change.grant in {None, "off"}:
+                    await work.connection.execute(
+                        "DELETE FROM tool_grants WHERE bot_id=$1 AND tool_id=$2",
+                        bot_id,
+                        change.toolId,
+                    )
+                else:
+                    needs_review = tool["reviewed_definition"] is not None or await work.connection.fetchval(
+                        """SELECT EXISTS(SELECT 1 FROM tool_grants
+                                            WHERE tool_id=$1 AND review_state='needs_review')""",
+                        change.toolId,
+                    )
+                    await work.connection.execute(
+                        """
+                        INSERT INTO tool_grants
+                            (space_id, bot_id, tool_id, effect, review_state,
+                             granted_by_user_id, is_direct)
+                        VALUES ($1,$2,$3,$4,$5,$6,$7)
+                        ON CONFLICT (space_id, bot_id, tool_id) DO UPDATE
+                        SET effect=excluded.effect, granted_by_user_id=excluded.granted_by_user_id,
+                            granted_by_bot_id=NULL, is_direct=excluded.is_direct
+                        """,
+                        access.space_id,
+                        bot_id,
+                        change.toolId,
+                        change.grant,
+                        "needs_review" if needs_review else "current",
+                        access.user_id,
+                        bot["parent_bot_id"] is not None and tool["tool_connection_id"] is not None,
+                    )
+                await self._audit(work.connection, access, "grant.changed", bot_id)
+            views = await self._tool_rows(
+                work.connection, bot_id, bot["parent_bot_id"], only=identifiers
+            )
+            await work.commit()
+        indexed = {row["id"]: self._tool(row) for row in views}
+        return [indexed[identifier] for identifier in identifiers]
+
+    @staticmethod
+    async def _lock_tree(connection: Any, space_id: UUID) -> None:
+        await connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))",
+            str(space_id),
+            _TREE_LOCK_SEED,
+        )
+
+    @staticmethod
+    async def _require_bot_room(connection: Any, space_id: UUID) -> None:
+        settings = _json(
+            await connection.fetchval("SELECT settings::text FROM spaces WHERE id=$1", space_id)
+        )
+        cap = settings.get("max_bots")
+        maximum = min(cap, _MAX_BOTS) if isinstance(cap, int) and cap > 0 else _MAX_BOTS
+        live = await connection.fetchval("SELECT count(*) FROM bots WHERE status <> 'removed'")
+        if live >= maximum:
+            raise BotProblem(
+                f"This space allows at most {maximum} bots, and already has {live}. "
+                "Remove a bot to make room for another."
+            )
+
+    @staticmethod
+    async def _constrain_grants(
+        connection: Any, bot_id: UUID, ceilings: dict[UUID, str]
+    ) -> None:
+        grants = await connection.fetch(
+            "SELECT tool_id, effect FROM tool_grants WHERE bot_id=$1 AND NOT is_direct",
+            bot_id,
+        )
+        for grant in grants:
+            ceiling = ceilings.get(grant["tool_id"])
+            if ceiling is None or ceiling == "deny":
+                await connection.execute(
+                    "DELETE FROM tool_grants WHERE bot_id=$1 AND tool_id=$2",
+                    bot_id,
+                    grant["tool_id"],
+                )
+            elif _EFFECT_RANK[grant["effect"]] > _EFFECT_RANK[ceiling]:
+                await connection.execute(
+                    "UPDATE tool_grants SET effect=$3 WHERE bot_id=$1 AND tool_id=$2",
+                    bot_id,
+                    grant["tool_id"],
+                    ceiling,
+                )
+
+    @staticmethod
+    def _validate_text(name: str, description: str, instructions: str) -> None:
+        if not name or len(name) > 200:
+            raise BotProblem("Give the bot a name of up to 200 characters.")
+        if len(description) > 2000:
+            raise BotProblem("Keep what this bot is for under 2000 characters.")
+        if len(instructions) > 32000:
+            raise BotProblem("Keep the instructions under 32000 characters.")
+
+    @staticmethod
+    async def _free_handle(connection: Any, name: str) -> str:
+        stem = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")[:92].rstrip("-")
+        stem = stem or "bot"
+        handle, suffix = stem, 2
+        while await connection.fetchval("SELECT EXISTS(SELECT 1 FROM bots WHERE handle=$1)", handle):
+            handle, suffix = f"{stem}-{suffix}", suffix + 1
+        return handle
+
+    @staticmethod
+    async def _check_tree_room(connection: Any, parent: asyncpg.Record, settings: dict[str, object]) -> None:
+        depth_cap = settings.get("max_bot_depth")
+        if isinstance(depth_cap, int) and parent["depth"] + 1 > depth_cap:
+            raise BotProblem(f"This space allows bots at most {depth_cap} levels deep.")
+        child_cap = settings.get("max_children_per_bot")
+        build = _json(parent["build_limits"])
+        own_cap = build.get("max_children")
+        caps = [cap for cap in (child_cap, own_cap) if isinstance(cap, int)]
+        if caps:
+            count = await connection.fetchval(
+                "SELECT count(*) FROM bots WHERE parent_bot_id=$1 AND status <> 'removed'",
+                parent["id"],
+            )
+            if count >= min(caps):
+                raise BotProblem(f"{parent['name']} may have at most {min(caps)} bots directly beneath it.")
+
+    @staticmethod
+    async def _add_tree(
+        connection: Any, space_id: UUID, bot_id: UUID, parent: asyncpg.Record | None
+    ) -> None:
+        await connection.execute(
+            "INSERT INTO bot_ancestors VALUES ($1,$2,$2,0)", space_id, bot_id
+        )
+        if parent is not None:
+            await connection.execute(
+                """INSERT INTO bot_ancestors(space_id, ancestor_bot_id, descendant_bot_id, distance)
+                   SELECT space_id, ancestor_bot_id, $1, distance+1 FROM bot_ancestors
+                    WHERE descendant_bot_id=$2""",
+                bot_id,
+                parent["id"],
+            )
+
+    @staticmethod
+    async def _grant_defaults(
+        connection: Any, access: Access, bot_id: UUID, parent: asyncpg.Record | None
+    ) -> None:
+        metadata = {item.name: item for item in builtins()}
+        rows = await connection.fetch("SELECT id, name FROM tools WHERE source_kind='builtin'")
+        ceilings = (
+            {
+                row["tool_id"]: row["effect"]
+                for row in await connection.fetch(
+                    "SELECT tool_id, effect FROM effective_grants($1)", parent["id"]
+                )
+            }
+            if parent is not None
+            else None
+        )
+        values: list[tuple[object, ...]] = []
+        for row in rows:
+            item = metadata.get(row["name"])
+            wanted = "allow" if item and item.defaultAllow else "ask" if item and item.topAsk else None
+            if wanted is None:
+                continue
+            if ceilings is not None:
+                ceiling = ceilings.get(row["id"])
+                if ceiling is None or ceiling == "deny":
+                    continue
+                wanted = min((wanted, ceiling), key=lambda effect: _EFFECT_RANK[effect])
+            values.append(
+                (access.space_id, bot_id, row["id"], wanted, "current", access.user_id)
+            )
+        if values:
+            await connection.executemany(
+                """INSERT INTO tool_grants
+                       (space_id, bot_id, tool_id, effect, review_state, granted_by_user_id)
+                   VALUES ($1,$2,$3,$4,$5,$6)""",
+                values,
+            )
+
+    @staticmethod
+    async def _replace_shares(
+        connection: Any, space_id: UUID, bot_id: UUID, shared: list[UUID]
+    ) -> None:
+        unique: list[UUID] = sorted(set(shared))
+        if bot_id in unique:
+            raise BotProblem("A bot cannot share a sandbox with itself.")
+        found = await connection.fetchval(
+            "SELECT count(*) FROM bots WHERE id=ANY($1::uuid[]) AND status <> 'removed'", unique
+        )
+        if found != len(unique):
+            raise BotProblem("Choose bots of this space for sandbox sharing.")
+        await connection.execute("DELETE FROM bot_sandbox_shares WHERE bot_id=$1", bot_id)
+        await connection.executemany(
+            "INSERT INTO bot_sandbox_shares VALUES ($1,$2,$3)",
+            [(space_id, bot_id, identifier) for identifier in unique],
+        )
+
+    async def _tool_rows(
+        self,
+        connection: Any,
+        bot_id: UUID,
+        parent_id: UUID | None,
+        *,
+        only: list[UUID] | None = None,
+    ) -> list[_ViewRecord]:
+        parent_name = None
+        ceilings: dict[UUID, str] = {}
+        if parent_id is not None:
+            parent_name = await connection.fetchval("SELECT name FROM bots WHERE id=$1", parent_id)
+            ceilings = {
+                row["tool_id"]: row["effect"]
+                for row in await connection.fetch(
+                    "SELECT tool_id, effect FROM effective_grants($1)", parent_id
+                )
+            }
+        rows = await connection.fetch(
+            """
+            SELECT t.*, t.id, t.reviewed_definition::text AS reviewed_text,
+                   g.effect AS own_effect, g.review_state,
+                   c.name AS connection_name
+              FROM tools t
+              LEFT JOIN tool_grants g ON g.tool_id=t.id AND g.bot_id=$1
+              LEFT JOIN tool_connections c ON c.id=t.tool_connection_id
+             WHERE ($2::uuid[] IS NULL OR t.id=ANY($2::uuid[]))
+             ORDER BY t.source_kind, t.name, t.id
+            """,
+            bot_id,
+            only,
+        )
+        result: list[_ViewRecord] = []
+        for row in rows:
+            ceiling = (
+                "allow"
+                if parent_id is None or row["tool_connection_id"] is not None
+                else ceilings.get(row["id"], "off")
+            )
+            result.append(_ViewRecord(row, ceiling=ceiling, parent_name=parent_name))
+        return result
+
+    @staticmethod
+    def _tool(row: _ViewRecord) -> BotToolEntry:
+        metadata = {item.name: item for item in builtins()}
+        reviewed = _json(row["reviewed_text"])
+        snapshot = None
+        if reviewed:
+            schema = reviewed.get("input_schema")
+            title = reviewed.get("title")
+            snapshot = ToolDefinitionSnapshot(
+                title=title if isinstance(title, str) else None,
+                description=str(reviewed.get("description", "")),
+                inputSchema=schema if isinstance(schema, dict) else {},
+            )
+        own = row["own_effect"]
+        return BotToolEntry(
+            toolId=row["id"],
+            name=row["name"],
+            title=row["title"] or row["name"],
+            description=row["description"],
+            source="builtin" if row["source_kind"] == "builtin" else "connection",
+            connectionId=row["tool_connection_id"],
+            connectionName=row["connection_name"],
+            sensitivity=row["sensitivity"],
+            grant=own if own in {"ask", "allow"} else "off",
+            ceiling=row["ceiling"],
+            ceilingBotName=(
+                row["parent_name"] if row["tool_connection_id"] is None else None
+            ),
+            state=row["state"],
+            alwaysAsks=bool(metadata.get(row["name"]) and metadata[row["name"]].alwaysAsks),
+            needsReview=row["review_state"] == "needs_review",
+            definitionHash=row["definition_hash"],
+            reviewed=snapshot,
+        )
+
+    @staticmethod
+    async def _audit(
+        connection: Any, access: Access, action: str, target_id: UUID
+    ) -> None:
+        await connection.execute(
+            """INSERT INTO audit_log
+                   (id, space_id, actor_kind, actor_id, action, target_kind, target_id)
+               VALUES ($1,$2,'user',$3,$4,'bot',$5)""",
+            _uuid7(),
+            access.space_id,
+            access.user_id,
+            action,
+            target_id,
+        )
+
+
+class _ViewRecord(dict[str, Any]):
+    def __init__(self, row: asyncpg.Record, *, ceiling: str, parent_name: str | None) -> None:
+        super().__init__(row)
+        self["ceiling"] = ceiling
+        self["parent_name"] = parent_name

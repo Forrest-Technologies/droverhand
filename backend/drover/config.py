@@ -78,10 +78,6 @@ def runtime_database() -> Database:
         for suffix in ("", "File")
     ):
         raise ValueError("Remove all migration credentials from the serving process")
-    if os.getenv("DROVER_POLICY", "self_hosted") != "self_hosted" or any(
-        name.lower().startswith("drover__policy__") for name in os.environ
-    ):
-        raise ValueError("Deployment policy overrides require the full policy evaluator")
     return Database.load()
 
 

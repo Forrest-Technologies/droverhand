@@ -12,8 +12,10 @@ from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.config import Database, runtime_database, secret, ticket_keys
 from drover.data import DatabasePool, inspect_database_role, require_safe_runtime_role
+from drover.policy import Policy
 from drover.schema import initialize
 from drover.vault import Vault
+from drover.worker.runtime import Runtime
 
 
 async def run() -> int:
@@ -21,15 +23,20 @@ async def run() -> int:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--initialize-database", action="store_true")
     modes.add_argument("--reset-password", metavar="EMAIL")
+    modes.add_argument("--worker", action="store_true")
     args = parser.parse_args()
     if args.initialize_database:
         await initialize(Database.load("postgres"), Database.load("drover_owner"), Database.load())
         return 0
+    policy = Policy.load(os.environ)
     config = runtime_database()
     pool = await DatabasePool.open(config.dsn())
     try:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
+        if args.worker:
+            await Runtime(pool, Vault.load(), policy).serve()
+            return 0
         accounts = Accounts(pool)
         if args.reset_password:
             if not sys.stdout.isatty():
@@ -44,7 +51,9 @@ async def run() -> int:
             setup_code = secret("DROVER_SETUP_CODE").replace("-", "").upper()
             if len(setup_code) < 12 or not setup_code.isascii() or not setup_code.isalnum():
                 raise ValueError("Invalid setup code format")
-        app = create_app(pool, ticket_keys(), vault=Vault.load(), setup_code=setup_code)
+        app = create_app(
+            pool, ticket_keys(), vault=Vault.load(), policy=policy, setup_code=setup_code
+        )
         server = uvicorn.Server(
             uvicorn.Config(
                 app,
