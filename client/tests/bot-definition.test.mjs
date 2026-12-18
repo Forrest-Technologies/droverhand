@@ -136,6 +136,29 @@ function client(respond) {
 
 const definitionPath = `/api/spaces/${ids.space}/bots/${ids.bot}/definition`
 const collectionPath = `/api/spaces/${ids.space}/bots`
+const defaultsPath = `/api/spaces/${ids.space}/bot-defaults`
+
+function defaults() {
+    return {
+        defaults: {
+            modelConnectionId: ids.connection,
+            model: 'night-planner',
+            memoryEnabled: false,
+            memoryChangeable: true,
+            voice: null,
+            sandboxPolicy: 'none',
+            sandboxNetwork: 'off',
+            sandboxDesktop: false,
+            sandboxChangeable: true,
+            maxSteps: null,
+            maxTokens: null,
+            maxDelegations: null,
+            limitsChangeable: true,
+        },
+        openNetworkAllowed: false,
+        desktopAllowed: false,
+    }
+}
 
 test('a name keeps the handle it made, including a numbered and a legacy stem', () => {
     assert.equal(stem('New bot'), 'new-bot')
@@ -393,6 +416,7 @@ test('save reloads the chain and does not put a stale or invalid draft', async (
 test('definition, update, and create speak the v1 paths and the Crew action names', async () => {
     const stored = detail()
     const http = client(async ({ method, path, body }) => {
+        if (method === 'GET' && path === defaultsPath) return { status: 200, value: defaults() }
         if (method === 'GET' && path === definitionPath) return { status: 200, value: stored }
         if (method === 'PUT' && path === definitionPath) {
             assert.equal(body.modelSettings.temperature, 0.5)
@@ -442,6 +466,7 @@ test('definition, update, and create speak the v1 paths and the Crew action name
                 },
             }
         }
+        if (method === 'GET' && path === defaultsPath) return { status: 200, value: defaults() }
         if (method === 'GET') return { status: 200, value: stored }
         throw new Error(`unexpected ${method} ${path}`)
     })
@@ -456,7 +481,10 @@ test('definition, update, and create speak the v1 paths and the Crew action name
     assert.equal(made.summary.id, ids.bot)
     assert.equal(made.requestId, null)
     assert.deepEqual(made.definition.modelSettings.fallbacks, chain)
-    assert.deepEqual(created.calls.map((call) => call.method), ['POST', 'GET'])
+    assert.deepEqual(
+        created.calls.map((call) => `${call.method} ${call.path}`),
+        [`GET ${defaultsPath}`, `POST ${collectionPath}`, `GET ${definitionPath}`],
+    )
 })
 
 test('a lost create keeps its request id and a refusal drops it', async () => {
@@ -557,7 +585,10 @@ test('a member refusal stays a 403 and a stale Crew name is not written', async 
         assert.equal(error.status, 403)
         return true
     })
-    const http = client(async () => ({ status: 200, value: detail({ name: 'Renamed' }) }))
+    const http = client(async ({ path }) => {
+        if (path === defaultsPath) return { status: 200, value: defaults() }
+        return { status: 200, value: detail({ name: 'Renamed' }) }
+    })
     await assert.rejects(
         handleBotDefinition(http, 'updateBot', {
             bot: ids.bot,
@@ -566,7 +597,10 @@ test('a member refusal stays a 403 and a stale Crew name is not written', async 
         }),
         StaleDefinition,
     )
-    assert.deepEqual(http.calls.map((call) => call.method), ['GET'])
+    assert.deepEqual(
+        http.calls.map((call) => `${call.method} ${call.path}`),
+        [`GET ${defaultsPath}`, `GET ${definitionPath}`],
+    )
 })
 
 test('registered editor checks the original draft and preserves unrelated settings through HTTP', async () => {
@@ -585,6 +619,7 @@ test('registered editor checks the original draft and preserves unrelated settin
                 userId: 'owner', email: scope.account, displayName: 'Owner',
                 spaces: [{ id: ids.space, name: 'Sample', slug: 'sample', kind: 'team', role: 'owner' }],
             })
+            if (path === `/api/spaces/${ids.space}/bot-defaults`) return Response.json(defaults())
             assert.equal(path, definitionPath)
             if (init.method === 'PUT') {
                 const body = JSON.parse(init.body)
