@@ -1,6 +1,6 @@
 # Backend implementation handoff
 
-**In progress.** Start here after any interruption. The proposal in README records the original plan. Steven authorized implementation on `feature/python-backend-implementation` stacked on `feature/python-backend` (last verified base `c314cb745`, planning PR #1835). Preserve request and response contracts exactly, including errors, headers and stream ordering. Logic and performance fixes are allowed. Keep Microsoft Agent Framework. Brian owns all clients. Preserve authenticated SSE and replay per [wire.md](wire.md). No AG-UI adapter unless a concrete backend requirement arises.
+**In progress.** Start here after any interruption. The proposal in README records the original plan. Work since `14ee1026` is on `claude/peaceful-johnson-exn5gb` for a pull request into the implementation branch. Steven authorized implementation on `feature/python-backend-implementation` stacked on `feature/python-backend` (last verified base `c314cb745`, planning PR #1835). Preserve request and response contracts exactly, including errors, headers and stream ordering. Logic and performance fixes are allowed. Keep Microsoft Agent Framework. Brian owns all clients. Preserve authenticated SSE and replay per [wire.md](wire.md). No AG-UI adapter unless a concrete backend requirement arises.
 
 ## Restart in the dedicated implementation worktree
 
@@ -26,7 +26,22 @@ Check local changes and unpublished commits before editing. Preserve others' wor
 - [x] Watchdog locking landed in `762c5ae18`. Per-space operator admission now reserves four separate release slots alongside four other inputs per API instance. Focused HTTP test passed for saturation, release capacity and cancellation recovery.
 - [x] Full suite launched at `1c8b6cbb0` passed 481 tests in 376.50s with 292 wire rows. Later commits have separate focused evidence. Admission control landed in `d73203189`.
 - [x] Reproduced stale queued operator input after pause and same-ID restart. Rechecked state and the handle secret row version under the sandbox gate. Both failing cases now pass, all eight sandbox PostgreSQL tests passed, Ruff and mypy passed.
-- [ ] Next match session-specific holds and immediate role-loss release. Inspect sandbox power transitions for held buttons, including pause while pressed and failed provider release. The guest timer is a fallback.
+- [x] `20615826` owns sandbox button holds per session, releases on role loss, and rechecks authority after a wake and on power controls. 68 sandbox and architecture tests passed. Simulated provider and stub guest tools only.
+- [x] Full suite at `14ee1026` passed 483 tests with 2 keyring rehearsal skips on Linux with PostgreSQL 16. CI at that head failed only the license gate, resolved in `2b203bcd`.
+- [ ] Bot calls from the worker process cannot see buttons held in the API process. Release held buttons inside the same guest call or refuse, as SandboxBroker.cs does, without an extra provider round trip.
+- [ ] Independent review at `14ee1026` found these. Fix each with a failing test first. Unicode-digit and integer hosts bypass the private-address check in providers/transport.py. worker/crew.py writes direct grants for bots. worker/tools.py skips taint when an untrusted result is flagged as an error. No trusted-proxy handling, so the sign-in limiter is one shared bucket behind a proxy and the scheme is always http. Three .NET rate limits are missing. Bot rules and sandbox options answer plain members. The limiter refuses new addresses when its table is full.
+- [ ] Parity reconciliation at `14ee1026` found route, constant and policy names complete (292 shapes, 109 rules) and these behaviors absent. Port each with the .NET tests for it.
+  - Initiative outreach rows, held delivery and the change check. Quiet routines stay archived. Bot mentions are stored and never run.
+  - The worker claims one root run per process with a 0.5 s poll. .NET runs 8 with a LISTEN wake. Loops end on any error other than PostgreSQL or OS errors.
+  - `tool.output`, `instructions.applied` and `memory_service_unavailable` are never emitted. Seven run status reason codes differ from RunService.cs and RunExecutor.cs.
+  - Tool lookup (`tools_find`, `tools_use`, `tool_result_read`), result spill and request fitting. `web.search`. Cellular `end_call`. Pilot watcher. E2B adapter.
+  - Sandbox network guard. Hosted preset cannot start because Policy.load never enables protected keys. `SandboxAdapters` is unread. 14 inactive rules reject any override.
+  - 18 audit actions for schedules, rules, extensions, connectors and phone. Upload quota is checked after bytes are stored.
+  - Unknown routes return a JSON 404 and 405 where .NET returns an empty 404. Startup migration modes and the setup code announcer differ.
+  - No compose service or CI job runs the Python images. No worker service or shared socket volume. Environment names changed. The api image serves no client files.
+  - Python has 412 test functions against about 4,600 .NET backend test methods. The per-table isolation suite and seeder gate have no counterpart.
+- [ ] Git tokens and sandbox secrets are stored and never consumed. Port delivery together with CommandTranscript.Scrub.
+- [ ] Inspect sandbox power transitions on a real image.
 - [ ] Rerun the full suite on the final commit. Test role loss and watchdog races on an isolated desktop image against SandboxPointerHolds.cs and SandboxControlService.cs. No physical desktop actions.
 - [ ] Extend differential cases for untested errors, authorization, cancellation, consent and concurrent replay. Reconcile all rows in the inventories against implementation, background jobs, policy enforcement and packaging. Keep the .NET oracle until verified. Track any intentional logic changes with regression tests.
 - [ ] Finish live avatar transport in drover/voice. Signaling and selection use fake peers in tests. VoiceProviders.avatar_peer defaults to None and returns avatar_unavailable. Verify ICE address restrictions, revocation and real media after dependency decision.
@@ -38,9 +53,9 @@ Check local changes and unpublished commits before editing. Preserve others' wor
 
 Check conversation for newer replies before acting. Pillow 13.0.0 MIT-CMU and the previously requested Python runtime exceptions are approved.
 
-- [ ] Resolve cffi 2.1.1 MIT-0 and development-only certifi 2026.11.20 and pathspec 1.1.1 MPL-2.0. CI license check currently rejects these. Record only approved exact exceptions in backend/checks/licenses.py and docs/architecture/05-dependencies.md.
-- [ ] Choose legacy cookie and native/connector refresh transition, either reauthentication and re-pairing or temporary .NET exchange. Never silently invalidate existing access.
-- [ ] PyAV 19.1.0 Linux wheel bundles LGPL-3.0-or-later FFmpeg components. Await approval or select a permitted decoder.
+- [x] Steven approved cffi 2.1.1 MIT-0 and development-only certifi 2026.11.20 and pathspec 1.1.1 MPL-2.0 on 2026-12-18. Recorded in `2b203bcd`.
+- [x] Steven chose reauthentication and re-pairing for legacy cookies and native and connector refresh on 2026-12-18. Announce it before cutover. Never silently invalidate existing access.
+- [ ] PyAV 19.1.0 wheels bundle GPL x264 and x265 as well as LGPL FFmpeg and other LGPL libraries, verified by inspecting the x86_64, aarch64 and macOS arm64 wheels. Not approved. Await Steven's choice between deferring live avatars and building PyAV against a decoder-only FFmpeg. checks/licenses.py reads wheel metadata only and would pass it as BSD-3-Clause.
 
 ## Reproduce checks
 
