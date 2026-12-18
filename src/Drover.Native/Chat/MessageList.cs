@@ -51,7 +51,7 @@ public sealed class MessageList : Grid
 
     private readonly Avatar thinkingHead = new() { Size = 48, State = AvatarState.Thinking };
 
-    private readonly TextBlock thinkingName = Styles.Text(null, "DvTextLabel");
+    private readonly TextBlock thinkingName = Styles.Text(null, "DvTextBody");
 
     private readonly LiveStrip live = new();
 
@@ -320,6 +320,22 @@ public sealed class MessageList : Grid
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ToFoot);
     }
 
+    // Reveal the actual waiting turn after shrinking the call, without focusing the composer or answering for anyone.
+    internal void ReviewRequest()
+    {
+        var current = model;
+        current?.ShowNewest();
+        ShowNewest();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (current == model && column.Children.OfType<ChatEntry>().LastOrDefault(entry => entry.HasRequest) is { } request)
+            {
+                request.Land();
+                ShowCard(request);
+            }
+        });
+    }
+
     /// <summary>Draws what the list has now, without waiting for its next turn. For when it is about to be shown.</summary>
     public void DrawNow() => Draw();
 
@@ -367,6 +383,7 @@ public sealed class MessageList : Grid
         thinkingPlate.Children.Add(thinkingHead);
         thinkingHead.VerticalAlignment = VerticalAlignment.Center;
         SetColumn(thinkingName, 1);
+        thinkingName.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
         thinkingName.MaxLines = 2;
         thinkingName.TextTrimming = TextTrimming.CharacterEllipsis;
         thinkingName.VerticalAlignment = VerticalAlignment.Center;
@@ -381,8 +398,8 @@ public sealed class MessageList : Grid
     private void FitThinkingHead()
     {
         var wide = thinking.ActualWidth >= WideEntryWidth;
-        thinkingHead.Size = (int)Tokens.Number(thinkingStyle is ConversationStyle.Bubbles ? "DvAvatar24"
-            : wide ? "DvAvatar48" : "DvAvatar32");
+        thinkingHead.Size = (int)Tokens.Number(wide && thinkingStyle is ConversationStyle.Document
+            ? "DvAvatar48" : "DvAvatar32");
     }
 
     private bool LayThinking()

@@ -85,6 +85,11 @@ internal sealed class CrewBranch : Panel
         {
             spare += Targets.Minimum + Tokens.Number("DvSpace2");
         }
+        else
+        {
+            // In Crew the portrait and trailing actions must leave room to distinguish similar names.
+            spare -= Tokens.Number("DvAvatar48");
+        }
 
         return Math.Clamp(Math.Floor(spare / 3), 0, Tokens.Number("DvSpace6"));
     }

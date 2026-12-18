@@ -137,6 +137,8 @@ public sealed class ConversationSearch : StackPanel
     /// <summary>True while results, or the lack of them, are shown in place of the crew.</summary>
     public bool IsActive => model.IsActive;
 
+    internal Func<Guid, string?>? PictureOf { get; set; }
+
     /// <summary>Raised when the search starts or stops standing in place of the crew.</summary>
     public event Action? ActiveChanged;
 
@@ -240,9 +242,16 @@ public sealed class ConversationSearch : StackPanel
         }
     }
 
-    private static void Describe(FacetLink link, SearchHitRow hit)
+    private void Describe(FacetLink link, SearchHitRow hit)
     {
-        var avatar = new Avatar { BotName = hit.BotName, Hue = hit.BotHue, Size = (int)Tokens.Number("DvAvatar24"), VerticalAlignment = VerticalAlignment.Center };
+        var avatar = new Avatar
+        {
+            BotName = hit.BotName,
+            Hue = hit.BotHue,
+            ImageUrl = PictureOf?.Invoke(hit.BotId),
+            Size = (int)Tokens.Number("DvAvatar24"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         var heading = new TextBlock { Text = hit.Heading, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var top = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
         top.ColumnDefinitions.Add(new() { Width = GridLength.Auto });

@@ -25,8 +25,8 @@ public sealed partial class NativeInterfaceRuleTests
     {
         ["Chats"] = "Conversation",
         ["Projects"] = "Project",
-        ["Bots"] = "Crew",
-        ["Tools"] = "Tool",
+        ["Crew"] = "Crew",
+        ["Connections"] = "Tool",
     };
 
     // Only forms, editors and the screen's one decision may carry a primary button.
@@ -589,10 +589,10 @@ public sealed partial class NativeInterfaceRuleTests
     public void A_borrowed_dock_icon_is_caught()
     {
         const string Sample = """
-            new NavLink("Chats", Addresses.Home, matchesWhole: true, IconName.Conversation),
-            new NavLink("Projects", Addresses.Projects, icon: IconName.Project),
-            new NavLink("Bots", Addresses.Bots, icon: IconName.Crew),
-            new NavLink("Tools", Addresses.Tools, icon: IconName.Settings),
+            new NavLink("Chats", Addresses.Home, IconName.Conversation),
+            new NavLink("Projects", Addresses.Projects, IconName.Project),
+            new NavLink("Crew", Addresses.Bots, IconName.Crew),
+            new NavLink("Connections", null, IconName.Settings),
             """;
 
         WrongDockIcons(Sample).Should().ContainSingle("a borrowed icon is a counterexample");
@@ -773,7 +773,7 @@ public sealed partial class NativeInterfaceRuleTests
     [GeneratedRegex(@"ButtonKind\.Primary|Kind\s*=\s*""Primary""")]
     private static partial Regex PrimaryButton();
 
-    [GeneratedRegex(@"new(?:\s+NavLink)?\(""(Chats|Projects|Bots|Tools)""[^)]*IconName\.(\w+)\)")]
+    [GeneratedRegex(@"new(?:\s+NavLink)?\(""(Chats|Projects|Crew|Connections)""[^)]*IconName\.(\w+)\)")]
     private static partial Regex DockIcon();
 
     private static string CardMethod(string source) =>

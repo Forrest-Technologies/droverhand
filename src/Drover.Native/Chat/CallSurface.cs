@@ -20,6 +20,10 @@ public sealed class CallSurface : Grid
 
     private readonly TextBlock avatarNote = Styles.Text(null, "DvTextSecondary");
 
+    private readonly TextBlock recipient = Styles.Text(null, "DvTextLabel");
+
+    private readonly StackPanel status = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
+
     private readonly TextBlock word = Styles.Text(null, "DvTextH3");
 
     private readonly TextBlock clock = Styles.Text(null, "DvTextCaption");
@@ -50,6 +54,20 @@ public sealed class CallSurface : Grid
 
     private readonly IconButton close = new() { Icon = IconName.Close, Label = VoiceWords.CloseCall, VerticalAlignment = VerticalAlignment.Top };
 
+    private readonly TextBlock muteCaption = Styles.Text(null, "DvTextCaption");
+
+    private readonly TextBlock wordsCaption = Styles.Text(null, "DvTextCaption");
+
+    private readonly TextBlock videoCaption = Styles.Text(null, "DvTextCaption");
+
+    private readonly TextBlock endCaption = Styles.Text(VoiceWords.HangUp, "DvTextCaption");
+
+    private readonly Button review = new() { Content = "Review request", HorizontalAlignment = HorizontalAlignment.Center };
+
+    private MessageList? waitingList;
+
+    private Guid? waitingThread;
+
     private readonly SpokenWords spoken = new();
 
     private readonly CallViewModel model;
@@ -73,8 +91,20 @@ public sealed class CallSurface : Grid
         word.TextWrapping = clock.TextWrapping = TextWrapping.NoWrap;
         word.TextTrimming = clock.TextTrimming = TextTrimming.CharacterEllipsis;
         avatarNote.TextWrapping = problem.TextWrapping = personWords.TextWrapping = botWords.TextWrapping = TextWrapping.Wrap;
-        state.Children.Add(word);
-        state.Children.Add(clock);
+        recipient.TextWrapping = TextWrapping.NoWrap;
+        recipient.TextTrimming = TextTrimming.CharacterEllipsis;
+        clock.VerticalAlignment = VerticalAlignment.Center;
+        status.Children.Add(word);
+        status.Children.Add(clock);
+        state.Children.Add(recipient);
+        state.Children.Add(status);
+        Caption(mute, muteCaption);
+        Caption(video, videoCaption);
+        Caption(words, wordsCaption);
+        Caption(hangUp, endCaption);
+        said.MaxWidth = Tokens.Number("DvImageWidth");
+        said.HorizontalAlignment = HorizontalAlignment.Center;
+        personWords.TextAlignment = botWords.TextAlignment = TextAlignment.Center;
         said.Children.Add(personWords);
         said.Children.Add(botWords);
         actions.Children.Add(mute);
@@ -83,13 +113,20 @@ public sealed class CallSurface : Grid
         actions.Children.Add(hangUp);
 
         // Every part is a child of the one layout, which places them as the full surface or as the bar.
-        FrameworkElement[] parts = [head, liveAvatar, state, avatarNote, problem, connect, said, actions, shrink, close];
+        FrameworkElement[] parts = [head, liveAvatar, state, avatarNote, problem, connect, said, actions, review, shrink, close];
         foreach (var part in parts)
         {
             layout.Children.Add(part);
         }
 
         layout.SizeChanged += (_, _) => SizeAvatar();
+        SizeChanged += (_, _) =>
+        {
+            if (Visibility is Visibility.Visible)
+            {
+                Place(model.Shrunk && model.InCall);
+            }
+        };
         liveAvatar.FrameReady += OnAvatarFrameReady;
         box.Child = new ScrollViewer
         {
@@ -104,6 +141,8 @@ public sealed class CallSurface : Grid
 
         AutomationProperties.SetAutomationId(this, "CallSurface");
         AutomationProperties.SetAutomationId(liveAvatar, "CallLiveAvatar");
+        AutomationProperties.SetAutomationId(review, "CallReview");
+        AutomationProperties.SetAutomationId(head, "CallPortrait");
         AutomationProperties.SetAutomationId(word, "CallState");
         AutomationProperties.SetAutomationId(mute, "CallMute");
         AutomationProperties.SetAutomationId(video, "CallVideo");
@@ -113,6 +152,14 @@ public sealed class CallSurface : Grid
         AutomationProperties.SetAutomationId(close, "CallClose");
         AutomationProperties.SetHeadingLevel(word, AutomationHeadingLevel.Level2);
 
+        review.Click += (_, _) =>
+        {
+            if (model.InCall && !model.Shrunk && waitingThread == model.ThreadId && waitingList is { } list)
+            {
+                model.ToggleShrunk();
+                list.ReviewRequest();
+            }
+        };
         mute.Click += (_, _) => model.ToggleMute();
         video.Click += async (_, _) => await model.ToggleVideo();
         words.Click += (_, _) => model.ToggleWords();
@@ -160,6 +207,26 @@ public sealed class CallSurface : Grid
 
     #region Public Methods
 
+    internal void OfferReview(Guid? thread, MessageList? list, ToolCard? request)
+    {
+        var label = request switch
+        {
+            { Takeover.Waits: true } => "Review takeover request",
+            { SecretInput: not null } => "Review input request",
+            { Request.Length: > 0 } => $"Review request to {request.Request}",
+            _ => "Review request",
+        };
+        if (waitingThread == thread && waitingList == list && review.Content as string == label)
+        {
+            return;
+        }
+
+        waitingThread = thread;
+        review.Content = label;
+        waitingList = list;
+        Show();
+    }
+
     // Leave space for the conversation and its composer while a transcript grows. Each call follows
     // its own pane, since the main conversation and the side chat can have different header heights.
     internal void FitTo(Grid pane, Border header)
@@ -185,6 +252,20 @@ public sealed class CallSurface : Grid
 
     #region Private Methods
 
+    // Keep one focusable toggle per action, including the text inside its hit target.
+    private static void Caption(IconButton button, TextBlock caption)
+    {
+        var icon = (Icon)button.Content;
+        button.Content = null;
+        var column = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
+        icon.HorizontalAlignment = caption.HorizontalAlignment = HorizontalAlignment.Center;
+        caption.TextWrapping = TextWrapping.NoWrap;
+        AutomationProperties.SetAccessibilityView(caption, AccessibilityView.Raw);
+        column.Children.Add(icon);
+        column.Children.Add(caption);
+        button.Content = column;
+    }
+
     private void Show()
     {
         var belongsHere = threadId is not null && threadId == model.ThreadId;
@@ -201,6 +282,9 @@ public sealed class CallSurface : Grid
         var bar = model.Shrunk && inCall;
         AutomationProperties.SetName(this, VoiceWords.CallWith(bot.Name));
 
+        review.Visibility = Shown(inCall && !bar && waitingList is not null && waitingThread == threadId);
+        recipient.Text = bar ? bot.Name : VoiceWords.CallWith(bot.Name);
+        recipient.Visibility = Shown(inCall);
         head.BotName = bot.Name;
         head.Hue = BotIdentity.Hue(bot.Id);
         head.ImageUrl = model.PictureAddress;
@@ -210,6 +294,7 @@ public sealed class CallSurface : Grid
         head.State = current switch
         {
             CallState.Connecting or CallState.Thinking => AvatarState.Thinking,
+            CallState.Listening => AvatarState.Listening,
             CallState.Speaking => AvatarState.Talking,
             _ => AvatarState.Rest,
         };
@@ -233,6 +318,9 @@ public sealed class CallSurface : Grid
         mute.Icon = model.Muted ? IconName.MicrophoneOff : IconName.Microphone;
         mute.Label = model.MuteLabel;
         mute.Pressed = model.Muted;
+        muteCaption.Text = model.MuteLabel;
+        wordsCaption.Text = model.WordsShown ? "Hide" : "Words";
+        videoCaption.Text = model.VideoOn ? "Video off" : "Video on";
         words.Label = model.WordsLabel;
         words.Pressed = model.WordsShown;
         shrink.Icon = model.Shrunk ? IconName.Expand : IconName.Shrink;
@@ -350,11 +438,16 @@ public sealed class CallSurface : Grid
         var aspect = (double)liveAvatar.PixelWidth / liveAvatar.PixelHeight;
         // Keep the full picture when the two control rows fit beneath it. In a very short
         // window keep part of the call for video and let the controls scroll.
-        var controls = Math.Max(Targets.Minimum, state.DesiredSize.Height)
-            + Math.Max(Targets.Minimum, actions.DesiredSize.Height)
+        var controls = Math.Max(Tokens.Number("DvAvatar48"), state.DesiredSize.Height)
+            + Math.Max(Tokens.Number("DvAvatar48"), actions.DesiredSize.Height)
             + box.Padding.Top + box.Padding.Bottom + (2 * layout.RowSpacing) + Tokens.Number("DvBorder");
-        var maxHeight = Math.Min(3 * Tokens.Number("DvAvatar96"), Math.Max(MaxHeight / 3, MaxHeight - controls));
-        var maxWidth = Math.Min(layout.ActualWidth, Tokens.Number("DvImageWidth"));
+        if (review.Visibility is Visibility.Visible)
+        {
+            controls += Targets.Minimum + layout.RowSpacing;
+        }
+
+        var maxHeight = Math.Min(Tokens.Number("DvImageWidth"), Math.Max(MaxHeight / 3, MaxHeight - controls));
+        var maxWidth = Math.Min(layout.ActualWidth, Tokens.Number("DvPickerWidth"));
         var nextWidth = Math.Min(maxWidth, maxHeight * aspect);
         var nextHeight = nextWidth / aspect;
         if (double.IsNaN(liveAvatar.Width)
@@ -380,8 +473,14 @@ public sealed class CallSurface : Grid
     private void Place(bool bar)
     {
         var compact = MaxHeight < 3 * Tokens.Number("DvAvatar96");
-        FrameworkElement[] stacked = [head, liveAvatar, state, actions, avatarNote, problem, connect, said];
-        var placed = $"{bar}:{compact}:{string.Concat(stacked.Select(part => part.Visibility is Visibility.Visible ? '1' : '0'))}";
+        var reviewSpace = review.Visibility is Visibility.Visible ? Targets.Minimum + Tokens.Number("DvSpace2") : 0;
+        var large = model.InCall && MaxHeight - reviewSpace >= 4 * Tokens.Number("DvAvatar96");
+        var actionWidth = Math.Max(Targets.Minimum, Tokens.Number("DvSpace6") * 2 + Tokens.Number("DvSpace2"));
+        var actionCount = video.Visibility is Visibility.Visible ? 4 : 3;
+        var needed = actionCount * actionWidth + (actionCount - 1) * actions.Spacing + 2 * Tokens.Number("DvSpace3");
+        var labels = !compact && !bar && (ActualWidth <= 0 || ActualWidth >= needed);
+        FrameworkElement[] stacked = [head, liveAvatar, state, actions, review, avatarNote, problem, connect, said];
+        var placed = $"{bar}:{compact}:{large}:{labels}:{string.Concat(stacked.Select(part => part.Visibility is Visibility.Visible ? '1' : '0'))}";
 
         if (placed == placedAs)
         {
@@ -389,6 +488,16 @@ public sealed class CallSurface : Grid
         }
 
         placedAs = placed;
+        muteCaption.Visibility = videoCaption.Visibility = wordsCaption.Visibility = endCaption.Visibility = Shown(labels);
+        foreach (var button in (IconButton[])[mute, video, words, hangUp])
+        {
+            button.Width = labels ? actionWidth : Targets.Minimum;
+            button.Height = labels ? Math.Max(Targets.Minimum, Tokens.Number("DvAvatar48")) : Targets.Minimum;
+        }
+
+        status.HorizontalAlignment = recipient.HorizontalAlignment = bar ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        state.HorizontalAlignment = HorizontalAlignment.Stretch;
+
         layout.RowDefinitions.Clear();
         layout.ColumnDefinitions.Clear();
         var (auto, star) = (GridLength.Auto, new GridLength(1, GridUnitType.Star));
@@ -409,9 +518,9 @@ public sealed class CallSurface : Grid
             layout.ColumnSpacing = Tokens.Number("DvSpace1");
             layout.RowSpacing = 0;
             box.Padding = Tokens.Space("DvSpace2", "DvSpace1");
-            head.Size = (int)Tokens.Number("DvAvatar32");
+            head.Size = 32;
             state.Spacing = 0;
-            state.HorizontalAlignment = word.HorizontalAlignment = clock.HorizontalAlignment = HorizontalAlignment.Left;
+            word.HorizontalAlignment = HorizontalAlignment.Left;
             actions.HorizontalAlignment = HorizontalAlignment.Right;
             shrink.VerticalAlignment = clock.VerticalAlignment = VerticalAlignment.Center;
         }
@@ -422,11 +531,11 @@ public sealed class CallSurface : Grid
             layout.ColumnSpacing = 0;
             layout.RowSpacing = Tokens.Number(compact ? "DvSpace1" : "DvSpace2");
             box.Padding = Tokens.Space("DvSpace3", compact ? "DvSpace1" : "DvSpace2");
-            head.Size = (int)Tokens.Number(compact ? "DvAvatar48" : "DvAvatar96");
+            head.Size = large ? 160 : compact ? 48 : 96;
             avatarNote.HorizontalAlignment = HorizontalAlignment.Center;
             avatarNote.TextAlignment = TextAlignment.Center;
             state.Spacing = Tokens.Number("DvSpace1");
-            state.HorizontalAlignment = word.HorizontalAlignment = clock.HorizontalAlignment = HorizontalAlignment.Center;
+            word.HorizontalAlignment = HorizontalAlignment.Center;
             problem.HorizontalAlignment = connect.HorizontalAlignment = actions.HorizontalAlignment = HorizontalAlignment.Center;
             problem.TextAlignment = TextAlignment.Center;
             var showingVideo = liveAvatar.Visibility is Visibility.Visible;
@@ -483,6 +592,9 @@ public sealed class CallSurface : Grid
         box.Background = Tokens.Brush(this, "DvBg1");
         box.BorderBrush = Tokens.Brush(this, "DvLine");
         clock.Foreground = Tokens.Brush(this, "DvText2");
+        endCaption.Foreground = Tokens.Brush(this, "DvDanger");
+        muteCaption.Foreground = wordsCaption.Foreground = videoCaption.Foreground = Tokens.Brush(this, "DvText");
+        botWords.Foreground = Tokens.Brush(this, "DvText");
         problem.Foreground = Tokens.Brush(this, paintedNotStarted ? "DvText" : "DvText2");
     }
 

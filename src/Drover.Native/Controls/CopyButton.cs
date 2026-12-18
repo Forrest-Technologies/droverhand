@@ -46,6 +46,12 @@ public sealed class CopyButton : Grid
         set => button.Label = value;
     }
 
+    internal int IconSize
+    {
+        get => button.IconSize;
+        init => button.IconSize = value;
+    }
+
     /// <summary>The color of the icon at rest, as a token name.</summary>
     public string Ink
     {

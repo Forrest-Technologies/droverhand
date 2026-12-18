@@ -1,9 +1,13 @@
 namespace Drover.Native.Layouts;
 
-/// <summary>The dock of a narrow window: the places a person goes most, and the account menu.</summary>
+/// <summary>One set of destinations beside a wide workspace or below a narrow one.</summary>
 public sealed class PhoneNav : Grid
 {
     #region Private Fields
+
+    private readonly FrameworkElement workspace;
+
+    private Point workspaceOrigin;
 
     private readonly Border bar = new();
 
@@ -13,38 +17,45 @@ public sealed class PhoneNav : Grid
 
     private (Point Cells, Point Account)? told;
 
+    private bool? beside;
+
     private readonly NavLink[] links =
     [
-        new("Chats", Addresses.Home, matchesWhole: true, IconName.Conversation),
-        new("Projects", Addresses.Projects, icon: IconName.Project),
-        new("Bots", Addresses.Bots, icon: IconName.Crew),
-        new("Tools", Addresses.Tools, icon: IconName.Tool),
+        new("Chats", Addresses.Home, IconName.Conversation),
+        new("Projects", Addresses.Projects, IconName.Project),
+        new("Crew", Addresses.Bots, IconName.Crew),
+        new("Connections", null, IconName.Tool),
     ];
 
     #endregion
 
     #region Constructors
 
-    public PhoneNav()
+    public PhoneNav(FrameworkElement workspace)
     {
+        this.workspace = workspace;
+        ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
+        RowDefinitions.Add(new() { Height = GridLength.Auto });
+        SetColumn(workspace, 1);
         AutomationProperties.SetName(cells, "DroverHand");
         AutomationProperties.SetLandmarkType(cells, AutomationLandmarkType.Navigation);
-
         foreach (var link in links)
         {
-            cells.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            SetColumn(link, cells.Children.Count);
             cells.Children.Add(link);
         }
 
-        cells.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        SetColumn(account, cells.Children.Count);
+        links[^1].Click += (_, _) => account.OpenConnections();
         cells.Children.Add(account);
-
         bar.Child = cells;
-        bar.BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
         Children.Add(bar);
-        LayoutUpdated += (_, _) => TellWhereItStands();
+        Children.Add(workspace);
+        if (OperatingSystem.IsBrowser())
+        {
+            LayoutUpdated += (_, _) => TellWhereItStands();
+        }
+
         this.WhenShownOrRethemed(Paint);
     }
 
@@ -52,13 +63,17 @@ public sealed class PhoneNav : Grid
 
     #region Properties
 
-    // The icon and caption each keep a clear strip above, between and below them.
     internal static double CellHeight => Math.Max(Targets.Minimum,
         Tokens.Number("DvIcon20") + Tokens.Number("DvLine12") + 3 * Tokens.Number("DvSpace1"));
+
+    internal static double RailWidth => (double)Styles.Dictionary["DvNavWidth"];
 
     #endregion
 
     #region Public Methods
+
+    internal static bool FitsBeside(double width, double height) =>
+        width >= (double)Styles.Dictionary["DvBreakCrew"] && height >= 5 * CellHeight;
 
     public void ShowWhere(string current)
     {
@@ -68,17 +83,61 @@ public sealed class PhoneNav : Grid
         }
     }
 
+    // A phone conversation and its full-screen details return to navigation through Back.
+    internal void Fit(bool wide, bool visible = true)
+    {
+        bar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (beside == wide)
+        {
+            return;
+        }
+
+        beside = wide;
+        SetColumn(bar, wide ? 0 : 1);
+        SetRow(bar, wide ? 0 : 1);
+        bar.Width = wide ? RailWidth : double.NaN;
+        var line = Tokens.Number("DvBorder");
+        bar.BorderThickness = wide ? new(0, 0, line, 0) : new(0, line, 0, 0);
+        cells.RowDefinitions.Clear();
+        cells.ColumnDefinitions.Clear();
+        for (var index = 0; index < cells.Children.Count; index++)
+        {
+            var item = (FrameworkElement)cells.Children[index];
+            SetRow(item, wide ? index : 0);
+            SetColumn(item, wide ? 0 : index);
+            if (wide)
+            {
+                cells.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            }
+            else
+            {
+                // Connections needs more room than the short labels on either side.
+                cells.ColumnDefinitions.Add(new() { Width = new(item == links[^1] ? 1.4 : 1, GridUnitType.Star) });
+            }
+        }
+    }
+
     #endregion
 
     #region Private Methods
 
-    // The landmark and the account button stand under parts that are nothing to a screen reader: the dock itself,
-    // which the screen puts at its foot, and the menu, which stands in the last cell. The browser's tree for
-    // assistive technology places neither again when only those move (see SemanticTree), so once a layout has
-    // moved them the bar is put back in that tree.
+    // The browser's accessibility tree needs new positions when the dock moves without its children resizing.
     private void TellWhereItStands()
     {
         if (!IsLoaded || ActualWidth <= 0)
+        {
+            return;
+        }
+
+        // The workspace moves by the rail width even if its dividers and controls keep their local positions.
+        var origin = Corner(workspace);
+        if (origin != workspaceOrigin)
+        {
+            workspaceOrigin = origin;
+            SemanticTree.PutBack(workspace);
+        }
+
+        if (bar.Visibility is Visibility.Collapsed)
         {
             told = null;
             return;
@@ -94,7 +153,8 @@ public sealed class PhoneNav : Grid
         SemanticTree.PutBack(bar);
     }
 
-    private static Point Corner(UIElement part) => part.TransformToVisual(null).TransformPoint(default);
+    // The host already places this page below notifications. Only movement inside it needs a rebuild.
+    private Point Corner(UIElement part) => part.TransformToVisual(this).TransformPoint(default);
 
     private void Paint()
     {

@@ -14,4 +14,5 @@ public sealed record BotSummary(
     string Status,
     Guid? ParentBotId = null,
     Guid? MadeByBotId = null,
-    BotAvatarBody? Avatar = null);
+    BotAvatarBody? Avatar = null,
+    string? Purpose = null);

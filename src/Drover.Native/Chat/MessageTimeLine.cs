@@ -1,6 +1,6 @@
 namespace Drover.Native.Chat;
 
-/// <summary>Fits the actions and time beside short messages and below longer messages at their trailing edge.</summary>
+/// <summary>Keeps actions and time at the trailing edge, below the text when they would crowd it.</summary>
 internal sealed class MessageTimeLine : Panel
 {
     #region Private Fields
@@ -8,6 +8,8 @@ internal sealed class MessageTimeLine : Panel
     // Keep the row chosen in Measure. Rounding its desired width during Arrange must not create an extra row
     // after the bubble has already reserved its height.
     private bool inline;
+
+    private double rowGap;
 
     #endregion
 
@@ -40,10 +42,13 @@ internal sealed class MessageTimeLine : Panel
         var tail = Children[1].DesiredSize;
         var gap = text.Width > 0 && tail.Width > 0 ? Tokens.Number("DvSpace2") : 0;
         var together = text.Width + gap + tail.Width;
-        inline = !Below && together <= room.Width && text.Height <= tail.Height;
+        // Keep a brief answer on its own line unless the words occupy at least two thirds of the row.
+        inline = !Below && 2 * (gap + tail.Width) <= text.Width && together <= room.Width && text.Height <= tail.Height;
+        // A selectable line can extend a little past its line height in the browser accessibility tree.
+        rowGap = !inline && text.Height > 0 && tail.Height > 0 ? Tokens.Number("DvSpace1") : 0;
         return inline
             ? new(together, Math.Max(text.Height, tail.Height))
-            : new(Math.Max(text.Width, tail.Width), text.Height + tail.Height);
+            : new(Math.Max(text.Width, tail.Width), text.Height + rowGap + tail.Height);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -62,7 +67,7 @@ internal sealed class MessageTimeLine : Panel
         var text = Children[0].DesiredSize;
         var tail = Children[1].DesiredSize;
         var textTop = inline ? Math.Max(0, (tail.Height - text.Height) / 2) : 0;
-        var tailTop = inline ? Math.Max(0, (text.Height - tail.Height) / 2) : text.Height;
+        var tailTop = inline ? Math.Max(0, (text.Height - tail.Height) / 2) : text.Height + rowGap;
         // A caption starts under the reply text. The actions stay together at the trailing edge.
         var tailLeft = Below ? 0 : Math.Max(0, finalSize.Width - tail.Width);
         Children[0].Arrange(new(0, textTop, Math.Min(finalSize.Width, text.Width), text.Height));

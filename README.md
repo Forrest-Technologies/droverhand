@@ -68,7 +68,7 @@ off.
 
 Replies stream into the conversation. Each turn lists what the bot did. Open a row to see a tool call's arguments, output, and result. When you answer an approval request, focus moves to that card without scrolling away from the other requests. When you say something DroverHand can keep as a rule, a card under your message asks. Yes adds it and No leaves it out. The card then becomes one line, Rule added or Rule not added, which you can open. Answering keeps your scroll position and moves focus to that line. An answer to a bot card keeps the card's question above your message, including after a reload. You can edit a message, regenerate a reply, open a side chat, or read the running summary.
 
-Open **Account → Appearance** to compare ten themes in dark, light, or black mode. Front Office is the default. Try Paper Ledger for long reads, Workbench for larger text, or Quiet Hours for muted colors. Night Yard, Signal Room, Blueprint, and Foundry offer different takes on a technical workspace. Candy Circuit has bright pastels and Green Screen has terminal-style headings. Your theme, mode, and accent sync across devices when you sign in. Offline changes sync when the server is reachable.
+Open **Account → Appearance** to compare eleven themes in dark, light, or black mode. Daybreak is the default. Choose Front Office for neutral surfaces and a warm accent. Try Paper Ledger for long reads, Workbench for larger text, or Quiet Hours for muted colors. Night Yard, Signal Room, Blueprint, and Foundry offer different takes on a technical workspace. Candy Circuit has bright pastels and Green Screen has terminal-style headings. Your theme, mode, and accent sync across devices when you sign in. Offline changes sync when the server is reachable.
 
 **Background on this device** follows the theme unless you pick a plain surface, dots, a grid, or ruled lines. Dots and grids also have a gentle fade option. With reduced motion enabled, the pattern stays still.
 
@@ -116,7 +116,7 @@ Use the built-in hosted provider, or any server that speaks the chat completions
 - **Routines.** Give the bot a prompt, a cron schedule, and a time zone, or have another system deliver a signed call. An owner or admin can pause incoming calls without losing the address or its history. The server caps the calls each routine accepts in a UTC day and gives editors a delivery log that stores no request bodies. Each run starts a new conversation or continues the last one.
 - **Rules.** Per-bot rules that redact text, ask first, block a call, or stop the run. Starters cover "ask before anything that writes", card numbers and keys, and quiet hours. If you mention a standing rule in a conversation, DroverHand can suggest saving it. A card under your message asks with Yes and No, then becomes one line, Rule added or Rule not added. You can add it with one press. Removing a rule offers Undo, even after you leave the bot editor.
 - **Extensions.** An extension is a JSON file that can include a tool server, themes, rules, and extension settings. You can review its contents before importing. After import, grant the tools, add rules to bots, or choose a theme yourself.
-- **Bot files.** Save a bot from its menu and import it from the Bots screen. You can review its full instructions before importing. The imported bot starts paused with the same tools as a new bot.
+- **Bot files.** Save a bot from its menu and import it from Crew. You can review its full instructions before importing. The imported bot starts paused with the same tools as a new bot.
 
 ### Apps
 

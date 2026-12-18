@@ -113,8 +113,8 @@ public sealed class AppearanceChoices : StackPanel
         }
 
         fields.Add(Choice("While the bot works", chat.WhileWorking, value => chat.WhileWorking = value,
-            (BusySend.Queue, "Queue messages (hold Send to steer)"),
-            (BusySend.Steer, "Steer now (hold Send to queue)")));
+            (BusySend.Queue, "Queue messages (hold Queue to steer)"),
+            (BusySend.Steer, "Steer now (hold Steer to queue)")));
         fields.Add(Choice("Message timestamps", chat.MessageTimes, value => chat.MessageTimes = value,
             (MessageTimeFormat.TwelveHour, "12-hour (9:40 PM)"),
             (MessageTimeFormat.TwentyFourHour, "24-hour (21:40)"),

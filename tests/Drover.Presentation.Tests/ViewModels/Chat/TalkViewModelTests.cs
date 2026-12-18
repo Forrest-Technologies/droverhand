@@ -1449,6 +1449,8 @@ public sealed class TalkViewModelTests : WorkspaceTest
     [Fact]
     public async Task The_side_chats_open_beside_the_main_conversation_and_say_what_a_side_chat_is()
     {
+        var portrait = Marshal with { Avatar = new(null, helperId, SheetFileId: runId) };
+        Server.Answer("GET", $"{Space}/bots", new[] { portrait });
         Server.Answer("GET", $"{Space}/bots/{botId}/threads", new[] { Thread(null), Side });
         Server.Answer("GET", $"{Space}/bots/{botId}/side-chats", new SideChatPage([Side], null));
 
@@ -1461,6 +1463,8 @@ public sealed class TalkViewModelTests : WorkspaceTest
         var chat = Talk.SideChats.Should().ContainSingle("the main conversation is not a side chat").Subject;
         chat.Href.Should().Be($"/talk/{botId}/side/{sideId}");
         chat.Title.Should().Be("Sample side chat");
+        chat.BotHue.Should().Be(BotIdentity.Hue(botId));
+        chat.Picture.Should().NotBeNull().And.Be(Talk.PictureOf(portrait));
         Addresses.NewSideChat(botId).Should().Be($"/talk/{botId}/side/new");
         Talk.CloseRailName.Should().Be("Close side chats");
         Talk.RailCloses.Should().BeTrue();

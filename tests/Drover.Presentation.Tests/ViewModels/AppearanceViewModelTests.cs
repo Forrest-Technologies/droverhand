@@ -58,7 +58,7 @@ public sealed class AppearanceViewModelTests : ViewModelTest, IDisposable
         Session.Begin(Person);
         await Eventually(() => Server.Requests.Any(request => request.Method == "GET" && request.Path == Path));
 
-        theme.Choice.Should().Be(new ThemeChoice("front-office", ThemeMode.Dark, "theme"));
+        theme.Choice.Should().Be(new ThemeChoice("daybreak", ThemeMode.Dark, "theme"));
         Server.Requests.Should().NotContain(request => request.Method == "PUT" && request.Path == Path);
     }
 
@@ -76,14 +76,14 @@ public sealed class AppearanceViewModelTests : ViewModelTest, IDisposable
         model.ChooseTheme(ThemeMode.Black);
         model.ChooseAccent("green");
 
-        theme.Choice.Should().Be(new ThemeChoice("front-office", ThemeMode.Black, "green"));
+        theme.Choice.Should().Be(new ThemeChoice("daybreak", ThemeMode.Black, "green"));
         Server.Requests.Should().NotContain(request => request.Method == "PUT" && request.Path == Path);
 
         await Session.OpenScreen(() => Task.CompletedTask, NullLogger.Instance);
         await Eventually(() => Server.Requests.Count(request => request.Method == "PUT" && request.Path == Path) == 1);
 
         Server.Sent("PUT", Path).Single().Should()
-            .Be("""{"themeId":"front-office","mode":"black","accent":"green","liveness":"trail-ticker"}""");
+            .Be("""{"themeId":"daybreak","mode":"black","accent":"green","liveness":"trail-ticker"}""");
     }
 
     [Fact]
@@ -109,10 +109,10 @@ public sealed class AppearanceViewModelTests : ViewModelTest, IDisposable
         await Eventually(() => Server.Requests.Any(request => request.Method == "GET" && request.Path == Path));
 
         model.ChooseTheme(ThemeMode.Black);
-        model.ChooseAccent("blue");
+        model.ChooseAccent("orange");
         await Eventually(() => model.SyncNote is not null);
 
-        theme.Choice.Should().Be(new ThemeChoice("front-office", ThemeMode.Black, "blue"));
+        theme.Choice.Should().Be(new ThemeChoice("daybreak", ThemeMode.Black, "orange"));
         model.SyncNote.Should().Be("Saved on this device. DroverHand could not save it to your account.");
         model.RetrySyncCommand.Should().NotBeNull();
 
@@ -121,7 +121,7 @@ public sealed class AppearanceViewModelTests : ViewModelTest, IDisposable
         await Eventually(() => model.SyncNote is null);
 
         Server.Sent("PUT", Path).Last().Should()
-            .Be("""{"themeId":"front-office","mode":"black","accent":"blue","liveness":"trail-ticker"}""");
+            .Be("""{"themeId":"daybreak","mode":"black","accent":"orange","liveness":"trail-ticker"}""");
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class AppearanceViewModelTests : ViewModelTest, IDisposable
         model.LivenessChoices.Single(option => option.InUse).AccessibleName.Should().StartWith("Live edge and ticker, in use.");
         await Eventually(() => Server.Requests.Any(request => request.Method == "PUT" && request.Path == Path));
         Server.Sent("PUT", Path).Last().Should()
-            .Be("""{"themeId":"front-office","mode":"dark","accent":"theme","liveness":"edge-ticker"}""");
+            .Be("""{"themeId":"daybreak","mode":"dark","accent":"theme","liveness":"edge-ticker"}""");
     }
 
     [Fact]

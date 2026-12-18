@@ -25,6 +25,8 @@ public static partial class AppServices
         if (!forgotten && !settings.ChecksRestart)
         {
             new ServerAddress().Forget();
+            // The previous run saved its default look. A fresh install must exercise this build’s default.
+            new DeviceSettings().Remove(ThemeModel.SettingName);
             forgotten = true;
         }
 

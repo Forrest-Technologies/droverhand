@@ -13,8 +13,8 @@ internal static class SampleTheme
 
     public const string DisplayName = "Sample theme for checks";
 
-    /// <summary>The base size of the type scale, which no theme of the app has at any step.</summary>
-    public const int BaseSize = 18;
+    /// <summary>The base size of the type scale, absent from every step of the default theme.</summary>
+    public const int BaseSize = 17;
 
     public const int ControlCut = 9;
 

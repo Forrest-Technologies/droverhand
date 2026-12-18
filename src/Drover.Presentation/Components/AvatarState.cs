@@ -19,6 +19,7 @@ public enum AvatarState
     Excited,
     Curious,
     Sorry,
+    Listening,
 }
 
 /// <summary>The run state a sheet uses when it has no frames for an expression.</summary>
@@ -27,7 +28,7 @@ public static class AvatarStates
     #region Public Methods
 
     public static AvatarState SheetState(this AvatarState state) =>
-        Enum.Parse<AvatarState>(BotLookStates.Fallback(state.ToString()));
+        state is AvatarState.Listening ? AvatarState.Rest : Enum.Parse<AvatarState>(BotLookStates.Fallback(state.ToString()));
 
     #endregion
 }

@@ -148,6 +148,8 @@ internal sealed class LedgerRow : StackPanel
     /// <summary>True while the row shows its call.</summary>
     public bool IsOpen => open;
 
+    internal bool ToggledByPerson { get; private set; }
+
     /// <summary>True for a row that is all of a turn's work: it shows its copy icon closed as well as open.</summary>
     public bool Alone
     {
@@ -285,6 +287,7 @@ internal sealed class LedgerRow : StackPanel
 
     private void Toggle()
     {
+        ToggledByPerson = true;
         chosen = !open;
         SetOpen(!open);
     }

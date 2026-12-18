@@ -5,9 +5,9 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FOLDER = ROOT / "src/Drover.Presentation/Theme/Themes"
-ORDER = ["front-office", "night-yard", "signal-room", "paper-ledger", "workbench", "blueprint", "quiet-hours", "foundry"]
+ORDER = ["daybreak", "front-office", "night-yard", "signal-room", "paper-ledger", "workbench", "blueprint", "quiet-hours", "foundry"]
 # The themes of issue 421, which its sample sheet draws.
-FIRST_BATCH = ORDER[1:]
+FIRST_BATCH = ORDER[2:]
 SURFACES = ["bg-0", "bg-1", "bg-2", "bg-3"]
 TEXT = ["text", "text-2", "text-3"]
 ACCENTS = ["ember", "ion", "violet"]

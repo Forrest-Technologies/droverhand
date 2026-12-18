@@ -7,18 +7,39 @@ public sealed class ThemeChoiceTests
 {
     #region Public Methods
 
+    [Fact]
+    public void Daybreak_is_the_first_look_and_an_existing_front_office_choice_survives_loading()
+    {
+        var settings = new MemorySettings();
+        var model = new ThemeModel(settings, NullLogger<ThemeModel>.Instance);
+        model.Load();
+
+        model.Choice.Should().Be(new ThemeChoice("daybreak", ThemeMode.Dark));
+        model.Theme.Dark.Colors["bg-0"].ToString().Should().Be("#0B1022");
+        model.Theme.Light.Colors["bg-0"].ToString().Should().Be("#FFFFFF");
+        Accents.For(model.Theme).Select(accent => accent.Id).Should().Equal("theme", "orange", "green");
+
+        var saved = new ThemeChoice("front-office", ThemeMode.Black, "blue", "edge");
+        settings.Values[ThemeModel.SettingName] = saved.ToStored();
+        var later = new ThemeModel(settings, NullLogger<ThemeModel>.Instance);
+        later.Load();
+
+        later.Choice.Should().Be(saved);
+        later.Theme.Should().BeSameAs(BuiltInThemes.Get("front-office")!.WithAccent("blue"));
+    }
+
     [Theory]
     [InlineData("dark", ThemeMode.Dark)]
     [InlineData("light", ThemeMode.Light)]
     [InlineData("system", ThemeMode.System)]
     [InlineData("Light", ThemeMode.Light)]
     public void An_old_one_word_value_reads_as_the_default_theme_in_that_mode(string stored, ThemeMode mode) =>
-        ThemeChoice.Parse(stored, NullLogger.Instance).Should().Be(new ThemeChoice("front-office", mode));
+        ThemeChoice.Parse(stored, NullLogger.Instance).Should().Be(new ThemeChoice("daybreak", mode));
 
     [Fact]
     public void An_object_written_before_a_theme_could_be_chosen_keeps_its_mode_and_takes_the_default_theme() =>
         ThemeChoice.Parse("""{"themeId":"night-yard","mode":"light"}""", NullLogger.Instance)
-            .Should().Be(new ThemeChoice("front-office", ThemeMode.Light));
+            .Should().Be(new ThemeChoice("daybreak", ThemeMode.Light));
 
     [Theory]
     [InlineData(" Light ", ThemeMode.Light)]
@@ -29,7 +50,7 @@ public sealed class ThemeChoiceTests
     [Fact]
     public void A_theme_is_a_choice_only_from_the_version_that_let_a_person_choose_one() =>
         ThemeChoice.Parse("""{"themeId":"night-yard","mode":"light","version":1}""", NullLogger.Instance)
-            .Should().Be(new ThemeChoice("front-office", ThemeMode.Light));
+            .Should().Be(new ThemeChoice("daybreak", ThemeMode.Light));
 
     [Fact]
     public void A_stored_choice_with_no_accent_or_an_empty_one_has_the_themes_own_color()
@@ -106,12 +127,12 @@ public sealed class ThemeChoiceTests
         var model = new ThemeModel(settings, NullLogger<ThemeModel>.Instance);
 
         model.Load();
-        model.Choice.Should().Be(new ThemeChoice("front-office", ThemeMode.Light));
-        model.Theme.Id.Should().Be("front-office");
+        model.Choice.Should().Be(new ThemeChoice("daybreak", ThemeMode.Light));
+        model.Theme.Id.Should().Be("daybreak");
 
         model.Choose(ThemeMode.System);
         settings.Values[ThemeModel.SettingName].Should()
-            .Be("""{"themeId":"front-office","mode":"system","accent":"theme","liveness":"trail-ticker","version":2}""");
+            .Be("""{"themeId":"daybreak","mode":"system","accent":"theme","liveness":"trail-ticker","version":2}""");
     }
 
     [Fact]
@@ -124,7 +145,7 @@ public sealed class ThemeChoiceTests
         model.Load();
 
         model.Choice.ThemeId.Should().Be("no-such-theme");
-        model.Theme.Id.Should().Be("front-office");
+        model.Theme.Id.Should().Be("daybreak");
     }
 
     [Fact]
@@ -145,7 +166,7 @@ public sealed class ThemeChoiceTests
     {
         var model = new ThemeModel(new MemorySettings(), NullLogger<ThemeModel>.Instance);
 
-        model.Choose(new ThemeChoice("front-office", ThemeMode.Dark, "no-such-accent"));
+        model.Choose(new ThemeChoice("daybreak", ThemeMode.Dark, "no-such-accent"));
 
         model.Theme.Should().BeSameAs(BuiltInThemes.Default);
     }

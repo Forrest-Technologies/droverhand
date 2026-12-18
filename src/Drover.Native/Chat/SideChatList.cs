@@ -177,6 +177,7 @@ public sealed class SideChatList : Grid
         {
             BotName = chat.BotName,
             Hue = chat.BotHue,
+            ImageUrl = chat.Picture,
             Size = (int)Tokens.Number("DvAvatar24"),
             State = chat.Working ? AvatarState.Thinking : AvatarState.Rest,
             VerticalAlignment = VerticalAlignment.Center,

@@ -13,10 +13,13 @@ public sealed class ProjectListPage : Screen
 
     private readonly ScreenHeader header = new() { Title = ProjectListViewModel.Heading };
 
-    private readonly IconButton newProjectButton = new()
+    private readonly Field filter = new() { Label = "Find a project" };
+
+    private readonly Button newProjectButton = new()
     {
-        Icon = IconName.Plus,
-        Label = ProjectListViewModel.EmptyAction,
+        VerticalAlignment = VerticalAlignment.Bottom,
+        Content = ProjectListViewModel.EmptyAction,
+        Kind = ButtonKind.Primary,
     };
 
     private readonly TextBlock memberNoteText = Styles.Text(ProjectListViewModel.MemberNote, "DvTextSecondary");
@@ -52,7 +55,7 @@ public sealed class ProjectListPage : Screen
             model.StartCreating();
             Refresh();
         };
-        header.Actions.Add(newProjectButton);
+        filter.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) => ShowProjects());
 
         AutomationProperties.SetAutomationId(newProjectName, "NewProjectName");
         newProjectName.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) =>
@@ -101,6 +104,13 @@ public sealed class ProjectListPage : Screen
         newProject.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) => ProjectDialogChanged());
 
         layout.Body.Add(header);
+        var find = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        find.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        find.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(newProjectButton, 1);
+        find.Children.Add(filter);
+        find.Children.Add(newProjectButton);
+        layout.Body.Add(find);
         layout.Body.Add(memberNoteText);
         layout.Body.Add(listPanel);
         layout.Body.Add(newProject);
@@ -163,6 +173,7 @@ public sealed class ProjectListPage : Screen
         memberNoteText.Visibility = model.State is ProjectListState.Listed && !model.CanManage
             ? Visibility.Visible
             : Visibility.Collapsed;
+        filter.Shown(model.State is ProjectListState.Listed);
         newProjectButton.Visibility = model.ShowsNewProject ? Visibility.Visible : Visibility.Collapsed;
 
         showing = true;
@@ -182,7 +193,21 @@ public sealed class ProjectListPage : Screen
         createButton.IsEnabled = model.Working is null;
         newProjectNote.Text = model.Working ?? model.Problem;
         newProjectNote.Kind = model.Working is null ? NoteKind.Danger : NoteKind.Info;
+        var opening = model.Creating && !newProject.Open;
         Open(newProject, model.Creating);
+        if (opening && OperatingSystem.IsBrowser())
+        {
+            // The browser can report focus on the newly attached input while Uno still sends
+            // keys to the previous screen. Move through a live dialog action after layout.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (newProject.Open)
+                {
+                    cancelCreateButton.Focus(FocusState.Keyboard);
+                    newProjectName.TakeFocus();
+                }
+            });
+        }
 
         // The control that opened the dialog stays alive, so closing it returns the focus there.
         if (model.Creating)
@@ -210,13 +235,27 @@ public sealed class ProjectListPage : Screen
             return;
         }
 
+        ShowProjects();
+        listPanel.Children.Add(projects);
+    }
+
+    private void ShowProjects()
+    {
+        var query = filter.Value.Trim();
         projects.Children.Clear();
         foreach (var project in model.Projects ?? [])
         {
-            projects.Children.Add(ProjectCard(project));
+            if (project.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                || ProjectListViewModel.Facts(project).Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            {
+                projects.Children.Add(ProjectCard(project));
+            }
         }
 
-        listPanel.Children.Add(projects);
+        if (projects.Children.Count == 0)
+        {
+            projects.Children.Add(Styles.Text("No matching projects.", "DvTextSecondary"));
+        }
     }
 
     private EmptyState Empty()
@@ -242,7 +281,7 @@ public sealed class ProjectListPage : Screen
 
     private ListCard ProjectCard(ProjectSummary project)
     {
-        var icon = new Icon { NameOfIcon = IconName.Project, Size = 20, VerticalAlignment = VerticalAlignment.Center };
+        var icon = new Icon { NameOfIcon = IconName.Project, Size = 24, VerticalAlignment = VerticalAlignment.Center };
         icon.WhenShownOrRethemed(() => icon.Foreground = Tokens.Brush(icon, "DvEmber"));
         var card = new ListCard
         {

@@ -19,7 +19,7 @@ public enum ConversationSearchState
 /// <param name="Key">The message.</param>
 /// <param name="Href">Its conversation, scrolled to it: the main conversation or the side chat it was said in.</param>
 /// <param name="BotName">The bot of the conversation, whose head the row shows.</param>
-/// <param name="BotHue">That bot's identity hue.</param>
+/// <param name="BotId">Identifies the bot in the visible crew for its picture or character.</param>
 /// <param name="Heading">"Message to" or "Reply from", and the bot.</param>
 /// <param name="Snippet">The words of the message around the match, as plain text.</param>
 /// <param name="Matches">The stretches of <paramref name="Snippet"/> that matched the words searched for.</param>
@@ -29,12 +29,15 @@ public sealed record SearchHitRow(
     Guid Key,
     string Href,
     string BotName,
-    int BotHue,
+    Guid BotId,
     string Heading,
     string Snippet,
     IReadOnlyList<SnippetMatch> Matches,
     string Facts,
-    string AccessibleName);
+    string AccessibleName)
+{
+    public int BotHue => BotIdentity.Hue(BotId);
+}
 
 
 /// <summary>
@@ -280,7 +283,7 @@ public sealed class ConversationSearchViewModel(
             hit.MessageId,
             Addresses.Moment(hit.BotId, hit.ThreadId, hit.MessageId, hit.InMainConversation),
             hit.BotName,
-            BotIdentity.Hue(hit.BotId),
+            hit.BotId,
             heading,
             hit.Snippet,
             hit.Matches,

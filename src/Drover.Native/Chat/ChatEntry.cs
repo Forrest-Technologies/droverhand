@@ -124,7 +124,7 @@ public sealed class ChatEntry : ContentControl
 
     private readonly FlowPanel actionsAndTime = new()
     {
-        Gap = ReplyFooter.ActionGap,
+        Gap = 0,
         VerticalAlignment = VerticalAlignment.Center,
     };
 
@@ -359,6 +359,8 @@ public sealed class ChatEntry : ContentControl
             return;
         }
 
+        // Tinted personal bubbles require secondary ink for contrast. Replies use the quieter caption color.
+        timestamp.Ink = message.FromPerson ? "DvText2" : "DvText3";
         (shown, with, moment, newest) = (message, parameters, isMoment, isNewest);
         RefreshTimestamp();
         if (!parameters.ShowReplyMetrics || metricsRun != message.RunId || !ChatRows.OffersUsage(message, parameters.LoadUsage is not null)
@@ -398,6 +400,8 @@ public sealed class ChatEntry : ContentControl
 
     /// <summary>Puts the focus on the message a link named, so a keyboard or a screen reader lands there too.</summary>
     public void Land() => Focus(FocusState.Programmatic);
+
+    internal bool HasRequest => shown is not null && BotLookState.Of(shown) is AvatarState.Waiting;
 
     /// <summary>Hides the actions a press showed, for when a press shows another reply's.</summary>
     public void Unpin() => Pin(false);
@@ -640,7 +644,7 @@ public sealed class ChatEntry : ContentControl
     private StackPanel SpokenInBubbles()
     {
         var avatar = EnsureHead();
-        avatar.Size = (int)Tokens.Number("DvAvatar24");
+        avatar.Size = (int)Tokens.Number("DvAvatar32");
         avatar.VerticalAlignment = VerticalAlignment.Center;
         From(withHead: true);
         PrepareBubble(includeOutreach: hasOutreachLayout);
@@ -1030,7 +1034,7 @@ public sealed class ChatEntry : ContentControl
                 head.BotName = parameters.BotName;
                 head.Hue = parameters.BotHue;
                 head.ImageUrl = parameters.BotPicture;
-                head.State = BotLookState.Of(message);
+                UpdateExpression();
             }
 
             name?.Text = parameters.BotName;
@@ -1254,7 +1258,13 @@ public sealed class ChatEntry : ContentControl
 
         if (messageMore is null)
         {
-            messageMore = new() { Icon = IconName.More, Ink = "DvText2", VerticalAlignment = VerticalAlignment.Center };
+            messageMore = new()
+            {
+                Icon = IconName.More,
+                IconSize = (int)Tokens.Number("DvIcon16"),
+                Ink = timestamp.Ink,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
             messageMore.Click += (_, _) => OpenMenu(null);
             actionsAndTime.Children.Insert(actionsAndTime.Children.Count - 1, messageMore);
         }
@@ -1902,7 +1912,7 @@ public sealed class ChatEntry : ContentControl
             reply.Edge = replyBrush;
         }
 
-        name?.Foreground = Tokens.Brush(this, "DvText2");
+        name?.Foreground = Tokens.Brush(this, "DvText");
     }
 
     // A conversation is worked out anew each time it changes, so a message that did not change comes as a new
@@ -2028,7 +2038,8 @@ public sealed class ChatEntry : ContentControl
     {
         if (name is null)
         {
-            name = Styles.Text(null, "DvTextLabel");
+            name = Styles.Text(null, "DvTextBody");
+            name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
             name.MaxLines = 2;
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             name.VerticalAlignment = VerticalAlignment.Center;
@@ -2070,7 +2081,12 @@ public sealed class ChatEntry : ContentControl
     {
         if (messageCopy is null)
         {
-            messageCopy = new() { Ink = "DvText2", VerticalAlignment = VerticalAlignment.Center };
+            messageCopy = new()
+            {
+                IconSize = (int)Tokens.Number("DvIcon16"),
+                Ink = timestamp.Ink,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
             messageCopy.Text = () => shown?.Text ?? string.Empty;
             actionsAndTime.Children.Insert(0, messageCopy);
         }
@@ -2113,16 +2129,22 @@ public sealed class ChatEntry : ContentControl
     private Facet EnsureBubble() =>
         bubble ??= new()
         {
-            Padding = Tokens.Space("DvSpace3", "DvSpace1"),
+            Padding = BubblePadding(),
             HorizontalAlignment = HorizontalAlignment.Right,
         };
+
+    private static Thickness BubblePadding()
+    {
+        var inline = Tokens.Number("DvSpace3");
+        return new(inline, Tokens.Number("DvSpace2"), inline, Tokens.Number("DvSpace1"));
+    }
 
     private Facet EnsureReply()
     {
         if (reply is null)
         {
             replyBody = new() { Spacing = Tokens.Number("DvSpace2") };
-            reply = new() { Padding = Tokens.Space("DvSpace3", "DvSpace1") };
+            reply = new() { Padding = BubblePadding() };
             reply.Children.Add(replyBody);
         }
 
@@ -2212,11 +2234,21 @@ public sealed class ChatEntry : ContentControl
 
     private OutreachRow EnsureOutreach() => outreach ??= new();
 
+    private void UpdateExpression()
+    {
+        if (head is not null && shown is { } message)
+        {
+            var state = BotLookState.Of(message);
+            head.State = state is AvatarState.Rest && footer?.Reading is true ? AvatarState.Talking : state;
+        }
+    }
+
     private ReplyFooter EnsureFooter()
     {
         if (footer is null)
         {
             footer = new();
+            footer.ReadingChanged += UpdateExpression;
             footer.UsageClosed += () => DispatcherQueue.TryEnqueue(ShowFocus);
         }
 

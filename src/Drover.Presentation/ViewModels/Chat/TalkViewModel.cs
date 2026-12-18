@@ -336,7 +336,8 @@ public sealed class TalkViewModel(
                     BotIdentity.Hue(thread.BotId),
                     thread.ActiveRunId is not null,
                     AttentionWords.OfCrew([thread]).GetValueOrDefault(thread.BotId),
-                    CanDelete: !thread.IsShared)),
+                    CanDelete: !thread.IsShared,
+                    Picture: PictureOf(shown))),
             ];
         }
     }

@@ -3,8 +3,8 @@ namespace Drover.Native.Controls;
 /// <summary>
 /// A bot's character: a head in the bot's hue with a visor, built from the parts in <see cref="BotLook"/>. The
 /// visor is the state: dark at rest, a slow breath when thinking, steady when writing, a bright bar sweeping across
-/// when a tool runs, a pale red when failed. Each state is also said in words, in the avatar's name. A bot with an
-/// animated look shows that instead, moving with its state, wherever the bot is shown.
+/// when a tool runs, a pale red when failed. Each state is also said in words, in the avatar's name.
+/// Only the legacy preview supplies a sheet.
 /// </summary>
 public sealed class Avatar : ContentControl
 {
@@ -82,7 +82,7 @@ public sealed class Avatar : ContentControl
         set => SetValue(BotNameProperty, value);
     }
 
-    /// <summary>The identity hue, one of twelve fixed steps. Any number is folded into range. The head carries it.</summary>
+    /// <summary>The full identity seed. Its remainder selects the color shared with the activity rail.</summary>
     public int Hue
     {
         get => (int)GetValue(HueProperty);
@@ -96,7 +96,7 @@ public sealed class Avatar : ContentControl
         set => SetValue(SeedProperty, value);
     }
 
-    /// <summary>The edge length in pixels: 20, 24, 32, 48, or 96.</summary>
+    /// <summary>The edge length in pixels: 20, 24, 32, 48, 96 or 160.</summary>
     public int Size
     {
         get => (int)GetValue(SizeProperty);
@@ -167,9 +167,8 @@ public sealed class Avatar : ContentControl
         }
 
         sheetCanvas.Stop();
-        if (BotLookState.CanShowPicture(ImageUrl, failedImageUrl) && ImageUrl is { } address)
+        if (BotLookState.CanShowPicture(ImageUrl, failedImageUrl) && ImageUrl is { } address && ShowPicture(address))
         {
-            ShowPicture(address);
             pictureFrame.Background = pictureCutOut ? null : Tokens.Brush(this, "DvBg2");
             var ring = BotLookState.RingToken(State);
             pictureFrame.BorderBrush = ring is null ? null : Tokens.Brush(this, ring);
@@ -182,7 +181,7 @@ public sealed class Avatar : ContentControl
         picture.Source = null;
         loadedImageUrl = null;
         Content = canvas;
-        canvas.Show(BotLook.From(Seed ?? BotLook.SeedFrom(BotName, Hue)), ((Hue % HueSteps) + HueSteps) % HueSteps, Size, State);
+        canvas.Show(BotLook.From(Seed ?? (uint)Hue), ((Hue % HueSteps) + HueSteps) % HueSteps, Size, State);
     }
 
     // True when the sheet is read and showing. A sheet not read yet is asked for, once at a time.
@@ -205,12 +204,12 @@ public sealed class Avatar : ContentControl
         return true;
     }
 
-    // The frame stays empty for the moment a picture is first read; a picture read before is shown at once.
-    private void ShowPicture(string address)
+    // Keep the character visible while the picture loads.
+    private bool ShowPicture(string address)
     {
         if (string.Equals(loadedImageUrl, address, StringComparison.Ordinal))
         {
-            return;
+            return true;
         }
 
         picture.Source = null;
@@ -226,6 +225,8 @@ public sealed class Avatar : ContentControl
             readingImageUrl = address;
             Read(address, sheet: false);
         }
+
+        return loadedImageUrl == address;
     }
 
     // A picture that cannot be read leaves the character, as a picture that fails to load always has. A sheet that

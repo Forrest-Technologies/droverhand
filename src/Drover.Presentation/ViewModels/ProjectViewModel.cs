@@ -343,6 +343,16 @@ public sealed partial class ProjectViewModel(
         Working = null;
     }
 
+    public IReadOnlyList<BotSummary> FindBots(string query, bool choosing)
+    {
+        var text = query.Trim();
+        var bots = choosing ? ActiveBots : Bots;
+        return [.. bots.Where(bot => bot.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
+                || $"@{bot.Handle}".Contains(text, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(bot => bot.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(bot => bot.Handle, StringComparer.OrdinalIgnoreCase)];
+    }
+
     public void SelectBot(Guid botId, bool include)
     {
         if (include)
@@ -719,6 +729,8 @@ public sealed partial class ProjectViewModel(
 
         return Move(threadId, null, Moving);
     }
+
+    public string? BotImageAddress(Guid? fileId) => fileId is { } id ? api.FileAddress(SpaceId, id) : null;
 
     public string DownloadAddress(Guid fileId) => api.ProjectFileAddress(SpaceId, ProjectId, fileId, download: true);
 

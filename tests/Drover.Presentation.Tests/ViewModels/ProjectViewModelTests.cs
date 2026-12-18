@@ -43,6 +43,16 @@ public sealed class ProjectViewModelTests : ViewModelTest
     #region Public Methods
 
     [Fact]
+    public async Task Bot_portraits_use_space_files_and_fall_back_without_a_picture()
+    {
+        var screen = Make<ProjectViewModel>();
+        Answer();
+        await screen.Open(projectId);
+        screen.BotImageAddress(fileId).Should().EndWith($"{space}/files/{fileId}");
+        screen.BotImageAddress(null).Should().BeNull();
+    }
+
+    [Fact]
     public void Project_fields_use_shared_field_limits()
     {
         Project.MaxNameLength.Should().Be(FieldLimits.ProjectName);
@@ -662,8 +672,25 @@ public sealed class ProjectViewModelTests : ViewModelTest
         await screen.Save();
         Server.Sent("PUT", projectPath).Should().ContainSingle().Which.Should().Contain(botId.ToString()).And.Contain("Sample brief");
         screen.ActiveBots.Should().ContainSingle().Which.Id.Should().Be(botId);
+        screen.FindBots("Scout", choosing: true).Should().BeEmpty();
+        screen.FindBots("Scout", choosing: false).Should().ContainSingle().Which.Id.Should().Be(thirdBotId);
         screen.Movable.Should().BeEmpty();
         screen.HasChanges.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Project_bot_search_distinguishes_matching_names_and_keeps_paused_bots_in_the_editor_only()
+    {
+        var screen = Make<ProjectViewModel>();
+        var other = Marshal with { Id = thirdBotId, Handle = "planning" };
+        Answer(bots: [other, Marshal, Paused]);
+        await screen.Open(projectId);
+
+        screen.FindBots("marshal", choosing: true).Select(bot => bot.Id).Should().Equal(botId, thirdBotId);
+        screen.FindBots(" @PLAN ", choosing: true).Should().ContainSingle().Which.Should().Be(other);
+        screen.FindBots("paused", choosing: true).Should().BeEmpty();
+        screen.FindBots("paused", choosing: false).Should().ContainSingle().Which.Should().Be(Paused);
+        screen.FindBots("missing", choosing: false).Should().BeEmpty();
     }
 
     [Fact]

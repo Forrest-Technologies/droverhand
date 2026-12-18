@@ -7,8 +7,22 @@ public static class BotIdentity
 {
     #region Public Methods
 
-    /// <summary>The bot's identity hue. <c>Avatar</c> folds any number into its twelve steps.</summary>
-    public static int Hue(Guid botId) => botId.ToByteArray().Aggregate(0, (sum, part) => sum + part);
+    /// <summary>
+    /// Character recipe v1. Keep all the seed bits until drawing. The rail and portrait fold the same value
+    /// into twelve colors. Hash the ordered bytes so renames, filtering and device restarts cannot change a face.
+    /// </summary>
+    public static int Hue(Guid botId)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        botId.TryWriteBytes(bytes);
+        var hash = 2166136261u;
+        foreach (var part in bytes)
+        {
+            hash = (hash ^ part) * 16777619;
+        }
+
+        return (int)(hash & int.MaxValue);
+    }
 
     #endregion
 }

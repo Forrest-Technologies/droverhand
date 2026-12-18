@@ -59,7 +59,7 @@ public sealed class ThemeAccentTests
     [Fact]
     public void An_accent_turns_the_hue_of_a_persons_intent_and_nothing_else()
     {
-        var theme = BuiltInThemes.Default;
+        var theme = BuiltInThemes.Get("front-office")!;
         var blue = theme.WithAccent("blue");
 
         blue.Dark.Colors["ember"].Hue().Should().BeApproximately(255, 3);
@@ -79,13 +79,13 @@ public sealed class ThemeAccentTests
         BuiltInThemes.NightYard.WithAccent("blue").Should().BeSameAs(BuiltInThemes.NightYard);
 
         // Front Office's own color is an orange.
-        Accents.For(BuiltInThemes.Default).Select(accent => accent.Id).Should().Equal("theme", "green", "blue");
+        Accents.For(BuiltInThemes.Get("front-office")!).Select(accent => accent.Id).Should().Equal("theme", "green", "blue");
     }
 
     [Fact]
     public void A_persons_bubble_is_the_card_surface_in_a_document_and_a_tint_of_their_intent_in_bubbles()
     {
-        var (night, office) = (BuiltInThemes.NightYard, BuiltInThemes.Default);
+        var (night, office) = (BuiltInThemes.NightYard, BuiltInThemes.Get("front-office")!);
 
         night.Resolve(ColorMode.Dark).Colors["bubble"].Color.Should().Be(night.Dark.Colors["bg-2"]);
         var bubble = office.Resolve(ColorMode.Dark).Colors["bubble"].Color;
@@ -96,7 +96,7 @@ public sealed class ThemeAccentTests
     [Fact]
     public void The_text_contrast_gate_fails_text_that_cannot_be_read_on_a_persons_bubble()
     {
-        var office = BuiltInThemes.Default;
+        var office = BuiltInThemes.Get("front-office")!;
         // An intent as pale as paper tints the dark bubble too light for the secondary text on it.
         Dictionary<string, Rgb> colors = new(office.Dark.Colors) { ["ember"] = Rgb.Parse("#FFFFFF") };
 
@@ -107,7 +107,7 @@ public sealed class ThemeAccentTests
     [Fact]
     public void The_bubble_gate_runs_in_the_light_mode_and_names_it_and_checks_the_text_color_too()
     {
-        var office = BuiltInThemes.Default;
+        var office = BuiltInThemes.Get("front-office")!;
         // An intent nearly black tints the light bubble too dark for the text on it.
         Dictionary<string, Rgb> colors = new(office.Light.Colors) { ["ember"] = Rgb.Parse("#000000") };
         var failures = ThemeGates.Check(office with { Light = office.Light with { Colors = colors } });
@@ -138,7 +138,7 @@ public sealed class ThemeAccentTests
     [Fact]
     public void A_theme_whose_own_color_is_gray_has_no_hue_to_turn_and_offers_no_accent()
     {
-        var office = BuiltInThemes.Default;
+        var office = BuiltInThemes.Get("front-office")!;
         Dictionary<string, Rgb> dark = new(office.Dark.Colors) { ["ember"] = Rgb.Parse("#B0B0B0") };
         Dictionary<string, Rgb> light = new(office.Light.Colors) { ["ember"] = Rgb.Parse("#555555") };
         var gray = office with { Dark = office.Dark with { Colors = dark }, Light = office.Light with { Colors = light } };
@@ -150,7 +150,7 @@ public sealed class ThemeAccentTests
     public void Text_on_an_accent_falls_back_to_black_or_white_where_the_themes_own_no_longer_reads()
     {
         // A theme whose text on the accent is a mid gray: it cannot read on a turned accent, so black or white does.
-        var office = BuiltInThemes.Default;
+        var office = BuiltInThemes.Get("front-office")!;
         Dictionary<string, Rgb> dark = new(office.Dark.Colors) { ["on-accent"] = Rgb.Parse("#6F4A3A") };
         var theme = office with { Dark = office.Dark with { Colors = dark } };
         var turned = Accents.Turned(theme, 255).Dark.Colors;

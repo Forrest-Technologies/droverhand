@@ -197,6 +197,15 @@ public sealed class ShellViewModelTests : IDisposable
     }
 
     [Fact]
+    public void Reopening_settings_shows_the_current_theme_name()
+    {
+        using var menu = Make<AccountMenuViewModel>();
+        menu.ThemeName.Should().Be("Daybreak");
+        theme.ChooseTheme("night-yard");
+        menu.ThemeName.Should().Be("Night Yard");
+    }
+
+    [Fact]
     public void The_appearance_choices_mark_the_mode_in_use_in_words_and_changes_it()
     {
         using var choices = Make<AppearanceViewModel>();
@@ -206,13 +215,13 @@ public sealed class ShellViewModelTests : IDisposable
         choices.PropertyChanged += (_, change) => changes += change.PropertyName == nameof(AppearanceViewModel.Themes) ? 1 : 0;
         choices.ChooseTheme(ThemeMode.Light);
 
-        theme.Choice.Should().Be(new ThemeChoice("front-office", ThemeMode.Light));
+        theme.Choice.Should().Be(new ThemeChoice("daybreak", ThemeMode.Light));
         choices.Themes.Single(option => option.InUse).Name.Should().Be("Light");
         choices.Themes.Select(option => option.Name).Should()
             .Equal("Dark", "Light", "Black", "Match this device");
         changes.Should().Be(1);
         ThemeChoice.Parse(settings.Values[ThemeModel.SettingName], NullLogger.Instance)
-            .Should().Be(new ThemeChoice("front-office", ThemeMode.Light));
+            .Should().Be(new ThemeChoice("daybreak", ThemeMode.Light));
     }
 
     [Fact]
@@ -222,6 +231,8 @@ public sealed class ShellViewModelTests : IDisposable
         choices.Looks.Select(look => look.Id).Should().Equal(ThemeIds.Reserved);
         choices.Preview("green-screen", ColorMode.Light).Colors.Should()
             .Equal(BuiltInThemes.Get("green-screen")!.Light.Colors);
+        choices.Looks.Single(look => look.InUse).AccessibleName.Should().StartWith("Daybreak, in use. ");
+        choices.ChooseLook("front-office");
         choices.Looks.Single(look => look.InUse).AccessibleName.Should().StartWith("Front Office, in use. ");
         choices.AccentChoices.Select(accent => accent.Id).Should().Equal("theme", "green", "blue");
         choices.AccentChoices.Single(accent => accent.InUse).AccessibleName.Should().Be("Theme color, in use");
@@ -382,14 +393,14 @@ public sealed class ShellViewModelTests : IDisposable
     public void The_theme_is_dark_until_a_person_chooses_and_the_choice_is_kept_under_the_web_clients_name()
     {
         theme.Load();
-        theme.Choice.Should().Be(new ThemeChoice("front-office", ThemeMode.Dark));
+        theme.Choice.Should().Be(new ThemeChoice("daybreak", ThemeMode.Dark));
 
         theme.Choose(ThemeMode.System);
         settings.Values.Should().ContainKey("drover.theme");
 
         var later = new ThemeModel(settings, NullLogger<ThemeModel>.Instance);
         later.Load();
-        later.Choice.Should().Be(new ThemeChoice("front-office", ThemeMode.System));
+        later.Choice.Should().Be(new ThemeChoice("daybreak", ThemeMode.System));
     }
 
     [Fact]

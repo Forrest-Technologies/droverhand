@@ -73,6 +73,7 @@ public sealed class ConversationSearchTests : IDisposable
         replied.Facts.Should().StartWith("Errands · ");
         replied.AccessibleName.Should().Be($"Reply from Marshal in the side chat Errands, {ScheduleWords.Moment(sentAt)}: The lighthouse is done.");
         asked.AccessibleName.Should().StartWith("Message to Marshal in the main conversation, ");
+        replied.BotId.Should().Be(botId);
         replied.BotHue.Should().Be(BotIdentity.Hue(botId));
         ArrowMotion.Next(0, model.Hits.Count, ArrowMotionKey.Next).Should().Be(1);
         model.Hits[1].AccessibleName.Should().Be(replied.AccessibleName);

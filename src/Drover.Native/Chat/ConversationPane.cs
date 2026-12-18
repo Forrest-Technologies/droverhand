@@ -55,6 +55,29 @@ public sealed class ConversationPane : Grid
         Loaded += (_, _) => UpdateStatusLabel();
         Unloaded += (_, _) => activity.Update(null, null);
 #endif
+        if (OperatingSystem.IsBrowser())
+        {
+            // A call can move the entire conversation without moving its controls inside their parents.
+            // Refresh their screen coordinates after arrangement, including when the call disappears.
+            var lastTop = (double?)null;
+            LayoutUpdated += (_, _) =>
+            {
+                if (Call?.Parent is not UIElement column || !IsLoaded || ActualHeight <= 0)
+                {
+                    return;
+                }
+
+                // A notification moves the entire column. Rebuilding the field then loses browser focus.
+                var top = TransformToVisual(column).TransformPoint(default).Y;
+                var moved = lastTop is not null && lastTop != top;
+                lastTop = top;
+                if (moved)
+                {
+                    SemanticTree.PutBack(this);
+                }
+            };
+        }
+
         composer = new(list.Display) { Picker = picker };
         status = new() { Picker = picker };
         SizeChanged += (_, change) =>
@@ -137,6 +160,8 @@ public sealed class ConversationPane : Grid
 
     #region Properties
 
+    internal CallSurface? Call { get; init; }
+
     /// <summary>The conversation this shows. Reused across bot switches so the list and composer stay mounted.</summary>
     public ConversationViewModel? Model
     {
@@ -203,6 +228,12 @@ public sealed class ConversationPane : Grid
         var retrying = waiting && shownLoadFailed is not null;
 
         var listShown = !missing && !failed && !waiting;
+        var waitingForAnswer = listShown && model?.Waiting is true;
+        var request = waitingForAnswer
+            ? model?.List.Shown.LastOrDefault(message => BotLookState.Of(message) is AvatarState.Waiting)?.Tools
+                .FirstOrDefault(tool => tool.Phase is ToolPhase.WaitingForYou || tool.Takeover is { Waits: true })
+            : null;
+        Call?.OfferReview(model?.ThreadId, waitingForAnswer ? list : null, request);
 
         // The list draws what it has before it is shown, so the first frame of a loaded conversation is its messages,
         // not what the list drew while the conversation was still being read.

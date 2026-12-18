@@ -49,9 +49,9 @@ public sealed partial class BotListViewModel(
 
     #region Properties
 
-    public static string Title => "Bots · DroverHand";
+    public static string Title => "Crew · DroverHand";
 
-    public static string Heading => "Bots";
+    public static string Heading => "Crew";
 
     public static string LoadFailedTitle => "DroverHand could not load the bots";
 
@@ -193,16 +193,40 @@ public sealed partial class BotListViewModel(
             navigator.NavigateTo(Addresses.Bot(added.Id));
         });
 
-    /// <summary>Identity and model share a row when there is room. The maker is shown only while still in the crew.</summary>
-    public (string Handle, string Model, string? Maker) Facts(BotSummary bot)
+    /// <summary>Only editors see Purpose. Never derive a description from instructions.</summary>
+    public (string Handle, string? Role, string? Maker) Facts(BotSummary bot)
     {
         var maker = bot.MadeByBotId is { } id ? Bots?.FirstOrDefault(candidate => candidate.Id == id) : null;
-        return ($"@{bot.Handle}", bot.Model, maker is null ? null : $"Made by {maker.Name}");
+        var role = CanEdit ? bot.Purpose?.Trim() : null;
+        if (string.IsNullOrEmpty(role))
+        {
+            var lead = bot.ParentBotId is { } parent ? Bots?.FirstOrDefault(candidate => candidate.Id == parent) : null;
+            role = lead is null ? null : $"Reports to @{lead.Handle}";
+        }
+
+        return ($"@{bot.Handle}", role, maker is null ? null : $"Made by {maker.Name}");
     }
 
     public static string AddUnderLabel(BotSummary bot) => $"New bot under {bot.Name}";
 
     public static string BeneathName(BotSummary bot) => $"Bots under {bot.Name}";
+
+    /// <summary>Keep each matching bot under its managers, even when only its handle matched.</summary>
+    public IReadOnlyList<CrewNode> FindCrew(string query)
+    {
+        if (query.Length == 0)
+        {
+            return Crew;
+        }
+
+        IReadOnlyList<CrewNode> Matches(IReadOnlyList<CrewNode> nodes) =>
+            [.. nodes.Select(node => node with { Children = Matches(node.Children) })
+                .Where(node => node.Children.Count > 0
+                    || node.Bot.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                    || node.Bot.Handle.Contains(query, StringComparison.OrdinalIgnoreCase))];
+
+        return Matches(Crew);
+    }
 
     public static int Hue(BotSummary bot) => BotIdentity.Hue(bot.Id);
 

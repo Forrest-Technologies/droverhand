@@ -1,11 +1,9 @@
 namespace Drover.Native.Chat;
 
 /// <summary>
-/// The console a person writes to a bot in: the field and its actions on one line in one frame, at every width. The
-/// chosen desktop shortcut sends; on a touch keyboard Enter breaks the line and Send sends. The field grows
-/// with its text up to a set number of lines, and the buttons stay at its foot. Files chosen with Attach, pasted into the field, or dropped on the conversation all go the
-/// same way. The plus button opens message actions above the field. While the bot works, Stop stands where Send was;
-/// what the bot is doing is shown at the live edge of the conversation, not on the composer.
+/// A full-width draft above its actions. The desktop shortcut sends. On a touch keyboard Enter breaks
+/// the line. The field grows to a limit, then scrolls. Attach, paste and drop share the same tray.
+/// While the bot works, Stop stands where Send was and the preferred busy action appears beside it.
 /// </summary>
 public sealed class Composer : Grid
 {
@@ -75,7 +73,15 @@ public sealed class Composer : Grid
 
     private readonly Grid fieldBox = new();
 
+    private readonly Icon sendMark;
+
     private readonly Button stop = new() { VerticalAlignment = VerticalAlignment.Bottom };
+
+    private readonly Button alternateSend = new()
+    {
+        VerticalAlignment = VerticalAlignment.Bottom,
+        Visibility = Visibility.Collapsed,
+    };
 
     private readonly Button send = new() { Kind = ButtonKind.Primary, VerticalAlignment = VerticalAlignment.Bottom };
 
@@ -120,14 +126,16 @@ public sealed class Composer : Grid
         options.Items.Add(media);
         options.Items.Add(attach);
         IconOnly(stop, IconName.Stop, StopLabel);
-        IconOnly(send, IconName.Send, SendLabel);
+        sendMark = IconOnly(send, IconName.Send, SendLabel);
         if (Targets.IsCoarse)
         {
             // Moving focus on touch-down hides the keyboard and moves the control before the finger lifts. On a
             // foldable phone that also resizes the safe area, the control leaves the finger before Click can fire.
+            alternateSend.AllowFocusOnInteraction = false;
             send.AllowFocusOnInteraction = false;
             stop.AllowFocusOnInteraction = false;
             more.AllowFocusOnInteraction = false;
+            microphone.AllowFocusOnInteraction = false;
             discard.AllowFocusOnInteraction = false;
             removeQuote.AllowFocusOnInteraction = false;
         }
@@ -140,6 +148,7 @@ public sealed class Composer : Grid
         AutomationProperties.SetName(frame, "Write a message");
         AutomationProperties.SetAutomationId(field, "ComposerField");
         AutomationProperties.SetAutomationId(send, "ComposerSend");
+        AutomationProperties.SetAutomationId(alternateSend, "ComposerAlternateSend");
         AutomationProperties.SetAutomationId(stop, "ComposerStop");
         AutomationProperties.SetAutomationId(attach, "ComposerAttach");
         AutomationProperties.SetAutomationId(media, "ComposerMedia");
@@ -189,6 +198,7 @@ public sealed class Composer : Grid
             pressedAt = null;
             await Send(held);
         };
+        alternateSend.Click += async (_, _) => await Send(alternate: true);
         steer.Selected += async (_, _) => await Send(alternate: true);
         queue.Selected += async (_, _) => await Send(alternate: true);
         tray.Remove += async (_, id) => await (model?.Remove(id) ?? Task.CompletedTask);
@@ -278,14 +288,14 @@ public sealed class Composer : Grid
 
     #region Public Methods
 
-    // The pane already accounts for the keyboard, a call, and the window's safe area. Keep Send beside
+    // The pane already accounts for the keyboard, a call, and the window's safe area. Keep Send below
     // the draft as that space shrinks. A long draft and a long set of attachments scroll independently.
     internal void FitHeight(double height)
     {
         var line = field.FontSize * Tokens.Number("DvLeadingText");
         var limit = (Tokens.Number("DvComposerLines") * line) + field.Padding.Top + field.Padding.Bottom;
-        field.MaxHeight = Math.Clamp(height / 3, Targets.Minimum, limit);
-        extras.MaxHeight = Math.Max(Targets.Minimum, height / 4);
+        field.MaxHeight = Math.Clamp((height - Targets.Minimum) / 3, Targets.Minimum, limit);
+        extras.MaxHeight = Math.Max(Targets.Minimum, (height - Targets.Minimum) / 4);
     }
 
     /// <summary>Puts the cursor in the message field. It waits its turn, so it comes after whatever moved the focus just now.</summary>
@@ -360,22 +370,28 @@ public sealed class Composer : Grid
 
     private void BuildRow()
     {
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-
-        // Give all the space between visible actions to the draft. Empty grid columns still carry spacing.
-        FrameworkElement[] actions = [discard, voiceStatus, microphone, stop, send];
-        SetColumn(fieldBox, 1);
-        row.Children.Add(more);
+        // Stop owns the trailing position throughout a run, even as Queue or Steer appears.
+        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        FrameworkElement[] actions = [more, discard, voiceStatus, microphone, alternateSend, send, stop];
+        SetColumnSpan(fieldBox, actions.Length);
         row.Children.Add(fieldBox);
         for (var index = 0; index < actions.Length; index++)
         {
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            actions[index].Margin = new(Tokens.Number("DvSpace1"), 0, 0, 0);
-            SetColumn(actions[index], index + 2);
-            row.Children.Add(actions[index]);
+            var action = actions[index];
+            var width = action == voiceStatus ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            row.ColumnDefinitions.Add(new() { Width = width });
+            if (action != more)
+            {
+                action.Margin = new(Tokens.Number("DvSpace1"), 0, 0, 0);
+            }
+
+            SetRow(action, 1);
+            SetColumn(action, index);
+            row.Children.Add(action);
         }
 
+        voiceStatus.HorizontalAlignment = HorizontalAlignment.Left;
         voiceStatus.VerticalAlignment = VerticalAlignment.Bottom;
         voiceStatus.TextTrimming = TextTrimming.CharacterEllipsis;
         voiceStatus.TextWrapping = TextWrapping.NoWrap;
@@ -455,8 +471,16 @@ public sealed class Composer : Grid
 
         tray.BotName = shown.BotName;
         tray.Items = shown.Attachments;
-        extras.Visibility = shown.Quote is null && shown.Attachments.Count == 0
-            ? Visibility.Collapsed : Visibility.Visible;
+        var showExtras = shown.Quote is not null || shown.Attachments.Count > 0;
+        var opening = showExtras && extras.Visibility is Visibility.Collapsed;
+        extras.Visibility = showExtras ? Visibility.Visible : Visibility.Collapsed;
+        if (opening && OperatingSystem.IsBrowser())
+        {
+            // Uno can leave this scroll viewer hidden after the last attachment was removed.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => SemanticTree.PutBack(extras));
+        }
+
         stop.Visibility = shown.ShowsStop ? Visibility.Visible : Visibility.Collapsed;
         send.Visibility = shown.ShowsSend && voice.Phase is VoicePhase.Idle ? Visibility.Visible : Visibility.Collapsed;
         send.IsEnabled = shown.CanSend;
@@ -480,8 +504,8 @@ public sealed class Composer : Grid
         discard.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         // The browser builds a text node when the timer becomes visible. Wait for the first
         // reading so a pending microphone permission cannot leave a permanently empty node.
-        voiceStatus.Text = voice.Elapsed;
-        AutomationProperties.SetName(voiceStatus, voice.Elapsed);
+        voiceStatus.Text = $"{VoiceWords.Recording} {voice.Elapsed}";
+        AutomationProperties.SetName(voiceStatus, voiceStatus.Text);
         voiceStatus.Visibility = listens && recording && voice.Elapsed.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         writing.Visibility = listens && voice.Phase is VoicePhase.Writing ? Visibility.Visible : Visibility.Collapsed;
         var bottomMargin = (Targets.Minimum - voiceStatus.LineHeight) / 2;
@@ -506,21 +530,35 @@ public sealed class Composer : Grid
 
         var running = model?.Running is true;
         var steerFirst = display?.WhileWorking is BusySend.Steer;
-        var alternateSend = steerFirst ? queue : steer;
+        var alternateItem = steerFirst ? queue : steer;
         options.Items.Remove(steerFirst ? steer : queue);
-        if (running && !options.Items.Contains(alternateSend))
+        if (running && !options.Items.Contains(alternateItem))
         {
-            options.Items.Add(alternateSend);
+            options.Items.Add(alternateItem);
         }
         else if (!running)
         {
-            options.Items.Remove(alternateSend);
+            options.Items.Remove(alternateItem);
         }
 
-        alternateSend.IsEnabled = running && model?.CanSend is true;
-        more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled) || alternateSend.IsEnabled;
+        alternateItem.IsEnabled = running && model?.CanSend is true && voice.Phase is VoicePhase.Idle;
+        alternateSend.Visibility = alternateItem.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled) || alternateItem.IsEnabled;
+        var action = !running ? SendLabel : steerFirst ? "Steer" : "Queue";
+        if (AutomationProperties.GetName(send) != action)
+        {
+            var other = steerFirst ? "Queue" : "Steer";
+            alternateSend.Content = other;
+            AutomationProperties.SetName(alternateSend, other);
+            ToolTipService.SetToolTip(alternateSend, steerFirst ? "Queue message" : "Steer now");
+            send.Content = running ? action : sendMark;
+            send.Width = running ? double.NaN : Targets.Minimum;
+            alternateSend.Padding = send.Padding = running ? Tokens.Space("DvSpace2", "DvSpace1") : new(0);
+            AutomationProperties.SetName(send, action);
+        }
+
         var hint = !running ? SendLabel
-            : steerFirst ? "Steer now. Hold Send to queue." : "Queue message. Hold Send to steer now.";
+            : steerFirst ? "Steer now. Hold to queue." : "Queue message. Hold to steer now.";
         ToolTipService.SetToolTip(send, hint);
         AutomationProperties.SetHelpText(send, hint);
     }
@@ -606,15 +644,18 @@ public sealed class Composer : Grid
     {
         // The change event for the last letters can still be on its way when Send arrives.
         Typed();
-        if (model is not null)
+        if (model is null)
         {
-            if (alternate && model.Running)
-            {
-                await (display?.WhileWorking is BusySend.Steer ? model.Queue() : model.Steer());
-                return;
-            }
+            return;
+        }
 
+        if (!alternate)
+        {
             await model.Send();
+        }
+        else if (model.Running && voice.Phase is VoicePhase.Idle)
+        {
+            await (display?.WhileWorking is BusySend.Steer ? model.Queue() : model.Steer());
         }
     }
 

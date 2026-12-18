@@ -123,6 +123,7 @@ const sampleSheet = {
         : [{ frame: index % 4, milliseconds: 500 }]])),
 };
 const sampleSheetPng = flatSheetPng(sheetColours, 16);
+const savedAvatar = { fileId: lookPictureFileId, sheetFileId, sheet: sampleSheet };
 const connectionId = '0196f1a0-0000-7000-8000-000000000003';
 const modelSignInAttemptId = '0196f1a0-0000-7000-8000-000000000073';
 const fastConnectionId = '0196f1a0-0000-7000-8000-000000000013';
@@ -194,7 +195,7 @@ const manyProviderKinds = [
 ];
 const bot = { id: botId, name: 'Sample bot', handle: 'sample-bot', instructions: 'Sample instructions', modelConnectionId: connectionId, model: 'sample-model', status: 'active' };
 // The last member needs room for its name alongside its paused state and its own Add action.
-const sampleBranch = [bot];
+const sampleBranch = [{ ...bot, purpose: 'Sample team lead' }];
 for (const role of ['research', 'markets', 'accounts', 'invoices', 'review', 'accounts reviewer']) {
     sampleBranch.push({
         ...bot, id: `0196f1a0-0000-7000-8000-00000000060${sampleBranch.length}`, parentBotId: sampleBranch.at(-1).id,
@@ -666,6 +667,10 @@ const usage = {
 const projectId = '0196f1a0-0000-7000-8000-000000000010';
 const projectFileId = '0196f1a0-0000-7000-8000-0000000000f2';
 const projectOutsideThreadId = '0196f1a0-0000-7000-8000-000000000007';
+const projectCrew = [bot, helperBot, ...Array.from({ length: 30 }, (_, index) => ({
+    ...bot, id: `0196f1a0-0000-7000-8000-0000000009${String(index).padStart(2, '0')}`,
+    name: 'Sample support', handle: `support-${String(index).padStart(2, '0')}`,
+}))];
 const projectSummary = {
     id: projectId, name: 'Weekly', instructions: 'Ship the note.', description: 'Sample publication plan', botIds: [botId],
     createdAt: thread.lastActivityAt, updatedAt: thread.lastActivityAt,
@@ -804,8 +809,9 @@ const screens = [
         `model-sign-in-${state}`, '/setup/model', 'Connect a model',
     ]),
     ['meet-bot-empty', '/setup/bot', 'Create your first bot'],
-    ['bots', '/bots', 'Bots'],
-    ['bots-deep', '/bots', 'Bots'],
+    ['bots', '/bots', 'Crew'],
+    ['bots-deep', '/bots', 'Crew'],
+    ['bots-saved-picture', '/bots', 'Crew'],
     ['bot-editor', `/bots/${botId}`, 'Sample bot'],
     ['bot-editor-sandbox', `/bots/${botId}`, 'Sample bot'],
     ['bot-look-saved-picture', `/bots/${botId}?section=look`, 'Sample bot'],
@@ -859,6 +865,7 @@ const screens = [
     ['sandbox-paused', `/bots/${botId}/sandbox`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
     ...Object.entries(headerNames).map(([scene, name]) => [scene, `/talk/${botId}`, name]),
+    ['conversation-panels', `/talk/${botId}`, 'Sample bot'],
     ['conversation-preferences', `/talk/${botId}`, 'Sample bot'],
     ['conversation-jump', `/talk/${botId}`, 'Sample bot'],
     ['conversation-approval', `/talk/${botId}`, 'Sample bot'],
@@ -927,10 +934,11 @@ const nativeProjectScreens = [
     // discards these options. scripts/check-native-voice.mjs exercises voice itself.
     ['voice-nothing', '/voice', 'Voice', 'Voice'],
     ['voice', '/voice?rows=shown', 'Voice', 'Voice'],
+    ['project-team', `/projects/${projectId}`, 'Project', 'Weekly'],
     ['project-member', `/projects/${projectId}`, 'Project', 'Weekly'],
     ['git-setup', '/git', 'Git'],
     ['not-found', '/sample-missing-page', 'Not found'],
-    ['appearance', '/bots', 'Bots'],
+    ['appearance', '/bots', 'Crew'],
 ];
 const errors = [];
 try {
@@ -1082,7 +1090,7 @@ try {
                 } else { errors.push(`${message.location().url}: ${message.text()}`); }
             });
             // The account already keeps the look this device runs, as a second device would find it.
-            let accountAppearance = { themeId: 'front-office', mode: theme, accent: 'theme' };
+            let accountAppearance = { themeId: 'daybreak', mode: theme, accent: 'theme' };
             let current;
             let releaseRoutinesPage;
             const routinesPageReady = new Promise(resolve => { releaseRoutinesPage = resolve; });
@@ -1438,8 +1446,10 @@ try {
                     return;
                 }
                 else if (address.endsWith('/bots')) {
-                    body = current === 'meet-bot-empty' ? []
+                    body = current === 'project-team' ? projectCrew
+                        : current === 'meet-bot-empty' ? []
                         : current === 'bots-deep' ? sampleBranch
+                        : current === 'bots-saved-picture' ? [{ ...bot, avatar: savedAvatar }]
                         : ['conversation-unusable-tool-request', 'conversation-delegation', 'computers-bots', 'computers-browser-bots'].includes(current) ? [bot, helperBot]
                         : headerBot ? [headerBot] : [bot];
                 }
@@ -1495,7 +1505,7 @@ try {
                         body.sandboxSettings = { ...botDetail.sandboxSettings, desktop: true };
                     }
                     if (current === 'bot-look-saved-picture') {
-                        body.avatar = { fileId: lookPictureFileId, sheetFileId, sheet: sampleSheet };
+                        body.avatar = savedAvatar;
                     }
                     if (current === 'bot-editor-scroll-tools' || current === 'bot-editor-scroll-routines') {
                         body.instructions = longBotInstructions;
@@ -1506,6 +1516,9 @@ try {
                 else if (address.endsWith(`/bots/${helperBotId}/definition`)) { body = { ...botDetail, id: helperBotId, name: 'Sample helper', handle: 'sample-helper' }; }
                 else if (address.endsWith(`/bots/${helperBotId}/notify`)) { body = { notifies: false }; }
                 else if (address.endsWith(`/bots/${helperBotId}/sandbox`)) { body = { available: false, hasSandbox: false, desktop: false, state: 'stopped' }; }
+                else if (current === 'project-team' && address.endsWith(`/bots/${helperBotId}/threads`) && method === 'POST') {
+                    body = { ...thread, botId: helperBotId, isMain: false, projectId };
+                }
                 else if (address.includes(`/bots/${helperBotId}/`)) { body = []; }
                 else if (current === 'sandbox-paused' && address.endsWith('/sandbox/screen')) {
                     await route.fulfill({ contentType: 'image/png', body: Buffer.from(samplePng, 'base64') });
@@ -1585,7 +1598,8 @@ try {
                 else if (address.endsWith(`/threads/${sideLinkThread.id}`)) { body = sideLinkThread; }
                 else if (address.endsWith(`/threads/${outreachDraftThreadId}`)) { body = outreachDraft; }
                 else if (address.endsWith('/main-thread') || address.endsWith(`/threads/${thread.id}`)) {
-                    body = current === 'conversation-approval' ? { ...thread, activeRunId: approvalRunId } : thread;
+                    body = current === 'project-team' ? { ...thread, botId: helperBotId, isMain: false, projectId }
+                        : current === 'conversation-approval' ? { ...thread, activeRunId: approvalRunId } : thread;
                 }
                 else if (conversationThreadIds.some(id => address === `/api/spaces/${spaceId}/threads/${id}/models`)
                     && method === 'GET') {
@@ -2200,7 +2214,7 @@ try {
                         await route.fulfill({ status: 404, json: { title: 'Project not found.', status: 404 } });
                         return;
                     }
-                    body = projectSummary;
+                    body = current === 'project-team' ? { ...projectSummary, botIds: [botId, helperBotId] } : projectSummary;
                 }
                 else if (address === `/api/spaces/${spaceId}/projects/${projectId}/threads` && method === 'GET') {
                     body = projectMoved ? [{ ...projectOutsideThread, projectId }] : [];
@@ -2266,21 +2280,24 @@ try {
                         && response.request().method() === 'GET'
                         && new URL(response.url()).pathname === `/api/spaces/${spaceId}/bots/${botId}/sandbox`)
                     : null;
+                const savedPicture = name === 'bots-saved-picture' || name === 'bot-look-saved-picture'
+                    ? page.waitForResponse(response => new URL(response.url()).pathname === `/api/spaces/${spaceId}/files/${lookPictureFileId}`)
+                    : null;
                 const target = address;
                 if (Object.hasOwn(headerNames, name)) {
                     await page.emulateMedia({ reducedMotion: 'no-preference' });
                 }
-                if (name === 'models' || name === 'model-catalog' || name === 'appearance' || name === 'git-setup' || name === 'not-found' || name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
+                if (name === 'models' || name === 'model-catalog' || name === 'appearance' || name === 'git-setup' || name === 'not-found' || name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'project-team' || name === 'rule-checks-member'
                     || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
                     || name === 'approvals' || name === 'approvals-member' || name.startsWith('routines')
                     || name === 'computers' || name.startsWith('computers-')
                     || name === 'bot-defaults-member' || name === 'bot-defaults'
                     || name === 'bot-editor-defaults' || name === 'bot-new-defaults'
-                    || name === 'bots-deep' || name === 'sandbox-paused' || name === 'bot-editor-sandbox'
+                    || name === 'bots-deep' || name === 'bots-saved-picture' || name === 'sandbox-paused' || name === 'bot-editor-sandbox'
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
                     || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
-                    || (onlyScenes && name === 'conversation') || name === 'conversation-load-failed' || name === 'conversation-jump' || name === 'conversation-preferences'
+                    || (onlyScenes && name === 'conversation') || name === 'conversation-load-failed' || name === 'conversation-jump' || name === 'conversation-preferences' || name === 'conversation-panels'
                     || Object.hasOwn(headerNames, name)
                     || name === 'conversation-picker' || name === 'conversation-quick-replies'
                     || name === 'conversation-reactions' || name === 'conversation-outreach' || name === 'conversation-card-answer-quote' || name === 'conversation-reply'
@@ -2357,9 +2374,12 @@ try {
                     await page.mouse.wheel(0, 360);
                     await page.waitForTimeout(400);
                 }
+                if (savedPicture) {
+                    assert((await savedPicture).ok(), `${name} loads the saved still picture`);
+                    assert.equal(legacySheetReads, 0, `${name} never requests a saved animation sheet`);
+                }
                 if (name === 'bot-look-saved-picture') {
                     assert.equal(await page.getByRole('radio', { name: 'Animated', exact: true }).count(), 0);
-                    assert.equal(legacySheetReads, 0, 'the editor never requests a saved animation sheet');
                     await page.getByRole('button', { name: /^Live avatar/ }).dispatchEvent('click');
                     await page.getByRole('link', { name: 'Browse default Simli faces', exact: true }).waitFor({ state: 'attached' });
                     await page.getByRole('link', { name: 'Create an avatar in Simli', exact: true }).waitFor({ state: 'attached' });
@@ -2478,6 +2498,9 @@ try {
                 }
                 if (name === 'appearance') {
                     await checkAppearance(page, width, theme);
+                }
+                if (name === 'conversation-panels') {
+                    await checkWorkspacePanels(page, width, theme);
                 }
                 if (name === 'conversation-preferences') {
                     await checkChatPreferences(page, width, theme);
@@ -2604,12 +2627,14 @@ try {
                 if (name === 'project' || name === 'project-member') {
                     const moveHere = page.getByRole('button', { name: 'Move a conversation here', exact: true });
                     await moveHere.waitFor({ state: 'attached', timeout: 5000 });
-                    await page.getByText('Brief', { exact: true }).first().dispatchEvent('click');
+                    await page.getByRole('button', { name: 'Chat with Sample bot', exact: true }).waitFor({ state: 'visible' });
+                    await page.screenshot({ path: path.join(pictures, `project-chats-${width}-${theme}.png`) });
+                    await page.getByRole('tab', { name: 'Chats', exact: true }).press('End');
                     await page.getByRole('heading', { name: 'Instructions', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
                     await page.getByRole('heading', { name: 'Project bots', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
-                    await page.getByText('Files (1)', { exact: true }).first().dispatchEvent('click');
+                    await page.getByRole('tab', { name: 'Brief', exact: true }).press('ArrowLeft');
                     await page.getByRole('button', { name: 'Download brief.txt', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
-                    await page.getByText('Chats', { exact: true }).last().dispatchEvent('click');
+                    await page.getByRole('tab', { name: 'Files (1)', exact: true }).press('Home');
                     await moveHere.waitFor({ state: 'attached', timeout: 5000 });
                     assert.equal(await page.getByRole('textbox', { name: 'Name', exact: true }).count(), 0,
                         'a project reads before it edits, so no field is on the page');
@@ -3071,7 +3096,23 @@ try {
                 }
                 assert.equal(errors.length, 0, errors.join('\n'));
                 await page.screenshot({ path: path.join(pictures, `${name}-${width}-${theme}.png`) });
+                if (name === 'bots') {
+                    const filter = page.getByRole('textbox', { name: 'Find a bot', exact: true });
+                    await fillInto(page, filter, 'missing');
+                    await waitForShown(page, 'No matching bots.');
+                    await fillInto(page, filter, 'sample-bot');
+                    const chat = page.getByRole('button', { name: 'Chat with Sample bot', exact: true });
+                    await page.getByRole('link', { name: 'Sample bot', exact: true }).waitFor({ state: 'attached' });
+                    if (width === 360) {
+                        await clickOnCanvas(page, chat);
+                    } else {
+                        await chat.press('Enter');
+                    }
+                    await page.waitForURL(url => url.pathname === `/talk/${botId}`);
+                }
                 if (name === 'bots-deep') {
+                    await waitForShown(page, 'Sample team lead');
+                    await waitForShown(page, 'Reports to @sample-bot');
                     const last = sampleBranch.at(-1).name;
                     const label = await showOnCanvas(page, page.getByRole('link', { name: last, exact: true }));
                     const add = await showOnCanvas(page, page.getByRole('button', { name: `New bot under ${last}`, exact: true }));
@@ -3117,6 +3158,11 @@ try {
                     await checkPhoneNavLayout(page, width);
                 }
                 if (name === 'projects') {
+                    const filter = page.getByRole('textbox', { name: 'Find a project', exact: true });
+                    await fillInto(page, filter, 'missing');
+                    await waitForShown(page, 'No matching projects.');
+                    await fillInto(page, filter, 'publication');
+                    await page.getByRole('link', { name: 'Weekly', exact: true }).waitFor({ state: 'attached' });
                     await checkProjectListKeyboard(page, width, theme);
                 }
                 if (name === 'project') {
@@ -3129,6 +3175,9 @@ try {
                         await cpu.detach();
                     }
                     await checkProjectMoveFlow(page, width, theme);
+                }
+                if (name === 'project-team') {
+                    await checkProjectTeam(page, width, theme);
                 }
                 if (name === 'project-member') {
                     assert.equal(await page.getByRole('button', { name: 'Edit project', exact: true }).count(), 0,
@@ -3291,6 +3340,9 @@ try {
                     assert.equal(await close.count(), 1, 'The parent picker has one Close button.');
                     await close.press('Enter');
                     await parentDialog.waitFor({ state: 'detached', timeout: 10000 });
+                    for (const group of ['Personality', 'Model and memory', 'Access and automation', 'Team and limits']) {
+                        await page.getByRole('heading', { name: group, exact: true }).waitFor({ state: 'attached' });
+                    }
                     await checkBotSectionState(page);
                     await checkPointerPlacesCaret(page, page.getByRole('textbox', { name: 'Name', exact: true }));
                     await checkPointerPlacesCaret(page, page.getByRole('textbox', { name: 'Instructions', exact: true }));
@@ -3817,22 +3869,15 @@ async function checkComposerBounds(page, width) {
         await settled('field three lines tall', buttons);
 
         const before = await field.boundingBox();
-        if (width === 360) {
-            const [moreBounds, sendBounds] = await Promise.all([
-                more.boundingBox(), page.getByRole('button', { name: 'Send', exact: true }).boundingBox(),
-            ]);
-            assert.ok(before && moreBounds && sendBounds, 'The phone composer field and buttons are drawn.');
-            const spaceBefore = before.x - (moreBounds.x + moreBounds.width);
-            const spaceAfter = sendBounds.x - (before.x + before.width);
-            assert.ok(spaceBefore >= -1 && spaceAfter >= -1
-                && before.width >= (before.width + spaceBefore + spaceAfter) * 0.9,
-                'The phone composer gives the text field the available width between its buttons.');
-            const moreBottom = moreBounds.y + moreBounds.height;
-            const sendBottom = sendBounds.y + sendBounds.height;
-            assert.ok(Math.abs(moreBottom - sendBottom) < 2
-                && moreBottom > before.y && moreBounds.y < before.y + before.height,
-                'The phone composer keeps its buttons alongside the multiline field.');
-        }
+        const [moreBounds, sendBounds] = await Promise.all([
+            more.boundingBox(), page.getByRole('button', { name: 'Send', exact: true }).boundingBox(),
+        ]);
+        assert.ok(before && moreBounds && sendBounds, 'The draft and actions are drawn.');
+        assert.ok(before.x <= moreBounds.x + 1 && before.x + before.width >= sendBounds.x + sendBounds.width - 1,
+            'The multiline draft spans the full toolbar.');
+        assert.ok(Math.abs(moreBounds.y + moreBounds.height - sendBounds.y - sendBounds.height) < 2
+            && Math.min(moreBounds.y, sendBounds.y) >= before.y + before.height - 1,
+            'Both actions stand below the draft on the same baseline.');
         await more.press('Enter');
         await attach.waitFor({ state: 'visible', timeout: 5000 });
         assert.deepEqual(await field.boundingBox(), before, 'Opening the plus menu keeps the multiline field in place.');
@@ -3862,8 +3907,8 @@ async function checkShortComposer(page, field) {
         const short = await boxOf(page, field, box => box.height > 0 && box.height < tall.height);
         const send = await boxOf(page, page.getByRole('button', { name: 'Send', exact: true }),
             box => box.y + box.height <= height && box.y >= short.y);
-        assert(send.x >= short.x + short.width - 1 && send.x + send.width <= viewport.width,
-            'Send stays beside the draft in a short window.');
+        assert(send.y >= short.y + short.height - 1 && send.x + send.width <= viewport.width,
+            'Send stays below the draft in a short window.');
         assert.equal(await field.inputValue(), draft, 'Resizing keeps the whole draft.');
     } finally {
         await page.setViewportSize(viewport);
@@ -3994,6 +4039,13 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     assert.ok(toastBounds && fieldBounds && toastBounds.y < 100 && toastBounds.y + toastBounds.height < fieldBounds.y,
         'The error appears at the top, clear of the composer.');
     assert.equal(await field.evaluate(node => document.activeElement === node), true, 'The error leaves focus in the composer.');
+    const draft = await field.inputValue();
+    await page.keyboard.press('End');
+    await page.keyboard.type('abc');
+    assert.equal(await field.inputValue(), draft + 'abc', 'Typing continues without refocusing after a failed paste.');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
     assert.equal(await page.getByRole('button', { name: /^Dismiss:/ }).count(), 0, 'Routine errors need no dismissal.');
     await page.screenshot({ path: path.join(pictures, `toast-error-${width}-${theme}.png`) });
     if (width === 360) {
@@ -4157,7 +4209,7 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     await heldChip.waitFor({ state: 'detached', timeout: 5000 });
 }
 
-// While a run is in progress Stop stands where Send was, and the options button beside the field is still there. The
+// While a run is in progress Stop stands where Send was, and the options button below the field is still there. The
 // sample bot holds a run once a message is sent, so this sends one, looks at both, and leaves the run unfinished. It runs
 // before the file panels are opened, which cover the composer on a phone.
 async function checkStopBounds(page, width) {
@@ -4481,7 +4533,7 @@ async function checkLeavingWithEdits(page, address) {
     await page.goBack();
     await leavePrompt.waitFor({ state: 'attached', timeout: 5000 });
     await page.getByRole('button', { name: 'Leave', exact: true }).dispatchEvent('click');
-    await page.waitForFunction(() => document.title.startsWith('Bots'), null, { timeout: 15000 });
+    await page.waitForFunction(() => document.title.startsWith('Crew'), null, { timeout: 15000 });
     assert(!page.url().endsWith(address), 'Leaving goes to where the person was going.');
 
     let prompts = 0;
@@ -4492,7 +4544,7 @@ async function checkLeavingWithEdits(page, address) {
     page.on('dialog', count);
     await page.reload();
     await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
-    await page.waitForFunction(() => document.title.startsWith('Bots'), null, { timeout: 15000 });
+    await page.waitForFunction(() => document.title.startsWith('Crew'), null, { timeout: 15000 });
     page.off('dialog', count);
     assert.equal(prompts, 0, 'With nothing unsaved, reloading asks nothing.');
 }
@@ -4549,31 +4601,22 @@ async function checkPointerPlacesCaret(page, field) {
     await holds(held, 'the field takes back what it held.');
 }
 
-// A field taller than the window is only partly in view. The press that gives it the focus must not move the page
-// under the pointer: the words typed next go into the line that was pressed. The field grows with its lines, so a
-// line's height is the field's height over its count, and the line is allowed to be one off.
+// The Instructions editor scrolls its sixty lines inside four visible rows. Click near the bottom
+// after leaving the field, then verify the caret against the original lines, including the hidden ones.
 async function checkPointerPlacesCaretInTallField(page) {
     const field = page.getByRole('textbox', { name: 'Instructions', exact: true });
     const held = await field.inputValue();
     const count = 60;
+    const original = await showOnCanvas(page, field);
     await fillInto(page, field, Array.from({ length: count }, (_, index) => `Line ${index + 1}.`).join('\n'));
+    await field.press('ControlOrMeta+End');
+    await focusSettled(page);
     await page.getByRole('textbox', { name: 'Name', exact: true }).focus();
     await focusSettled(page);
-
-    const viewport = page.viewportSize();
-    let box = await settledCanvasBounds(page, field);
-    for (let attempt = 0; attempt < 12 && (box.y < 120 || box.y > viewport.height - 260); attempt++) {
-        await page.mouse.move(viewport.width / 2, viewport.height / 2);
-        await page.mouse.wheel(0, box.y < 120 ? -150 : 150);
-        await page.waitForTimeout(300);
-        box = await settledCanvasBounds(page, field);
-    }
-    assert(box.y >= 120 && box.y <= viewport.height - 260 && box.y + box.height > viewport.height,
-        `The tall field was not left partly in view: ${JSON.stringify(box)}.`);
-
-    const lineHeight = box.height / count;
-    const pressed = Math.floor((viewport.height - 80 - box.y) / lineHeight) - 1;
-    await page.mouse.click(box.x + box.width - 12, box.y + (pressed + 0.5) * lineHeight);
+    const box = await showOnCanvas(page, field);
+    assert.equal(box.height, original.height, 'Long instructions scroll within the configured rows.');
+    const pressed = count - 2;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.62);
     await focusSettled(page);
     await page.keyboard.type('|');
     const deadline = Date.now() + 10000;
@@ -4683,6 +4726,8 @@ async function checkWorkspacePanels(page, width, theme) {
         return;
     }
 
+    const initial = await boxOf(page, crew, box => box.width > 0 && box.height > 0);
+    assert(initial.x + initial.width <= 353, 'The default navigation and chat list leave room for the conversation.');
     await openBeside(page, 'Activity');
     await emptyActivity.waitFor({ state: 'attached' });
 
@@ -4707,6 +4752,12 @@ async function checkWorkspacePanels(page, width, theme) {
         }, { label: await divider.getAttribute('aria-label'), before: before.x });
     }
 
+    await page.setViewportSize({ width: 867, height: 720 });
+    await crew.waitFor({ state: 'detached' });
+    await composer.waitFor({ state: 'visible' });
+    assert((await bounds(right)).x >= 399, 'The conversation remains beside details on an unfolded display');
+    await page.screenshot({ path: path.join(pictures, `conversation-activity-867-${theme}.png`) });
+    await page.setViewportSize({ width, height: 1000 });
     await drag(crew, -56);
     await drag(right, -180);
     const narrow = await bounds(right);
@@ -5199,6 +5250,11 @@ async function checkMessageReply(page, width, theme) {
         await page.reload();
         await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
         await placeBoxes(message, name);
+        const copy = message.getByRole('button', { name: source.role === 'user' ? 'Copy message' : 'Copy reply', exact: true });
+        const [wordsBox, copyBox] = await Promise.all([settledCanvasBounds(page, text), settledCanvasBounds(page, copy)]);
+        assert(copyBox.y >= wordsBox.y + wordsBox.height - 1,
+            `Short messages keep actions below their words. ${JSON.stringify({ wordsBox, copyBox })}`);
+        assert(copyBox.width >= 32 && copyBox.height >= 32, 'The small copy mark keeps its pointer target.');
         const visible = await showOnCanvas(page, text);
         await page.mouse.click(visible.x + visible.width / 2, visible.y + visible.height / 2, { button: 'right' });
         await reply.waitFor({ state: 'attached' }).catch(async error => {
@@ -5799,9 +5855,9 @@ async function checkAppearance(page, width, theme) {
     const account = page.getByRole('button', { name: /^(Settings for )?Sample person$/ });
     // The dock already has a way home. A second bar used to take a whole row above every work screen.
     const home = page.getByRole('button', { name: 'DroverHand', exact: true });
-    const title = page.getByRole('heading', { name: 'Bots', exact: true });
+    const title = page.getByRole('heading', { name: 'Crew', exact: true });
     if (width === 1280) {
-        await home.waitFor({ state: 'visible' });
+        await checkPhoneNavLayout(page, width);
         await page.setViewportSize({ width: 720, height: 1000 });
         await home.waitFor({ state: 'hidden' });
         await page.getByRole('link', { name: 'Chats', exact: true }).waitFor({ state: 'visible' });
@@ -5816,26 +5872,71 @@ async function checkAppearance(page, width, theme) {
         `The work title starts in the first row above the dock: ${JSON.stringify(titleBox)}`);
     if (width === 1280) {
         await page.setViewportSize({ width, height: 1000 });
-        await home.waitFor({ state: 'visible' });
-        await page.getByRole('link', { name: 'Extensions', exact: true }).waitFor({ state: 'visible' });
-        await page.getByRole('link', { name: 'Chats', exact: true }).waitFor({ state: 'hidden' });
+        await checkPhoneNavLayout(page, width);
     }
+    const connections = page.getByRole('button', { name: 'Connections', exact: true });
+    await connections.focus();
+    await page.keyboard.press('Enter');
+    for (const name of ['Models and voice', 'Tools and services']) {
+        await page.getByRole('heading', { name, exact: true }).waitFor({ state: 'attached', timeout: 5000 });
+    }
+    for (const name of ['Models', 'Tools', 'Extensions']) {
+        await page.getByRole('menuitem', { name, exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+    }
+    assert.equal(await page.getByRole('menuitem', { name: 'Sign out', exact: true }).count(), 0);
+    const destination = name => page.getByRole('menuitem', { name, exact: true });
+    const connectionSearch = page.getByRole('textbox', { name: 'Find a connection', exact: true });
+    await settledCanvasBounds(page, destination('Tools'));
+    await page.screenshot({ path: path.join(pictures, `connections-${width}-${theme}.png`) });
+    await clickOnCanvas(page, connectionSearch);
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Find a connection', null, { timeout: 5000 });
+    // Measure the same active editor in both cases, after Uno has replaced its empty input with a text value.
+    await connectionSearch.fill('connections');
+    await destination('Tools').waitFor({ state: 'visible' });
+    await destination('Models').waitFor({ state: 'visible' });
+    const beforeFilter = await settledCanvasBounds(page, connectionSearch);
+    await connectionSearch.fill('unmatched sample');
+    await waitForShown(page, 'No matching connections.');
+    await connectionSearch.fill('live avatar');
+    await destination('Voice').waitFor({ state: 'visible' });
+    assert.equal(await page.getByRole('menuitem').count(), 1);
+    const afterFilter = await settledCanvasBounds(page, connectionSearch);
+    assert(Math.abs(beforeFilter.y - afterFilter.y) < 1, `Search stays in place as connections are filtered. ${JSON.stringify({ beforeFilter, afterFilter })}`);
+    await connectionSearch.fill('phone');
+    await destination('Tools').waitFor({ state: 'visible' });
+    await focusWhenSettled(page, connectionSearch, 'Find a connection');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Tools', null, { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.getByRole('textbox', { name: 'Find a connection' }).waitFor({ state: 'detached' });
     await account.dispatchEvent('click');
     const search = page.getByRole('textbox', { name: 'Find a setting', exact: true });
     await search.waitFor({ state: 'attached' });
     await page.getByRole('heading', { name: 'Preferences', exact: true }).waitFor({ state: 'attached' });
+    await settledCanvasBounds(page, destination('Appearance'));
     await page.screenshot({ path: path.join(pictures, `settings-${width}-${theme}.png`) });
+    assert.equal(await destination('Tools').count(), 0);
+    await waitForShown(page, 'Daybreak');
+    await search.fill('unmatched sample');
+    await waitForShown(page, 'No matching settings.');
+    await search.fill('connections');
+    await page.getByRole('menuitem', { name: 'Models', exact: true }).waitFor({ state: 'visible' });
+    await page.getByRole('menuitem', { name: 'Tools', exact: true }).waitFor({ state: 'visible' });
+    await page.getByRole('menuitem', { name: 'Appearance', exact: true }).waitFor({ state: 'detached' });
+    await search.fill('chat width');
+    await destination('Appearance').waitFor({ state: 'visible' });
+    assert.equal(await page.getByRole('menuitem').count(), 1);
     await search.fill('appear');
     await page.getByRole('menuitem', { name: 'Sign out', exact: true }).waitFor({ state: 'detached' });
-    await page.getByRole('menuitem', { name: 'Appearance', exact: true }).dispatchEvent('click');
+    await clickOnCanvas(page, destination('Appearance'));
     // The device fields can be attached before the theme choices finish loading.
     await page.getByRole('heading', { name: 'Theme', exact: true }).waitFor({ state: 'attached' });
     const selected = name => page.getByRole('radio', { name: new RegExp(`^${name}, in use`) });
     const option = name => page.getByRole('radio', { name: new RegExp(`^${name}[.]`) });
-    await selected('Front Office').waitFor({ state: 'visible' });
+    await selected('Daybreak').waitFor({ state: 'visible' });
     await focusSettled(page);
     await page.screenshot({ path: path.join(pictures, `theme-list-${width}-${theme}.png`) });
-    for (const name of ['Night Yard', 'Signal Room', 'Paper Ledger', 'Workbench', 'Blueprint', 'Quiet Hours',
+    for (const name of ['Front Office', 'Night Yard', 'Signal Room', 'Paper Ledger', 'Workbench', 'Blueprint', 'Quiet Hours',
         'Foundry', 'Candy Circuit', 'Green Screen']) {
         const box = await settledCanvasBounds(page, option(name));
         assert(box && box.width > 0 && box.x >= 0 && box.x + box.width <= width + 1, `${name} fits at ${width}px`);
@@ -5870,7 +5971,7 @@ async function checkAppearance(page, width, theme) {
         await page.emulateMedia({ reducedMotion: 'no-preference' });
     }
     await page.reload();
-    await page.getByRole('heading', { name: 'Bots', exact: true }).waitFor({ state: 'attached' });
+    await page.getByRole('heading', { name: 'Crew', exact: true }).waitFor({ state: 'attached' });
     await page.waitForFunction(() => localStorage.getItem('drover.workspace.background') === 'SoftGrid'
         && JSON.parse(localStorage.getItem('drover.theme')).themeId === 'green-screen');
     await focusSettled(page);
@@ -5925,7 +6026,7 @@ async function checkChatPreferences(page, width, theme) {
     await choose('Message layout', 'Document', 'layout', 'Document');
     await choose('Chat width', 'Full width', 'width', 'Full');
     await choose('Long replies', 'Follow the latest words', 'reply-scroll', 'FollowLatest');
-    await choose('While the bot works', 'Steer now (hold Send to queue)', `busy-send.${person.userId}`, 'Steer');
+    await choose('While the bot works', 'Steer now (hold Steer to queue)', `busy-send.${person.userId}`, 'Steer');
     await choose('Send shortcut', 'Ctrl+Enter or Cmd+Enter', 'send-shortcut', 'ModifiedEnter');
     await page.keyboard.press('Escape');
     await heading.waitFor({ state: 'detached', timeout: 5000 });
@@ -5948,15 +6049,33 @@ async function checkChatPreferences(page, width, theme) {
     await page.keyboard.press(theme === 'light' ? 'Meta+Enter' : 'Control+Enter');
     assert.equal((await sent).postDataJSON().whenBusy, 'steer');
     assert.equal((await sent).postDataJSON().text.replace(/\r\n?/g, '\n'), 'Sample draft\nSecond line');
-    await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'attached' });
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    await stop.waitFor({ state: 'visible' });
+    const beforeDraft = await boxOf(page, stop, box => box.width > 0);
+    const queue = page.getByRole('button', { name: 'Queue', exact: true });
+    await queue.waitFor({ state: 'hidden' });
     await fillInto(page, field, 'Sample follow-up');
-    const send = page.getByRole('button', { name: 'Send', exact: true });
+    const send = page.getByRole('button', { name: 'Steer', exact: true });
+    await send.waitFor({ state: 'visible' });
+    const other = await boxOf(page, queue, box => box.width > 0);
+    const preferred = await boxOf(page, send);
+    assert(other.x >= 0 && other.x + other.width <= preferred.x && preferred.x + preferred.width <= beforeDraft.x,
+        'Queue and Steer fit beside Stop without overlapping.');
+    assert.equal((await boxOf(page, stop)).x, beforeDraft.x, 'Typing keeps Stop at the trailing edge.');
+    await page.screenshot({ path: path.join(pictures, `busy-draft-${width}-${theme}.png`) });
     await focusSettled(page);
     const queued = page.waitForRequest(request => request.method() === 'POST'
         && new URL(request.url()).pathname.endsWith('/messages'), { timeout: 8000 });
-    const box = await send.boundingBox();
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { delay: 750 });
+    if (theme === 'dark') {
+        await page.mouse.click(preferred.x + preferred.width / 2, preferred.y + preferred.height / 2, { delay: 750 });
+    } else if (width === 360) {
+        await page.mouse.click(other.x + other.width / 2, other.y + other.height / 2);
+    } else {
+        await focusWhenSettled(page, queue, 'Queue');
+        await page.keyboard.press('Enter');
+    }
     assert.equal((await queued).postDataJSON().whenBusy, 'queue');
+    await queue.waitFor({ state: 'hidden' });
     const steer = page.getByRole('button', { name: 'Steer now', exact: true });
     await steer.waitFor({ state: 'attached', timeout: 8000 });
     await focusWhenSettled(page, steer, 'Steer now');
@@ -5977,7 +6096,7 @@ async function checkJumpToLatest(page, width, theme) {
     const last = shown(page, approvalMessages[15].parts[0].text).first();
     await last.waitFor({ state: 'attached', timeout: 20000 });
     const port = last.locator('xpath=ancestor::*[contains(@class,"uno-semantic-scroll-port")][1]');
-    const area = await port.boundingBox();
+    const area = await boxOf(page, port, box => box.height > 0);
     assert.ok(area?.height > 0);
     await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
     await page.mouse.wheel(0, -area.height);
@@ -6191,7 +6310,7 @@ async function checkConversationHeader(page, botName, width) {
     await sideChatsWay.waitFor({ state: 'visible', timeout: 10000 });
     await page.keyboard.press('Escape');
     await sideChatsWay.waitFor({ state: 'hidden', timeout: 10000 });
-    const [headingBox, menuBox] = await Promise.all([heading.boundingBox(), menu.boundingBox()]);
+    const [headingBox, menuBox] = await Promise.all([settledCanvasBounds(page, heading), settledCanvasBounds(page, menu)]);
     assert(headingBox && menuBox, 'The name and the menu have boxes in the header.');
     assert(headingBox.width >= 32 && headingBox.height > 0,
         `The name has visible room at ${width}px: ${JSON.stringify(headingBox)}`);
@@ -6207,17 +6326,27 @@ async function checkPhoneNavLayout(page, width) {
     const items = [
         nav.getByRole('link', { name: 'Chats', exact: true }),
         nav.getByRole('link', { name: 'Projects', exact: true }),
-        nav.getByRole('link', { name: 'Bots', exact: true }),
-        nav.getByRole('link', { name: 'Tools', exact: true }),
+        nav.getByRole('link', { name: 'Crew', exact: true }),
+        nav.getByRole('button', { name: 'Connections', exact: true }),
         nav.getByRole('button', { name: 'Settings for Sample person', exact: true }),
     ];
     const boxes = [];
     for (const item of items) {
         await item.waitFor({ state: 'visible', timeout: 5000 });
-        const box = await item.boundingBox();
+        const box = await settledCanvasBounds(page, item);
         assert(box && box.width > 0 && box.height >= 44, `PhoneNav item ${item} has invalid bounds: ${JSON.stringify(box)}`);
         assert(box.x >= 0 && box.x + box.width <= width + 1, `PhoneNav item overflows ${width}px viewport: ${JSON.stringify(box)}`);
         boxes.push(box);
+    }
+    if (width === 1280) {
+        for (const [index, box] of boxes.entries()) {
+            assert(box.x < 2 && box.width < 128, 'Desktop destinations occupy the left rail');
+            assert(box.y + box.height <= page.viewportSize().height);
+            if (index > 0) {
+                assert(boxes[index - 1].y + boxes[index - 1].height <= box.y + 1, 'Rail destinations overlap');
+            }
+        }
+        return;
     }
     const rowY = boxes[0].y;
     for (let index = 0; index < boxes.length; index++) {
@@ -6250,11 +6379,17 @@ async function checkProjectListKeyboard(page, width, theme) {
         `Expected Tab from Name to stay in the dialog, got ${activeName}`);
     await page.getByRole('button', { name: 'Cancel', exact: true }).dispatchEvent('click');
     await field.waitFor({ state: 'detached', timeout: 5000 });
-    await add.dispatchEvent('click');
+    await focusWhenSettled(page, add, 'New project');
+    await page.keyboard.press('Enter');
     await field.waitFor({ state: 'attached', timeout: 5000 });
     assert.equal(await field.inputValue(), '', 'Reopening New project must start with an empty Name field');
     assert.equal(await shown(page, 'Enter a name for the project.').count(), 0,
         'Reopening New project must clear the previous refusal');
+    await focusSettled(page);
+    assert(await field.evaluate(element => document.activeElement === element), 'Reopening puts focus in Name.');
+    await page.keyboard.type('New');
+    await focusSettled(page);
+    assert.equal(await field.inputValue(), 'New', 'The reopened field takes keyboard input without a click.');
     await page.keyboard.press('Escape');
     await field.waitFor({ state: 'detached', timeout: 5000 });
 }
@@ -6334,6 +6469,67 @@ async function checkProjectDraftsAndKeyboard(page, width, theme) {
     await nameField.waitFor({ state: 'detached', timeout: 5000 });
 }
 
+async function checkProjectTeam(page, width, theme) {
+    const tab = name => page.getByRole('tab', { name, exact: true });
+    await tab('Chats').press('End');
+    await waitForShown(page, '@sample-helper');
+    await waitForShown(page, '@sample-bot');
+    await page.screenshot({ path: path.join(pictures, `project-brief-${width}-${theme}.png`) });
+    await tab('Brief').press('Home');
+    const search = page.getByRole('textbox', { name: 'Find a bot', exact: true });
+    await focusWhenSettled(page, page.getByRole('button', { name: 'Edit project', exact: true }), 'Edit project');
+    await page.keyboard.press('Enter');
+    await focusWhenSettled(page, page.getByRole('button', { name: /^Project bots/ }), 'Project bots');
+    await page.keyboard.press('Enter');
+    await search.waitFor({ state: 'visible' });
+    const last = page.getByRole('checkbox', { name: 'Sample support @support-29', exact: true });
+    await focusWhenSettled(page, page.getByRole('button', { name: 'Next bots', exact: true }), 'Next bots');
+    await page.keyboard.press('Enter');
+    await last.waitFor({ state: 'attached', timeout: 5000 });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Sample support @support-28', null, { timeout: 5000 });
+    await focusSettled(page);
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Sample support @support-29', null, { timeout: 5000 });
+    await page.screenshot({ path: path.join(pictures, `project-crew-${width}-${theme}.png`) });
+    await page.getByRole('button', { name: 'Previous bots', exact: true }).press('Enter');
+    await last.waitFor({ state: 'detached', timeout: 5000 });
+    await fillInto(page, search, 'sample-hel');
+    const helper = page.getByRole('checkbox', { name: 'Sample helper @sample-helper', exact: true });
+    await helper.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await helper.isChecked(), true);
+    await helper.press('Space');
+    assert.equal(await helper.isChecked(), false);
+    await fillInto(page, search, 'sample-');
+    await helper.press('Space');
+    assert.equal(await helper.isChecked(), true);
+    await focusSettled(page);
+    await page.screenshot({ path: path.join(pictures, `project-assignments-${width}-${theme}.png`) });
+    await page.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
+    await search.waitFor({ state: 'detached', timeout: 5000 });
+    const start = page.getByRole('button', { name: 'New chat', exact: true });
+    await start.press('Enter');
+    const choice = name => page.getByRole('link', { name, exact: true });
+    await choice('Sample helper').waitFor({ state: 'visible' });
+    await choice('Sample bot').waitFor({ state: 'visible' });
+    assert.equal(await choice('Sample support').count(), 0, 'Only the project’s assigned bots can start chats.');
+    await page.screenshot({ path: path.join(pictures, `project-picker-${width}-${theme}.png`) });
+    await fillInto(page, search, 'missing');
+    await waitForShown(page, 'No matching bots.');
+    await fillInto(page, search, '@SAMPLE-HELP');
+    await choice('Sample bot').waitFor({ state: 'detached' });
+    await choice('Sample helper').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await search.waitFor({ state: 'detached' });
+    await start.press('Enter');
+    await choice('Sample bot').waitFor({ state: 'visible' });
+    assert.equal(await search.inputValue(), '');
+    const created = page.waitForRequest(request => request.method() === 'POST'
+        && new URL(request.url()).pathname === `/api/spaces/${spaceId}/bots/${helperBotId}/threads`, { timeout: 5000 });
+    await clickOnCanvas(page, choice('Sample helper'));
+    assert.equal((await created).postDataJSON().projectId, projectId);
+    await page.waitForURL(url => url.pathname === `/projects/${projectId}/chat/${helperBotId}/${thread.id}`, { timeout: 5000 });
+}
+
 async function checkProjectMoveFlow(page, width, theme) {
     const address = `/api/spaces/${spaceId}/threads/${projectOutsideThreadId}/project`;
     const write = () => page.waitForResponse(reply => reply.request().method() === 'PUT'
@@ -6345,6 +6541,7 @@ async function checkProjectMoveFlow(page, width, theme) {
     await moveHere.dispatchEvent('click');
     const move = page.getByRole('button', { name: 'Move Quarterly planning to this project', exact: true });
     await move.waitFor({ state: 'attached', timeout: 5000 });
+    await page.getByRole('dialog').getByRole('img', { name: bot.name, exact: true }).waitFor({ state: 'visible' });
     await page.screenshot({ path: path.join(pictures, `project-move-dialog-${width}-${theme}.png`) });
     const movedIn = write();
     await move.dispatchEvent('click');
@@ -6360,6 +6557,7 @@ async function checkProjectMoveFlow(page, width, theme) {
     const conversation = page.getByRole('link', { name: 'Quarterly planning', exact: true });
     await conversation.waitFor({ state: 'attached', timeout: 5000 });
 
+    await page.screenshot({ path: path.join(pictures, `project-conversation-${width}-${theme}.png`) });
     const more = page.getByRole('button', { name: 'More for Quarterly planning', exact: true });
     await more.waitFor({ state: 'attached', timeout: 5000 });
     await focusSettled(page);
@@ -6384,6 +6582,7 @@ async function checkProjectMoveFlow(page, width, theme) {
     await keepProject.dispatchEvent('click');
     await keepProject.waitFor({ state: 'detached', timeout: 5000 });
 
+    await page.getByRole('tab', { name: 'Chats', exact: true }).press('ArrowRight');
     const removeFile = page.getByRole('button', { name: 'Remove brief.txt', exact: true });
     await removeFile.waitFor({ state: 'attached', timeout: 5000 });
     await removeFile.dispatchEvent('click');

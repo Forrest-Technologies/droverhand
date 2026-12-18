@@ -17,32 +17,69 @@ public sealed class CrewRow : StackPanel
     public CrewRow(BotListViewModel list, CrewNode node, Action<string> open)
     {
         var bot = node.Bot;
-        card.Leading = new Avatar
+        var portrait = new Avatar
         {
             BotName = bot.Name,
             Hue = BotListViewModel.Hue(bot),
             ImageUrl = list.PictureOf(bot),
-            Size = 32,
+            Size = 48,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        card.Leading = portrait;
+        var actions = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var chat = new PlainButton
+        {
+            Content = "Chat",
+            Ink = "DvEmber",
+            MinWidth = Targets.Minimum,
+            FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"],
+        };
+        AutomationProperties.SetName(chat, $"Chat with {bot.Name}");
+        chat.Click += (_, _) => open(Addresses.Talk(bot.Id));
+        actions.Children.Add(chat);
+        card.Trailing = actions;
+        card.SizeChanged += (_, change) =>
+        {
+            var wide = change.NewSize.Width >= (double)Styles.Dictionary["DvBreakPhone"];
+            portrait.Size = wide ? 96 : 48;
+            actions.Orientation = wide ? Orientation.Horizontal : Orientation.Vertical;
+            if (OperatingSystem.IsBrowser())
+            {
+                DispatcherQueue.TryEnqueue(
+                    Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => SemanticTree.PutBack(card));
+            }
+        };
+
         var facts = list.Facts(bot);
         card.Title = bot.Name;
         card.Facts = facts.Handle;
 
-        var details = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
+        var details = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
+        if (facts.Role is { } role)
+        {
+            details.Children.Add(Detail(role));
+        }
+
         if (bot.Status is "paused")
         {
             details.Children.Add(new Badge { Text = BotListViewModel.PausedBadge, Kind = BadgeKind.Warn });
         }
 
-        details.Children.Add(ModelName(facts.Model));
-        card.Status = facts.Maker is null ? details : BotParts.Column("DvSpace1", details, BotParts.Hint(facts.Maker));
+        if (facts.Maker is { } maker)
+        {
+            details.Children.Add(Detail(maker));
+        }
+
+        if (details.Children.Count > 0)
+        {
+            card.Status = details;
+        }
 
         if (list.ShowsAddUnder)
         {
             var add = new IconButton { Icon = IconName.Plus, Label = BotListViewModel.AddUnderLabel(bot), VerticalAlignment = VerticalAlignment.Center };
             add.Click += (_, _) => list.Create(bot.Id);
-            card.Trailing = add;
+            actions.Children.Add(add);
         }
 
         if (list.CanEdit)
@@ -63,19 +100,14 @@ public sealed class CrewRow : StackPanel
 
     #region Private Methods
 
-    private static Grid ModelName(string model)
+    private static TextBlock Detail(string value)
     {
-        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        var name = Styles.Text(model, "DvTextCaption");
-        name.TextWrapping = TextWrapping.NoWrap;
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
-        ToolTipService.SetToolTip(name, model);
-        Grid.SetColumn(name, 1);
-        row.Children.Add(new Icon { NameOfIcon = IconName.Model, Size = 16, ColorToken = "DvText3", VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(name);
-        return row;
+        var detail = Styles.Text(value, "DvTextCaption");
+        detail.TextWrapping = TextWrapping.Wrap;
+        detail.MaxLines = 2;
+        detail.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTipService.SetToolTip(detail, value);
+        return detail;
     }
 
     #endregion

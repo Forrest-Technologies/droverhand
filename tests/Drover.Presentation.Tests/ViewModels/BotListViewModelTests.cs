@@ -28,20 +28,21 @@ public sealed class BotListViewModelTests : ViewModelTest
     #region Public Methods
 
     [Fact]
-    public async Task Each_bot_is_a_link_to_its_editor_with_its_handle_model_and_state_in_words()
+    public async Task Each_bot_is_a_link_to_its_editor_with_its_handle_purpose_and_state_in_words()
     {
-        Space(bots: [Marshal]);
+        Space(bots: [Marshal with { Purpose = "  Sample team lead  " }]);
         var list = Make<BotListViewModel>();
 
         await list.Open();
 
         list.State.Should().Be(BotListState.Listed);
-        BotListViewModel.Heading.Should().Be("Bots");
+        BotListViewModel.Heading.Should().Be("Crew");
+        BotListViewModel.Title.Should().StartWith("Crew");
         list.CanEdit.Should().BeTrue("an owner opens the editor from the bot's name");
         var row = list.Crew.Should().ContainSingle().Subject;
         row.Bot.Name.Should().Be("Marshal");
         Addresses.Bot(row.Bot.Id).Should().Be(Addresses.Bot(botId));
-        list.Facts(row.Bot).Should().Be(("@marshal", "sample-default", (string?)null));
+        list.Facts(row.Bot).Should().Be(("@marshal", "Sample team lead", (string?)null));
         (row.Bot.Status is "paused").Should().BeTrue();
         BotListViewModel.PausedBadge.Should().Be("Paused");
     }
@@ -74,7 +75,13 @@ public sealed class BotListViewModelTests : ViewModelTest
         BotListViewModel.BeneathName(top.Bot).Should().Be("Bots under Marshal");
         var beneath = top.Children.Should().ContainSingle().Subject;
         beneath.Bot.Name.Should().Be("Sample helper");
-        list.Facts(beneath.Bot).Should().Be(("@sample-helper", "sample-default", "Made by Marshal"));
+        var branch = list.FindCrew("SAMPLE-HELPER").Should().ContainSingle().Subject;
+        branch.Bot.Id.Should().Be(botId);
+        branch.Children.Should().ContainSingle().Which.Bot.Id.Should().Be(helperId);
+        list.FindCrew("Marshal").Should().ContainSingle().Which.Children.Should().BeEmpty();
+        list.FindCrew("missing").Should().BeEmpty();
+        list.FindCrew(string.Empty).Should().BeEquivalentTo(list.Crew);
+        list.Facts(beneath.Bot).Should().Be(("@sample-helper", "Reports to @marshal", "Made by Marshal"));
         list.ShowsAddUnder.Should().BeTrue();
         BotSummary[] rows = [top.Bot, beneath.Bot];
         rows.Select(BotListViewModel.AddUnderLabel).Should().Equal("New bot under Marshal", "New bot under Sample helper");
@@ -127,6 +134,8 @@ public sealed class BotListViewModelTests : ViewModelTest
 
         list.Crew.Should().ContainSingle().Which.Bot.Name.Should().Be("Marshal");
         list.CanEdit.Should().BeFalse("a member cannot open the editor");
+        list.Facts(Marshal with { Purpose = "Sample private purpose" }).Role.Should().BeNull();
+        list.Facts(Marshal with { ParentBotId = Guid.Empty }).Role.Should().BeNull();
         list.ShowsNewBot.Should().BeFalse();
         list.ShowsAddUnder.Should().BeFalse();
         BotListViewModel.MemberHint.Should().Contain("Owners and admins");

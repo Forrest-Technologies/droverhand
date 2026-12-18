@@ -23,6 +23,15 @@ assert(policy.includes("script-src 'self' 'wasm-unsafe-eval'"));
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.manifest': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf' };
 const server = http.createServer(async (request, response) => {
     const relative = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).replace(/^\//, '');
+    if (relative === `api/spaces/${spaceId}/runs/${runId}/events`) {
+        response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+        response.flushHeaders();
+        const after = Number(request.headers['last-event-id'] ?? 0);
+        for (const event of approvalEvents.filter(event => event.seq > after)) {
+            response.write(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`);
+        }
+        return;
+    }
     let file = path.resolve(webRoot, relative);
     response.setHeader('Content-Security-Policy', policy);
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -86,6 +95,19 @@ const reply = {
     id: replyId, threadId, position: 1, role: 'assistant', runId,
     parts: [{ kind: 'text', text: 'Sample reply: the harbor office opens at nine.' }], createdAt: thread.lastActivityAt,
 };
+const toolCallId = '0196f1a0-0000-7000-8000-000000000043';
+const command = JSON.stringify({ command: 'sample check' });
+const requestMessage = { ...reply, parts: [{ kind: 'tool_call', toolCallId, toolName: 'sandbox_run', arguments: command }] };
+const waitingRun = {
+    id: runId, rootRunId: runId, threadId, botId, status: 'waiting', statusReason: 'awaiting_approval',
+    attempt: 1, lastEventSeq: 4, usage: { input: 0, output: 0, cached: 0, cost: 0 }, startedAt: thread.lastActivityAt,
+};
+const approvalEvents = [
+    ['run.started', { status: 'running', attempt: 1 }],
+    ['tool.requested', { toolCallId, toolName: 'sandbox.run', title: 'Run a command', arguments: command, effect: 'ask' }],
+    ['tool.approval_requested', { toolCallId, requestId: 'sample-request', callId: 'sample-call' }],
+    ['run.waiting', { status: 'waiting', reason: 'awaiting_approval', attempt: 1 }],
+].map(([type, data], index) => ({ seq: index + 1, runId, type, data: JSON.stringify(data), createdAt: thread.lastActivityAt }));
 const transcript = 'Sample words from the fake microphone.';
 const limits = { maxRecordingBytes: 26214400, maxReadAloudCharacters: 4000, maxCallMinutes: null };
 const source = (model, onNetwork = false) => ({ connectionId: speechId, connectionName: 'Sample speech', model, isServer: false, isPrivateAddress: onNetwork });
@@ -129,7 +151,7 @@ function wav(samples, rate = 24000) {
     return Buffer.concat([header, samples]);
 }
 
-const combinations = [['dark', 1280], ['light', 1280], ['dark', 360]];
+const combinations = [['dark', 1280], ['light', 1280], ['dark', 360], ['light', 360]];
 const errors = [];
 try {
     await fs.mkdir(pictures, { recursive: true });
@@ -137,7 +159,6 @@ try {
         await checkVoice(theme, width);
         await checkVoice(theme, width, true);
     }
-    await checkVoice('light', 360, true);
     assert.equal(errors.length, 0, errors.join('\n'));
     progress('voice check passed');
 } finally {
@@ -252,8 +273,13 @@ async function checkVoice(theme, width, avatarOnly = false) {
             return;
         }
         if (address.endsWith('/messages') && method === 'POST') { requests.sent++; await route.fulfill({ status: 500 }); return; }
+        if (scene.waiting && address.endsWith(`/runs/${runId}/events`)) {
+            await route.continue();
+            return;
+        }
         let body;
-        if (address === '/api/model-provider-kinds') {
+        if (scene.waiting && address.endsWith(`/runs/${runId}`)) { body = waitingRun; }
+        else if (address === '/api/model-provider-kinds') {
             body = [
                 { kind: 'venice', displayName: 'Venice', keyRule: 'required', addressRule: 'fixed', addressHint: null, keyHint: 'Made in your Venice account, under API keys.', reportsCapabilities: true, namedProviders: [], signIn: false },
                 { kind: 'openai_compatible', displayName: 'Compatible endpoint', keyRule: 'optional', addressRule: 'required', addressHint: 'Any server that speaks the chat completions API.', keyHint: 'Leave this empty if the server needs no key.', reportsCapabilities: false, namedProviders: [], signIn: false },
@@ -272,14 +298,14 @@ async function checkVoice(theme, width, avatarOnly = false) {
         else if (address.endsWith(`/bots/${botId}/threads`)) { body = [thread]; }
         else if (address.endsWith(`/bots/${botId}/side-chats`)) { body = { chats: [sideThread], older: null }; }
         else if (address.endsWith(`/threads/${sideThreadId}`)) { body = sideThread; }
-        else if (address.endsWith('/main-thread') || address.endsWith(`/threads/${threadId}`)) { body = thread; }
+        else if (address.endsWith('/main-thread') || address.endsWith(`/threads/${threadId}`)) { body = scene.waiting ? { ...thread, activeRunId: runId } : thread; }
         else if (address === `${space}/threads/${threadId}/models`) { body = { botModel: bot.model, botModelName: bot.model, chosen: null, models: [{ model: bot.model, name: bot.model }] }; }
         else if (address.endsWith('/summary')) { body = { text: null }; }
         else if (address.endsWith('/seen')) { await route.fulfill({ status: 204 }); return; }
         else if (address.endsWith('/stream')) { await route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' }); return; }
         else if (address.endsWith('/attachment-rules')) { body = { maxFileBytes: 26214400, maxFilesPerMessage: 10, modelReadsImages: true, hasSandbox: false }; }
-        else if (address.endsWith('/messages')) { body = address.includes(sideThreadId) ? [] : [reply]; }
-        else if (address.endsWith('/messages/page')) { body = { messages: address.includes(sideThreadId) ? [] : [reply], hasEarlier: false }; }
+        else if (address.endsWith('/messages')) { body = address.includes(sideThreadId) ? [] : [scene.waiting ? requestMessage : reply]; }
+        else if (address.endsWith('/messages/page')) { body = { messages: address.includes(sideThreadId) ? [] : [scene.waiting ? requestMessage : reply], hasEarlier: false }; }
         else if (address.endsWith('/tool-events')) { body = []; }
         else { await route.fulfill({ status: 404, body: '' }); return; }
         await route.fulfill({ json: body });
@@ -333,6 +359,7 @@ async function checkVoice(theme, width, avatarOnly = false) {
     try {
         if (avatarOnly) {
             await checkAvatar();
+            await checkCallReview();
         } else {
             await steps();
         }
@@ -344,6 +371,32 @@ async function checkVoice(theme, width, avatarOnly = false) {
 
     progress(`closing the ${width} ${theme} context`);
     await context.close();
+
+    async function checkCallReview() {
+        progress(`review during a call ${width} ${theme}`);
+        scene.waiting = true;
+        call.line = null;
+        await open(`/talk/${botId}`);
+        await button('Approve').waitFor({ state: 'attached', timeout: 15000 });
+        await press('Call');
+        await until(() => call.line !== null, 'an audio call while the thread waits');
+        assert.equal(new URL(call.line.url()).searchParams.get('avatar'), null);
+        call.line.send(JSON.stringify({ type: 'ready', model: 'sample-realtime', voice: 'sample-voice' }));
+        await press('Mute');
+        const face = await page.locator('[xamlautomationid="CallPortrait"]').boundingBox();
+        assert(face.width >= 150, 'A pending decision keeps the expanded portrait when there is room.');
+        await snap('call-waiting');
+        await press('Review request to run a command');
+        await button('Expand the call').waitFor({ state: 'visible', timeout: 5000 });
+        await button('Unmute').waitFor({ state: 'visible', timeout: 5000 });
+        await snap('call-review');
+        const approve = await button('Approve').boundingBox();
+        const bar = await page.locator('[xamlautomationid="CallSurface"]').boundingBox();
+        assert(approve.y >= bar.y + bar.height - 1 && approve.y + approve.height <= page.viewportSize().height,
+            `The approval target stays visible below the muted call: ${JSON.stringify({ approve, bar })}`);
+        await press('Hang up');
+        await said('Call ended');
+    }
 
     async function checkAvatar() {
         progress(`live avatar ${width} ${theme}`);
@@ -411,7 +464,7 @@ async function checkVoice(theme, width, avatarOnly = false) {
     await press('Record a message');
     await button('Stop recording').waitFor({ state: 'attached', timeout: 15000 });
     await button('Discard recording').waitFor({ state: 'attached' });
-    await said('0:01');
+    await said('Recording 0:01');
     await snap('composer-recording');
 
     scene.transcribe = 'held';
@@ -456,10 +509,12 @@ async function checkVoice(theme, width, avatarOnly = false) {
 
     // Reading a reply aloud.
     progress(`read aloud ${width} ${theme}`);
+    const portrait = action => page.getByRole('img', { name: `${bot.name}, ${action}`, exact: true });
     await snap('reply-speaker');
     await press('Read aloud');
     await button('Stop reading').waitFor({ state: 'attached', timeout: 15000 });
     await until(() => requests.speak.length > 0, 'the reply to be asked for');
+    await portrait('talking').waitFor({ state: 'visible', timeout: 5000 });
     await snap('reply-reading');
     assert.deepEqual(requests.speak[0], { messageId: replyId, text: null, voice: null, format: 'wav' });
     // It goes back to the speaker by itself only once the sound has been played to its end.
@@ -469,14 +524,34 @@ async function checkVoice(theme, width, avatarOnly = false) {
     await press('Stop reading');
     await button('Read aloud').waitFor({ state: 'attached', timeout: 5000 });
 
+    await portrait('talking').waitFor({ state: 'hidden', timeout: 5000 });
+
     // A live call, scripted.
     progress(`call ${width} ${theme}`);
     const state = word => page.getByRole('heading', { name: word, exact: true }).waitFor({ state: 'attached', timeout: 15000 });
+    const surface = page.locator('[xamlautomationid="CallSurface"]');
+    const callPortrait = surface.locator('[xamlautomationid="CallPortrait"]');
     const both = async name => {
+        await button('Call').waitFor({ state: 'hidden' });
+        await button('Video call').waitFor({ state: 'hidden' });
         await snap(`call-${name}`);
+        assert.equal(await surface.getAttribute('aria-label'), `Call with ${bot.name}`);
+        assert((await callPortrait.boundingBox()).width >= 150, 'The expanded audio call centers the bot portrait');
+        const expanded = await surface.boundingBox();
+        const composer = await page.locator('[xamlautomationid="ComposerSend"]').boundingBox();
+        assert(composer.y >= expanded.y + expanded.height - 1, 'The call leaves the draft in view');
+        for (const label of ['Hang up', 'Show words']) {
+            const box = await button(label).boundingBox();
+            assert(box.width >= 44 && box.height >= 44 && box.x >= expanded.x
+                && box.x + box.width <= expanded.x + expanded.width + 1 && box.y + box.height <= expanded.y + expanded.height + 1,
+                `${label} must fit inside the expanded call`);
+        }
         await press('Shrink the call');
         await button('Expand the call').waitFor({ state: 'attached' });
         await snap(`call-${name}-bar`);
+        assert.equal(await surface.getAttribute('aria-label'), `Call with ${bot.name}`);
+        assert((await callPortrait.boundingBox()).width <= 48);
+        assert((await surface.boundingBox()).height < expanded.height, 'The compact call returns space to the thread');
         await press('Expand the call');
         await button('Shrink the call').waitFor({ state: 'attached' });
     };
@@ -496,6 +571,7 @@ async function checkVoice(theme, width, avatarOnly = false) {
     await until(() => call.audioBytes > 24000 && call.loudest > 500, 'the fake microphone tone to reach the call');
     assert.equal(call.odd, 0, 'Every piece of the microphone is whole 16-bit samples.');
     assert(call.loudest > 500, `The fake microphone's beep is in what was sent (loudest sample ${call.loudest}).`);
+    await portrait('listening').waitFor({ state: 'visible', timeout: 5000 });
     await both('listening');
 
     tell({ type: 'person_started' });
@@ -506,7 +582,9 @@ async function checkVoice(theme, width, avatarOnly = false) {
     tell({ type: 'bot_saying', text: 'Sample answer: it opens at nine' });
     call.line.send(tone(6));
     await state('Speaking');
+    await portrait('talking').waitFor({ state: 'visible', timeout: 5000 });
     await both('speaking');
+    assert.equal(await shown(page, 'Sample bot said: Sample answer: it opens at nine').count(), 0, 'Captions start off');
     await press('Show words');
     await said('You said: Sample question about the harbor office.');
     await said('Sample bot said: Sample answer: it opens at nine');
@@ -521,6 +599,7 @@ async function checkVoice(theme, width, avatarOnly = false) {
     assert.equal(interrupt.type, 'interrupt');
     assert(interrupt.heardMs > 300 && interrupt.heardMs < 5900, `The interruption says how much was heard (${interrupt.heardMs} ms).`);
     await state('Listening');
+    await portrait('talking').waitFor({ state: 'hidden', timeout: 5000 });
     tell({ type: 'bot_said', text: 'Sample answer: it opens' });
 
     // Muted, nothing of the microphone is sent.
@@ -538,6 +617,7 @@ async function checkVoice(theme, width, avatarOnly = false) {
     await press('Hang up');
     await state('Call ended');
     assert.equal(call.frames.at(-1).type, 'hangup');
+    await button('Call').waitFor({ state: 'visible' });
     await snap('call-ended');
     await press('Close');
     await until(async () => await page.getByRole('heading', { name: 'Call ended', exact: true }).count() === 0, 'the call surface to close');
@@ -552,6 +632,8 @@ async function checkVoice(theme, width, avatarOnly = false) {
     assert.equal(new URL(call.line.url()).pathname, `${space}/threads/${sideThreadId}/call`);
     tell({ type: 'ready', model: 'sample-realtime', voice: 'sample-voice' });
     await state('Listening');
+    await button('Call').waitFor({ state: 'hidden' });
+    await button('Video call').waitFor({ state: 'hidden' });
     await snap('side-chat-call');
     const sideFrames = call.frames.length;
     await page.getByRole('link', { name: 'All side chats with Sample bot', exact: true }).press('Enter');

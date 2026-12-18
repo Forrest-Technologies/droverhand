@@ -44,6 +44,13 @@ public sealed class IconButton : PlainButton
         set => SetValue(IconProperty, value);
     }
 
+    /// <summary>Size of the mark inside the full pointer or touch target.</summary>
+    internal int IconSize
+    {
+        get => icon.Size;
+        set => icon.Size = value;
+    }
+
     /// <summary>What the control does, in words. It is the accessible name, so it is required.</summary>
     public string Label
     {

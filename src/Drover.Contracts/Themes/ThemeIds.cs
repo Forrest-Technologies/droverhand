@@ -7,7 +7,7 @@ public static class ThemeIds
 
     public static readonly IReadOnlyList<string> Reserved =
     [
-        "front-office", "night-yard", "signal-room", "paper-ledger", "workbench", "blueprint", "quiet-hours", "foundry",
+        "daybreak", "front-office", "night-yard", "signal-room", "paper-ledger", "workbench", "blueprint", "quiet-hours", "foundry",
         "candy-circuit", "green-screen",
     ];
 

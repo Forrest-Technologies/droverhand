@@ -2,7 +2,7 @@ namespace Drover.Ui.Theme;
 
 /// <summary>
 /// The themes that ship inside the app, each read once from its file in <c>Theme/Themes</c> the first time it is
-/// asked for. Front Office is the default and Night Yard the first look Drover had. The order here is the order in
+/// asked for. Daybreak is the default and Night Yard the first look Drover had. The order here is the order in
 /// which the appearance choices show the built-in family.
 /// </summary>
 public static class BuiltInThemes
@@ -10,13 +10,14 @@ public static class BuiltInThemes
     #region Private Fields
 
     /// <summary>The id of the default theme: the look of a device that has never chosen one.</summary>
-    public const string DefaultId = "front-office";
+    public const string DefaultId = "daybreak";
 
     private const string NightYardId = "night-yard";
 
     private static readonly string[] ids =
     [
         DefaultId,
+        "front-office",
         NightYardId,
         "signal-room",
         "paper-ledger",

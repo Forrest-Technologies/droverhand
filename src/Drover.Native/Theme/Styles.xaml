@@ -102,9 +102,9 @@
   <x:Double x:Key="DvBreakEntry">600</x:Double>
   <x:Double x:Key="DvBreakSheet">640</x:Double>
 
-  <!-- The conversation workspace. Below the first it shows one of the crew, the conversation, and what is beside
-       it; from the first on the crew stands beside the conversation; from the second on there is room for all
-       three. -->
+  <!-- Navigation moves left at the first breakpoint. At the second the list can stay with open details.
+       Between them the workspace measures the two visible panes against their minimum widths. -->
+  <x:Double x:Key="DvNavWidth">88</x:Double>
   <x:Double x:Key="DvBreakCrew">900</x:Double>
   <x:Double x:Key="DvBreakRail">1200</x:Double>
   <x:Double x:Key="DvConversationMin">400</x:Double>

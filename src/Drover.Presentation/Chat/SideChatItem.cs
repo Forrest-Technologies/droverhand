@@ -12,4 +12,5 @@ public sealed record SideChatItem(
     int BotHue,
     bool Working,
     Attention Attention = Attention.None,
-    bool CanDelete = false);
+    bool CanDelete = false,
+    string? Picture = null);

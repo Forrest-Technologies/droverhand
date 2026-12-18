@@ -1,6 +1,6 @@
 namespace Drover.Native.Pages;
 
-/// <summary>The bots of the space. Its job: pick a bot to change, make a new one, or bring one in from a file.</summary>
+/// <summary>Choose a bot to chat with or manage the crew.</summary>
 public sealed partial class BotListPage : Screen
 {
     #region Private Fields
@@ -22,6 +22,8 @@ public sealed partial class BotListPage : Screen
     public BotListPage()
     {
         InitializeComponent();
+        NoMatch.Shown(false);
+        Filter.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) => ShowCrew());
         Loading.Text = BotListViewModel.Loading;
         NoBotForMember.Text = BotListViewModel.NoBotForMember;
         MemberHint.Text = BotListViewModel.MemberHint;
@@ -62,13 +64,22 @@ public sealed partial class BotListPage : Screen
         Loading.Shown(state is BotListState.Loading);
         NoBotForMember.Shown(state is BotListState.NoBotForMember);
         MemberHint.Shown(state is BotListState.Listed && !Model.CanEdit);
+        FindCrew.Shown(state is BotListState.Listed);
         Crew.Shown(state is BotListState.Listed);
 
         if (shownCrew != Model.Bots)
         {
             shownCrew = Model.Bots;
-            Crew.Fill(state is BotListState.Listed ? [.. Model.Crew.Select(node => new CrewRow(Model, node, Open))] : []);
+            ShowCrew();
         }
+    }
+
+    private void ShowCrew()
+    {
+        var listed = Model.State is BotListState.Listed;
+        var matches = listed ? Model.FindCrew(Filter.Value.Trim()) : [];
+        Crew.Fill([.. matches.Select(node => new CrewRow(Model, node, Open))]);
+        NoMatch.Shown(listed && matches.Count == 0);
     }
 
     // The import is made when it begins and let go when it ends: each time it starts it holds a new form.

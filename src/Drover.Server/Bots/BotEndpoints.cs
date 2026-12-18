@@ -31,8 +31,16 @@ public static class BotEndpoints
 
     #region Endpoints
 
-    private static async Task<Ok<List<BotSummary>>> ListBots(HttpContext context, BotService bots) =>
-        TypedResults.Ok((await bots.ListBots(context.RequestAborted)).Select(bot => bot.ToSummary()).ToList());
+    private static async Task<Ok<List<BotSummary>>> ListBots(HttpContext context, BotService bots)
+    {
+        // Purpose belongs to the editor. Keep it within the same audience as the definition.
+        var canEdit = context.GetSpaceAccess().Role <= MembershipRole.Admin;
+        var crew = await bots.ListBots(context.RequestAborted);
+        return TypedResults.Ok(crew.Select(bot => bot.ToSummary() with
+        {
+            Purpose = canEdit ? bot.DescriptionForBots : null,
+        }).ToList());
+    }
 
     private static async Task<Results<Created<BotSummary>, ProblemHttpResult>> CreateBot(
         CreateBotRequest request,

@@ -340,6 +340,7 @@
   <x:Double x:Key="DvAvatar32">32</x:Double>
   <x:Double x:Key="DvAvatar48">48</x:Double>
   <x:Double x:Key="DvAvatar96">96</x:Double>
+  <x:Double x:Key="DvAvatar160">160</x:Double>
   <x:Double x:Key="DvMark">22</x:Double>
   <x:Double x:Key="DvMarkSplash">96</x:Double>
   <x:Double x:Key="DvSwitchWidth">36</x:Double>
@@ -361,7 +362,7 @@
   <x:Double x:Key="DvWorkWidth">864</x:Double>
   <x:Double x:Key="DvColumnMin">224</x:Double>
   <x:Double x:Key="DvLaneMin">96</x:Double>
-  <x:Double x:Key="DvListWidth">288</x:Double>
+  <x:Double x:Key="DvListWidth">256</x:Double>
   <x:Double x:Key="DvRailWidth">400</x:Double>
   <!-- Lines of text, not pixels. -->
   <x:Double x:Key="DvComposerLines">8</x:Double>

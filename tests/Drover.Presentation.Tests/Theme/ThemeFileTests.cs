@@ -10,7 +10,7 @@ public sealed class ThemeFileTests
 
     private static readonly string[] shipped =
     [
-        "front-office", "night-yard", "signal-room", "paper-ledger", "workbench", "blueprint", "quiet-hours",
+        "daybreak", "front-office", "night-yard", "signal-room", "paper-ledger", "workbench", "blueprint", "quiet-hours",
         "foundry", "candy-circuit", "green-screen",
     ];
 

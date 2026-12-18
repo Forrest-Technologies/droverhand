@@ -31,7 +31,7 @@ public sealed class MenuItem : PlainButton
     /// An item with a mark before its words, so a list of actions can be told apart at a glance. An action that
     /// removes something is in the color of danger, and its words still say what it removes.
     /// </summary>
-    public static MenuItem Marked(IconName icon, string label, bool removes = false, bool opensFlyout = false)
+    public static MenuItem Marked(IconName icon, string label, bool removes = false, bool opensFlyout = false, string? detail = null)
     {
         var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
         content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -42,10 +42,25 @@ public sealed class MenuItem : PlainButton
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        Grid.SetColumn(words, 1);
         content.Children.Add(new Icon { NameOfIcon = icon, VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(words);
         var item = new MenuItem { Content = content, OpensFlyout = opensFlyout };
+        if (detail is null)
+        {
+            Grid.SetColumn(words, 1);
+            content.Children.Add(words);
+        }
+        else
+        {
+            var labels = new StackPanel
+            {
+                Margin = new(0, Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2")),
+                Children = { words, Styles.Text(detail, "DvTextCaption") },
+            };
+            Grid.SetColumn(labels, 1);
+            content.Children.Add(labels);
+            AutomationProperties.SetHelpText(item, detail);
+        }
+
         if (removes)
         {
             (item.Ink, item.HoverInk) = ("DvDanger", "DvDanger");

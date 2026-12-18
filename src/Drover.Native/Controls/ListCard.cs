@@ -141,9 +141,11 @@ public sealed class ListCard : StackPanel
 
     #endregion
 
-    #region Disclosure
+    #region Internal Members
 
     internal bool DisclosureHasFocus => disclosure?.FocusState is FocusState.Keyboard;
+
+    internal void FocusLink() => link?.Focus(FocusState.Keyboard);
 
     internal void FocusDisclosure() => disclosure?.TakeFocus();
 

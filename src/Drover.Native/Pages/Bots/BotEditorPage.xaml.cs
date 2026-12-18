@@ -215,10 +215,22 @@ public sealed partial class BotEditorPage : Screen
         column.Children.Add(Identity());
         column.Children.Add(actionProblem);
         column.Children.Add(purpose.OnChanged(() => showing, value => Model.Edit(draft => draft.DescriptionForBots = value)));
+        if (!Model.IsNew)
+        {
+            column.Children.Add(Sections("Personality", BotEditorViewModel.LookSection, BotEditorViewModel.VoiceSection));
+        }
+
         column.Children.Add(instructions.OnChanged(() => showing, value => Model.Edit(draft => draft.Instructions = value)));
         spaceAdds = new SpaceAddsView(Model, () => showing);
         column.Children.Add(spaceAdds);
-        column.Children.Add(Sections());
+        column.Children.Add(Sections("Model and memory", BotEditorViewModel.ModelSection, BotEditorViewModel.MemorySection));
+        if (!Model.IsNew)
+        {
+            column.Children.Add(Sections("Access and automation", BotEditorViewModel.ToolsSection,
+                BotEditorViewModel.RulesSection, BotEditorViewModel.RoutinesSection, BotEditorViewModel.SandboxSection));
+        }
+
+        column.Children.Add(Sections("Team and limits", BotEditorViewModel.TeamSection, BotEditorViewModel.LimitsSection));
         column.Children.Add(SaveBar());
         Form.Children.Add(column);
         Form.Children.Add(saveWordsSaid);
@@ -272,11 +284,12 @@ public sealed partial class BotEditorPage : Screen
         return identity;
     }
 
-    private StackPanel Sections()
+    private StackPanel Sections(string heading, params string[] names)
     {
         var column = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
 
-        foreach (var section in BotEditorViewModel.Sections)
+        column.Children.Add(PageParts.CardTitle(heading));
+        foreach (var section in names)
         {
             EditorPart part = section switch
             {

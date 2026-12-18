@@ -427,6 +427,12 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             await AtWidth(width);
             await Press("ComposerMore");
             await AreWhereDrawn($"at {Width():0} px with the options open", "ComposerMore", "ComposerAttach", "ComposerSend");
+            var draft = BoundsInWindow(field);
+            var more = BoundsInWindow(await Shown("ComposerMore"));
+            var send = BoundsInWindow(await Shown("ComposerSend"));
+            Require(draft.Left <= more.Left + 1 && draft.Right >= send.Right - 1
+                && draft.Bottom <= Math.Min(more.Top, send.Top) + 1,
+                "the draft should span the actions without overlapping them");
             var oneLine = field.ActualHeight;
             if (Targets.IsCoarse && Width() >= 360)
             {
@@ -462,6 +468,23 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         {
             await AtWidth(width);
             await AreWhereDrawn($"at {Width():0} px with a run in progress", "ComposerMore", "ComposerStop");
+            var stop = await Shown("ComposerStop");
+            var before = BoundsInWindow(stop);
+            await Type("ComposerField", "x");
+            var send = await Shown("ComposerSend");
+            send.UpdateLayout();
+            Require(AutomationProperties.GetName(send) is "Queue" or "Steer",
+                "the busy action should name what sending will do");
+            var alternate = await Shown("ComposerAlternateSend");
+            var other = AutomationProperties.GetName(send) == "Queue" ? "Steer" : "Queue";
+            Require(AutomationProperties.GetName(alternate) == other
+                && BoundsInWindow(alternate).Left >= BoundsInWindow(await Shown("ComposerMore")).Right - 1
+                && BoundsInWindow(alternate).Right <= BoundsInWindow(send).Left + 1,
+                "the other busy action should fit between More and the preferred action");
+            Require(Math.Abs(before.Left - BoundsInWindow(stop).Left) <= 1
+                && BoundsInWindow(send).Right <= BoundsInWindow(stop).Left + 1,
+                "typing should leave Stop in place with the send action beside it");
+            await Type("ComposerField", string.Empty);
         }
 
         await AtWidth(PhoneWidth);
@@ -568,6 +591,14 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         // run. A step after this one that looked for Stop would find this run's and stop a run that has already ended,
         // so the step ends only once the run has.
         await Until("the reply's run to end", () => Find("ComposerStop") is null ? Find("ComposerSend") : null);
+        var header = Descendants(await Shown("TalkBotSettings")).OfType<Avatar>().Single();
+        var messages = await Shown("MessageList");
+        var portrait = await Until("the bot portrait on the reply", () => Descendants(messages)
+            .OfType<ChatEntry>().SelectMany(Descendants).OfType<Avatar>().FirstOrDefault(IsShown));
+        Require(portrait.BotName == header.BotName && portrait.Hue == header.Hue
+            && portrait.Size >= Tokens.Number("DvAvatar32")
+            && AutomationProperties.GetName(portrait).Contains(header.BotName, StringComparison.Ordinal),
+            "the reply should identify the same bot as the header visually and by name");
     }
 
     // The system's own file picker is another app: the harness chooses the picture there while this step waits, so
@@ -1308,10 +1339,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Until("the focus to return to AddToolServer", () => IsFocused(add) ? add : null);
     }
 
-#if __IOS__ || __ANDROID__
     private static Windows.Foundation.Rect BoundsInWindow(FrameworkElement element) =>
         element.TransformToVisual(null).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
-#endif
 
 #if __IOS__
     private async Task ConversationAboveKeyboard()

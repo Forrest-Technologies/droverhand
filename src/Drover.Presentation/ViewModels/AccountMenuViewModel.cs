@@ -78,6 +78,8 @@ public sealed partial class AccountMenuViewModel : ObservableObject, IDisposable
 
     public string? PersonName => session.Current?.DisplayName;
 
+    public string ThemeName => theme.Chosen.Name;
+
     /// <summary>A fuller name for the compact button, which shows no name.</summary>
     public string? AccessibleLabel =>
         Compact && session.Current is { } person ? $"Settings for {person.DisplayName}" : null;

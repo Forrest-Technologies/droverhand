@@ -18,6 +18,62 @@ public sealed class DrawingTests
     }
 
     [Fact]
+    public void Every_visor_can_have_each_resting_expression_and_keeps_it_for_the_same_seed()
+    {
+        var looks = Enumerable.Range(0, 512).Select(seed => BotLook.From((uint)seed)).ToList();
+        looks.Select(look => look.Visor).Distinct().Should().HaveCount(6);
+        foreach (var group in looks.GroupBy(look => look.Visor))
+        {
+            group.Select(look => look.Eyes).Distinct().Should().BeEquivalentTo(Enum.GetValues<BotEyes>());
+        }
+
+        looks.Should().Equal(Enumerable.Range(0, 512).Select(seed => BotLook.From((uint)seed)));
+    }
+
+    [Fact]
+    public void Character_v1_uses_the_whole_ordered_id_and_keeps_its_parts_across_sessions()
+    {
+        var id = Guid.Parse("0196f1a0-0000-7000-8000-000000000004");
+        var other = Guid.Parse("0196f1a0-0000-7000-8000-000000000400");
+        var identity = BotIdentity.Hue(id);
+        identity.Should().Be(1252015779);
+        BotIdentity.Hue(other).Should().NotBe(identity, "the same bytes in a different order identify another bot");
+        var look = BotLook.From((uint)identity);
+        look.Family.Should().Be(BotFamily.Sprout);
+        look.Eyes.Should().Be(BotEyes.Winking);
+        look.Tilt.Should().Be(0);
+    }
+
+    [Fact]
+    public void A_large_crew_has_distinct_crowns_and_faces_even_without_the_large_accessories()
+    {
+        var portraits = Enumerable.Range(0, 1000)
+            .Select(index => BotIdentity.Hue(Guid.Parse($"0196f1a0-0000-7000-8000-{index:x12}")))
+            .Select(seed => (Color: seed % 12, Look: BotLook.From((uint)seed)))
+            .ToList();
+        var small = portraits.Select(item => new
+        {
+            item.Color,
+            item.Look.Top,
+            item.Look.Head,
+            item.Look.Visor,
+            item.Look.WhiteCap,
+            item.Look.WhiteChin,
+            item.Look.EyeSpacing,
+            item.Look.Eyes,
+            item.Look.Tilt,
+        });
+        small.Take(100).Distinct().Should().HaveCount(100);
+        small.Distinct().Should().HaveCount(1000);
+        foreach (var family in Enum.GetValues<BotFamily>())
+        {
+            var looks = portraits.Where(item => item.Look.Family == family).Select(item => item.Look);
+            looks.Select(look => look.Top).Distinct().Should().HaveCount(3);
+            looks.Select(look => look.Eyes).Distinct().Should().BeEquivalentTo(Enum.GetValues<BotEyes>());
+        }
+    }
+
+    [Fact]
     public void Every_part_of_every_bot_character_can_be_read()
     {
         for (uint seed = 0; seed < 6 * 6 * 6 * 6 * 4; seed += 7)

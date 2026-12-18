@@ -111,6 +111,7 @@
   --dv-avatar-32: 32px;
   --dv-avatar-48: 48px;
   --dv-avatar-96: 96px;
+  --dv-avatar-160: 160px;
   --dv-mark: 22px;
   --dv-mark-splash: 96px;
   --dv-switch-width: 36px;
@@ -131,7 +132,7 @@
   --dv-work-width: 864px;
   --dv-column-min: 224px;
   --dv-lane-min: 96px;
-  --dv-list-width: 288px;
+  --dv-list-width: 256px;
   --dv-rail-width: 400px;
   --dv-composer-lines: 8lh;
   --dv-output-lines: 12lh;

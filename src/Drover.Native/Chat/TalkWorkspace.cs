@@ -47,22 +47,7 @@ internal sealed class TalkWorkspace : Grid
 
     private readonly TextBlock crewHeading = Styles.Text("Conversations", "DvTextH1");
 
-    private readonly Border listFooter = new();
-
-    private readonly AccountMenu crewAccount = new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-
-    private readonly PhoneNav dock = new();
-
-    private readonly NavLink[] footerLinks =
-    [
-        new("Projects", Addresses.Projects),
-        new("Bots", Addresses.Bots),
-        new("Tools", Addresses.Tools),
-    ];
+    private readonly PhoneNav dock;
 
     private readonly Border mainHeader = new();
 
@@ -125,6 +110,8 @@ internal sealed class TalkWorkspace : Grid
 
     private readonly Button confirmSideChatDelete = new() { Content = "Delete side chat", Kind = ButtonKind.Danger };
 
+    private readonly Avatar sideHead = new() { VerticalAlignment = VerticalAlignment.Center };
+
     private readonly TextBlock railTitle = Styles.Text(null);
 
     private readonly IconButton sideCallButton = new()
@@ -177,7 +164,7 @@ internal sealed class TalkWorkspace : Grid
 
     private string? railBoxName;
 
-    private (double Width, bool Rail, string At, bool WideRail, bool Project, double? CrewWidth, double? RailWidth, ThemeFile Theme, bool Black, Visibility Call, Visibility VideoCall, bool HasMenu)? fitState;
+    private (double Width, bool Wide, bool Rail, string At, bool WideRail, bool Project, double? CrewWidth, double? RailWidth, ThemeFile Theme, bool Black, Visibility Call, Visibility VideoCall, bool HasMenu)? fitState;
 
     private bool drawQueued;
 
@@ -217,7 +204,8 @@ internal sealed class TalkWorkspace : Grid
         shell.Children.Add(mainBox);
         shell.Children.Add(railDivider);
         shell.Children.Add(railBox);
-        gate.Body = shell;
+        dock = new(shell);
+        gate.Body = dock;
         Children.Add(gate);
 
         model.PropertyChanged += (_, _) => QueueDraw();
@@ -277,6 +265,9 @@ internal sealed class TalkWorkspace : Grid
         crewColumn.Children.Add(crewNotice);
         crewColumn.Children.Add(search);
         crewColumn.Children.Add(crew);
+        search.PictureOf = id => model.Bots?.FirstOrDefault(bot => bot.Id == id) is { } found
+            ? model.PictureOf(found)
+            : null;
         search.ActiveChanged += QueueDraw;
         var crewScroll = new ScrollViewer
         {
@@ -289,42 +280,12 @@ internal sealed class TalkWorkspace : Grid
         AutomationProperties.SetName(crewScroll, "Crew");
         AutomationProperties.SetLandmarkType(crewScroll, AutomationLandmarkType.Navigation);
 
-        // The links stand on their own columns and the account on the last, so the two can never overlap.
-        var footer = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
-        foreach (var _ in footerLinks)
-        {
-            footer.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        }
-
-        footer.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        footer.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        footer.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        footer.RowSpacing = Tokens.Number("DvSpace1");
-        foreach (var link in footerLinks)
-        {
-            link.Padding = new(Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace1"), 0);
-            SetColumn(link, footer.Children.Count);
-            footer.Children.Add(link);
-        }
-
-        SetColumn(crewAccount, footerLinks.Length);
-        footer.Children.Add(crewAccount);
-        listFooter.Child = footer;
-        listFooter.Padding = Tokens.Space("DvSpace2", "DvSpace1");
-        listFooter.BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
-
         var column = new Grid();
         column.RowDefinitions.Add(new() { Height = GridLength.Auto });
         column.RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
-        column.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        column.RowDefinitions.Add(new() { Height = GridLength.Auto });
         SetRow(crewScroll, 1);
-        SetRow(listFooter, 2);
-        SetRow(dock, 3);
         column.Children.Add(listHeader);
         column.Children.Add(crewScroll);
-        column.Children.Add(listFooter);
-        column.Children.Add(dock);
         listBox.Child = column;
     }
 
@@ -414,8 +375,16 @@ internal sealed class TalkWorkspace : Grid
             }
         };
 
-        // The bot and the title each get the full space between actions, including in a narrow side chat.
-        var heading = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { railBot, railTitle } };
+        // Keep both labels in the remaining space so a long title cannot push the call actions offscreen.
+        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { railBot, railTitle } };
+        var heading = new Grid();
+        heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        heading.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        sideHead.Size = (int)Tokens.Number("DvAvatar32");
+        sideHead.Margin = new(0, 0, Tokens.Number("DvSpace2"), 0);
+        SetColumn(labels, 1);
+        heading.Children.Add(sideHead);
+        heading.Children.Add(labels);
         var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
@@ -681,7 +650,7 @@ internal sealed class TalkWorkspace : Grid
             mainShown = key;
             if (conversation)
             {
-                mainPane ??= new ConversationPane();
+                mainPane ??= new ConversationPane { Call = callSurface };
                 mainPane.Model = model.MainPane;
                 mainBody.Content = mainPane;
             }
@@ -721,7 +690,7 @@ internal sealed class TalkWorkspace : Grid
         }
         paused.Visibility = Shown(ChatRows.IsPaused(shown));
         sideChats.Label = model.SideChatsLabel;
-        callButton.Visibility = Shown(call.OffersCall && model.MainPane is { ReadOnly: false });
+        callButton.Visibility = Shown(!call.InCall && call.OffersCall && model.MainPane is { ReadOnly: false });
         videoCallButton.Visibility = Shown(callButton.Visibility is Visibility.Visible && call.OffersVideoWith(shown));
         callSurface.ThreadId = model.MainPane?.ThreadId;
         DrawMenu(shown);
@@ -878,9 +847,18 @@ internal sealed class TalkWorkspace : Grid
         railBot.Text = model.Side is SideView.Work ? model.WorkName : shown.Name;
         railTitle.Text = model.SideTitle;
         var callPane = model.Side is SideView.Chat or SideView.New ? model.SidePane : null;
+        sideHead.Visibility = Shown(callPane is not null);
+        if (callPane is not null)
+        {
+            sideHead.BotName = shown.Name;
+            sideHead.Hue = BotIdentity.Hue(shown.Id);
+            sideHead.ImageUrl = model.PictureOf(shown);
+            sideHead.State = callPane.LookState;
+        }
+
         var offersCall = callPane is { ReadOnly: false, Loading: false, LoadFailed: false, Missing: false };
-        sideCallButton.Visibility = Shown(call.OffersCall && offersCall);
-        sideVideoCallButton.Visibility = Shown(call.OffersCall && offersCall && call.OffersVideoWith(shown));
+        sideCallButton.Visibility = Shown(!call.InCall && call.OffersCall && offersCall);
+        sideVideoCallButton.Visibility = Shown(sideCallButton.Visibility is Visibility.Visible && call.OffersVideoWith(shown));
         sideCallSurface.ThreadId = offersCall ? callPane?.ThreadId : null;
 
         // What is beside the conversation is made again for a different bot, and a conversation for a different one.
@@ -905,7 +883,7 @@ internal sealed class TalkWorkspace : Grid
         SideView.Work when model.WorkNotice is { } notice => Body(Empty(notice)),
         SideView.Work => new ConversationPane { Model = model.WorkPane },
         SideView.List => SideChats(shown),
-        _ => new ConversationPane { Model = model.SidePane },
+        _ => new ConversationPane { Call = sideCallSurface, Model = model.SidePane },
     };
 
     private ScreenPanel Screen()
@@ -1093,8 +1071,10 @@ internal sealed class TalkWorkspace : Grid
             return;
         }
 
+        var wide = PhoneNav.FitsBeside(width, ActualHeight);
         var state = (
             width,
+            wide,
             model.CanShowRail,
             model.At,
             model.HasWideRail,
@@ -1113,24 +1093,28 @@ internal sealed class TalkWorkspace : Grid
 
         fitState = state;
 
-        var crewBeside = width >= (double)Styles.Dictionary["DvBreakCrew"];
-        var railBeside = width >= (double)Styles.Dictionary["DvBreakRail"];
-        var rail = model.CanShowRail;
-        var at = model.At;
-        var project = rail && model.OpenProjectId is not null;
-        var showList = !project && (crewBeside || at is "crew");
-        var showMain = !project && (crewBeside ? !rail || railBeside || at is not "side" : at is "main");
-        var showRail = rail && (railBeside || at is "side");
-        var splitCrew = showList && (showMain || showRail);
-        var splitRail = showMain && showRail;
+        var available = width - (wide ? PhoneNav.RailWidth : 0);
         var dividerWidth = Tokens.Number("DvSpace2");
-        var space = width - (splitCrew ? dividerWidth : 0) - (splitRail ? dividerWidth : 0);
         var mainMinimum = (double)Styles.Dictionary["DvConversationMin"];
         var railMinimum = (double)Styles.Dictionary["DvRailMin"];
+        var listMinimum = Tokens.Number("DvColumnMin");
+        var showRail = model.CanShowRail;
+        var project = showRail && model.OpenProjectId is not null;
+        var crewBeside = available >= listMinimum + dividerWidth + mainMinimum;
+        var allFit = width >= (double)Styles.Dictionary["DvBreakRail"]
+            && available >= listMinimum + mainMinimum + railMinimum + 2 * dividerWidth;
+        var showList = !project && (showRail ? allFit : crewBeside || model.At is "crew");
+        var showMain = !project && (showRail ? available >= mainMinimum + dividerWidth + railMinimum
+            : crewBeside || model.At is "main");
+        var splitCrew = showList && showMain;
+        var splitRail = showMain && showRail;
+        dock.Fit(wide, wide || showList || splitRail);
+        dock.ShowWhere(project ? Addresses.Projects : Addresses.Home);
+        var space = available - (splitCrew ? dividerWidth : 0) - (splitRail ? dividerWidth : 0);
         var listDefault = Tokens.Number("DvListWidth");
         var listWidth = splitCrew ? Math.Clamp(preferredCrewWidth ?? listDefault, Tokens.Number("DvColumnMin"),
             space - (showMain ? mainMinimum : railMinimum) - (splitRail ? railMinimum : 0)) : 0;
-        var railDefault = model.HasWideRail ? (space - listDefault) / 2 : Tokens.Number("DvRailWidth");
+        var railDefault = model.HasWideRail ? (space - listWidth) / 2 : Tokens.Number("DvRailWidth");
         var railWidth = splitRail ? Math.Clamp(preferredRailWidth ?? railDefault, railMinimum,
             space - listWidth - mainMinimum) : 0;
 
@@ -1147,17 +1131,6 @@ internal sealed class TalkWorkspace : Grid
         railDividerColumn.Width = new(splitRail ? dividerWidth : 0);
         railColumn.Width = !showRail ? new(0) : splitRail ? new(railWidth) : star;
 
-        // The account takes a row of its own only when the links and the account do not fit in this theme.
-        crewAccount.FitLabel((splitCrew ? listWidth : width) - listFooter.Padding.Left - listFooter.Padding.Right);
-        var compactCrew = splitCrew && !FooterFitsOneRow(listWidth);
-        SetRow(crewAccount, compactCrew ? 1 : 0);
-        SetColumn(crewAccount, compactCrew ? 0 : footerLinks.Length);
-        SetColumnSpan(crewAccount, compactCrew ? footerLinks.Length + 1 : 1);
-        // On its own row the account starts where the links start, so a row of links that fills the column never
-        // pushes it past the edge.
-        crewAccount.HorizontalAlignment = compactCrew ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        listFooter.Visibility = Shown(crewBeside);
-        dock.Visibility = Shown(!crewBeside);
         back.Visibility = Shown(!crewBeside);
         // An open sidebar can leave as little room as a phone. Keep call controls one press away
         // and the side chats in the menu, where they are available at every width.
@@ -1189,16 +1162,6 @@ internal sealed class TalkWorkspace : Grid
             : double.PositiveInfinity;
     }
 
-    private bool FooterFitsOneRow(double listWidth)
-    {
-        var gap = Tokens.Number("DvSpace1");
-        var room = listWidth - listFooter.Padding.Left - listFooter.Padding.Right;
-        FrameworkElement[] parts = [.. footerLinks, crewAccount];
-        var needed = parts.Sum(Wanted) + (gap * (parts.Length - 1));
-
-        return needed <= room;
-    }
-
     private static double VisibleWidth(FrameworkElement part) =>
         part.Visibility is Visibility.Visible ? Wanted(part) : 0;
 
@@ -1212,14 +1175,14 @@ internal sealed class TalkWorkspace : Grid
     {
         var neighborMinimum = (double)Styles.Dictionary[mainBox.Visibility is Visibility.Visible ? "DvConversationMin" : "DvRailMin"];
         var neighborWidth = railDivider.Visibility is Visibility.Visible ? railColumn.Width.Value : 0;
-        var available = ActualWidth - crewDividerColumn.Width.Value - railDividerColumn.Width.Value - neighborWidth;
+        var available = shell.ActualWidth - crewDividerColumn.Width.Value - railDividerColumn.Width.Value - neighborWidth;
         preferredCrewWidth = Math.Clamp(width, Tokens.Number("DvColumnMin"), available - neighborMinimum);
         Fit();
     }
 
     private void ResizeRail(double width)
     {
-        var available = ActualWidth - crewColumn.Width.Value - crewDividerColumn.Width.Value - railDividerColumn.Width.Value;
+        var available = shell.ActualWidth - crewColumn.Width.Value - crewDividerColumn.Width.Value - railDividerColumn.Width.Value;
         preferredRailWidth = Math.Clamp(width, (double)Styles.Dictionary["DvRailMin"], available - (double)Styles.Dictionary["DvConversationMin"]);
         Fit();
     }
@@ -1254,13 +1217,8 @@ internal sealed class TalkWorkspace : Grid
         var line = Tokens.Brush(this, "DvLine");
         listBox.Background = railBox.Background = Tokens.Brush(this, "DvBg1");
         mainHeader.Background = Tokens.Brush(this, "DvBg0");
-        listHeader.BorderBrush = mainHeader.BorderBrush = railHeader.BorderBrush = listFooter.BorderBrush = line;
+        listHeader.BorderBrush = mainHeader.BorderBrush = railHeader.BorderBrush = line;
         railBot.Foreground = Tokens.Brush(this, "DvText3");
-        dock.ShowWhere(Addresses.Home);
-        foreach (var link in footerLinks)
-        {
-            link.ShowWhere(Addresses.Home);
-        }
     }
 
     #endregion

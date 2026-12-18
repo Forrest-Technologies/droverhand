@@ -7,9 +7,8 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
     private const float Grid = 64;
 
-    private const int SmallestSizeWithDetail = 24;
-
-    private const double Dim = 0.35;
+    // Keep the lifted eyes legible at the low point of the thinking breath.
+    private const double Dim = 0.65;
 
     // An outlined visor's edge: its width on the 64 unit grid, and its strength.
     private const float EdgeWidth = 1.6f;
@@ -81,6 +80,11 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
         (look, hue, size, state) = (character, hueStep, edge, doing);
 
+        if (!unchanged)
+        {
+            elapsed.Reset();
+        }
+
         if (Moves(state))
         {
             elapsed.Start();
@@ -117,41 +121,201 @@ internal sealed class AvatarCanvas : SKCanvasElement
     protected override void RenderOverride(SKCanvas canvas, Size area)
     {
         var head = Tokens.Color(this, $"DvHead{hue}").ToRgb();
-        var onHead = Tokens.Color(this, "DvOnHead").ToRgb();
-        var visor = Tokens.Color(this, "DvVisor").ToRgb();
-        var topColor = head.MixWith(visor, 0.78).ToSkia();
-        var markColor = head.MixWith(onHead, 0.40).ToSkia();
-        var showsDetail = size >= SmallestSizeWithDetail;
+        var white = Tokens.Color(this, "DvOnHead").ToRgb();
+        var dark = Tokens.Color(this, "DvVisor").ToRgb();
+        var palette = PortraitColors.From(head, white, dark);
         var geometry = EnsureCompiled();
-
-        canvas.Scale((float)area.Width / Grid);
-        canvas.RotateDegrees(look.Tilt, 32, 36);
-
-        if (showsDetail)
+        canvas.Save();
+        canvas.Scale((float)Math.Min(area.Width, area.Height) / Grid);
+        if (size >= 96)
         {
-            DrawParts(canvas, geometry.Top, topColor, markColor);
+            DrawBody(canvas, palette);
+            canvas.Translate(6.4f, 0);
+            canvas.Scale(0.8f);
+        }
+        else
+        {
+            canvas.Translate(0, 3);
         }
 
-        using (var paint = new SKPaint { Color = head.ToSkia(), IsAntialias = true })
+        canvas.RotateDegrees(look.Tilt, 32, 34);
+        DrawCrown(canvas, geometry, palette);
+        DrawShell(canvas, geometry, palette);
+        DrawVisor(canvas, geometry.VisorBand, palette);
+        canvas.Restore();
+    }
+
+    private void DrawBody(SKCanvas canvas, PortraitColors colors)
+    {
+        using var paint = new SKPaint { Color = colors.Shade, IsAntialias = true };
+        canvas.DrawRoundRect(14, 36, 36, 27, 13, 13, paint);
+        paint.Color = colors.Shell;
+        canvas.DrawRoundRect(19, 43, 26, 19, 8, 8, paint);
+        using var sleeves = SKShader.CreateLinearGradient(
+            new(32, 46), new(32, 60), [colors.Light, colors.Shell], SKShaderTileMode.Clamp);
+        paint.Shader = sleeves;
+        canvas.DrawOval(13, 53, 5, 7, paint);
+        canvas.DrawOval(51, 53, 5, 7, paint);
+        paint.Shader = null;
+        paint.Color = colors.Dark;
+        switch (look.Family)
         {
-            canvas.DrawPath(geometry.Head, paint);
+            case BotFamily.Beacon:
+                paint.Color = colors.Shade;
+                canvas.DrawRoundRect(16, 41, 32, 10, 5, 5, paint);
+                paint.Color = colors.Dark;
+                canvas.DrawCircle(32, 51, 6, paint);
+                paint.Color = colors.Light;
+                canvas.DrawCircle(32, 51, 4.5f, paint);
+                paint.Color = colors.Shade;
+                using (var needle = SKPath.ParseSvgPathData("M34 47L33 52L30 55L31 50Z"))
+                {
+                    canvas.DrawPath(needle, paint);
+                }
+                break;
+            case BotFamily.Fox:
+                paint.StrokeWidth = 2;
+                canvas.DrawLine(21, 43, 26, 54, paint);
+                canvas.DrawLine(43, 43, 38, 54, paint);
+                canvas.DrawRoundRect(19, 50, 26, 9, 4, 4, paint);
+                DrawLens(canvas, 25, colors, paint);
+                DrawLens(canvas, 39, colors, paint);
+                break;
+            case BotFamily.Sprout:
+                DrawBookPage(canvas, colors, paint);
+                canvas.Save();
+                canvas.Scale(-1, 1, 32, 0);
+                DrawBookPage(canvas, colors, paint);
+                canvas.Restore();
+                break;
+            case BotFamily.Orbit:
+                canvas.DrawRoundRect(22, 48, 20, 9, 4, 4, paint);
+                paint.Color = colors.Shell;
+                canvas.DrawCircle(28, 52.5f, 1.5f, paint);
+                canvas.DrawCircle(32, 52.5f, 1.5f, paint);
+                canvas.DrawCircle(36, 52.5f, 1.5f, paint);
+                break;
+        }
+    }
+
+    private static void DrawLens(SKCanvas canvas, float x, PortraitColors colors, SKPaint paint)
+    {
+        paint.Color = colors.Dark;
+        canvas.DrawCircle(x, 55, 6, paint);
+        paint.Color = colors.Shell;
+        canvas.DrawCircle(x, 55, 4.5f, paint);
+        paint.Color = colors.Shade;
+        canvas.DrawCircle(x, 55, 3.5f, paint);
+        paint.Color = colors.White;
+        canvas.DrawCircle(x - 1, 54, 1.3f, paint);
+    }
+
+    private static void DrawBookPage(SKCanvas canvas, PortraitColors colors, SKPaint paint)
+    {
+        canvas.Save();
+        canvas.Translate(32, 50);
+        canvas.Skew(0, 0.22f);
+        paint.Color = colors.Shade;
+        canvas.DrawRoundRect(-15, 0, 15, 13, 1, 1, paint);
+        paint.Color = colors.White;
+        canvas.DrawRoundRect(-14, -1, 13.7f, 12, 1, 1, paint);
+        paint.Color = colors.Shell;
+        canvas.DrawRect(-11, 2, 8, 1, paint);
+        canvas.DrawRect(-11, 5, 6, 1, paint);
+        canvas.Restore();
+        paint.Color = colors.Light;
+        canvas.DrawCircle(17, 55, 4, paint);
+    }
+
+    private void DrawCrown(SKCanvas canvas, CompiledLook geometry, PortraitColors colors)
+    {
+        var crown = look.Family is BotFamily.Sprout
+            ? PortraitColors.ShellColor(Tokens.Color(this, "DvHead5").ToRgb()).ToSkia()
+            : colors.Shell;
+        using var paint = new SKPaint { IsAntialias = true, StrokeCap = SKStrokeCap.Round };
+        foreach (var part in geometry.Top)
+        {
+            paint.Style = SKPaintStyle.Fill;
+            paint.Color = crown;
+            switch (part.Class)
+            {
+                case "stem":
+                    paint.Style = SKPaintStyle.Stroke;
+                    paint.StrokeWidth = size <= 32 ? 4 : 3;
+                    paint.Color = colors.Shade;
+                    break;
+                case "shade":
+                    paint.Color = colors.Shade;
+                    break;
+                case "vein":
+                case "glint":
+                case "shine":
+                    if (size <= 32)
+                    {
+                        continue;
+                    }
+
+                    paint.Style = part.Class == "shine" ? SKPaintStyle.Fill : SKPaintStyle.Stroke;
+                    paint.Color = part.Class == "vein" ? colors.Shade : colors.White;
+                    paint.StrokeWidth = 1.6f;
+                    break;
+            }
+
+            canvas.DrawPath(part.Path, paint);
+        }
+    }
+
+    private void DrawShell(SKCanvas canvas, CompiledLook geometry, PortraitColors colors)
+    {
+        using var paint = new SKPaint { Color = colors.Shade, IsAntialias = true };
+        if (look.Family is not BotFamily.Fox)
+        {
+            canvas.DrawRoundRect(1, 27, 11, 16, 5, 5, paint);
+            canvas.DrawRoundRect(52, 27, 11, 16, 5, 5, paint);
+            paint.Color = colors.Light;
+            canvas.DrawRoundRect(2, 30, 3, 9, 1.5f, 1.5f, paint);
+            canvas.DrawRoundRect(59, 30, 3, 9, 1.5f, 1.5f, paint);
         }
 
+        paint.Color = colors.Shade;
+        canvas.Save();
+        canvas.Translate(0, 1.8f);
+        canvas.DrawPath(geometry.Head, paint);
+        canvas.Restore();
+        using var shell = SKShader.CreateLinearGradient(
+            new(30, 12), new(34, 54), [colors.Light, colors.Shell, colors.Shell], SKShaderTileMode.Clamp);
+        paint.Shader = shell;
+        canvas.DrawPath(geometry.Head, paint);
+        paint.Shader = null;
         canvas.Save();
         canvas.ClipPath(geometry.Head, SKClipOperation.Intersect, antialias: true);
-        var facetAlpha = (byte)Math.Round(Tokens.Number("DvCharacterFacet") * byte.MaxValue);
-        using (var facet = new SKPaint { Color = onHead.ToSkia().WithAlpha(facetAlpha) })
+        paint.Color = colors.White;
+        if (look.WhiteCap)
         {
-            canvas.DrawRect(0, 0, Grid / 2, Grid, facet);
+            canvas.DrawOval(32, 13, 24, 12, paint);
+        }
+        else if (look.WhiteChin)
+        {
+            canvas.DrawOval(32, 54, 23, 12, paint);
         }
 
-        if (showsDetail)
+        if (size >= 48)
         {
-            DrawParts(canvas, geometry.Mark, markColor, markColor);
+            paint.Color = look.WhiteCap ? colors.Shell : colors.White;
+            paint.StrokeWidth = (float)Tokens.Number("DvCharacterLine") * 0.72f;
+            paint.StrokeCap = SKStrokeCap.Round;
+            foreach (var part in geometry.Mark)
+            {
+                paint.Style = part.Class == "glint" ? SKPaintStyle.Stroke : SKPaintStyle.Fill;
+                canvas.DrawPath(part.Path, paint);
+            }
         }
 
         canvas.Restore();
-        DrawVisor(canvas, geometry, visor.ToSkia());
+        paint.Style = SKPaintStyle.Stroke;
+        paint.StrokeWidth = 3;
+        paint.Color = colors.Shade;
+        canvas.DrawPath(geometry.VisorBand, paint);
     }
 
     private CompiledLook EnsureCompiled()
@@ -178,87 +342,116 @@ internal sealed class AvatarCanvas : SKCanvasElement
         compiled = null;
     }
 
-    // A part drawn as a line takes its color as a stroke; a dot on a top takes the lighter color.
-    private static void DrawParts(SKCanvas canvas, IReadOnlyList<CompiledPart> parts, SKColor color, SKColor dotColor)
-    {
-        foreach (var part in parts)
-        {
-            switch (part.Class)
-            {
-                case "dv-character-line":
-                    using (var stroke = new SKPaint
-                    {
-                        Style = SKPaintStyle.Stroke,
-                        Color = color,
-                        StrokeWidth = (float)Tokens.Number("DvCharacterLine"),
-                        StrokeCap = SKStrokeCap.Round,
-                        StrokeJoin = SKStrokeJoin.Round,
-                        IsAntialias = true,
-                    })
-                    {
-                        canvas.DrawPath(part.Path, stroke);
-                    }
-
-                    break;
-                case "dv-character-dot":
-                    using (var dot = new SKPaint { Style = SKPaintStyle.Fill, Color = dotColor, IsAntialias = true })
-                    {
-                        canvas.DrawPath(part.Path, dot);
-                    }
-
-                    break;
-                default:
-                    using (var fill = new SKPaint { Style = SKPaintStyle.Fill, Color = color, IsAntialias = true })
-                    {
-                        canvas.DrawPath(part.Path, fill);
-                    }
-
-                    break;
-            }
-        }
-    }
-
-    private void DrawVisor(SKCanvas canvas, CompiledLook geometry, SKColor dark)
+    private void DrawVisor(SKCanvas canvas, SKPath band, PortraitColors colors)
     {
         canvas.Save();
-        canvas.ClipPath(geometry.InnerHead, SKClipOperation.Intersect, antialias: true);
-        canvas.ClipPath(geometry.VisorBand, SKClipOperation.Intersect, antialias: true);
-        canvas.DrawColor(dark);
-
+        canvas.ClipPath(band, SKClipOperation.Intersect, antialias: true);
         var lit = Tokens.Color(this, "DvVisorLit").ToSkia();
+        var ink = colors.Dark;
         switch (state)
         {
             case AvatarState.Thinking:
+                canvas.DrawColor(colors.Shade);
                 canvas.DrawColor(lit.WithAlpha((byte)(255 * Breath())), SKBlendMode.SrcOver);
                 break;
+            case AvatarState.Talking:
             case AvatarState.Writing:
-                canvas.DrawColor(lit, SKBlendMode.SrcOver);
+                canvas.DrawColor(lit);
                 break;
             case AvatarState.Tool:
+                canvas.DrawColor(colors.Dark);
                 canvas.DrawColor(lit.WithAlpha(DimmedAlpha), SKBlendMode.SrcOver);
-                using (var bar = new SKPaint { Color = Tokens.Color(this, "DvOnHead").ToSkia() })
+                using (var bar = new SKPaint { Color = colors.White })
                 {
                     canvas.DrawRect(Sweep(), 0, SweepWidth, Grid, bar);
                 }
 
                 break;
             case AvatarState.Failed:
-                canvas.DrawColor(Tokens.Color(this, "DvVisorFailed").ToSkia(), SKBlendMode.SrcOver);
+                canvas.DrawColor(Tokens.Color(this, "DvVisorFailed").ToSkia());
+                break;
+            default:
+                canvas.DrawColor(colors.Dark);
+                if (size >= 48)
+                {
+                    using var glass = SKShader.CreateLinearGradient(
+                        new(32, 20), new(32, 46), [colors.Reflection, colors.Dark], SKShaderTileMode.Clamp);
+                    using var shine = new SKPaint { Shader = glass, IsAntialias = true };
+                    canvas.DrawPath(band, shine);
+                    shine.Shader = null;
+                    shine.Color = colors.White.WithAlpha(35);
+                    canvas.DrawOval(26, 23, 13, 3, shine);
+                }
+
+                ink = state is AvatarState.Listening ? lit : colors.Eyes;
                 break;
         }
 
+        DrawExpression(canvas, ink);
         if (ThemeTokens.Current.Characters.Visor is VisorStyle.Outlined)
         {
-            DrawEdge(canvas, geometry.VisorBand);
+            DrawEdge(canvas, band);
         }
 
         canvas.Restore();
     }
 
+    private void DrawExpression(SKCanvas canvas, SKColor ink)
+    {
+        using var paint = new SKPaint
+        {
+            Color = ink,
+            IsAntialias = true,
+            StrokeCap = SKStrokeCap.Round,
+            StrokeWidth = size <= 32 ? 4 : (float)Tokens.Number("DvCharacterLine"),
+        };
+        var rest = state is AvatarState.Rest or AvatarState.Talking;
+        var eyes = rest ? look.Eyes : BotEyes.Round;
+        var y = state is AvatarState.Thinking or AvatarState.Talking ? 31.5f : 34;
+        var closed = state is AvatarState.Idle or AvatarState.Failed or AvatarState.Sorry;
+        var smile = eyes is BotEyes.Smiling or BotEyes.Winking || state is AvatarState.Excited;
+        var raised = eyes is BotEyes.Curious || state is AvatarState.Curious;
+        DrawEye(canvas, paint, 32 - look.EyeSpacing, y, closed, smile);
+        DrawEye(canvas, paint, 32 + look.EyeSpacing, raised ? y - 2.5f : y,
+            closed || state is AvatarState.Waiting || eyes is BotEyes.Winking, eyes is not BotEyes.Winking && smile);
+
+        paint.Style = SKPaintStyle.Stroke;
+        if (state is AvatarState.Talking)
+        {
+            paint.StrokeWidth = 2;
+            canvas.DrawLine(28, 39, 28, 41, paint);
+            canvas.DrawLine(32, 37, 32, 42, paint);
+            canvas.DrawLine(36, 39, 36, 41, paint);
+        }
+        else if (size >= 48 && rest)
+        {
+            paint.StrokeWidth = 1.7f;
+            canvas.DrawArc(new(29, 36, 35, 41), 20, 140, false, paint);
+        }
+    }
+
+    private void DrawEye(SKCanvas canvas, SKPaint paint, float x, float y, bool closed, bool smile)
+    {
+        paint.Style = SKPaintStyle.Stroke;
+        if (closed)
+        {
+            canvas.DrawLine(x - 3, y, x + 3, y, paint);
+        }
+        else if (smile)
+        {
+            canvas.DrawArc(new(x - 3.6f, y - 2, x + 3.6f, y + 5), 185, 170, false, paint);
+        }
+        else
+        {
+            paint.Style = SKPaintStyle.Fill;
+            canvas.DrawOval(x, y, size <= 32 ? 3.4f : 2.6f, state is AvatarState.Listening ? 6 : 4.3f, paint);
+        }
+    }
+
     // A theme without bloom draws the visor's edge so it reads without light: lit while the bot works, pale at rest.
     private void DrawEdge(SKCanvas canvas, SKPath band)
     {
-        var working = state is AvatarState.Thinking or AvatarState.Writing or AvatarState.Tool;
+        var working = state is AvatarState.Thinking or AvatarState.Writing or AvatarState.Talking or AvatarState.Tool;
         var edge = Tokens.Color(this, working ? "DvVisorLit" : "DvOnHead").ToSkia();
         using var stroke = new SKPaint
         {
@@ -304,6 +497,24 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
     #region Nested Types
 
+    private readonly record struct PortraitColors(
+        SKColor Shade, SKColor Shell, SKColor Light, SKColor White, SKColor Dark, SKColor Eyes, SKColor Reflection)
+    {
+        public static Rgb ShellColor(Rgb head)
+        {
+            var (lightness, chroma, angle) = head.ToOklch();
+            return Rgb.FromOklch(lightness + 0.26, chroma * 1.75, angle);
+        }
+
+        public static PortraitColors From(Rgb head, Rgb white, Rgb dark)
+        {
+            var shell = ShellColor(head);
+            var light = shell.MixWith(white, 0.53 - ThemeTokens.Current.Characters.Facet);
+            return new(head.ToSkia(), shell.ToSkia(), light.ToSkia(), white.ToSkia(), dark.ToSkia(),
+                shell.MixWith(white, 0.72).ToSkia(), dark.MixWith(head, 0.62).ToSkia());
+        }
+    }
+
     private sealed record CompiledPart(SKPath Path, string? Class);
 
     private sealed class CompiledLook : IDisposable
@@ -313,11 +524,10 @@ internal sealed class AvatarCanvas : SKCanvasElement
         private CompiledLook(
             BotLook look,
             SKPath head,
-            SKPath innerHead,
             SKPath visorBand,
             IReadOnlyList<CompiledPart> top,
             IReadOnlyList<CompiledPart> mark) =>
-            (Look, Head, InnerHead, VisorBand, Top, Mark) = (look, head, innerHead, visorBand, top, mark);
+            (Look, Head, VisorBand, Top, Mark) = (look, head, visorBand, top, mark);
 
         #endregion
 
@@ -326,8 +536,6 @@ internal sealed class AvatarCanvas : SKCanvasElement
         public BotLook Look { get; }
 
         public SKPath Head { get; }
-
-        public SKPath InnerHead { get; }
 
         public SKPath VisorBand { get; }
 
@@ -342,18 +550,15 @@ internal sealed class AvatarCanvas : SKCanvasElement
         public static CompiledLook From(BotLook look)
         {
             var head = SKPath.ParseSvgPathData(look.Head);
-            var inner = new SKPath(head);
-            inner.Transform(SKMatrix.CreateScale(0.8f, 0.8f, 32, 32));
             var band = ShapePainter.Outline(SvgParts.Read(look.Visor));
             var top = CompileParts(look.Top);
             var mark = CompileParts(look.Mark);
-            return new(look, head, inner, band, top, mark);
+            return new(look, head, band, top, mark);
         }
 
         public void Dispose()
         {
             Head.Dispose();
-            InnerHead.Dispose();
             VisorBand.Dispose();
 
             foreach (var part in Top)

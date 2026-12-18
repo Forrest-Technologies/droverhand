@@ -1,0 +1,191 @@
+{
+  "format": 1,
+  "id": "daybreak",
+  "name": "Daybreak",
+  "intent": "Deep navy, clear blue actions and bright bot colors.",
+  "group": "professional",
+  "firstMode": "dark",
+  "suits": [],
+  "type": {
+    "interface": "inter",
+    "machine": "jetbrains-mono",
+    "reading": null,
+    "headings": "interface",
+    "machineNumerals": false,
+    "scale": [
+      12,
+      14,
+      16,
+      18,
+      22,
+      30
+    ],
+    "weights": {
+      "body": 400,
+      "label": 600,
+      "heading": 700
+    },
+    "leading": {
+      "text": 1.5,
+      "heading": 1.25
+    },
+    "tracking": 0,
+    "headingTracking": -0.015,
+    "measure": 66
+  },
+  "density": {
+    "spacing": 1.05,
+    "control": {
+      "pointer": 38,
+      "touch": 44
+    },
+    "row": {
+      "pointer": 44,
+      "touch": 48
+    },
+    "composerLines": 6
+  },
+  "shape": {
+    "corners": "rounded",
+    "cut": {
+      "control": 0,
+      "frame": 0
+    },
+    "registration": false,
+    "radius": {
+      "control": 8,
+      "card": 16,
+      "sheet": 24
+    },
+    "line": 1,
+    "iconStroke": 2
+  },
+  "surfaces": {
+    "levels": 2,
+    "yard": {
+      "texture": "none",
+      "strength": 0,
+      "step": 16
+    },
+    "conversation": "bubbles"
+  },
+  "motion": {
+    "scale": 1,
+    "bloom": 4,
+    "breath": 2400,
+    "travel": 1200,
+    "live": "loop",
+    "travelLine": 2
+  },
+  "characters": {
+    "head": {
+      "lightness": 0.5,
+      "chroma": 0.08
+    },
+    "facet": 0.12,
+    "line": 2.5,
+    "visor": "band"
+  },
+  "dark": {
+    "hues": {
+      "lightness": 0.78,
+      "chroma": 0.1
+    },
+    "color": {
+      "bg-0": "#0B1022",
+      "bg-1": "#10172C",
+      "bg-2": "#18213A",
+      "bg-3": "#202D4A",
+      "line": "#2A3551",
+      "text": "#F5F7FF",
+      "text-2": "#C1CFE9",
+      "text-3": "#A0AFCC",
+      "ember": "#98BAFF",
+      "ion": "#00E5FF",
+      "violet": "#E0A4FF",
+      "ok": "#68DDBD",
+      "warn": "#FFC37E",
+      "danger": "#FF969F",
+      "on-accent": "#0B1022",
+      "hue-0": "#ED9CB5",
+      "hue-1": "#F19F91",
+      "hue-2": "#E7A875",
+      "hue-3": "#D0B56A",
+      "hue-4": "#AFC177",
+      "hue-5": "#88CA95",
+      "hue-6": "#66CCBA",
+      "hue-7": "#5FC9DB",
+      "hue-8": "#79C0F1",
+      "hue-9": "#9EB5F8",
+      "hue-10": "#C1A9EE",
+      "hue-11": "#DCA0D6",
+      "head-0": "#884F61",
+      "head-1": "#8B5148",
+      "head-2": "#855831",
+      "head-3": "#756127",
+      "head-4": "#5D6A33",
+      "head-5": "#3F704B",
+      "head-6": "#1F7265",
+      "head-7": "#176F7C",
+      "head-8": "#34698C",
+      "head-9": "#516191",
+      "head-10": "#6A588A",
+      "head-11": "#7D5279",
+      "on-head": "#F5F6F7",
+      "visor": "#030716",
+      "visor-lit": "#00E5FF",
+      "visor-failed": "#FFB8B8"
+    }
+  },
+  "light": {
+    "hues": {
+      "lightness": 0.485,
+      "chroma": 0.12
+    },
+    "color": {
+      "bg-0": "#FFFFFF",
+      "bg-1": "#F4F7FE",
+      "bg-2": "#EDF2FC",
+      "bg-3": "#E5ECFA",
+      "line": "#D5DFF0",
+      "text": "#0B1022",
+      "text-2": "#40516B",
+      "text-3": "#53617B",
+      "ember": "#2858CD",
+      "ion": "#006A7A",
+      "violet": "#9434BC",
+      "ok": "#00664C",
+      "warn": "#88460A",
+      "danger": "#B62B49",
+      "on-accent": "#FFFFFF",
+      "hue-0": "#933D5C",
+      "hue-1": "#974034",
+      "hue-2": "#8C4C00",
+      "hue-3": "#755C00",
+      "hue-4": "#576800",
+      "hue-5": "#1B7138",
+      "hue-6": "#006F61",
+      "hue-7": "#006B79",
+      "hue-8": "#006697",
+      "hue-9": "#4559A2",
+      "hue-10": "#6A4D98",
+      "hue-11": "#84437F",
+      "head-0": "#884F61",
+      "head-1": "#8B5148",
+      "head-2": "#855831",
+      "head-3": "#756127",
+      "head-4": "#5D6A33",
+      "head-5": "#3F704B",
+      "head-6": "#1F7265",
+      "head-7": "#176F7C",
+      "head-8": "#34698C",
+      "head-9": "#516191",
+      "head-10": "#6A588A",
+      "head-11": "#7D5279",
+      "on-head": "#F5F6F7",
+      "visor": "#030716",
+      "visor-lit": "#00E5FF",
+      "visor-failed": "#FFB8B8"
+    }
+  }
+}

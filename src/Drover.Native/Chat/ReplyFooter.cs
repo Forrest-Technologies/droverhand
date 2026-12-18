@@ -10,15 +10,22 @@ public sealed class ReplyFooter : Grid
 {
     #region Private Fields
 
-    private readonly FlowPanel line = new() { Gap = ActionGap };
+    private readonly FlowPanel line = new() { Gap = 0 };
 
-    private readonly CopyButton copy = new() { Label = CopyLabel, Ink = "DvText2", VerticalAlignment = VerticalAlignment.Center };
+    private readonly CopyButton copy = new()
+    {
+        Label = CopyLabel,
+        IconSize = (int)Tokens.Number("DvIcon16"),
+        Ink = "DvText3",
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     private readonly IconButton readAloud = new()
     {
         Icon = IconName.Speaker,
         Label = VoiceWords.ReadAloud,
-        Ink = "DvText2",
+        IconSize = (int)Tokens.Number("DvIcon16"),
+        Ink = "DvText3",
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
@@ -29,7 +36,8 @@ public sealed class ReplyFooter : Grid
     {
         Icon = IconName.Regenerate,
         Label = ChatRows.RegenerateLabel,
-        Ink = "DvText2",
+        IconSize = (int)Tokens.Number("DvIcon16"),
+        Ink = "DvText3",
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
@@ -41,7 +49,8 @@ public sealed class ReplyFooter : Grid
     {
         Icon = IconName.Info,
         Label = ReplyUsageViewModel.Label,
-        Ink = "DvText2",
+        IconSize = (int)Tokens.Number("DvIcon16"),
+        Ink = "DvText3",
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
@@ -86,9 +95,6 @@ public sealed class ReplyFooter : Grid
 
     #region Properties
 
-    // Full touch targets already have room around the mark. Extra gaps can force the time onto a row by itself.
-    internal static double ActionGap => Targets.IsCoarse ? 0 : Tokens.Number("DvSpace1");
-
     /// <summary>What the reply used, and the model that wrote it. Without it the line offers no usage.</summary>
     public ReplyUsageViewModel? Model
     {
@@ -101,6 +107,10 @@ public sealed class ReplyFooter : Grid
 
     /// <summary>Raised when that popover has closed.</summary>
     public event Action? UsageClosed;
+
+    internal event Action? ReadingChanged;
+
+    internal bool Reading => readable is { } id && reader.IsReading(id);
 
     /// <summary>True when the line holds anything to use, so the reply shows it.</summary>
     public bool HasAny =>
@@ -164,10 +174,11 @@ public sealed class ReplyFooter : Grid
     private void ShowReadAloud()
     {
         var offered = readable is not null && reader.Shows;
-        var reading = readable is { } id && reader.IsReading(id);
+        var reading = Reading;
         readAloud.Visibility = offered ? Visibility.Visible : Visibility.Collapsed;
         readAloud.Icon = reading ? IconName.Stop : IconName.Speaker;
         readAloud.Label = reading ? VoiceWords.StopReading : VoiceWords.ReadAloud;
+        ReadingChanged?.Invoke();
     }
 
     private async Task Read()

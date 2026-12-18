@@ -68,7 +68,7 @@ public static class BotLookState
 
     public static string? RingToken(AvatarState state) => state switch
     {
-        AvatarState.Thinking or AvatarState.Writing => "DvIon",
+        AvatarState.Thinking or AvatarState.Writing or AvatarState.Talking => "DvIon",
         AvatarState.Tool => "DvEmber",
         AvatarState.Waiting => "DvWarn",
         AvatarState.Failed => "DvDanger",
@@ -87,6 +87,7 @@ public static class BotLookState
         AvatarState.Waiting => ", waiting",
         AvatarState.Idle => ", idle",
         AvatarState.Failed => ", failed",
+        AvatarState.Listening => ", listening",
         AvatarState.Talking => ", talking",
         AvatarState.Yes => ", nodding",
         AvatarState.No => ", shaking its head",

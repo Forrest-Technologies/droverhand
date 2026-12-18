@@ -909,6 +909,28 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
     #region Access
 
     [Fact]
+    public async Task Only_editors_receive_the_saved_purpose_in_the_crew_list()
+    {
+        var alice = await SeedPerson("alice");
+        var member = await SeedMember(alice.SpaceId, "member", MembershipRole.Member);
+        var admin = await SeedMember(alice.SpaceId, "admin", MembershipRole.Admin);
+        var owner = await SignIn(alice);
+        var bot = await CreateBot(owner, alice.SpaceId);
+        var path = $"{Space(alice.SpaceId)}/bots";
+        var edit = Nothing() with { DescriptionForBots = "Sample team lead" };
+        await PutFor<BotDetail>(owner, $"{path}/{bot.Id}/definition", edit);
+
+        var asAdmin = await SignIn(admin.Email, admin.Password);
+        var asMember = await SignIn(member.Email, member.Password);
+        (await GetFor<List<BotSummary>>(owner, path))
+            .Single(row => row.Id == bot.Id).Purpose.Should().Be("Sample team lead");
+        (await GetFor<List<BotSummary>>(asAdmin, path))
+            .Single(row => row.Id == bot.Id).Purpose.Should().Be("Sample team lead");
+        (await GetFor<List<BotSummary>>(asMember, path))
+            .Single(row => row.Id == bot.Id).Purpose.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Only_owners_and_admins_reach_the_editor_and_another_space_sees_nothing()
     {
         var alice = await SeedPerson("alice");

@@ -2,7 +2,7 @@
 
 The one-page version of this section, written for anyone building a screen, is [`/DESIGN.md`](../../DESIGN.md). It also holds the list of habits DroverHand's interface never falls into and which of them the build checks.
 
-The default look is Front Office (see [Themes](#themes)). **Night Yard** was the first look, stays in the app, and is what the token sections below describe. A dark workspace, calm at rest, where the bots are the lit things. Human intent is warm, bot activity is cool, and nothing glows unless it is doing something. What is working is turned up: it carries light (bloom), not only color. The owner chose this charged look over a flat one on 2026-11-12.
+The default look is Daybreak (see [Themes](#themes)). **Night Yard** was the first look, stays in the app, and is what the token sections below describe. A dark workspace, calm at rest, where the bots are the lit things. Human intent is warm, bot activity is cool, and nothing glows unless it is doing something. What is working is turned up: it carries light (bloom), not only color. The owner chose this charged look over a flat one on 2026-11-12.
 
 The design starts with what the person needs to do on the screen. Use real DroverHand content and review the rendered result before and after a change. Revise the palette, typography, borders, or layout when the current choices obscure information or the next action. Use shared tokens, check the affected themes and screen widths, and record the decision here when it affects the design system.
 
@@ -70,7 +70,7 @@ Every text and status color clears 4.5:1 on every surface in both themes. `--dv-
 
 ### Bot identity color
 
-Each bot gets a hue derived from its id, carried by the head of its character (`--dv-head-0` to `--dv-head-11`, the same in both themes, each clearing 3:1 against the visor at rest, lit, and failed; a test recomputes it) and used as its lane color in the activity view and tree. The hue is picked from twelve fixed steps, `--dv-hue-0` to `--dv-hue-11`, thirty degrees apart at one lightness and chroma per theme, and every step clears 4.5:1 on every surface (7.1 or higher in dark, 4.6 or higher in light). Color is never the only signal: the bot's name or initials always accompany it.
+Each bot gets a hue derived from its id, carried by the shaded edge of its shell (`--dv-head-0` to `--dv-head-11`, the same in both themes, each clearing 3:1 against the visor at rest, lit, and failed; a test recomputes it) and used as its lane color in the activity view and tree. The hue is picked from twelve fixed steps, `--dv-hue-0` to `--dv-hue-11`, thirty degrees apart at one lightness and chroma per theme, and every step clears 4.5:1 on every surface (7.1 or higher in dark, 4.6 or higher in light). Color is never the only signal: the bot's name or initials always accompany it.
 
 ### Type
 
@@ -96,7 +96,9 @@ Both fonts are bundled (SIL OFL 1.1). Nothing loads from a third-party host, whi
 
 A control’s painted surface and its hit target may differ. Touch buttons leave one spacing step clear at the top and bottom of the target. The whole button responds, including those strips. Button labels use the theme’s label size. A multi-line label increases the target height. A switch fills the track in the on position. A row centers its labels and times with adjacent controls and wraps whole items. When the words of a segmented choice no longer fit side by side, the same radio buttons stack in order with one tab stop.
 
-The workspace grows to 864 px. Prose keeps the theme’s reading measure. A dock replaces the entire workspace bar below 900 px or when the navigation no longer fits. List rows give optional icons and menus only the space they use. The item name and supporting text share a single link. A badge drops below them before it crowds the name.
+The workspace grows to 864 px. Prose keeps the theme’s reading measure. Chats, Projects, Crew, Connections and Settings stay in that order. They sit on the left from 900 px when all five fit vertically and below the workspace otherwise. On phones, Back returns from a conversation to the list and dock. Details take the full screen until the conversation fits beside them. At 1200 px the list can stay alongside both. List rows give optional icons and menus only the space they use. The item name and supporting text share a single link. A badge drops below them before it crowds the name.
+
+Connections and Settings open the same searchable sheet from separate destinations. Keep the section titles quieter than the actions. Group related rows on one surface with the full row as the target. The current theme identifies Appearance. Describe what each connection manages without implying that any provider is connected. Settings searches the connection rows too, with the same role and platform checks. Down from the search field moves to the first result.
 
 In Model connections a person identifies a model by its display name. A distinct machine ID takes one trimmed line. Availability, picture support and the edit action have separate positions. A catalog over ten entries adds search by name or ID and pages of ten. The current filter stays while the person checks settings.
 
@@ -125,7 +127,7 @@ The dark values sit on `:root` and on any element marked `data-theme="dark"`; th
 
 ## Themes
 
-The look is a family of named themes ([ADR 0020](../adr/0020-a-family-of-themes.md)). A theme has a dark and a light mode, a black mode worked out from the dark one, and sets seven token groups. Front Office is the default ([ADR 0021](../adr/0021-front-office-black-and-accents.md)); pictures taken before it show Night Yard. Night Yard, described above, was the first look and stays in the app; every value in this file above this section is Night Yard's, and the token files hold them.
+The look is a family of named themes ([ADR 0020](../adr/0020-a-family-of-themes.md)). A theme has a dark and a light mode, a black mode worked out from the dark one, and sets seven token groups. Daybreak is the default ([ADR 0053](../adr/0053-daybreak-default.md)). Night Yard, described above, was the first look and stays in the app; every value in this file above this section is Night Yard's, and the token files hold them.
 
 ### The invariants
 
@@ -151,9 +153,15 @@ A look that needs to break one is not a theme. It is a change to `DESIGN.md` wit
 | Shape | Corner language (`faceted`, `square`, `ticked`, `rounded`), cut or tick sizes, registration marks, radii, line weight, icon stroke | Line 1 or 2; the shape class is the only place corners are drawn |
 | Surfaces | Surface levels (2 or 3), yard texture (`dots`, `lines`, `grid`, `none`), its strength and step, and how a conversation is laid out (`document` or `bubbles`) | Depth by surface and line only; text reads at 4.5:1 on a person's bubble |
 | Motion | Duration scale, bloom, breath and travel cycles, how a live state shows (`loop` or `fade`), the weight of a trail tick | Scale 0.8 to 1.3 over 120, 220 and 420 ms; bloom 0 to 8; cycles 0.8 to 1.3 times 2600 and 1300 ms |
-| Characters | Head lightness and chroma, facet highlight, part line weight, visor style (`band`, or `outlined` for themes without bloom) | Parts and stored look never change |
+| Characters | Head lightness and chroma, shell highlight, part line weight, visor style (`band`, or `outlined` for themes without bloom) | Parts and stored look never change |
 
-### Front Office, the default
+### Daybreak, the default
+
+Daybreak uses the brand kit’s navy and white canvases. Blue marks human intent, cyan marks activity, and violet marks delegation. Contrast and hue separation determine the shades for each mode. The default follows the bubble layout. Saved themes and explicit conversation layouts take precedence.
+
+Inter uses a 16 px base with 600 labels and 700 headings. Spacing scales by 1.05, icons use a 2 px stroke and the three radii are 8, 16 and 24 px. Live states use a 2400 ms breath and 1200 ms travel with the usual reduced-motion equivalents. The [contrast report](../design/themes/contrast.md) covers all three modes.
+
+### Front Office
 
 Front Office is in the `professional` group: neutral surfaces and round, quiet shapes, for work done in front of other people. Dark first.
 
@@ -178,7 +186,7 @@ Neither is stored in a theme file; both are worked out, and the gates run over w
 
 ### Built-in themes
 
-The seven themes of ADR 0020 are in the `expressive` group. Front Office is the one theme in the `professional` group so far.
+The seven themes of ADR 0020 are in the `expressive` group. Daybreak and Front Office belong to the `professional` group.
 
 | Theme | Intent | What makes it different |
 | --- | --- | --- |
@@ -259,7 +267,7 @@ A theme is one JSON file, `src/Drover.Presentation/Theme/Themes/{id}.json`. The 
 | `motion.live` | `loop` or `fade` | `fade`: thinking and a running tool show as one fade to a still state, said in words, never a loop |
 | `motion.travelLine` | integer | 2 or 3 px: the width of a tick on the trail. The name is kept so theme files written before ADR 0030 still read |
 | `characters.head.lightness`, `.chroma` | numbers | OKLCH of the twelve heads: lightness 0.4 to 0.6, chroma 0.04 to 0.12; the heads in `color` are these at hues 0, 30, ... 330 |
-| `characters.facet` | number | 0 to 0.15: the light face drawn on the head's left half |
+| `characters.facet` | number | 0 to 0.15, subtracted from the white blend at the top of the shell |
 | `characters.line` | number | 2 to 3.5 on the 64 unit grid |
 | `characters.visor` | `band` or `outlined` | `outlined` draws the visor's edge so it reads without bloom |
 | `dark`, `light` | objects | One per mode, each `{ "hues": { "lightness", "chroma" }, "color": { ... } }` |
@@ -286,8 +294,10 @@ A new theme is a new file in that folder that passes the checks. A theme that sh
 4. **Reduced motion is respected.** Under `prefers-reduced-motion: reduce`, sweep, pulse and typing animations are replaced by an instant state change plus a static indicator: a lit visor and live edge for thinking, a "running" label and a lit tick for tools, a highlighted connector for delegation. No information is lost.
 5. **Layout does not jump.** Streaming text grows downward in a container that keeps the scroll position pinned only while the user is at the bottom.
 
+The character seed selects a family, shell, visor, crown, marking, tilt and eye spacing, with round, smiling, curious or winking eyes. Keep the eyes visible at every size. Thinking looks up, writing holds the gaze steady and the tool sweep passes behind the eyes. Waiting closes one eye, idle closes both and failure adds the failure color. Listening opens both eyes wide. Speaking adds a static speech mark below the eyes. A reply being read aloud shows that mark only on its own portrait and only while the reply has no live work or decision pending. The accessible name includes the state.
+
 A bot with a picture has no visor. While it works, the picture has a static ring in the state color and the state
-remains in words; at rest there is no ring. If the picture fails to load, the seeded character takes its place.
+remains in words; at rest there is no ring. The seeded character stands in while the picture loads or if it fails.
 
 A configured live avatar is drawn in an expanded voice call. Reduced motion and the compact call use the bot’s still
 picture or seeded character. The call state and captions remain available with either look.
@@ -313,8 +323,8 @@ A person talks to a bot, not to a thread. This is decided and not built: when a 
 - An address kept from before (`/threads/{id}`) goes to where that conversation is now: the bot's main conversation or its side chat.
 - The activity rail shares the right side with the side chats, the summary, and the screen, with its own address (`/talk/{bot}/activity`, and `/talk/{bot}/activity/{run}` for an earlier run). The header's menu opens it on the newest run; a run's last reply has "Show activity", which opens that run. The menu item of what is open says so to assistive technology, and the rail's own header names it. From 1200 px it shares the width evenly with the conversation, as the screen does. On a phone it takes the conversation's place with one control back.
 
-- The conversation is quiet. A theme sets it one of two ways (`surfaces.conversation`). As a document (Night Yard): user messages sit right in a `bg-2` bubble; bot messages run the width beside the head’s plate. Below 560 px of available message space a 32 px head sits with the name above the full-width document. As bubbles (Front Office): the person's words sit right in a rounded bubble tinted with their accent (`bubble`), the bot's words sit left in a rounded `bg-2` bubble no wider than a person's, with no line around either; the bot's head stands at 24 px before its name over the first bubble of its turn, later messages of the turn line up under it, and the cards, sources and files stay under the bubble at the full width. Before any words arrive the bot thinking is one small pill holding its head and the word. Markdown renders live.
-- What is not needed stays out of sight until asked for. The header has one menu, on every width, for what opens beside the conversation (activity, files, initiative, memory, screen, the side chats with their count, summary) and for saving it, all in the order of the alphabet, and beside it one icon button for the side chats at widths that have the room. Copy, More and the time stay together on the message. They fit next to short text or wrap below it within the bubble. Older replies show additional actions on focus or tap. The latest reply keeps those actions visible.
+- The conversation is quiet. A theme sets it one of two ways (`surfaces.conversation`). As a document (Night Yard): user messages sit right in a `bg-2` bubble; bot messages run the width beside the head’s plate. Below 560 px of available message space a 32 px head sits with the name above the full-width document. As bubbles (Daybreak and Front Office): the person's words sit right in a rounded bubble tinted with their accent (`bubble`), the bot's words sit left in a rounded `bg-2` bubble no wider than a person's, with no line around either; the bot's head stands at 32 px before its name over the first bubble of its turn, later messages of the turn line up under it, and the cards, sources and files stay under the bubble at the full width. Before any words arrive the bot thinking is one small pill holding its head and the word. Markdown renders live.
+- What is not needed stays out of sight until asked for. The header has one menu, on every width, for what opens beside the conversation (activity, files, initiative, memory, screen, the side chats with their count, summary) and for saving it, all in the order of the alphabet, and beside it one icon button for the side chats at widths that have the room. Copy, More and the time stay together on the message. Use 16 px marks inside full-size targets. Keep the actions below the words unless the text fits on one line and takes up at least two thirds of the row. Older replies show additional actions on focus or tap. The latest reply keeps those actions visible.
 - Messages, live activity and the composer share a reading width. The status line beneath the composer reserves room for the model. When the usage figures cannot fit, a named Usage button opens the details. If the live strip already names the activity, the status line leaves it out. A multiline draft and its attachments can scroll while the send action stays available.
 - Tool use appears inline as a compact card after the words of the reply that made the call: what the bot did in plain words ("Ran a command", "Wrote a file", "Took a screenshot"; another tool goes by its title), a one-line summary of the arguments, the state in words (running, done, failed, waiting for you, interrupted with the outcome unknown), and a state edge. Tapping it opens the card in place, a disclosure: the arguments, the output in monospace as it streams, error output marked "stderr" in words as well as color, in a bounded box that keeps its newest line in view, and the result with the exit code where there is one. A command that exits nonzero or times out shows Failed. A failed command previews its error output when available. A screenshot is not kept, so its card only says the bot took one. A note the bot saves reads as the note itself, "Remembered: Prefers tea.", with one button, "Forget", which removes the note only while it still says what the card shows; the button is then replaced by a line saying the note is no longer kept, the focus moves to it, and a toast offers Undo as the rail does. A note changed since the card was drawn is left alone, and the card says so with a link to Memory. A changed note reads "Updated a note" with before and after in the disclosure, and a removed one "Forgot: " and the note. A reopened thread shows the same cards, rebuilt from the runs' logs. The activity rail shows the same call on the run's timeline, with its arguments, output and result.
 - A bot's handoff or message to another bot is a card in place of the `delegate` or `message_bot` call's tool card, with a compact heading showing who asked whom. A two-line preview shows the request or the reply. A reply is labelled “Replied” even when the bot could only explain a blocker. Opened in place it shows the whole task, then the child's own words and tool cards in order as they stream, the same components the conversation uses, set in by one line under the child's head, then the child's answer as it was returned, rendered as markdown like any bot's words. Work the child handed further nests one more level; past two levels a card says the work is on the child's side and links there instead of nesting. "Open Scout's side of this" opens the child's thread for the work in the rail beside the conversation, to read: no field to write in, and closing the rail is the way back. While the work is out it follows the child live, on the tree's stream; a card past two levels points there only when there is a thread to open. A call the child needs answered is that call's own card inside the delegation card, "Scout asks to run a command", and the card opens itself when the child starts waiting so the buttons are in view. A delegation the server refused (a loop, a limit of the space, a paused or removed bot, a bot that may not be handed work) is a card that says which in a sentence. Until the server has begun the work (while the person is asked whether the bot may hand it over), the call is an ordinary tool card naming the bot and the task. A reopened thread shows the same cards, rebuilt from the stored events.
@@ -329,14 +339,12 @@ A person talks to a bot, not to a thread. This is decided and not built: when a 
 
 ### 2. Crew
 
-The bot hierarchy as a top-down tree on a pannable canvas. This is the first bold screen.
+Crew helps a person choose a bot to talk to or manage. Show the hierarchy as an indented list with thin connectors. Keep the managers above a search match.
 
-- Each bot is a node: avatar with identity ring, name, a one-line role, and a small live indicator. Connectors are thin lines.
-- Live state is visible at a glance: a breathing ring where a bot is thinking, a violet pulse along a connector during a handoff, a warning dot where an approval waits.
-- Selecting a node opens a side sheet: what the bot is doing now, recent runs, cost for it and its subtree, and Pause, Edit, Remove.
-- A human can add a bot beneath any node. Caps (depth, width) show as a quiet counter on the parent, such as "3 of 5", and the add control disables at the cap with the reason in its label.
-- Bots created by another bot carry a small "made by" mark.
-- With a keyboard, the tree is an accessible tree view: arrow keys move, Enter opens. A list view with the same data is one toggle away and is the default for screen readers.
+- Keep the portrait, name and handle together. Owners and admins see up to two lines of the saved Purpose. If no purpose is available to the reader, show the manager when known. The model belongs in the editor.
+- Chat opens the main conversation for any member. A bot’s name opens its editor for owners and admins.
+- New bot beside the filter starts a draft. The plus on a row starts one under that bot. Keep the parent in the accessible name.
+- Identify paused bots in words and credit the bot that made a teammate while it remains in the crew.
 
 ### 3. Bot editor
 
@@ -415,7 +423,7 @@ Required for every component, and tested:
 | Headless primitives package | One credible candidate exists (Apache-2.0, active, single maintainer). Useful for hard widgets: combobox, menu, popover positioning. | Not at the start. Adopt for a specific widget only if building it accessibly costs more than a day. |
 | **Own components, plain CSS** | Full control of the aesthetic. No dependency to restyle or outgrow. Uses native elements that are accessible by default: `dialog`, the popover attribute, `details`, real buttons and inputs. | **Yes.** |
 
-Icons are one set at one stroke weight (1.75 on a 24 unit grid), drawn by the `Icon` control from shapes held in `Drover.Presentation/Icons` (`IconShapes`). The set is DroverHand's own and is cut like the bot heads and the faceted frame: straight segments, square ends, mitered joins, and a cut corner where a shape closes (copy, stop, the box of an outside link). What is round elsewhere is an octagon here (info, search). Settings is two sliders, not a gear, so it holds at 16 px. An icon-only control is an `IconButton`, which refuses to render without a label.
+Icons are one set at one stroke weight (1.75 on a 24 unit grid), drawn by the `Icon` control from shapes held in `Drover.Presentation/Icons` (`IconShapes`). The set is DroverHand's own and is cut like the faceted frame: straight segments, square ends, mitered joins, and a cut corner where a shape closes (copy, stop, the box of an outside link). What is round elsewhere is an octagon here (info, search). Settings is two sliders, not a gear, so it holds at 16 px. An icon-only control is an `IconButton`, which refuses to render without a label.
 
 The gallery is the page `/dev/gallery`. It renders only when the host reports a development environment (`UiEnvironment`); a published build, which is what the compose deployment runs, shows the not-found page there.
 

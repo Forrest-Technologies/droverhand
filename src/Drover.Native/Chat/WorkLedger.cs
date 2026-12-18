@@ -4,9 +4,9 @@ namespace Drover.Native.Chat;
 /// The work a bot did between two things it said, as one quiet list (<see cref="TurnLedger"/>) in one frame. Closed,
 /// it is one line: what was done in order, then the number of steps, the time they took and any that failed, with a
 /// copy icon beside it that copies every step. Opened,
-/// it shows a single line row for each step, and a row opens to the call itself. The list never opens or closes by
-/// itself: it opens when the person opens it, or when they are taken to a call in it, and stays as they left it. A row
-/// opens only when the person opens it, or answers its call. Both ease open and closed through a <see cref="Fold"/>.
+/// it shows a single line row for each step, and a row opens to the call itself. An approval reveals its row while
+/// work runs, then returns to the summary after success. Opening or closing a row by hand keeps that choice.
+/// Both ease open and closed through a <see cref="Fold"/>.
 /// Work of one step is that row alone, with no line above it. The arrow keys, Home, and End move
 /// between rows. While a step runs, the frame's edge lies still in the theme's own color; what moves is the trail at
 /// the live edge of the conversation.
@@ -48,8 +48,9 @@ public sealed class WorkLedger : Grid
 
     private bool drawn;
 
-    // Closed until the person opens it.
     private bool open;
+
+    private bool followingAnswer;
 
     private bool? narrow;
 
@@ -120,6 +121,22 @@ public sealed class WorkLedger : Grid
         drawn = true;
         drawnParameters = Parameters;
         steps = shown;
+        if (followingAnswer && rows.Children.OfType<LedgerRow>().Any(row => row.ToggledByPerson))
+        {
+            followingAnswer = false;
+        }
+
+        // Hand focus back before the completed steps replace the rows that held it.
+        if (followingAnswer && Summed && steps.All(step => TurnLedger.StateOf(step) is LedgerState.Done))
+        {
+            followingAnswer = false;
+            open = false;
+            if (FocusIsInRows())
+            {
+                toggle.TakeFocus();
+            }
+        }
+
         zone.Label = TurnLedger.ListName(shown);
         Keyed.Sync(rows, shown, step => step.Key, _ => new LedgerRow(), (row, step) =>
         {
@@ -138,6 +155,7 @@ public sealed class WorkLedger : Grid
         if (Summed && toggle.Visibility is not Visibility.Visible && rows.Children.OfType<LedgerRow>().Any(row => row.IsOpen))
         {
             open = true;
+            followingAnswer = steps.Any(step => step.Calls.Any(call => Parameters?.Answered.Contains(call.Id) is true));
         }
 
         Paint();
@@ -156,6 +174,7 @@ public sealed class WorkLedger : Grid
             {
                 if (Summed && !open)
                 {
+                    followingAnswer = Parameters?.Answered.Contains(callId) is true;
                     open = true;
                     Paint();
                 }
@@ -177,6 +196,7 @@ public sealed class WorkLedger : Grid
 
     private void Toggle()
     {
+        followingAnswer = false;
         open = !open;
         Paint();
     }

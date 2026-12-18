@@ -7,6 +7,62 @@ every head at rest, lit and failed. The build enforces these pairs with `ThemeGa
 The black mode is not stored in a file: it is the dark mode with a black first surface and each surface above
 it one level down. A person's bubble is the card surface, or a tint of `ember` where both sides speak in bubbles.
 
+## Daybreak
+
+| Mode | Foreground | On | Lowest | Where | Needs |
+| --- | --- | --- | --- | --- | --- |
+| dark | `text` | every surface | 12.78 | `bg-3` | 4.5 |
+| dark | `text-2` | every surface | 8.71 | `bg-3` | 4.5 |
+| dark | `text-3` | every surface | 6.19 | `bg-3` | 4.5 |
+| dark | `ember` | every surface | 7.03 | `bg-3` | 4.5 |
+| dark | `ion` | every surface | 8.89 | `bg-3` | 4.5 |
+| dark | `violet` | every surface | 7.11 | `bg-3` | 4.5 |
+| dark | `ok` | every surface | 8.25 | `bg-3` | 4.5 |
+| dark | `warn` | every surface | 8.70 | `bg-3` | 4.5 |
+| dark | `danger` | every surface | 6.59 | `bg-3` | 4.5 |
+| dark | `hue-0 to hue-11` | every surface | 6.53 | `bg-3` | 4.5 |
+| dark | `control edge (text-3)` | every surface | 6.19 | `bg-3` | 3 |
+| dark | `on-accent` | ember | 9.72 | `ember` | 4.5 |
+| dark | `text` | a person's bubble | 9.29 | `#344265` | 4.5 |
+| dark | `text-2` | a person's bubble | 6.33 | `#344265` | 4.5 |
+| dark | `visor` | every head | 3.19 | `head-0` | 3 |
+| dark | `visor-lit` | every head | 3.74 | `head-6` | 3 |
+| dark | `visor-failed` | every head | 3.50 | `head-6` | 3 |
+| light | `text` | every surface | 15.93 | `bg-3` | 4.5 |
+| light | `text-2` | every surface | 6.79 | `bg-3` | 4.5 |
+| light | `text-3` | every surface | 5.27 | `bg-3` | 4.5 |
+| light | `ember` | every surface | 5.26 | `bg-3` | 4.5 |
+| light | `ion` | every surface | 5.30 | `bg-3` | 4.5 |
+| light | `violet` | every surface | 5.09 | `bg-3` | 4.5 |
+| light | `ok` | every surface | 5.89 | `bg-3` | 4.5 |
+| light | `warn` | every surface | 6.05 | `bg-3` | 4.5 |
+| light | `danger` | every surface | 5.16 | `bg-3` | 4.5 |
+| light | `hue-0 to hue-11` | every surface | 5.11 | `bg-3` | 4.5 |
+| light | `control edge (text-3)` | every surface | 5.27 | `bg-3` | 3 |
+| light | `on-accent` | ember | 6.24 | `ember` | 4.5 |
+| light | `text` | a person's bubble | 11.33 | `#B4C9F3` | 4.5 |
+| light | `text-2` | a person's bubble | 4.83 | `#B4C9F3` | 4.5 |
+| light | `visor` | every head | 3.19 | `head-0` | 3 |
+| light | `visor-lit` | every head | 3.74 | `head-6` | 3 |
+| light | `visor-failed` | every head | 3.50 | `head-6` | 3 |
+| black | `text` | every surface | 14.90 | `bg-3` | 4.5 |
+| black | `text-2` | every surface | 10.15 | `bg-3` | 4.5 |
+| black | `text-3` | every surface | 7.21 | `bg-3` | 4.5 |
+| black | `ember` | every surface | 8.20 | `bg-3` | 4.5 |
+| black | `ion` | every surface | 10.36 | `bg-3` | 4.5 |
+| black | `violet` | every surface | 8.29 | `bg-3` | 4.5 |
+| black | `ok` | every surface | 9.61 | `bg-3` | 4.5 |
+| black | `warn` | every surface | 10.14 | `bg-3` | 4.5 |
+| black | `danger` | every surface | 7.68 | `bg-3` | 4.5 |
+| black | `hue-0 to hue-11` | every surface | 7.61 | `bg-3` | 4.5 |
+| black | `control edge (text-3)` | every surface | 7.21 | `bg-3` | 3 |
+| black | `on-accent` | ember | 9.72 | `ember` | 4.5 |
+| black | `text` | a person's bubble | 10.06 | `#303D5D` | 4.5 |
+| black | `text-2` | a person's bubble | 6.85 | `#303D5D` | 4.5 |
+| black | `visor` | every head | 3.19 | `head-0` | 3 |
+| black | `visor-lit` | every head | 3.74 | `head-6` | 3 |
+| black | `visor-failed` | every head | 3.50 | `head-6` | 3 |
+
 ## Front Office
 
 | Mode | Foreground | On | Lowest | Where | Needs |

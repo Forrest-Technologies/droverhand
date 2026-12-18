@@ -1,21 +1,13 @@
 namespace Drover.Native.Layouts;
 
-/// <summary>
-/// One way to a screen in the bar or the dock. Where you are is marked by weight and a line, not color alone.
-/// </summary>
+/// <summary>A primary destination. Connections opens a chooser, the other destinations have addresses.</summary>
 internal sealed class NavLink : PlainButton
 {
     #region Private Fields
 
-    private readonly string address;
+    private readonly string? address;
 
-    private readonly bool matchesWhole;
-
-    private readonly bool stacked;
-
-    private readonly TextBlock words = new();
-
-    private readonly Icon? icon;
+    private readonly Icon icon;
 
     private readonly Border mark = new();
 
@@ -23,67 +15,65 @@ internal sealed class NavLink : PlainButton
 
     #region Constructors
 
-    public NavLink(string label, string address, bool matchesWhole = false, IconName? icon = null)
+    public NavLink(string label, string? address, IconName symbol)
     {
-        (this.address, this.matchesWhole, stacked) = (address, matchesWhole, icon is not null);
-        (Ink, HoverInk) = ("DvText2", "DvText");
-        words.Text = label;
+        this.address = address;
         AutomationProperties.SetName(this, label);
-
-        if (icon is { } name)
+        icon = new() { NameOfIcon = symbol, Size = 20, HorizontalAlignment = HorizontalAlignment.Center };
+        var column = new StackPanel
         {
-            // The dock of a phone: the icon over the word, the whole cell pressable, a line across the top when here.
-            this.icon = new() { NameOfIcon = name, Size = 20, HorizontalAlignment = HorizontalAlignment.Center };
-            var column = new StackPanel
-            {
-                Spacing = Tokens.Number("DvSpace1"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new(0, Tokens.Number("DvFocusWidth"), 0, Tokens.Number("DvFocusWidth")),
-            };
-            column.Children.Add(this.icon);
-            column.Children.Add(words);
-            var cell = new Grid();
-            mark.Height = Tokens.Number("DvFocusWidth");
-            mark.Width = Tokens.Number("DvSpace6");
-            mark.HorizontalAlignment = HorizontalAlignment.Center;
-            mark.VerticalAlignment = VerticalAlignment.Top;
-            cell.Children.Add(column);
-            cell.Children.Add(mark);
-            Content = cell;
-            (Radius, RingInside) = (null, true);
-            MinHeight = PhoneNav.CellHeight;
-            Padding = new(0);
-            FontSize = Tokens.Number("DvText12");
-            HorizontalAlignment = HorizontalAlignment.Stretch;
-            HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            VerticalContentAlignment = VerticalAlignment.Stretch;
-            words.HorizontalAlignment = HorizontalAlignment.Center;
-            words.TextTrimming = TextTrimming.CharacterEllipsis;
-        }
-        else
+            Spacing = Tokens.Number("DvSpace1"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new(0, Tokens.Number("DvFocusWidth"), 0, Tokens.Number("DvFocusWidth")),
+        };
+        column.Children.Add(icon);
+        column.Children.Add(new TextBlock
         {
-            Content = words;
-            Radius = null;
-            RingInside = true;
-            Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0);
+            Text = label,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        var cell = new Grid();
+        mark.Height = Tokens.Number("DvFocusWidth");
+        mark.Width = Tokens.Number("DvSpace6");
+        mark.HorizontalAlignment = HorizontalAlignment.Center;
+        mark.VerticalAlignment = VerticalAlignment.Top;
+        cell.Children.Add(column);
+        cell.Children.Add(mark);
+        Content = cell;
+        (Radius, RingInside) = (null, true);
+        MinHeight = PhoneNav.CellHeight;
+        Padding = new(0);
+        FontSize = Tokens.Number("DvText12");
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        if (address is not null)
+        {
+            Click += (_, _) => Link.Opener?.Invoke(address);
         }
-
-        Click += (_, _) => Link.Opener?.Invoke(address);
     }
 
     #endregion
 
     #region Public Methods
 
-    /// <summary>Marks the link when the app is at its address, or under it.</summary>
     public void ShowWhere(string current)
     {
         var path = AddressParts.Path(current);
-        var here = matchesWhole ? path == address : path == address || path.StartsWith($"{address}/", StringComparison.Ordinal);
+        var here = address switch
+        {
+            Addresses.Home => path == Addresses.Home,
+            null => path is Addresses.Models or Addresses.Tools or Addresses.Computers
+                or Addresses.Extensions or Addresses.Git or Addresses.Voice
+                || path.StartsWith($"{Addresses.Tools}/", StringComparison.Ordinal)
+                || path.StartsWith($"{Addresses.Models}/", StringComparison.Ordinal)
+                || path.StartsWith($"{Addresses.Computers}/", StringComparison.Ordinal),
+            _ => path == address || path.StartsWith($"{address}/", StringComparison.Ordinal),
+        };
 
         (Ink, HoverInk) = (here ? "DvText" : "DvText2", "DvText");
+        Fill = here ? "DvBg3" : null;
         FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[here ? "DvWeightHeading" : "DvWeightLabel"];
-        Underline = here && !stacked ? "DvText" : null;
         mark.Tag = here;
         AutomationProperties.SetItemStatus(this, here ? "Current page" : string.Empty);
         Repaint();
@@ -93,11 +83,12 @@ internal sealed class NavLink : PlainButton
 
     #region Private Methods
 
-    protected override AutomationPeer OnCreateAutomationPeer() => new RoleButtonPeer(this, AutomationControlType.Hyperlink);
+    protected override AutomationPeer OnCreateAutomationPeer() =>
+        new RoleButtonPeer(this, address is null ? AutomationControlType.Button : AutomationControlType.Hyperlink);
 
     protected override void Painted()
     {
-        icon?.Foreground = CurrentInk;
+        icon.Foreground = CurrentInk;
         mark.Background = mark.Tag is true ? Tokens.Brush(this, "DvText") : null;
     }
 
