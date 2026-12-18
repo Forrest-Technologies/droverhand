@@ -16,6 +16,7 @@ from drover.policy import DEFAULT
 from drover.providers import ProviderConfig
 from drover.vault import Vault
 from drover.voice import CellularQueue, cellular_routes, voice_routes
+from drover.voice.calls import _CallTranscript
 from drover.voice.contracts import CellularPoll
 from drover.voice.protocols import (
     CellularOffer,
@@ -23,6 +24,7 @@ from drover.voice.protocols import (
     PhoneCallDetails,
     PhoneCallRequest,
     PhoneCallTurn,
+    PhoneProvider,
     PlacedPhoneCall,
 )
 from drover.voice.providers import (
@@ -32,15 +34,21 @@ from drover.voice.providers import (
     voice_providers_from_environment,
 )
 from drover.voice.realtime import (
+    GeminiRealtimeWire,
     RealtimeCallProvider,
     RealtimeCellularSession,
     RealtimePlan,
     RealtimeResolver,
+    RealtimeUnavailable,
+    _realtime_address,
+    _refuse_redirect,
 )
 from drover.voice.relay import CellularRelayClient, CellularRelayServer
 from drover.voice.tools import (
     PhoneToolContext,
     PhoneToolError,
+    PhoneToolHandlers,
+    PreparedPhoneTool,
     _callable,
     _require_authority,
     provider_loopback_result,
@@ -327,7 +335,8 @@ class _AuthorityConnection:
 
     async def fetchval(self, query: str, *values: object) -> object:
         assert "effective_grants" in query
-        assert len(values) == 7
+        assert "root.lease_owner" in query
+        assert len(values) == 9
         return self.allowed
 
 
@@ -337,7 +346,9 @@ class _AuthorityWork:
 
 
 async def test_phone_tool_authority_fails_closed_after_grant_revocation() -> None:
-    context = PhoneToolContext(uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4())
+    context = PhoneToolContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 2
+    )
     await _require_authority(cast(TenantWork, _AuthorityWork(True)), context, "phone.status")
 
     try:
@@ -346,6 +357,167 @@ async def test_phone_tool_authority_fails_closed_after_grant_revocation() -> Non
         assert "no longer authorized" in str(error)
     else:
         raise AssertionError("revoked phone grant should stop invocation")
+
+
+class _ReassignedPhoneTools(PhoneToolHandlers):
+    async def _verify(self, prepared: PreparedPhoneTool) -> None:
+        del prepared
+        raise PhoneToolError("This phone tool is no longer authorized.")
+
+
+class _CountingPhoneProvider:
+    kind = "test"
+    display_name = "Test"
+    capabilities = ("calls",)
+
+    def __init__(self) -> None:
+        self.placed = 0
+
+    async def place_call(self, key: str, request: PhoneCallRequest) -> PlacedPhoneCall:
+        del key, request
+        self.placed += 1
+        return PlacedPhoneCall("unexpected", "queued")
+
+    async def get_call(self, key: str, call_id: str) -> PhoneCallDetails:
+        raise AssertionError((key, call_id))
+
+
+class _CountingCellularBridge:
+    def __init__(self) -> None:
+        self.placed = 0
+
+    async def ready(self, context: PhoneToolContext) -> bool:
+        del context
+        return True
+
+    async def place(self, context: PhoneToolContext, request: PhoneCallRequest) -> PlacedPhoneCall:
+        del context, request
+        self.placed += 1
+        return PlacedPhoneCall("unexpected", "queued")
+
+    async def guide(self, context: PhoneToolContext, call_id: str, guidance: str) -> None:
+        raise AssertionError((context, call_id, guidance))
+
+    async def get_call(self, context: PhoneToolContext, call_id: str) -> PhoneCallDetails:
+        raise AssertionError((context, call_id))
+
+
+async def test_phone_tool_reassignment_after_preparation_prevents_dial() -> None:
+    context = PhoneToolContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 2
+    )
+    provider = _CountingPhoneProvider()
+    handlers = _ReassignedPhoneTools(
+        cast(DatabasePool, object()), cast(Vault, object()), DEFAULT, {}
+    )
+    prepared = PreparedPhoneTool(
+        "phone.call",
+        context,
+        provider.kind,
+        provider.display_name,
+        cast(PhoneProvider, provider),
+        "private-key",
+        request=PhoneCallRequest("+14155550123", "ask for hours", None, 2, None),
+    )
+
+    try:
+        await handlers.invoke(prepared)
+    except PhoneToolError as error:
+        assert "no longer authorized" in str(error)
+    else:
+        raise AssertionError("reassigned run should stop the prepared dispatch")
+
+    assert provider.placed == 0
+
+
+async def test_phone_tool_reassignment_after_preparation_prevents_cellular_offer() -> None:
+    context = PhoneToolContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 2
+    )
+    cellular = _CountingCellularBridge()
+    handlers = _ReassignedPhoneTools(
+        cast(DatabasePool, object()),
+        cast(Vault, object()),
+        DEFAULT,
+        {},
+        cellular,
+    )
+    prepared = PreparedPhoneTool(
+        "phone.call",
+        context,
+        "cellular",
+        "This phone's SIM",
+        None,
+        request=PhoneCallRequest("+14155550123", "ask for hours", None, 2, None),
+    )
+
+    try:
+        await handlers.invoke(prepared)
+    except PhoneToolError:
+        pass
+    else:
+        raise AssertionError("reassigned run should stop a cellular offer")
+
+    assert cellular.placed == 0
+
+
+async def test_realtime_refuses_private_literal_addresses_and_redirects() -> None:
+    for base in ("http://127.0.0.1/v1", "https://[::1]/v1"):
+        try:
+            _realtime_address(base, "voice")
+        except ValueError as error:
+            assert "not public" in str(error)
+        else:
+            raise AssertionError("private literal address should be refused")
+
+    assert _realtime_address("http://127.0.0.1/v1", "voice", True).startswith("ws://127.0.0.1/")
+    try:
+        await _refuse_redirect(cast(object, None), cast(object, None), cast(object, None))  # type: ignore[arg-type]
+    except RealtimeUnavailable as error:
+        assert "redirect" in str(error)
+    else:
+        raise AssertionError("realtime WebSocket redirects should be refused")
+
+
+def test_gemini_live_events_translate_audio_and_transcripts() -> None:
+    wire = GeminiRealtimeWire(cast(object, None), cast(object, None))  # type: ignore[arg-type]
+    events = wire._translate_native(
+        {
+            "voiceActivity": {"type": "ACTIVITY_START"},
+            "serverContent": {
+                "inputTranscription": {"text": "Hello", "finished": True},
+                "outputTranscription": {"text": "Hi there"},
+                "modelTurn": {
+                    "parts": [
+                        {
+                            "inlineData": {
+                                "mimeType": "audio/pcm;rate=24000",
+                                "data": base64.b64encode(b"\x00\x01").decode(),
+                            }
+                        }
+                    ]
+                },
+                "turnComplete": True,
+            },
+        }
+    )
+
+    assert [event["type"] for event in events] == [
+        "input_audio_buffer.speech_started",
+        "conversation.item.input_audio_transcription.completed",
+        "response.output_audio_transcript.delta",
+        "response.output_audio.delta",
+        "response.done",
+    ]
+
+
+def test_live_call_transcript_pairs_person_and_bot_turns() -> None:
+    transcript = _CallTranscript()
+
+    assert transcript.add({"type": "bot_said", "text": "Opening"}) is None
+    assert transcript.add({"type": "person_said", "text": "Hello "}) is None
+    assert transcript.add({"type": "person_said", "text": "there"}) is None
+    assert transcript.add({"type": "bot_said", "text": "Hi"}) == ("Hello there", "Hi")
 
 
 async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> None:
@@ -369,7 +541,9 @@ async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> Non
         choice,
         authorize,
     )
-    context = PhoneToolContext(uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4())
+    context = PhoneToolContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 2
+    )
     client = CellularRelayClient(path)
     try:
         await server.start()

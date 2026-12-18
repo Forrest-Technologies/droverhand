@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import json
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Protocol
 from urllib.parse import quote, urlsplit, urlunsplit
 from uuid import UUID
@@ -187,7 +190,7 @@ class RealtimeCallProvider:
         wire: RealtimeWireFactory | None = None,
     ) -> None:
         self._resolver = resolver
-        self._wire = wire or OpenAIRealtimeWire.open
+        self._wire = wire or open_realtime_wire
 
     async def connect(
         self,
@@ -219,7 +222,7 @@ class RealtimeCellularSession:
         observer: CellularCallObserver | None = None,
     ) -> None:
         self._resolver = resolver
-        self._wire = wire or OpenAIRealtimeWire.open
+        self._wire = wire or open_realtime_wire
         self._observer = observer
 
     async def connect(
@@ -307,6 +310,12 @@ class RealtimeUnavailable(RuntimeError):
     pass
 
 
+async def open_realtime_wire(plan: RealtimePlan) -> RealtimeWire:
+    if plan.config.kind == "gemini":
+        return await GeminiRealtimeWire.open(plan)
+    return await OpenAIRealtimeWire.open(plan)
+
+
 class OpenAIRealtimeWire:
     def __init__(
         self,
@@ -327,14 +336,17 @@ class OpenAIRealtimeWire:
         )
         if base is None:
             raise RealtimeUnavailable("The live voice connection has no address.")
-        address = _realtime_address(base, plan.model)
+        address = _realtime_address(base, plan.model, plan.config.allow_private_network)
         resolver = ValidatedResolver(plan.config.allow_private_network)
         connector = aiohttp.TCPConnector(resolver=resolver, limit=8, limit_per_host=8)
+        redirects = aiohttp.TraceConfig()
+        redirects.on_request_redirect.append(_refuse_redirect)
         session = aiohttp.ClientSession(
             connector=connector,
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=aiohttp.ClientTimeout(total=None, connect=15, sock_connect=15),
             trust_env=False,
+            trace_configs=[redirects],
         )
         headers = {"OpenAI-Beta": "realtime=v1"}
         if plan.config.api_key:
@@ -415,6 +427,208 @@ class OpenAIRealtimeWire:
                             }
                         ],
                     },
+                }
+            )
+
+
+class GeminiRealtimeWire:
+    _ADDRESS = (
+        "wss://generativelanguage.googleapis.com/ws/"
+        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+    )
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        socket: aiohttp.ClientWebSocketResponse,
+    ) -> None:
+        self._session = session
+        self._socket = socket
+        self._pending: deque[Mapping[str, object]] = deque()
+        self._person: list[str] = []
+
+    @classmethod
+    async def open(cls, plan: RealtimePlan) -> GeminiRealtimeWire:
+        key = plan.config.api_key
+        if (
+            not key
+            or not key.isascii()
+            or any(ord(character) < 32 or ord(character) == 127 for character in key)
+        ):
+            raise RealtimeUnavailable("The Gemini live voice connection has no valid API key.")
+        resolver = ValidatedResolver(False)
+        connector = aiohttp.TCPConnector(resolver=resolver, limit=8, limit_per_host=8)
+        redirects = aiohttp.TraceConfig()
+        redirects.on_request_redirect.append(_refuse_redirect)
+        session = aiohttp.ClientSession(
+            connector=connector,
+            cookie_jar=aiohttp.DummyCookieJar(),
+            timeout=aiohttp.ClientTimeout(total=None, connect=15, sock_connect=15),
+            trust_env=False,
+            trace_configs=[redirects],
+        )
+        try:
+            socket = await session.ws_connect(
+                cls._ADDRESS,
+                headers={"x-goog-api-key": key},
+                autoping=True,
+                heartbeat=20,
+                compress=0,
+                max_msg_size=_MAX_PROVIDER_EVENT,
+            )
+            wire = cls(session, socket)
+            await wire._configure(plan)
+            return wire
+        except BaseException:
+            await session.close()
+            raise
+
+    async def send(self, value: Mapping[str, object]) -> None:
+        kind = value.get("type")
+        native: Mapping[str, object] | None = None
+        if kind == "input_audio_buffer.append":
+            audio = value.get("audio")
+            if isinstance(audio, str):
+                native = {
+                    "realtimeInput": {"audio": {"data": audio, "mimeType": "audio/pcm;rate=24000"}}
+                }
+        elif kind == "conversation.item.create":
+            item = value.get("item")
+            content = item.get("content") if isinstance(item, dict) else None
+            role = item.get("role") if isinstance(item, dict) else None
+            if isinstance(content, list) and role in {"user", "assistant"}:
+                parts = [
+                    {"text": part["text"]}
+                    for part in content
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                ]
+                if parts:
+                    native = {
+                        "clientContent": {
+                            "turns": [
+                                {"role": "model" if role == "assistant" else role, "parts": parts}
+                            ],
+                            "turnComplete": False,
+                        }
+                    }
+        elif kind == "response.cancel":
+            native = {"realtimeInput": {"activityEnd": {}}}
+        if native is not None:
+            await self._send_native(native)
+
+    async def receive(self) -> Mapping[str, object] | None:
+        while not self._pending:
+            value = await self._receive_native()
+            if value is None:
+                return None
+            self._pending.extend(self._translate_native(value))
+        return self._pending.popleft()
+
+    async def close(self) -> None:
+        with suppress(TimeoutError, aiohttp.ClientError):
+            async with asyncio.timeout(2):
+                await self._socket.close()
+        await self._session.close()
+
+    async def _configure(self, plan: RealtimePlan) -> None:
+        setup = {
+            "model": f"models/{plan.model}",
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": plan.voice}}},
+            },
+            "systemInstruction": {"parts": [{"text": plan.instructions}]},
+            "inputAudioTranscription": {},
+            "outputAudioTranscription": {},
+            "historyConfig": {"initialHistoryInClientContent": bool(plan.history)},
+        }
+        await self._send_native({"setup": setup})
+        async with asyncio.timeout(15):
+            ready = await self._receive_native()
+        if ready is None or not isinstance(ready.get("setupComplete"), dict):
+            raise RealtimeUnavailable("Gemini refused to start the live call.")
+        if plan.history:
+            await self._send_native(
+                {
+                    "clientContent": {
+                        "turns": [
+                            {
+                                "role": "model" if role == "assistant" else "user",
+                                "parts": [{"text": text}],
+                            }
+                            for role, text in plan.history
+                        ],
+                        "turnComplete": True,
+                    }
+                }
+            )
+
+    async def _send_native(self, value: Mapping[str, object]) -> None:
+        async with asyncio.timeout(10):
+            await self._socket.send_json(value, dumps=_compact)
+
+    async def _receive_native(self) -> Mapping[str, object] | None:
+        message = await self._socket.receive()
+        if message.type is aiohttp.WSMsgType.TEXT:
+            value = json.loads(message.data)
+            if not isinstance(value, dict):
+                raise ValueError("Gemini returned a non-object live event.")
+            return value
+        if message.type in {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED}:
+            return None
+        if message.type is aiohttp.WSMsgType.ERROR:
+            raise OSError("The Gemini live connection failed.") from self._socket.exception()
+        return {}
+
+    def _translate_native(self, event: Mapping[str, object]) -> tuple[Mapping[str, object], ...]:
+        results: list[Mapping[str, object]] = []
+        activity = event.get("voiceActivity")
+        if isinstance(activity, dict) and activity.get("type") == "ACTIVITY_START":
+            results.append({"type": "input_audio_buffer.speech_started"})
+        content = event.get("serverContent")
+        if not isinstance(content, dict):
+            return tuple(results)
+        if content.get("interrupted") is True:
+            results.extend(
+                (
+                    {"type": "input_audio_buffer.speech_started"},
+                    {"type": "response.done"},
+                )
+            )
+        heard = content.get("inputTranscription")
+        if isinstance(heard, dict) and isinstance(heard.get("text"), str):
+            self._person.append(heard["text"])
+            if heard.get("finished") is True:
+                self._finish_person(results)
+        spoken = content.get("outputTranscription")
+        if isinstance(spoken, dict) and isinstance(spoken.get("text"), str):
+            results.append(
+                {"type": "response.output_audio_transcript.delta", "delta": spoken["text"]}
+            )
+        turn = content.get("modelTurn")
+        parts = turn.get("parts") if isinstance(turn, dict) else None
+        if isinstance(parts, list):
+            for part in parts:
+                inline = part.get("inlineData") if isinstance(part, dict) else None
+                if (
+                    isinstance(inline, dict)
+                    and inline.get("mimeType") in {"audio/pcm", "audio/pcm;rate=24000"}
+                    and isinstance(inline.get("data"), str)
+                ):
+                    results.append({"type": "response.output_audio.delta", "delta": inline["data"]})
+        if content.get("turnComplete") is True:
+            self._finish_person(results)
+            results.append({"type": "response.done"})
+        return tuple(results)
+
+    def _finish_person(self, results: list[Mapping[str, object]]) -> None:
+        words = "".join(self._person).strip()
+        self._person.clear()
+        if words:
+            results.append(
+                {
+                    "type": "conversation.item.input_audio_transcription.completed",
+                    "transcript": words,
                 }
             )
 
@@ -661,16 +875,32 @@ def _same_connection_model(choice: Mapping[str, object] | None, connection: obje
     return model.strip() if isinstance(model, str) and model.strip() else None
 
 
-def _realtime_address(base: str, model: str) -> str:
+def _realtime_address(base: str, model: str, allow_private_network: bool = False) -> str:
     parsed = urlsplit(base.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError("The live voice connection address is invalid.")
     if parsed.username is not None or parsed.password is not None or parsed.fragment:
         raise ValueError("The live voice connection address is invalid.")
+    try:
+        address = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        pass
+    else:
+        if not allow_private_network and not address.is_global:
+            raise ValueError("The live voice connection address is not public.")
     scheme = "wss" if parsed.scheme == "https" else "ws"
     path = f"{parsed.path.rstrip('/')}/realtime"
     query = f"model={quote(model, safe='')}"
     return urlunsplit((scheme, parsed.netloc, path, query, ""))
+
+
+async def _refuse_redirect(
+    session: aiohttp.ClientSession,
+    context: SimpleNamespace,
+    parameters: aiohttp.TraceRequestRedirectParams,
+) -> None:
+    del session, context, parameters
+    raise RealtimeUnavailable("The live voice provider tried to redirect the connection.")
 
 
 def _base64(value: object) -> bytes | None:
