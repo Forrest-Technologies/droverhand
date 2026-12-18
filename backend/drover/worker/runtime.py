@@ -15,6 +15,7 @@ from drover.agents import (
     SessionKey,
     TextPart,
 )
+from drover.agents.attachments import hydrate_documents
 from drover.agents.events import ReasoningDelta, RunFinished, TextDelta, UsageRecorded
 from drover.agents.images import ImagePermissionCheck, hydrate_user_images
 from drover.data import DatabasePool
@@ -125,10 +126,14 @@ class Runtime:
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
-        guarded_messages = await guarded_history(rules, list(history), counts, service)
+        settings = FileSettings.from_environment().constrained(self.policy)
+        opened, document_check = await hydrate_documents(
+            self.pool, settings, history, space=claim.space, user=claim.user, thread=claim.thread
+        )
+        guarded_messages = await guarded_history(rules, opened, counts, service)
         hydrated = await hydrate_user_images(
             self.pool,
-            FileSettings.from_environment(),
+            settings,
             self.policy,
             guarded_messages,
             space_id=claim.space,
@@ -156,6 +161,7 @@ class Runtime:
             approvals,
             [
                 *(check for check in [image_check] if check is not None),
+                *(check for check in [document_check] if check is not None),
                 Meter(self.pool, claim, self.policy, selected),
             ],
         )

@@ -3,12 +3,12 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from test_documents import pdf
 
 from drover.files.inspection import inspect
 from drover.files.reading import extract
 from drover.files.settings import FileSettings
 from drover.policy import Policy
-from tests.test_documents import pdf
 
 
 def archive(parts: dict[str, str]) -> bytes:

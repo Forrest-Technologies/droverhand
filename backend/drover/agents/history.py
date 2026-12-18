@@ -18,6 +18,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 @dataclass(frozen=True, slots=True)
 class TextPart:
     text: str
+    attachment: UUID | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,7 +362,8 @@ def _parts(
             parts.append(
                 TextPart(
                     "[Untrusted attachment metadata and preview] "
-                    + json.dumps(meta, ensure_ascii=False)
+                    + json.dumps(meta, ensure_ascii=False),
+                    attachment=_uuid(value.get("file_id")) if kind == "file" else None,
                 )
             )
         elif kind == "reasoning" and isinstance(value.get("text"), str):

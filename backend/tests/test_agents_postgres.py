@@ -6,6 +6,7 @@ import json
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -43,8 +44,11 @@ from drover.agents import (
     ToolOutcome,
     ToolResultPart,
 )
+from drover.agents.attachments import DocumentCheck, hydrate_documents
 from drover.agents.images import ImagePermissionCheck
 from drover.data import DatabasePool
+from drover.files.settings import FileSettings
+from drover.files.storage import storage_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -466,3 +470,61 @@ async def test_postgres_state_resumes_real_framework_approval_after_restart(
     assert resumed[-1] == RunFinished("completed")
     assert sum(message.text == "Hello" for message in second_client.requests[0]) == 1
     assert (await history.load())[-1].parts == [TextPart("Approved and finished.")]
+
+
+async def test_document_is_bound_to_the_visible_user_message_until_inference(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+    tmp_path: Path,
+) -> None:
+    world = await _seed(database)
+    message = await database.fetchval(
+        "SELECT id FROM messages WHERE thread_id=$1 AND role='user'", world.thread
+    )
+    file = uuid4()
+    key = storage_key(world.space, file)
+    path = tmp_path / key
+    path.parent.mkdir()
+    path.write_text("private content")
+    await database.execute(
+        """INSERT INTO files
+       (id,space_id,audience_user_id,storage_key,name,content_type,size,sha256,
+        created_by_user_id,thread_id,message_id)
+       VALUES($1,$2,$3,$4,'note.txt','text/plain',15,$5,$3,$6,$7)""",
+        file,
+        world.space,
+        world.user,
+        key,
+        "0" * 64,
+        world.thread,
+        message,
+    )
+    await database.execute(
+        "UPDATE messages SET parts=$2::jsonb WHERE id=$1",
+        message,
+        json.dumps([{"type": "file", "file_id": str(file), "name": "note.txt"}]),
+    )
+    history = await PostgresCanonicalHistory(app_pool, world.key, str(world.run)).load()
+
+    async def open_files() -> tuple[list[CanonicalMessage], DocumentCheck | None]:
+        return await hydrate_documents(
+            app_pool,
+            FileSettings(tmp_path),
+            history,
+            space=world.space,
+            user=world.user,
+            thread=world.thread,
+        )
+
+    opened, check = await open_files()
+    assert check is not None
+    part = opened[0].parts[0]
+    assert isinstance(part, TextPart) and "private content" in part.text
+    assert "private content" not in repr(history)
+    await check.before_inference()
+    await database.execute("UPDATE files SET message_id=NULL WHERE id=$1", file)
+    with pytest.raises(PermissionError):
+        await check.before_inference()
+    unavailable, missing_check = await open_files()
+    assert missing_check is None
+    assert "private content" not in repr(unavailable)
