@@ -6,14 +6,15 @@ This directory owns the Android native host for [#1840](https://github.com/Forre
 
 `client/index.android.js` selects the transport once, at startup:
 
-- **Default (labeled sample).** `drover.liveTransport=false`. The debug APK registers `createAndroidFixtureTransport` from `client/src/androidFixtureTransport.ts`. Sample data stays labeled as sample data, and this build does not open a server connection.
-- **Opt-in live entry.** Pass `-Pdrover.liveTransport=true`. The same bundle registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Android secure-storage store, and `createAndroidStreamingFetch`. If that streaming adapter is missing, startup throws. It does not fall back to the sample fixture.
+- **Debug default (labeled sample).** `drover.liveTransport=false`. The debug APK registers `createAndroidFixtureTransport` from `client/src/androidFixtureTransport.ts`. Sample data stays labeled as sample data, and this build does not open a server connection.
+- **Debug opt-in live entry.** Pass `-Pdrover.liveTransport=true`. The same bundle registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Android secure-storage store, and `createAndroidStreamingFetch`. If that streaming adapter is missing, startup throws. It does not fall back to the sample fixture.
+- **Release.** A release APK or app bundle always sets live transport. Metro stays off. The sample fixture is not compiled into the release `BuildConfig`. Startup still fails closed when the streaming adapter is missing.
 
 Secure storage (`AndroidKeyStore` AES-256-GCM, fail-closed to `sessionOnly` in-memory mode), Storage Access Framework file picking (`ACTION_OPEN_DOCUMENT`), hardware keyboard shortcuts (`Ctrl/Meta+Enter`, `Escape`), back navigation (`BackHandler` LIFO stack + predictive back), system bar contrast, IME/cutout insets, and foldable `WindowInfoTracker` posture tracking run against real Android APIs in both modes. The file picker is invoked by the sample transport. The live transport does not invent an `attach` action; the picker stays on the bridge for the shared action map.
 
 The live networking adapter is `StreamingHttpClient` (OkHttp 4.9.2, the version already resolved by `react-android` 0.88.2). It streams the response body, cancels a blocked read, does not follow redirects, and does not keep a cookie jar. Each `Set-Cookie` header is returned on its own so the shared client can store it. Cookie and authorization values are not written into errors.
 
-Application ID is `com.forresttechnologies.drover.client.dev` so debug installs stay side-by-side with the shipped client (`com.forresttechnologies.drover.client`) per [ADR 0053](../../docs/adr/0053-shared-react-client.md). Cleartext HTTP stays disabled, including to loopback. A live session has to be an HTTPS origin the system trust store accepts.
+Debug application ID is `com.forresttechnologies.drover.client.dev` so debug installs stay side-by-side with the shipped client (`com.forresttechnologies.drover.client`) per [ADR 0053](../../docs/adr/0053-shared-react-client.md). Release application ID is `ai.droverhand.client`, the identity approved for private Google Play internal testing of this React host. Cleartext HTTP stays disabled, including to loopback. A live session has to be an HTTPS origin the system trust store accepts.
 
 ## Prerequisites
 
@@ -32,7 +33,7 @@ Application ID is `com.forresttechnologies.drover.client.dev` so debug installs 
 - Unit test runner: `org.testng:testng:7.11.0` (Apache-2.0).
 - Every build bundles `client/index.android.js` through `client/bundle.cjs`, checking reachable JS packages against `licenses/allowed.json`.
 - `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved Maven POM licenses (walking parent POMs) against `licenses/allowed.json`.
-- Bundled C++ components inside prebuilt `react-android` / `hermes-android` AARs (such as Boost, LLVM support, Dragonbox, dtoa, and ZIP) and transitive `com.parse.bolts:bolts-tasks:1.4.0` (pulled in by Fresco inside `react-android`, whose 1.4.0 tag carries BSD-3-Clause plus Facebook's legacy `PATENTS` file) remain subject to maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836); this debug host grants no release or license exceptions. Pass `-Pdrover.strictLicenses=true` to fail on any pending `#1836` item.
+- Bundled C++ components inside prebuilt `react-android` / `hermes-android` AARs (such as Boost, LLVM support, Dragonbox, dtoa, and ZIP) and transitive `com.parse.bolts:bolts-tasks:1.4.0` (pulled in by Fresco inside `react-android`, whose 1.4.0 tag carries BSD-3-Clause plus Facebook's legacy `PATENTS` file) remain subject to maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836); this host grants no release or license exceptions. Pass `-Pdrover.strictLicenses=true` to fail on any pending `#1836` item.
 
 ## Build and test
 
@@ -41,6 +42,7 @@ From `client/`:
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
 npm run check
+python3 android/tools/test-packaging.py
 ```
 
 From `client/android/`:
@@ -51,13 +53,62 @@ From `client/android/`:
 
 Debug APK output: `client/android/app/build/outputs/apk/debug/app-debug.apk`.
 
-To connect a debug build to a live Metro server instead of the embedded asset bundle, pass `-Pdrover.useMetro=true`.
+To connect a debug build to a live Metro server instead of the embedded asset bundle, pass `-Pdrover.useMetro=true`. Release ignores that property and never starts Metro.
 
-To build the opt-in live entry instead of the labeled sample:
+To build the debug opt-in live entry instead of the labeled sample:
 
 ```sh
 ./gradlew :app:assembleDebug -Pdrover.liveTransport=true
 ```
+
+## Private Google Play internal testing
+
+This packaging path produces a release app bundle for `ai.droverhand.client`. It does not create a Play Console app, upload a bundle, or grant a license exception. The current Play listing for the shipped client remains `com.forresttechnologies.drover.client`. Maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) still has to finish before any distribution.
+
+Version code and version name come from Gradle properties. Play requires a higher `versionCode` than any bundle already on the track.
+
+```sh
+./gradlew :app:bundleRelease \
+  -Pdrover.versionCode=1 \
+  -Pdrover.versionName=0.1.0
+```
+
+Unsigned output: `client/android/app/build/outputs/bundle/release/app-release.aab`. A release build with no upload-key configuration stays unsigned. It is never signed with the debug keystore.
+
+Inspect the unsigned bundle:
+
+```sh
+python3 tools/verify-release.py \
+  app/build/outputs/bundle/release/app-release.aab \
+  --app-build app/build \
+  --require-unsigned \
+  --version-code 1 \
+  --version-name 0.1.0
+```
+
+Upload signing is opt-in and reads only external configuration. Supply every value, or none:
+
+| Gradle property | Environment variable |
+| --- | --- |
+| `drover.upload.storeFile` | `DROVER_UPLOAD_STORE_FILE` |
+| `drover.upload.storePassword` | `DROVER_UPLOAD_STORE_PASSWORD` |
+| `drover.upload.keyAlias` | `DROVER_UPLOAD_KEY_ALIAS` |
+| `drover.upload.keyPassword` | `DROVER_UPLOAD_KEY_PASSWORD` |
+| `drover.upload.storeType` (optional, default `PKCS12`) | `DROVER_UPLOAD_STORE_TYPE` |
+
+The same keys may live in a gitignored `client/android/keystore.properties`. Do not commit a keystore, password, or `keystore.properties`. A partial set fails the build. Passwords on the command line are visible to other processes; prefer the environment or the gitignored file.
+
+```sh
+DROVER_UPLOAD_STORE_FILE=/absolute/path/to/upload.p12 \
+DROVER_UPLOAD_STORE_PASSWORD=… \
+DROVER_UPLOAD_KEY_ALIAS=… \
+DROVER_UPLOAD_KEY_PASSWORD=… \
+./gradlew :app:bundleRelease \
+  -Pdrover.versionCode=1 \
+  -Pdrover.versionName=0.1.0
+```
+
+Then verify with `--require-signed` instead of `--require-unsigned`. Play App Signing and the first Internal testing upload stay with the maintainer who holds the upload key.
 
 ## Remaining integration work
 
@@ -68,5 +119,6 @@ The shared client maps sign-in, account appearance, inbox, live signals, opening
 3. **File picker.** `pickAndroidFile` is on the bridge and the sample transport calls it for `attach` and `choosePortrait`. The shared action map does not call it, and the head does not implement those actions.
 4. **Session-only storage.** When secure storage reports `sessionOnly`, the device store's `set` fails so the shared session marks the refresh token volatile. The value is not written.
 5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.
-6. **Device and emulator verification**: Install `app-debug.apk` on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
+6. **Device and emulator verification**: Install a debug or internal-testing build on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
 7. **Maintainer license review (#1836)**: Complete Android-target notice and native library inspection for `react-android` and `hermes-android` before any distribution or release work. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted.
+8. **Play Console**: Create the `ai.droverhand.client` app, enroll Play App Signing, and upload the first signed bundle to Internal testing. This packaging change does not perform that upload.
