@@ -33,8 +33,58 @@ _LOCK_SEED = 0x44524F564552000B
 _PNG = b"\x89PNG\r\n\x1a\n"
 _MAX_OUTPUT = 256 * 1024
 _MAX_PICTURE = 16 * 1024 * 1024
+_MAX_TYPED = 2000
 _POWER_TIMEOUT = 60
+_KEY_NAMES = frozenset(
+    {
+        "alt",
+        "alt_left",
+        "alt_right",
+        "backspace",
+        "caps_lock",
+        "ctrl",
+        "control",
+        "ctrl_left",
+        "ctrl_right",
+        "delete",
+        "down",
+        "end",
+        "enter",
+        "escape",
+        "esc",
+        "home",
+        "insert",
+        "left",
+        "menu",
+        "page_down",
+        "page_up",
+        "right",
+        "shift",
+        "shift_left",
+        "shift_right",
+        "space",
+        "super",
+        "tab",
+        "up",
+        "minus",
+        "equal",
+        "period",
+        "comma",
+        "slash",
+        *(f"f{number}" for number in range(1, 13)),
+        *"abcdefghijklmnopqrstuvwxyz0123456789",
+    }
+)
 _LOCKS: WeakValueDictionary[tuple[UUID, UUID], asyncio.Lock] = WeakValueDictionary()
+
+
+def sandbox_lock(space_id: UUID, identifier: UUID) -> asyncio.Lock:
+    key = (space_id, identifier)
+    lock = _LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _LOCKS[key] = lock
+    return lock
 
 
 class SandboxRefusal(ValueError):
@@ -193,8 +243,8 @@ class SandboxRuntime:
                 )
                 await self._replace_handle(row, handle, "running", None)
             picture = await self._call(self._provider_required().screen(handle))
-        _validate_picture(picture)
-        await self._used(row["id"])
+            _validate_picture(picture)
+            await self._used(row["id"])
         return picture
 
     async def input(self, bot_id: UUID, body: SandboxInput) -> None:
@@ -212,7 +262,7 @@ class SandboxRuntime:
                 await self._replace_handle(row, handle, "running", None)
             await self._call(self._provider_required().input(handle, action))
             await self._audit_action(row["id"], "sandbox.input", {"input": body.kind})
-        await self._used(row["id"])
+            await self._used(row["id"])
 
     async def run(self, bot_id: UUID, command: str) -> dict[str, object]:
         _validate_command(command)
@@ -248,7 +298,7 @@ class SandboxRuntime:
                     409, "The sandbox provider could not complete the command."
                 ) from error
             await self._audit_action(row["id"], "sandbox.command", None)
-        await self._used(row["id"])
+            await self._used(row["id"])
         token = handle.access_token.encode()
         if token:
             stdout = bytearray(bytes(stdout).replace(token, b"[secret]"))
@@ -291,7 +341,13 @@ class SandboxRuntime:
         self, bot_id: UUID, tool_call_id: UUID, value: str, x: int, y: int
     ) -> None:
         _point(x, y)
-        if not value or len(value.encode("utf-16-le")) // 2 > 4096 or "\0" in value:
+        units = _utf16_units(value)
+        if (
+            not value
+            or units is None
+            or units > _MAX_TYPED
+            or any(unicodedata.category(character) == "Cc" for character in value)
+        ):
             raise SandboxRefusal(400, "The field value is invalid.")
         async with self._scope().begin() as work:
             found = await _secret_call(
@@ -464,11 +520,12 @@ class SandboxRuntime:
         )
         cpu = settings.get("cpu") if provider.capabilities.cpu_at_create else None
         memory = settings.get("memoryMb") if provider.capabilities.memory_at_create else None
+        size = settings.get("size")
         named = {
             "small": (1, 1024),
             "standard": (2, 2048),
             "large": (4, 8192),
-        }.get(settings.get("size"))
+        }.get(size if isinstance(size, str) else "")
         if named:
             cpu, memory = named
             if not provider.capabilities.cpu_at_create:
@@ -515,12 +572,7 @@ class SandboxRuntime:
         return self._provider
 
     def _lock(self, identifier: UUID) -> asyncio.Lock:
-        key = (self._space, identifier)
-        lock = _LOCKS.get(key)
-        if lock is None:
-            lock = asyncio.Lock()
-            _LOCKS[key] = lock
-        return lock
+        return sandbox_lock(self._space, identifier)
 
     async def _creation_failed(self, identifier: UUID) -> None:
         async with self._scope().begin() as work:
@@ -784,7 +836,8 @@ def _check_handle(handle: Handle, space: UUID, group: UUID) -> None:
 def _validate_command(command: str) -> None:
     if not command.strip():
         raise SandboxRefusal(400, "Type a command to run.")
-    if len(command.encode("utf-16-le")) // 2 > 4000:
+    units = _utf16_units(command)
+    if units is None or units > 4000:
         raise SandboxRefusal(400, "A command is at most 4000 characters.")
     if any(
         unicodedata.category(character) == "Cc" and character not in "\n\t" for character in command
@@ -803,14 +856,34 @@ def _input_action(body: SandboxInput) -> dict[str, object]:
         _point(body.x2, body.y2)
     if body.button not in {None, "left", "right", "middle"}:
         raise SandboxRefusal(400, "Choose left, right or middle for the mouse button.")
-    if body.kind == "type" and body.text is None:
-        raise SandboxRefusal(400, "Text is required.")
+    if body.kind == "type":
+        units = _utf16_units(body.text) if body.text is not None else None
+        if (
+            not body.text
+            or units is None
+            or units > _MAX_TYPED
+            or any(
+                unicodedata.category(character) == "Cc" and character not in "\n\t"
+                for character in body.text
+            )
+        ):
+            raise SandboxRefusal(400, "Text must be 1 to 2000 characters without controls.")
     if body.kind == "password":
         raise SandboxRefusal(400, "Use the secret input flow for passwords.")
-    if body.kind == "key" and (not body.keys or len(body.keys) > 8):
-        raise SandboxRefusal(400, "Give one to eight keys to press together.")
+    if body.kind == "key":
+        keys = [key.strip().casefold() for key in body.keys or []]
+        if not 1 <= len(keys) <= 5 or any(key not in _KEY_NAMES for key in keys):
+            raise SandboxRefusal(400, "Give one to five supported keys to press together.")
     if body.kind == "scroll" and body.direction not in {"up", "down", "left", "right"}:
         raise SandboxRefusal(400, "Scroll up, down, left or right.")
+    if body.kind == "scroll":
+        amount = body.amount if body.amount is not None else 3
+        if not 1 <= amount <= 20:
+            raise SandboxRefusal(400, "Scroll by 1 to 20.")
+        if (body.x is None) != (body.y is None):
+            raise SandboxRefusal(400, "Give both x and y to scroll at a point, or neither.")
+        if body.x is not None:
+            _point(body.x, body.y)
     if body.kind not in {
         "click",
         "type",
@@ -823,7 +896,19 @@ def _input_action(body: SandboxInput) -> dict[str, object]:
         "drag",
     }:
         raise SandboxRefusal(400, "Choose a supported desktop action.")
-    return body.model_dump(exclude_none=True)
+    action = body.model_dump(exclude_none=True)
+    if body.kind == "key":
+        action["keys"] = [key.strip().casefold() for key in body.keys or []]
+    return action
+
+
+def _utf16_units(value: str | None) -> int | None:
+    if value is None:
+        return None
+    try:
+        return len(value.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        return None
 
 
 def _point(x: int | None, y: int | None) -> None:

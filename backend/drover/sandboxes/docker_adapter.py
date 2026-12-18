@@ -1,0 +1,762 @@
+"""Docker sandbox adapter that can reach the engine only through the engine-gate service."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import struct
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol
+from urllib.parse import quote, urlsplit
+from uuid import UUID
+
+import aiohttp
+
+from drover.sandboxes.protocol import (
+    Capabilities,
+    Command,
+    Handle,
+    Output,
+    Picture,
+    SecretPayload,
+    Spec,
+)
+
+_API = "/v1.47"
+_MAX_REPLY = 4 * 1024 * 1024
+_MAX_FRAME = 1024 * 1024
+_WRAP = (
+    'mkdir -p /run/drover && echo $$ > "/run/drover/$0.pid" && '
+    '{ "$@"; code=$?; rm -f "/run/drover/$0.pid"; exit $code; }'
+)
+_KILL = (
+    'for _ in $(seq 20); do [ -s "/run/drover/$0.pid" ] && break; sleep 0.1; done; '
+    'p=$(cat "/run/drover/$0.pid" 2>/dev/null) && [ -n "$p" ] || exit 0; '
+    'kill -s KILL -- "-$p" 2>/dev/null; rm -f "/run/drover/$0.pid"; exit 0'
+)
+_KEY_SYMBOLS = {
+    "alt": "Alt_L",
+    "alt_left": "Alt_L",
+    "alt_right": "Alt_R",
+    "backspace": "BackSpace",
+    "caps_lock": "Caps_Lock",
+    "ctrl": "Control_L",
+    "control": "Control_L",
+    "ctrl_left": "Control_L",
+    "ctrl_right": "Control_R",
+    "delete": "Delete",
+    "down": "Down",
+    "end": "End",
+    "enter": "Return",
+    "escape": "Escape",
+    "esc": "Escape",
+    "home": "Home",
+    "insert": "Insert",
+    "left": "Left",
+    "menu": "Menu",
+    "page_down": "Page_Down",
+    "page_up": "Page_Up",
+    "right": "Right",
+    "shift": "Shift_L",
+    "shift_left": "Shift_L",
+    "shift_right": "Shift_R",
+    "space": "space",
+    "super": "Super_L",
+    "tab": "Tab",
+    "up": "Up",
+    "minus": "minus",
+    "equal": "equal",
+    "period": "period",
+    "comma": "comma",
+    "slash": "slash",
+    **{f"f{number}": f"F{number}" for number in range(1, 13)},
+    **{character: character for character in "abcdefghijklmnopqrstuvwxyz0123456789"},
+}
+
+
+class DockerAdapterError(RuntimeError):
+    """Fixed adapter failure that never includes an engine body or a credential."""
+
+
+@dataclass(frozen=True, slots=True)
+class EngineReply:
+    status: int
+    body: bytes
+
+    def json(self) -> dict[str, Any]:
+        if not 200 <= self.status < 300 or len(self.body) > _MAX_REPLY:
+            raise DockerAdapterError("The sandbox engine refused the request.")
+        try:
+            value = json.loads(self.body)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise DockerAdapterError("The sandbox engine returned an invalid answer.") from error
+        if not isinstance(value, dict):
+            raise DockerAdapterError("The sandbox engine returned an invalid answer.")
+        return value
+
+
+class EngineTransport(Protocol):
+    async def request(
+        self, method: str, path: str, body: Mapping[str, object] | None = None
+    ) -> EngineReply: ...
+
+    def hijack(
+        self, path: str, body: Mapping[str, object], stdin: bytes | None
+    ) -> AsyncIterator[bytes]: ...
+
+
+class EngineGateTransport:
+    """HTTP and Docker-upgrade transport whose only endpoint is the engine gate."""
+
+    def __init__(self, address: str) -> None:
+        parsed = urlsplit(address)
+        if parsed.scheme != "http" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError(
+                "DROVER_ENGINE_GATE_URL must be an http host and port without credentials."
+            )
+        if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+            raise ValueError("DROVER_ENGINE_GATE_URL must not contain a path, query, or fragment.")
+        self._host = parsed.hostname
+        self._port = parsed.port or 80
+        self._authority = parsed.netloc
+        self._address = f"http://{self._authority}"
+        self._client: aiohttp.ClientSession | None = None
+
+    async def request(
+        self, method: str, path: str, body: Mapping[str, object] | None = None
+    ) -> EngineReply:
+        try:
+            content = bytearray()
+            async with self._session().request(
+                method,
+                path,
+                json=body,
+                allow_redirects=False,
+            ) as response:
+                async for part in response.content.iter_chunked(64 * 1024):
+                    if len(content) + len(part) > _MAX_REPLY:
+                        raise DockerAdapterError("The sandbox engine answer was too large.")
+                    content.extend(part)
+                status = response.status
+        except (aiohttp.ClientError, OSError, TimeoutError) as error:
+            raise DockerAdapterError("The sandbox engine is unavailable.") from error
+        return EngineReply(status, bytes(content))
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.close()
+
+    def _session(self) -> aiohttp.ClientSession:
+        if self._client is None or self._client.closed:
+            self._client = aiohttp.ClientSession(
+                base_url=self._address,
+                connector=aiohttp.TCPConnector(limit=32, limit_per_host=32),
+                cookie_jar=aiohttp.DummyCookieJar(),
+                timeout=aiohttp.ClientTimeout(total=120),
+                trust_env=False,
+            )
+        return self._client
+
+    async def hijack(
+        self, path: str, body: Mapping[str, object], stdin: bytes | None
+    ) -> AsyncIterator[bytes]:
+        encoded = json.dumps(body, separators=(",", ":"), ensure_ascii=True).encode()
+        if len(encoded) > 4096:
+            raise DockerAdapterError("The sandbox command request is too large.")
+        reader: asyncio.StreamReader
+        writer: asyncio.StreamWriter
+        try:
+            reader, writer = await asyncio.open_connection(self._host, self._port)
+            request = (
+                f"POST {path} HTTP/1.1\r\nHost: {self._authority}\r\n"
+                "Connection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/json\r\n"
+                f"Content-Length: {len(encoded)}\r\n\r\n"
+            ).encode("ascii")
+            writer.write(request + encoded)
+            await writer.drain()
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=30)
+            if len(head) > 16 * 1024 or not head.startswith(b"HTTP/1.1 101"):
+                raise DockerAdapterError("The sandbox engine refused the command stream.")
+            if stdin:
+                writer.write(stdin)
+                await writer.drain()
+            if writer.can_write_eof():
+                writer.write_eof()
+            while part := await reader.read(64 * 1024):
+                yield part
+        except (OSError, asyncio.IncompleteReadError, TimeoutError) as error:
+            raise DockerAdapterError("The sandbox command stream ended unexpectedly.") from error
+        finally:
+            if "writer" in locals():
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except OSError:
+                    pass
+
+
+@dataclass(frozen=True, slots=True)
+class DockerSettings:
+    image: str = "drover-sandbox:local"
+    desktop_image: str = "drover-sandbox-desktop:local"
+    runtime: str | None = None
+    user: str = "user"
+    memory_mb: int = 2048
+    desktop_memory_mb: int = 4096
+    desktop_shared_memory_mb: int = 512
+    cpus: int = 2
+    pids: int = 1024
+
+    def __post_init__(self) -> None:
+        if (
+            not self.image
+            or self.memory_mb < 64
+            or self.desktop_memory_mb < 64
+            or self.desktop_shared_memory_mb < 64
+            or self.cpus < 1
+            or self.pids < 16
+            or not self.user
+        ):
+            raise ValueError("The Docker sandbox resource settings are invalid.")
+
+
+class DockerSandboxProvider:
+    kind = "docker"
+
+    def __init__(self, transport: EngineTransport, settings: DockerSettings) -> None:
+        self._engine = transport
+        self._settings = settings
+        self.capabilities = Capabilities(
+            desktop=bool(settings.desktop_image),
+            networks=frozenset({"off"}),
+            pause_keeps_processes=False,
+            pauses_on_own=False,
+            hard_boundary=False,
+            cpu_at_create=True,
+            memory_at_create=True,
+        )
+        self._create_lock = asyncio.Lock()
+        self._recent: dict[str, str] = {}
+
+    async def check(self) -> None:
+        await self._expect(await self._engine.request("GET", "/_ping"), {200})
+
+    async def close(self) -> None:
+        close = getattr(self._engine, "close", None)
+        if close is not None:
+            await close()
+
+    async def create(self, spec: Spec) -> Handle:
+        if spec.network != "off":
+            raise DockerAdapterError("This Docker adapter has no egress broker configured.")
+        if spec.desktop and not self._settings.desktop_image:
+            raise DockerAdapterError("This server has no desktop sandbox image.")
+        name = _name(spec.idempotency_key)
+        async with self._create_lock:
+            existing = await self._inspect(name)
+            if existing is not None:
+                token = self._recent.get(name)
+                if token and _matches(existing, spec.space_id, spec.group_id, token):
+                    return Handle(name, spec.space_id, spec.group_id, token)
+                raise DockerAdapterError("A sandbox with this creation key already exists.")
+            token = secrets.token_urlsafe(32)
+            labels = _labels(spec, token)
+            await self._expect(
+                await self._engine.request(
+                    "POST", f"{_API}/volumes/create", {"Name": name, "Labels": labels}
+                ),
+                {201},
+            )
+            created = await self._engine.request(
+                "POST",
+                f"{_API}/containers/create?name={name}",
+                self._profile(spec, name, labels),
+            )
+            if created.status not in {201}:
+                raise DockerAdapterError("The sandbox container could not be created.")
+            try:
+                await self._expect(
+                    await self._engine.request("POST", f"{_API}/containers/{name}/start"),
+                    {204, 304},
+                )
+            except BaseException:
+                await self._engine.request("DELETE", f"{_API}/containers/{name}?force=true")
+                await self._remove_volume(name)
+                raise
+            self._recent[name] = token
+            return Handle(name, spec.space_id, spec.group_id, token)
+
+    async def pause(self, handle: Handle) -> None:
+        await self._verified(handle)
+        await self._expect(
+            await self._engine.request(
+                "POST", f"{_API}/containers/{_segment(handle.provider_id)}/stop?t=10"
+            ),
+            {204, 304},
+        )
+
+    async def resume(self, handle: Handle, idle_seconds: int) -> Handle:
+        del idle_seconds
+        found = await self._verified(handle)
+        running = _running(found)
+        if not running:
+            await self._expect(
+                await self._engine.request(
+                    "POST", f"{_API}/containers/{_segment(handle.provider_id)}/start"
+                ),
+                {204, 304},
+            )
+        return Handle(
+            handle.provider_id,
+            handle.space_id,
+            handle.group_id,
+            handle.access_token,
+            was_paused=not running,
+        )
+
+    async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
+        del idle_seconds
+        await self._verified(handle)
+        await self._expect(
+            await self._engine.request(
+                "POST", f"{_API}/containers/{_segment(handle.provider_id)}/restart?t=10"
+            ),
+            {204},
+        )
+        return handle
+
+    async def destroy(self, handle: Handle) -> None:
+        found = await self._inspect(handle.provider_id)
+        if found is not None and not _matches(
+            found, handle.space_id, handle.group_id, handle.access_token
+        ):
+            raise DockerAdapterError("The sandbox identity did not match its provider record.")
+        reply = await self._engine.request(
+            "DELETE", f"{_API}/containers/{_segment(handle.provider_id)}?force=true"
+        )
+        await self._expect(reply, {204, 404})
+        volume = await self._inspect_volume(handle.provider_id)
+        if volume is not None and not _volume_matches(
+            volume,
+            handle.space_id,
+            handle.group_id,
+            handle.access_token,
+        ):
+            raise DockerAdapterError("The sandbox volume identity did not match its record.")
+        await self._remove_volume(handle.provider_id)
+        self._recent.pop(handle.provider_id, None)
+
+    async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+        await self._verified(handle, running=True)
+        run_token = secrets.token_hex(16)
+        wrapped = (
+            "setsid",
+            "-w",
+            "bash",
+            "-c",
+            _WRAP,
+            run_token,
+            command.program,
+            *command.arguments,
+        )
+        exec_id = await self._create_exec(handle, wrapped, command)
+        complete = False
+        try:
+            async for frame in _frames(
+                self._engine.hijack(
+                    f"{_API}/exec/{exec_id}/start",
+                    {"Detach": False, "Tty": False},
+                    command.stdin,
+                )
+            ):
+                yield frame
+            inspected = (
+                await self._engine.request("GET", f"{_API}/exec/{_segment(exec_id)}/json")
+            ).json()
+            exit_code = inspected.get("ExitCode")
+            if type(exit_code) is not int:
+                raise DockerAdapterError("The sandbox command returned no exit status.")
+            complete = True
+            yield Output("exit", exit_code=exit_code)
+        finally:
+            if not complete:
+                await self._kill_quietly(handle, run_token)
+
+    async def screen(self, handle: Handle) -> Picture:
+        output, error, exit_code = await self._collect(
+            handle,
+            Command(
+                "/bin/bash",
+                (
+                    "-c",
+                    "export DISPLAY=:0; scrot --pointer /tmp/drover-screen.png && cat /tmp/drover-screen.png; rm -f /tmp/drover-screen.png",
+                ),
+                30,
+            ),
+            16 * 1024 * 1024,
+        )
+        if exit_code != 0 or error or len(output) < 24:
+            raise DockerAdapterError("The sandbox screen could not be captured.")
+        width, height = struct.unpack(">II", output[16:24])
+        return Picture(output, width, height)
+
+    async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+        command = _desktop_command(action)
+        _, _, exit_code = await self._collect(handle, command, 64 * 1024)
+        if exit_code != 0:
+            raise DockerAdapterError("The sandbox desktop action was refused.")
+
+    async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
+        arguments = (
+            "-c",
+            (
+                'export DISPLAY=:0; xdotool mousemove "$1" "$2" click 1; '
+                "xdotool type --clearmodifiers --delay 12 --file -; "
+                '[ "$3" = 1 ] && xdotool key Return || true'
+            ),
+            "bash",
+            str(payload.x),
+            str(payload.y),
+            "1" if payload.submit else "0",
+        )
+        _, _, exit_code = await self._collect(
+            handle,
+            Command("/bin/bash", arguments, 30, stdin=payload.value.encode()),
+            64 * 1024,
+        )
+        if exit_code != 0:
+            raise DockerAdapterError("The secret could not be confirmed typed.")
+
+    async def _verified(self, handle: Handle, *, running: bool = False) -> dict[str, Any]:
+        found = await self._inspect(handle.provider_id)
+        if found is None:
+            raise DockerAdapterError("The sandbox no longer exists.")
+        if not _matches(found, handle.space_id, handle.group_id, handle.access_token):
+            raise DockerAdapterError("The sandbox identity did not match its provider record.")
+        if running and not _running(found):
+            raise DockerAdapterError("The sandbox is not running.")
+        return found
+
+    async def _inspect(self, name: str) -> dict[str, Any] | None:
+        reply = await self._engine.request("GET", f"{_API}/containers/{_segment(name)}/json")
+        return None if reply.status == 404 else reply.json()
+
+    async def _inspect_volume(self, name: str) -> dict[str, Any] | None:
+        reply = await self._engine.request("GET", f"{_API}/volumes/{_segment(name)}")
+        return None if reply.status == 404 else reply.json()
+
+    async def _create_exec(
+        self, handle: Handle, arguments: tuple[str, ...], command: Command
+    ) -> str:
+        body: dict[str, object] = {
+            "AttachStdin": command.stdin is not None,
+            "AttachStdout": True,
+            "AttachStderr": True,
+            "Tty": False,
+            "Privileged": False,
+            "User": self._settings.user,
+            "Cmd": list(arguments),
+            "Env": [f"{name}={value}" for name, value in command.environment.items()],
+        }
+        if command.working_directory:
+            body["WorkingDir"] = command.working_directory
+        reply = await self._engine.request(
+            "POST", f"{_API}/containers/{_segment(handle.provider_id)}/exec", body
+        )
+        identifier = reply.json().get("Id")
+        if not isinstance(identifier, str) or len(identifier) != 64:
+            raise DockerAdapterError("The sandbox engine returned an invalid command id.")
+        return identifier
+
+    async def _collect(
+        self, handle: Handle, command: Command, limit: int
+    ) -> tuple[bytes, bytes, int | None]:
+        stdout, stderr = bytearray(), bytearray()
+        exit_code: int | None = None
+        async for output in self.run(handle, command):
+            target = stdout if output.stream == "stdout" else stderr
+            if output.stream in {"stdout", "stderr"}:
+                remaining = limit - len(target)
+                if len(output.data) > remaining:
+                    raise DockerAdapterError("The sandbox command returned too much output.")
+                target.extend(output.data)
+            elif output.stream == "exit":
+                exit_code = output.exit_code
+        return bytes(stdout), bytes(stderr), exit_code
+
+    async def _kill_quietly(self, handle: Handle, token: str) -> None:
+        try:
+            async with asyncio.timeout(10):
+                command = Command("bash", ("-c", _KILL, token), 10)
+                exec_id = await self._create_exec(handle, ("bash", "-c", _KILL, token), command)
+                async for _ in self._engine.hijack(
+                    f"{_API}/exec/{exec_id}/start", {"Detach": False, "Tty": False}, None
+                ):
+                    pass
+        except (DockerAdapterError, OSError, TimeoutError):
+            return
+
+    async def _remove_volume(self, name: str) -> None:
+        await self._expect(
+            await self._engine.request("DELETE", f"{_API}/volumes/{_segment(name)}"),
+            {204, 404},
+        )
+
+    @staticmethod
+    async def _expect(reply: EngineReply, allowed: set[int]) -> None:
+        if reply.status not in allowed:
+            raise DockerAdapterError("The sandbox engine refused the request.")
+
+    def _profile(self, spec: Spec, name: str, labels: Mapping[str, str]) -> dict[str, object]:
+        memory_mb = spec.memory_mb or self._settings.memory_mb
+        if spec.desktop:
+            memory_mb = max(memory_mb, self._settings.desktop_memory_mb)
+        host: dict[str, object] = {
+            "Memory": memory_mb * 1024 * 1024,
+            "MemorySwap": memory_mb * 1024 * 1024,
+            "NanoCpus": (spec.cpu or self._settings.cpus) * 1_000_000_000,
+            "PidsLimit": self._settings.pids,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges"],
+            "ReadonlyRootfs": True,
+            "NetworkMode": "none",
+            "Init": True,
+            "Privileged": False,
+            "Tmpfs": {
+                "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777",  # noqa: S108
+                "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            },
+            "Mounts": [{"Type": "volume", "Source": name, "Target": "/home/user"}],
+            "RestartPolicy": {"Name": "no"},
+        }
+        if self._settings.runtime:
+            host["Runtime"] = self._settings.runtime
+        if spec.desktop:
+            host["ShmSize"] = self._settings.desktop_shared_memory_mb * 1024 * 1024
+        return {
+            "Image": spec.image
+            or (self._settings.desktop_image if spec.desktop else self._settings.image),
+            "User": self._settings.user,
+            "Cmd": ["tail", "-f", "/dev/null"],
+            "Env": [
+                "HOME=/home/user",
+                *[f"{name}={value}" for name, value in spec.environment.items()],
+            ],
+            "Labels": dict(labels),
+            "HostConfig": host,
+        }
+
+
+async def _frames(source: AsyncIterator[bytes]) -> AsyncIterator[Output]:
+    # RUST CANDIDATE: extract this byte parser only if profiling shows sustained output is CPU-bound.
+    buffer = bytearray()
+    async for part in source:
+        buffer.extend(part)
+        while len(buffer) >= 8:
+            stream = buffer[0]
+            length = int.from_bytes(buffer[4:8], "big")
+            if stream not in {1, 2} or length > _MAX_FRAME:
+                raise DockerAdapterError("The sandbox command stream was malformed.")
+            if len(buffer) < 8 + length:
+                break
+            data = bytes(buffer[8 : 8 + length])
+            del buffer[: 8 + length]
+            yield Output("stdout" if stream == 1 else "stderr", data)
+    if buffer:
+        raise DockerAdapterError("The sandbox command stream ended inside an output frame.")
+
+
+def _name(identifier: UUID) -> str:
+    return "drover-" + identifier.hex
+
+
+def _segment(value: str) -> str:
+    return quote(value, safe="")
+
+
+def _labels(spec: Spec, token: str) -> dict[str, str]:
+    return {
+        "drover.space": str(spec.space_id),
+        "drover.group": str(spec.group_id),
+        "drover.key": str(spec.idempotency_key),
+        "drover.token": hashlib.sha256(token.encode()).hexdigest(),
+        "drover.managed": "true",
+    }
+
+
+def _matches(container: Mapping[str, Any], space: UUID, group: UUID, token: str) -> bool:
+    config = container.get("Config")
+    labels = config.get("Labels") if isinstance(config, dict) else None
+    if not isinstance(labels, dict):
+        return False
+    expected = hashlib.sha256(token.encode()).hexdigest()
+    found = labels.get("drover.token")
+    return (
+        labels.get("drover.space") == str(space)
+        and labels.get("drover.group") == str(group)
+        and isinstance(found, str)
+        and hmac.compare_digest(found, expected)
+    )
+
+
+def _running(container: Mapping[str, Any]) -> bool:
+    state = container.get("State")
+    return isinstance(state, dict) and state.get("Running") is True
+
+
+def _volume_matches(volume: Mapping[str, Any], space: UUID, group: UUID, token: str) -> bool:
+    labels = volume.get("Labels")
+    expected = hashlib.sha256(token.encode()).hexdigest()
+    found = labels.get("drover.token") if isinstance(labels, dict) else None
+    return (
+        isinstance(labels, dict)
+        and labels.get("drover.space") == str(space)
+        and labels.get("drover.group") == str(group)
+        and isinstance(found, str)
+        and hmac.compare_digest(found, expected)
+    )
+
+
+def _desktop_command(action: Mapping[str, object]) -> Command:
+    kind = action["kind"]
+    display = {"DISPLAY": ":0"}
+    if kind == "click":
+        repeat = ("--repeat", "2") if action.get("twice") else ()
+        args = (
+            "mousemove",
+            str(action["x"]),
+            str(action["y"]),
+            "click",
+            *repeat,
+            _button(action.get("button")),
+        )
+    elif kind in {"down", "up"}:
+        verb = "mousedown" if kind == "down" else "mouseup"
+        args = (
+            "mousemove",
+            str(action.get("x", 0)),
+            str(action.get("y", 0)),
+            verb,
+            _button(action.get("button")),
+        )
+    elif kind == "move":
+        args = ("mousemove", str(action["x"]), str(action["y"]))
+    elif kind == "drag":
+        start_x, start_y = _coordinate(action, "x"), _coordinate(action, "y")
+        end_x, end_y = _coordinate(action, "x2"), _coordinate(action, "y2")
+        args = (
+            "mousemove",
+            str(start_x),
+            str(start_y),
+            "mousedown",
+            _button(action.get("button")),
+            "sleep",
+            "0.02",
+            *(
+                item
+                for step in range(1, 9)
+                for item in (
+                    "mousemove",
+                    str(start_x + (end_x - start_x) * step // 9),
+                    str(start_y + (end_y - start_y) * step // 9),
+                    "sleep",
+                    "0.02",
+                )
+            ),
+            "mousemove",
+            str(end_x),
+            str(end_y),
+            "sleep",
+            "0.02",
+            "mouseup",
+            _button(action.get("button")),
+        )
+    elif kind == "type":
+        args = ("type", "--delay", "12", "--", str(action.get("text", "")))
+    elif kind == "key":
+        keys = action.get("keys")
+        if not isinstance(keys, list):
+            raise DockerAdapterError("The desktop key action was invalid.")
+        try:
+            symbols = [_KEY_SYMBOLS[str(key)] for key in keys]
+        except KeyError as error:
+            raise DockerAdapterError("The desktop key action was invalid.") from error
+        args = ("key", "+".join(symbols))
+    elif kind == "scroll":
+        amount = action.get("amount", 3)
+        if type(amount) is not int:
+            raise DockerAdapterError("The desktop scroll action was invalid.")
+        clicks = amount
+        button = {"up": "4", "down": "5", "left": "6", "right": "7"}[str(action["direction"])]
+        move = (
+            ("mousemove", str(action["x"]), str(action["y"]))
+            if "x" in action and "y" in action
+            else ()
+        )
+        args = (*move, "click", "--repeat", str(clicks), button)
+    elif kind == "open_terminal":
+        return Command(
+            "/bin/bash",
+            (
+                "-c",
+                'terminal=$(command -v xfce4-terminal || command -v x-terminal-emulator) || exit 127; setsid -f "$terminal" </dev/null >/dev/null 2>&1',
+            ),
+            30,
+            environment=display,
+        )
+    else:
+        raise DockerAdapterError("The desktop adapter does not support this action.")
+    return Command("xdotool", args, 30, environment=display)
+
+
+def _button(value: object) -> str:
+    if value == "middle":
+        return "2"
+    if value == "right":
+        return "3"
+    return "1"
+
+
+def _coordinate(action: Mapping[str, object], name: str) -> int:
+    value = action.get(name)
+    if type(value) is not int:
+        raise DockerAdapterError("The desktop pointer action was invalid.")
+    return value
+
+
+def docker_provider_from_environment(
+    read: Callable[[str], str | None] = os.environ.get,
+    transport: EngineTransport | None = None,
+) -> DockerSandboxProvider | None:
+    address = read("DROVER_ENGINE_GATE_URL")
+    if transport is None and (address is None or not address.strip()):
+        return None
+    desktop_image = read("DROVER_SANDBOX_DESKTOP_IMAGE")
+    settings = DockerSettings(
+        image=read("DROVER_SANDBOX_IMAGE") or "drover-sandbox:local",
+        desktop_image=(
+            desktop_image if desktop_image is not None else "drover-sandbox-desktop:local"
+        ),
+        runtime=(read("DROVER_SANDBOX_RUNTIME") or "").strip() or None,
+        memory_mb=_integer(read("DROVER_SANDBOX_MEMORY_MB"), 2048),
+        desktop_memory_mb=_integer(read("DROVER_SANDBOX_DESKTOP_MEMORY_MB"), 4096),
+        desktop_shared_memory_mb=_integer(read("DROVER_SANDBOX_DESKTOP_SHM_MB"), 512),
+        cpus=_integer(read("DROVER_SANDBOX_CPUS"), 2),
+        pids=_integer(read("DROVER_SANDBOX_PIDS"), 1024),
+    )
+    return DockerSandboxProvider(
+        transport or EngineGateTransport(address or ""),
+        settings,
+    )
+
+
+def _integer(value: str | None, fallback: int) -> int:
+    if value is None or not value.isascii() or not value.isdigit():
+        return fallback
+    parsed = int(value)
+    return parsed if parsed > 0 else fallback

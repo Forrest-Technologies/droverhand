@@ -47,6 +47,63 @@ def sandbox_routes(
         except SandboxRefusal as error:
             raise Problem(error.status, str(error)) from error
 
+    @router.get("/options")
+    async def options(request: Request, space_id: UUID, bot_id: UUID) -> dict[str, object]:
+        del bot_id
+        await member_runtime(request, space_id)
+        capabilities = provider.capabilities if provider else None
+        networks = (
+            [
+                network
+                for network in ("off", "allowlist", "open")
+                if network in capabilities.networks
+                and (network != "open" or policy.enabled("AllowOpenSandboxNetwork"))
+            ]
+            if capabilities
+            else []
+        )
+        max_cpu = _limit_or_none(policy.values["MaxSandboxCpu"])
+        max_memory = _limit_or_none(policy.values["MaxSandboxMemoryMb"])
+        sizes = []
+        if capabilities and (capabilities.cpu_at_create or capabilities.memory_at_create):
+            for name, label, cpu, memory in (
+                ("small", "Small", 1, 1024),
+                ("standard", "Standard", 2, 2048),
+                ("large", "Large", 4, 8192),
+            ):
+                if (max_cpu is None or cpu <= max_cpu) and (
+                    max_memory is None or memory <= max_memory
+                ):
+                    parts = []
+                    if capabilities.cpu_at_create:
+                        parts.append("1 core" if cpu == 1 else f"{cpu} cores")
+                    if capabilities.memory_at_create:
+                        parts.append(f"{memory // 1024} GB")
+                    sizes.append(
+                        {
+                            "name": name,
+                            "label": f"{label} ({', '.join(parts)})",
+                            "cpu": cpu,
+                            "memoryMb": memory if capabilities.memory_at_create else None,
+                        }
+                    )
+        return {
+            "available": provider is not None,
+            "openNetwork": "open" in networks,
+            "maxIdleMinutes": int(policy.values["MaxSandboxIdleMinutes"]),
+            "desktop": bool(
+                capabilities and capabilities.desktop and policy.enabled("AllowDesktopSandboxes")
+            ),
+            "networks": networks,
+            "pauseKeepsProcesses": (capabilities.pause_keeps_processes if capabilities else True),
+            "sizes": sizes,
+            "maxCpu": max_cpu,
+            "maxMemoryMb": max_memory,
+            "customSize": bool(
+                capabilities and (capabilities.cpu_at_create or capabilities.memory_at_create)
+            ),
+        }
+
     @router.get("")
     async def status(request: Request, space_id: UUID, bot_id: UUID) -> object:
         return await answer((await runtime(request, space_id)).status(bot_id))
@@ -122,3 +179,7 @@ def sandbox_routes(
         )
 
     return router
+
+
+def _limit_or_none(value: str) -> int | None:
+    return None if value == "No limit" else int(value)

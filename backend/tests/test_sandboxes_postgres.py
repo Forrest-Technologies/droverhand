@@ -177,6 +177,29 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert initial.json()["state"] == "none"
         assert initial.json()["hasSandbox"] is True
         assert (await member_client.get(path)).status_code == 403
+        options = await member_client.get(path + "/options")
+        assert options.status_code == 200
+        assert options.json() == {
+            "available": True,
+            "openNetwork": False,
+            "maxIdleMinutes": 60,
+            "desktop": True,
+            "networks": ["off", "allowlist"],
+            "pauseKeepsProcesses": True,
+            "sizes": [
+                {"name": "small", "label": "Small (1 core, 1 GB)", "cpu": 1, "memoryMb": 1024},
+                {
+                    "name": "standard",
+                    "label": "Standard (2 cores, 2 GB)",
+                    "cpu": 2,
+                    "memoryMb": 2048,
+                },
+                {"name": "large", "label": "Large (4 cores, 8 GB)", "cpu": 4, "memoryMb": 8192},
+            ],
+            "maxCpu": None,
+            "maxMemoryMb": None,
+            "customSize": True,
+        }
 
         ran = await owner_client.post(path + "/commands", json={"command": "printf hello"})
         assert ran.status_code == 200, ran.text

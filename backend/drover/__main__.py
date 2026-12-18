@@ -13,6 +13,7 @@ from drover.app import create_app
 from drover.config import Database, runtime_database, secret, ticket_keys
 from drover.data import DatabasePool, inspect_database_role, require_safe_runtime_role
 from drover.policy import Policy
+from drover.sandboxes import docker_provider_from_environment
 from drover.schema import initialize
 from drover.vault import Vault
 from drover.worker.host import serve
@@ -32,6 +33,7 @@ async def run() -> int:
     policy = Policy.load(os.environ)
     config = runtime_database()
     pool = await DatabasePool.open(config.dsn())
+    provider = None
     try:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
@@ -52,8 +54,16 @@ async def run() -> int:
             setup_code = secret("DROVER_SETUP_CODE").replace("-", "").upper()
             if len(setup_code) < 12 or not setup_code.isascii() or not setup_code.isalnum():
                 raise ValueError("Invalid setup code format")
+        provider = docker_provider_from_environment()
+        if provider:
+            await provider.check()
         app = create_app(
-            pool, ticket_keys(), vault=Vault.load(), policy=policy, setup_code=setup_code
+            pool,
+            ticket_keys(),
+            vault=Vault.load(),
+            policy=policy,
+            setup_code=setup_code,
+            sandbox_provider=provider,
         )
         server = uvicorn.Server(
             uvicorn.Config(
@@ -70,7 +80,11 @@ async def run() -> int:
         await server.serve()
         return 0 if server.started else 1
     finally:
-        await pool.close()
+        try:
+            if provider:
+                await provider.close()
+        finally:
+            await pool.close()
 
 
 def main() -> int:

@@ -3,11 +3,13 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 
 import asyncpg
 
 from drover.files.cleanup import UploadCleanup
 from drover.files.settings import FileSettings
+from drover.sandboxes import SandboxSweeper, docker_provider_from_environment
 from drover.schedules import InitiativeDispatcher, ScheduleDispatcher
 from drover.worker.runtime import Runtime
 
@@ -25,9 +27,16 @@ async def periodic(job: Callable[[], Awaitable[object]], interval: float) -> Non
 
 async def serve(runtime: Runtime) -> None:
     cleanup = UploadCleanup(runtime.pool, FileSettings.from_environment())
-    async with asyncio.TaskGroup() as tasks:
+    async with AsyncExitStack() as resources, asyncio.TaskGroup() as tasks:
+        provider = docker_provider_from_environment()
+        if provider:
+            resources.push_async_callback(provider.close)
+            await provider.check()
         tasks.create_task(runtime.serve(), name="runs")
         tasks.create_task(periodic(cleanup.sweep, 60), name="upload-cleanup")
+        if provider is not None:
+            sweeper = SandboxSweeper(runtime.pool, runtime.pool, runtime.vault, provider)
+            tasks.create_task(periodic(sweeper.sweep, 30), name="sandbox-cleanup")
         schedules = ScheduleDispatcher(runtime.pool, runtime.policy)
         tasks.create_task(periodic(schedules.run_due, 30), name="schedules")
         if runtime.policy.enabled("AllowInitiative"):

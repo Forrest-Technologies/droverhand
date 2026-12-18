@@ -1,0 +1,34 @@
+"""Shared broker facade used by HTTP controls and worker tool execution."""
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from drover.data import DatabasePool
+from drover.policy import Policy
+from drover.sandboxes.protocol import SandboxProvider
+from drover.sandboxes.runtime import SandboxRuntime
+from drover.vault import Vault
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxBroker:
+    pool: DatabasePool
+    vault: Vault
+    provider: SandboxProvider | None
+    policy: Policy
+
+    def for_user(self, space_id: UUID, user_id: UUID) -> SandboxRuntime:
+        return SandboxRuntime(
+            self.pool,
+            self.vault,
+            self.provider,
+            self.policy,
+            space_id,
+            user_id,
+        )
+
+    async def run(
+        self, space_id: UUID, user_id: UUID, bot_id: UUID, command: str
+    ) -> dict[str, object]:
+        """Worker-facing command entry with the same broker and policy as direct controls."""
+        return await self.for_user(space_id, user_id).run(bot_id, command)
