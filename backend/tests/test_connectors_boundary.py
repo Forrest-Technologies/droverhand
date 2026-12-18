@@ -8,6 +8,7 @@ from drover.http import Boundary
 
 def _app() -> FastAPI:
     app = FastAPI()
+    app.state.boundary_probe = True
     app.add_middleware(Boundary)
 
     @app.post("/{path:path}", status_code=204)

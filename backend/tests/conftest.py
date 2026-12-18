@@ -84,7 +84,10 @@ def check_wire(monkeypatch: pytest.MonkeyPatch) -> None:
     ) -> httpx.Response:
         response = await original(self, request, **options)
         if isinstance(self._transport, httpx.ASGITransport) and not options.get("stream"):
-            verify(response)
+            # Middleware probes deliberately use a catch-all handler with a synthetic 204.
+            state = getattr(self._transport.app, "state", None)
+            if not getattr(state, "boundary_probe", False):
+                verify(response)
         return response
 
     monkeypatch.setattr(httpx.AsyncClient, "send", checked)
