@@ -48,7 +48,13 @@ jobs:
           timeout 90 bash -c 'until docker exec python-pg pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
           docker exec -i python-pg psql -v ON_ERROR_STOP=1 -U postgres < drover/schema/roles.sql
           export DROVER_TEST_POSTGRES="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:15432/postgres"
+          export DROVER_WIRE_REPORT="$RUNNER_TEMP/wire.json"
           python -m pytest -q --tb=short
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: backend-http-coverage
+          path: ${{ runner.temp }}/wire.json
+          if-no-files-found: error
       - name: Check licenses and build runtime inventory
         run: |
           "$RUNNER_TEMP/uv" export --locked --no-dev --format cyclonedx1.5 -o "$RUNNER_TEMP/runtime.cdx.json" >/dev/null

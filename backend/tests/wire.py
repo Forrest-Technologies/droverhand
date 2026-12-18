@@ -7,6 +7,9 @@ from typing import Any
 
 import httpx
 
+# Store only registration templates and numeric results. Request paths, payloads,
+# credentials and query values must never enter the coverage artifact.
+OBSERVED: dict[tuple[str, str], set[int]] = {}
 REFERENCE = Path(__file__).parents[1] / "reference"
 SCHEMAS = json.loads((REFERENCE / "schemas.json").read_bytes())
 ROUTES = [
@@ -56,14 +59,15 @@ def compare(
 
 
 def verify(response: httpx.Response) -> None:
-    if not response.is_success or not response.headers.get("content-type", "").startswith(
-        "application/json"
-    ):
-        return
     req = response.request
     for method, pattern, contract in ROUTES:
         if method != req.method or not pattern.fullmatch(req.url.path.rstrip("/")):
             continue
+        OBSERVED.setdefault((method, contract["path"]), set()).add(response.status_code)
+        if not response.is_success or not response.headers.get("content-type", "").startswith(
+            "application/json"
+        ):
+            return
         if (
             contract["request"]
             and req.headers.get("content-type", "").startswith("application/json")
@@ -85,3 +89,15 @@ def verify(response: httpx.Response) -> None:
                 compare(schema, schema, response.json(), contract["name"] or contract["path"])
                 return
         return
+
+
+def write_report(path: Path) -> None:
+    data = [
+        {
+            "method": method,
+            "route": contract["path"],
+            "statuses": sorted(OBSERVED.get((method, contract["path"]), set())),
+        }
+        for method, _, contract in ROUTES
+    ]
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

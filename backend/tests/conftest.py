@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import AsyncIterator
+from pathlib import Path
 from uuid import uuid4
 
 import asyncpg
@@ -87,3 +88,10 @@ def check_wire(monkeypatch: pytest.MonkeyPatch) -> None:
         return response
 
     monkeypatch.setattr(httpx.AsyncClient, "send", checked)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if output := os.environ.get("DROVER_WIRE_REPORT"):
+        from wire import write_report
+
+        write_report(Path(output))
