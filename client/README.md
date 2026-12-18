@@ -13,6 +13,8 @@ npm run check
 
 The check runs strict TypeScript, Node tests and Metro release bundling for iOS and Android. It compares the reachable JavaScript packages against the repository license list. Bundles in `dist/` are build checks. Installing an app requires a native host. Native dependencies and build tools require separate review under #1836.
 
+The shared-client smoke against a disposable server is separate: see [integration/README.md](integration/README.md). It is not part of `npm run check`.
+
 ## Integration rules
 
 - Use this baseline commit as the common parent while #1838 is under review. Keep one branch and PR per issue. Target the dependency branch until it merges, then retarget to develop. Coordinate lockfile, root registration and shared types with the integration owner.

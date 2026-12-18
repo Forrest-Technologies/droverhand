@@ -17,6 +17,7 @@
     "test": "node --test tests/*.mjs",
     "typecheck": "tsc --noEmit",
     "bundle": "node bundle.cjs",
-    "check": "npm run typecheck && npm test && npm run bundle -- ios && npm run bundle -- android"
+    "check": "npm run typecheck && npm test && npm run bundle -- ios && npm run bundle -- android",
+    "integration": "node integration/run.mjs"
   }
 }
