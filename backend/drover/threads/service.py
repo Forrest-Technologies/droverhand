@@ -221,16 +221,85 @@ class Threads:
             return summary(row, created=not main)
 
     async def messages(self, thread: UUID) -> list[dict[str, object]]:
+        messages, _ = await self._window(thread)
+        return messages
+
+    async def page(
+        self,
+        thread: UUID,
+        *,
+        before: UUID | None,
+        from_id: UUID | None,
+        around: UUID | None,
+        limit: int,
+    ) -> dict[str, object]:
+        messages, earlier = await self._window(thread, before, from_id, around, limit)
+        return {"messages": messages, "hasEarlier": earlier}
+
+    async def _window(
+        self,
+        thread: UUID,
+        before: UUID | None = None,
+        from_id: UUID | None = None,
+        around: UUID | None = None,
+        limit: int | None = None,
+    ) -> tuple[list[dict[str, object]], bool]:
+        from drover.threads.activity import reactions
+
         async with self.scope.begin() as work:
-            if not await work.connection.fetchval("SELECT true FROM threads WHERE id=$1", thread):
+            db = work.connection
+            if not await db.fetchval("SELECT true FROM threads WHERE id=$1", thread):
                 raise Problem(404)
-            rows = await work.connection.fetch(
+            cursor = before or from_id or around
+            end = start = position = None
+            if cursor:
+                position = await db.fetchval(
+                    "SELECT position FROM messages WHERE thread_id=$1 AND id=$2 AND shelved_at IS NULL",
+                    thread,
+                    cursor,
+                )
+                if position is None:
+                    raise Problem(404)
+            if before:
+                end = position
+            if from_id:
+                start = position
+            elif limit:
+                window = await db.fetch(
+                    """SELECT role,position FROM messages WHERE thread_id=$1 AND position IS NOT NULL
+                     AND shelved_at IS NULL AND ($2::int IS NULL OR position<$2) AND ($3::int IS NULL OR position<=$3)
+                     ORDER BY position DESC LIMIT 200""",
+                    thread,
+                    end,
+                    position if around else None,
+                )
+                reached = 0 if around else limit - 1
+                if len(window) > reached:
+                    start = next(
+                        (r["position"] for r in window[reached:] if r["role"] == "user"),
+                        window[-1]["position"],
+                    )
+            rows = await db.fetch(
                 """SELECT m.*,r.principal_user_id FROM messages m LEFT JOIN runs r ON m.run_id=r.id
-                   WHERE m.thread_id=$1 AND m.shelved_at IS NULL
-                   ORDER BY m.position NULLS LAST,m.created_at,m.id""",
+               WHERE m.thread_id=$1 AND m.shelved_at IS NULL AND
+                 ((m.position IS NULL AND $2::int IS NULL) OR (m.position>=coalesce($3::int,0) AND ($2 IS NULL OR m.position<$2)))
+               ORDER BY m.position NULLS LAST,m.created_at,m.id""",
                 thread,
+                end,
+                start,
             )
-            return [message_view(row) for row in rows]
+            earlier = bool(
+                rows
+                and rows[0]["position"]
+                and start
+                and await db.fetchval(
+                    "SELECT true FROM messages WHERE thread_id=$1 AND position<$2 AND shelved_at IS NULL",
+                    thread,
+                    start,
+                )
+            )
+            counts = await reactions(work, [r["id"] for r in rows], self.user)
+            return [message_view(r) | {"reactions": counts.get(r["id"])} for r in rows], earlier
 
     async def seen(self, thread: UUID) -> None:
         async with self.scope.begin() as work:

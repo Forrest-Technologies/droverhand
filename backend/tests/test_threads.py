@@ -165,3 +165,36 @@ async def test_durable_send(database: asyncpg.Connection, app_pool: DatabasePool
             await database.fetchval("SELECT status FROM runs WHERE id=$1", call["run_id"])
             == "completed"
         )
+        events = await client.get(path + "/tool-events", params={"runs": str(call["run_id"])})
+        assert [e["type"] for e in events.json()] == [
+            "tool.requested",
+            "tool.approval_requested",
+            "tool.approved",
+            "tool.started",
+            "tool.completed",
+        ]
+        assert (await client.get(path + "/tool-events?runs=unknown")).status_code == 400
+        page = (await client.get(path + "/messages/page?limit=1")).json()
+        assert page["hasEarlier"] and len(page["messages"]) == 2
+        current = page["messages"][0]["id"]
+        prior = (await client.get(path + "/messages/page", params={"before": current})).json()
+        assert len(prior["messages"]) == 3 and not prior["hasEarlier"]
+        assert (await client.get(path + "/messages/page", params={"from": current})).json() == page
+        assert (
+            await client.get(path + "/messages/page", params={"around": page["messages"][1]["id"]})
+        ).json() == page
+        reactions = path + f"/messages/{current}/reactions"
+        for key in ["good", "good", "bad"]:
+            assert (await client.put(reactions + "/" + key)).json() == [
+                {"key": key, "mine": True, "count": 1}
+            ]
+        assert (await client.get(path + "/messages")).json()[-2]["reactions"] == (
+            await client.get(reactions)
+        ).json()
+        assert (await client.delete(reactions + "/bad")).json() == []
+        assert (await client.put(reactions + "/other")).status_code == 400
+        assert (await client.get(path + "/summary")).json()["text"] is None
+        assert (await client.post(path + "/context/clear")).json()["contextFromPosition"] == 5
+        assert await database.fetchval("SELECT count(*) FROM agent_sessions") == 0
+        assert len((await client.get(path + "/messages")).json()) == 5
+        assert (await client.post(path + "/context/restore")).json()["contextFromPosition"] is None

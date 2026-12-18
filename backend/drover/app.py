@@ -30,6 +30,7 @@ from drover.projects import project_routes
 from drover.runs.routes import run_routes
 from drover.schema import MIGRATION_IDS
 from drover.spaces import space_routes
+from drover.threads.activity import activity_routes
 from drover.threads.routes import thread_routes
 from drover.vault import Vault
 from drover.worker.commands import command_routes
@@ -84,4 +85,5 @@ def create_app(
     app.include_router(discovery_routes(auth, pool, vault, policy))
     app.include_router(bot_routes(auth, pool))
     app.include_router(project_routes(auth, pool))
+    app.include_router(activity_routes(auth, pool))
     return app
