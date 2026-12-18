@@ -2,8 +2,9 @@
 
 from datetime import UTC, datetime
 from functools import lru_cache
+from pathlib import Path
 from uuid import UUID
-from zoneinfo import ZoneInfo, available_timezones
+from zoneinfo import TZPATH, ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from fastapi import APIRouter, Request
 
@@ -31,11 +32,38 @@ async def require_space(pool: DatabasePool, identity: Identity, space_id: UUID) 
 
 @lru_cache(maxsize=1)
 def zones() -> tuple[ZoneInfo, ...]:
+    for root in TZPATH:
+        try:
+            lines = (Path(root) / "zone.tab").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        keys = {
+            fields[2]
+            for line in lines
+            if not line.startswith("#") and len(fields := line.split()) >= 3
+        }
+        keys.add("UTC")
+        found: list[ZoneInfo] = []
+        for key in sorted(keys):
+            try:
+                found.append(ZoneInfo(key))
+            except ZoneInfoNotFoundError:
+                continue
+        if found:
+            return tuple(found)
     return tuple(
         ZoneInfo(key)
         for key in sorted(available_timezones())
         if key not in {"localtime", "posixrules"}
     )
+
+
+def time_zone_choices(now: datetime) -> list[dict[str, object]]:
+    return [
+        {"id": zone.key, "offsetMinutes": int(offset.total_seconds() / 60)}
+        for zone in zones()
+        if (offset := now.astimezone(zone).utcoffset()) is not None
+    ]
 
 
 def space_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
@@ -57,12 +85,7 @@ def space_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     @router.get("/time-zones")
     async def time_zones(request: Request) -> list[dict[str, object]]:
         await auth.require(request)
-        now = datetime.now(UTC)
-        return [
-            {"id": zone.key, "offsetMinutes": int(offset.total_seconds() / 60)}
-            for zone in zones()
-            if (offset := now.astimezone(zone).utcoffset()) is not None
-        ]
+        return time_zone_choices(datetime.now(UTC))
 
     @router.get("/spaces/{space_id:uuid}")
     async def space(request: Request, space_id: UUID) -> dict[str, object]:
