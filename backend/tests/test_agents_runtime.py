@@ -439,3 +439,42 @@ async def test_reusable_consent_invokes_only_the_bound_call_without_another_card
     assert len(governor.invoked) == 1
     assert governor.invoked[0].arguments == {"query": "bound"}
     assert events[-1] == RunFinished("completed")
+
+
+async def test_reused_consent_keeps_other_calls_waiting_for_a_person() -> None:
+    class Partial(_Governor):
+        async def decide(self, request: ToolCallRequest) -> ToolCallDecision:
+            return ToolCallDecision("run", reuse_consent=request.call_id == "reusable")
+
+    client = _ScriptedChatClient(
+        [
+            [
+                Content.from_function_call("reusable", "lookup", arguments={"query": "allowed"}),
+                Content.from_function_call("private", "lookup", arguments={"query": "ask"}),
+            ],
+            [Content.from_text("First result.")],
+        ]
+    )
+    governor = Partial()
+    sessions = MemorySessionStore()
+    history = MemoryCanonicalHistory()
+    events = await _collect(
+        AgentRuntime(), _request(tools=[_tool(True)]), client, governor, sessions, history
+    )
+    pending = [event for event in events if isinstance(event, ApprovalRequested)]
+    assert [event.call_id for event in pending] == ["private"]
+    assert events[-1] == RunFinished("waiting")
+    assert all(call.call_id == "reusable" for call in governor.invoked)
+    await _collect(
+        AgentRuntime(),
+        _request(
+            tools=[_tool(True)],
+            approvals=[ApprovalResponse(pending[0].request_id, True)],
+            messages=[CanonicalMessage("user", [TextPart("Work")]), *history.messages],
+        ),
+        _ScriptedChatClient([[Content.from_text("Done.")]]),
+        governor,
+        sessions,
+        history,
+    )
+    assert sorted(call.call_id for call in governor.invoked) == ["private", "reusable"]

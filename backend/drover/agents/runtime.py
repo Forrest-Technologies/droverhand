@@ -105,7 +105,7 @@ class AgentRuntime:
             context_providers=[FrameworkHistoryProvider(canonical)],
             require_per_service_call_history_persistence=True,
         )
-        waiting = False
+        waiting: dict[str, ApprovalRequested] = {}
         pending_calls: dict[str, Content] = {}
         while True:
             automatic: list[ApprovalResponse] = []
@@ -119,7 +119,13 @@ class AgentRuntime:
                         if decision is not None and decision.reuse_consent:
                             automatic.append(ApprovalResponse(event.request_id, True))
                             continue
-                        waiting = True
+                        # Partial responses cause MAF to repeat outstanding cards.
+                        # Never persist a duplicate or substitute a different call.
+                        if event.request_id in waiting:
+                            if waiting[event.request_id] != event:
+                                raise ValueError("Pending approval changed during replay")
+                            continue
+                        waiting[event.request_id] = event
                     yield event
             if not automatic:
                 break
