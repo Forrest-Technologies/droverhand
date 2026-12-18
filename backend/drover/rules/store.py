@@ -167,6 +167,14 @@ class RuleStore:
             )
         )
 
+    async def can_bot_change(self, work: TenantWork, rule: object, caller: UUID) -> bool:
+        from drover.rules.types import Rule
+
+        found = cast(Rule, rule)
+        return found.bot_id is not None and await self._may_bot_change(
+            work, found.managing_bot_id, caller
+        )
+
     async def _may_bot_change(self, work: TenantWork, author: UUID | None, caller: UUID) -> bool:
         return author is not None and (
             author == caller or await self.is_descendant(work, caller, author)

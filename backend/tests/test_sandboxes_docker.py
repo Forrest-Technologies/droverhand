@@ -6,14 +6,18 @@ from collections.abc import AsyncIterator, Mapping
 from typing import Any, cast
 from uuid import uuid4
 
+import pytest
+
 from drover.engine_gate import bodies
 from drover.engine_gate.server import GateServer
 from drover.engine_gate.settings import GateSettings
 from drover.sandboxes.docker_adapter import (
+    DockerAdapterError,
     DockerSandboxProvider,
     DockerSettings,
     EngineGateTransport,
     EngineReply,
+    _desktop_command,
     docker_provider_from_environment,
 )
 from drover.sandboxes.protocol import Command, Spec
@@ -81,6 +85,26 @@ class FakeEngineGate:
         yield bytes([1, 0, 0, 0]) + len(data).to_bytes(4, "big") + data
 
 
+class RefusingCreateGate(FakeEngineGate):
+    async def request(
+        self, method: str, path: str, body: Mapping[str, object] | None = None
+    ) -> EngineReply:
+        if method == "POST" and "/containers/create?name=" in path:
+            self.requests.append((method, path, body))
+            return EngineReply(500, b"refused")
+        return await super().request(method, path, body)
+
+
+class AmbiguousCreateGate(FakeEngineGate):
+    async def request(
+        self, method: str, path: str, body: Mapping[str, object] | None = None
+    ) -> EngineReply:
+        if method == "POST" and "/containers/create?name=" in path:
+            await super().request(method, path, body)
+            raise DockerAdapterError("synthetic lost response")
+        return await super().request(method, path, body)
+
+
 async def test_docker_adapter_uses_only_gate_allowlisted_shapes() -> None:
     gate = FakeEngineGate()
     provider = DockerSandboxProvider(gate, DockerSettings(desktop_image=""))
@@ -113,6 +137,39 @@ def test_docker_factory_is_disabled_without_gate_and_injectable_for_tests() -> N
     assert docker_provider_from_environment(lambda _: None) is None
     gate = FakeEngineGate()
     assert docker_provider_from_environment(lambda _: None, transport=gate) is not None
+
+
+async def test_refused_container_create_removes_its_owned_volume() -> None:
+    gate = RefusingCreateGate()
+    provider = DockerSandboxProvider(gate, DockerSettings(desktop_image=""))
+    spec = Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+
+    with pytest.raises(DockerAdapterError):
+        await provider.create(spec)
+
+    assert gate.volume is None
+
+
+async def test_ambiguous_container_create_recovers_the_matching_container() -> None:
+    gate = AmbiguousCreateGate()
+    provider = DockerSandboxProvider(gate, DockerSettings(desktop_image=""))
+    spec = Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+
+    handle = await provider.create(spec)
+
+    assert handle.provider_id == "drover-" + spec.idempotency_key.hex
+    assert gate.container is not None and gate.container["State"] == {"Running": True}
+
+
+def test_pointer_hold_has_process_independent_safety_release() -> None:
+    down = _desktop_command({"kind": "down", "x": 10, "y": 20, "button": "left"})
+    up = _desktop_command({"kind": "up", "x": 11, "y": 21, "button": "left"})
+
+    assert down.program == "/bin/bash"
+    assert "sleep 15" in down.arguments[1]
+    assert "/run/drover/pointer-$3.pid" in down.arguments[1]
+    assert up.timeout_seconds == 10
+    assert "kill --" in up.arguments[1]
 
 
 async def test_adapter_requests_cross_the_real_gate_policy() -> None:

@@ -33,6 +33,15 @@ class RuleToolHandlers:
     async def call(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
         if name not in RULE_TOOL_NAMES:
             raise RuleProblem("Unknown rule tool.")
+        allowed = (
+            {"bot_id"}
+            if name == "rule.list"
+            else {"operation", "id", "rule"}
+            if name == "rule.manage_own"
+            else {"bot_id", "operation", "id", "rule"}
+        )
+        if arguments.keys() - allowed:
+            raise RuleProblem("The rule tool received an unknown argument.")
         target = _uuid(arguments.get("bot_id")) or self._acting_bot_id
         if not await self._store.is_descendant(self._work, self._acting_bot_id, target):
             raise RuleProblem("That bot is not beneath the calling bot.")
@@ -57,16 +66,25 @@ class RuleToolHandlers:
         rules = (await self._store.list(self._work, target)).rules
         descendants = await self._work.connection.fetch(
             """WITH RECURSIVE children AS (
-                   SELECT id,name,parent_bot_id FROM bots WHERE parent_bot_id=$1
-                   UNION ALL SELECT bot.id,bot.name,bot.parent_bot_id
+                   SELECT id,name,handle,parent_bot_id FROM bots WHERE parent_bot_id=$1
+                   UNION ALL SELECT bot.id,bot.name,bot.handle,bot.parent_bot_id
                      FROM bots bot JOIN children ON bot.parent_bot_id=children.id)
-               SELECT id,name FROM children ORDER BY name,id""",
+               SELECT id,name,handle FROM children ORDER BY name,id""",
             target,
         )
         return {
-            "bot_id": str(target),
-            "rules": [_rule_json(rule, target) for rule in rules],
-            "descendants": [{"id": str(row["id"]), "name": row["name"]} for row in descendants],
+            "rules": [
+                {
+                    "rule": _rule_json(rule, target),
+                    "may_change": rule.bot_id == target
+                    and await self._store.can_bot_change(self._work, rule, self._acting_bot_id),
+                }
+                for rule in rules
+            ],
+            "bots_beneath": [
+                {"id": str(row["id"]), "name": row["name"], "handle": row["handle"]}
+                for row in descendants
+            ],
         }
 
     async def _mutate(
@@ -118,13 +136,31 @@ def _rule_json(rule: object, target: UUID) -> dict[str, object]:
     return {
         "id": str(item.id),
         "bot_id": None if item.bot_id is None else str(item.bot_id),
+        "bot_name": item.bot_name,
+        "inherited": item.bot_id != target,
         "name": item.name,
         "enabled": item.enabled,
+        "position": item.position,
         "checkpoint": item.checkpoint,
         "effect": item.effect,
-        "conditions": [
-            condition.model_dump(by_alias=True, exclude_none=True) for condition in item.conditions
-        ],
-        "inherited": item.bot_id != target,
-        "may_change": item.bot_id == target and item.managing_bot_id is not None,
+        "conditions": [_tool_condition(condition) for condition in item.conditions],
+        "notes": [],
+        "all_bots": item.bot_id is None,
+        "locked": item.locked,
+        "off_here": item.off_here,
+        "off_for": [],
     }
+
+
+def _tool_condition(condition: object) -> dict[str, object]:
+    from drover.rules.types import RuleCondition
+
+    result = cast(RuleCondition, condition).model_dump(by_alias=True, exclude_none=True)
+    for camel, snake in (
+        ("toolKinds", "tool_kinds"),
+        ("timeZone", "time_zone"),
+        ("minConfidence", "min_confidence"),
+    ):
+        if camel in result:
+            result[snake] = result.pop(camel)
+    return result

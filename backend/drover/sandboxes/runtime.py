@@ -7,7 +7,8 @@ import base64
 import json
 import struct
 import unicodedata
-from collections.abc import Awaitable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Mapping
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
@@ -76,6 +77,7 @@ _KEY_NAMES = frozenset(
     }
 )
 _LOCKS: WeakValueDictionary[tuple[UUID, UUID], asyncio.Lock] = WeakValueDictionary()
+_OPERATIONS = asyncio.Semaphore(4)
 
 
 def sandbox_lock(space_id: UUID, identifier: UUID) -> asyncio.Lock:
@@ -85,6 +87,33 @@ def sandbox_lock(space_id: UUID, identifier: UUID) -> asyncio.Lock:
         lock = asyncio.Lock()
         _LOCKS[key] = lock
     return lock
+
+
+@asynccontextmanager
+async def sandbox_operation(
+    pool: DatabasePool, space_id: UUID, identifier: UUID
+) -> AsyncIterator[None]:
+    async with _OPERATIONS, sandbox_lock(space_id, identifier), pool.acquire() as connection:
+        await connection.execute(
+            "SELECT pg_advisory_lock(hashtextextended($1::text,$2))",
+            str(identifier),
+            _LOCK_SEED,
+        )
+        try:
+            yield
+        finally:
+            unlock = asyncio.create_task(
+                connection.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended($1::text,$2))",
+                    str(identifier),
+                    _LOCK_SEED,
+                )
+            )
+            try:
+                await asyncio.shield(unlock)
+            except asyncio.CancelledError:
+                await unlock
+                raise
 
 
 class SandboxRefusal(ValueError):
@@ -168,7 +197,7 @@ class SandboxRuntime:
         row, handle = await self._existing(bot_id)
         if row is None or handle is None:
             return await self.status(bot_id)
-        async with self._lock(row["id"]):
+        async with sandbox_operation(self._pool, self._space, row["id"]):
             await self._call(self._provider_required().pause(handle))
             await self._finish_power(row["id"], "paused", "sandbox.paused", paused=True)
         return await self.status(bot_id)
@@ -178,7 +207,7 @@ class SandboxRuntime:
         if row is None or handle is None:
             return await self.status(bot_id)
         idle = await self._idle(bot_id)
-        async with self._lock(row["id"]):
+        async with sandbox_operation(self._pool, self._space, row["id"]):
             resumed = await self._call(self._provider_required().resume(handle, idle))
             await self._replace_handle(row, resumed, "running", "sandbox.resumed")
         return await self.status(bot_id)
@@ -188,7 +217,7 @@ class SandboxRuntime:
         if row is None or handle is None:
             return await self.status(bot_id)
         idle = await self._idle(bot_id)
-        async with self._lock(row["id"]):
+        async with sandbox_operation(self._pool, self._space, row["id"]):
             restarted = await self._call(self._provider_required().restart(handle, idle))
             await self._replace_handle(row, restarted, "running", "sandbox.restarted")
         return await self.status(bot_id)
@@ -204,7 +233,7 @@ class SandboxRuntime:
         row, handle = await self._existing(bot_id)
         if row is None or handle is None:
             return await self.status(bot_id)
-        async with self._lock(row["id"]):
+        async with sandbox_operation(self._pool, self._space, row["id"]):
             await self._call(self._provider_required().destroy(handle))
             async with self._scope().begin() as work:
                 current = await work.connection.fetchrow(
@@ -234,7 +263,7 @@ class SandboxRuntime:
             )
         if not self._provider_required().capabilities.desktop:
             raise SandboxRefusal(409, "This server's sandbox provider does not offer a screen.")
-        async with self._lock(row["id"]):
+        async with sandbox_operation(self._pool, self._space, row["id"]):
             if row["state"] == "paused":
                 if not wake:
                     raise SandboxRefusal(409, "The sandbox is paused.")
@@ -254,7 +283,7 @@ class SandboxRuntime:
             raise SandboxRefusal(
                 409, "This bot has no sandbox yet. Run a command in the terminal to start one."
             )
-        async with self._lock(row["id"]):
+        async with sandbox_operation(self._pool, self._space, row["id"]):
             if row["state"] == "paused":
                 handle = await self._call(
                     self._provider_required().resume(handle, await self._idle(bot_id))
@@ -275,7 +304,7 @@ class SandboxRuntime:
         exit_code: int | None = None
         timeout = min(300, _limit(self._policy.values["MaxSandboxCommandSeconds"]))
         request = Command("/bin/bash", ("-l", "-c", command), timeout)
-        async with self._lock(row["id"]):
+        async with sandbox_operation(self._pool, self._space, row["id"]):
             if row["state"] == "paused":
                 handle = await self._call(
                     self._provider_required().resume(handle, await self._idle(bot_id))
@@ -350,57 +379,63 @@ class SandboxRuntime:
         ):
             raise SandboxRefusal(400, "The field value is invalid.")
         async with self._scope().begin() as work:
-            found = await _secret_call(
-                work, bot_id, tool_call_id, self._user, "pending_approval", lock=True
-            )
-            row = await work.connection.fetchrow(
-                "SELECT * FROM sandboxes WHERE id=$1", found["sandbox_id"]
-            )
-            if row is None or row["state"] != "running":
-                raise SandboxRefusal(409, "This secret request's sandbox is no longer available.")
-            handle = await self._handle(work, row)
-            arguments = _secret_arguments(found["arguments_text"])
-            await work.connection.execute(
-                """UPDATE tool_calls SET status='claimed',decided_by_user_id=$2,
-                decided_at=now() WHERE id=$1""",
-                tool_call_id,
-                self._user,
-            )
-            await work.commit()
-        try:
-            await self._call(
-                self._provider_required().secret_input(
-                    handle,
-                    SecretPayload(value, x, y, bool(arguments["submit"])),
+            pending = await _secret_call(work, bot_id, tool_call_id, self._user, "pending_approval")
+            sandbox_id = pending["sandbox_id"]
+        async with sandbox_operation(self._pool, self._space, sandbox_id):
+            async with self._scope().begin() as work:
+                found = await _secret_call(
+                    work, bot_id, tool_call_id, self._user, "pending_approval", lock=True
                 )
-            )
-        except BaseException:
-            await self._expire_secret(tool_call_id)
-            raise
-        async with self._scope().begin() as work:
-            current = await work.connection.fetchrow(
-                "SELECT * FROM tool_calls WHERE id=$1 FOR UPDATE", tool_call_id
-            )
-            if current is None or current["status"] != "claimed":
-                raise SandboxRefusal(409, "This secret request is no longer waiting.")
-            await work.connection.execute(
-                """UPDATE tool_calls SET status='completed',result=$2::jsonb,is_error=false,
-                finished_at=now() WHERE id=$1""",
-                tool_call_id,
-                json.dumps({"typed": True}),
-            )
-            await _append_secret_events(work, current, self._user)
-            await _audit(
-                work,
-                self._space,
-                self._user,
-                "sandbox.secret_input",
-                bot_id,
-                {"tool_call_id": str(tool_call_id), "outcome": "typed"},
-                target_kind="bot",
-            )
-            await work.connection.execute("SELECT pg_notify('drover_runs','')")
-            await work.commit()
+                row = await work.connection.fetchrow(
+                    "SELECT * FROM sandboxes WHERE id=$1", found["sandbox_id"]
+                )
+                if row is None or row["state"] != "running":
+                    raise SandboxRefusal(
+                        409, "This secret request's sandbox is no longer available."
+                    )
+                handle = await self._handle(work, row)
+                arguments = _secret_arguments(found["arguments_text"])
+                await work.connection.execute(
+                    """UPDATE tool_calls SET status='claimed',decided_by_user_id=$2,
+                    decided_at=now() WHERE id=$1""",
+                    tool_call_id,
+                    self._user,
+                )
+                await work.commit()
+            try:
+                await self._call(
+                    self._provider_required().secret_input(
+                        handle,
+                        SecretPayload(value, x, y, bool(arguments["submit"])),
+                    )
+                )
+            except BaseException:
+                await self._expire_secret(tool_call_id)
+                raise
+            async with self._scope().begin() as work:
+                current = await work.connection.fetchrow(
+                    "SELECT * FROM tool_calls WHERE id=$1 FOR UPDATE", tool_call_id
+                )
+                if current is None or current["status"] != "claimed":
+                    raise SandboxRefusal(409, "This secret request is no longer waiting.")
+                await work.connection.execute(
+                    """UPDATE tool_calls SET status='completed',result=$2::jsonb,is_error=false,
+                    finished_at=now() WHERE id=$1""",
+                    tool_call_id,
+                    json.dumps({"typed": True}),
+                )
+                await _append_secret_events(work, current, self._user)
+                await _audit(
+                    work,
+                    self._space,
+                    self._user,
+                    "sandbox.secret_input",
+                    bot_id,
+                    {"tool_call_id": str(tool_call_id), "outcome": "typed"},
+                    target_kind="bot",
+                )
+                await work.connection.execute("SELECT pg_notify('drover_runs','')")
+                await work.commit()
 
     async def _expire_secret(self, tool_call_id: UUID) -> None:
         async with self._scope().begin() as work:
@@ -455,34 +490,39 @@ class SandboxRuntime:
         except BaseException:
             await self._creation_failed(identifier)
             raise
-        async with self._scope().begin() as work:
-            current = await work.connection.fetchrow(
-                "SELECT * FROM sandboxes WHERE id=$1 FOR UPDATE", identifier
-            )
-            if current is None or current["state"] != "creating":
+        try:
+            async with self._scope().begin() as work:
+                current = await work.connection.fetchrow(
+                    "SELECT * FROM sandboxes WHERE id=$1 FOR UPDATE", identifier
+                )
+                if current is None or current["state"] != "creating":
+                    raise SandboxRefusal(409, "The bot's sandbox changed while this was under way.")
+                secret_id = await self._vault.store(
+                    work,
+                    self._space,
+                    self._user,
+                    _TOKEN_KIND,
+                    made.access_token,
+                    private=False,
+                )
+                expires = datetime.now(UTC) + timedelta(seconds=spec.idle_seconds)
+                row = await work.connection.fetchrow(
+                    """UPDATE sandboxes SET provider_sandbox_id=$2,state='running',
+                    access_secret_id=$3,last_used_at=now(),expires_at=$4,applied_network=$5::jsonb
+                    WHERE id=$1 RETURNING *""",
+                    identifier,
+                    made.provider_id,
+                    secret_id,
+                    expires,
+                    json.dumps({"access": spec.network, "allowedHosts": list(spec.allowed_hosts)}),
+                )
                 await work.commit()
-                await self._call(provider.destroy(made))
-                raise SandboxRefusal(409, "The bot's sandbox changed while this was under way.")
-            secret_id = await self._vault.store(
-                work,
-                self._space,
-                self._user,
-                _TOKEN_KIND,
-                made.access_token,
-                private=False,
-            )
-            expires = datetime.now(UTC) + timedelta(seconds=spec.idle_seconds)
-            row = await work.connection.fetchrow(
-                """UPDATE sandboxes SET provider_sandbox_id=$2,state='running',
-                access_secret_id=$3,last_used_at=now(),expires_at=$4,applied_network=$5::jsonb
-                WHERE id=$1 RETURNING *""",
-                identifier,
-                made.provider_id,
-                secret_id,
-                expires,
-                json.dumps({"access": spec.network, "allowedHosts": list(spec.allowed_hosts)}),
-            )
-            await work.commit()
+        except BaseException as failure:
+            if not await self._compensate_created(identifier, made):
+                failure.add_note(
+                    "The provider resource could not be removed or recorded for a later sweep."
+                )
+            raise
         if row is None:
             raise RuntimeError("Sandbox creation was not persisted.")
         self._created.add(identifier)
@@ -571,9 +611,6 @@ class SandboxRuntime:
             )
         return self._provider
 
-    def _lock(self, identifier: UUID) -> asyncio.Lock:
-        return sandbox_lock(self._space, identifier)
-
     async def _creation_failed(self, identifier: UUID) -> None:
         async with self._scope().begin() as work:
             await work.connection.execute(
@@ -582,6 +619,42 @@ class SandboxRuntime:
                 identifier,
             )
             await work.commit()
+
+    async def _compensate_created(self, identifier: UUID, handle: Handle) -> bool:
+        try:
+            await self._call(self._provider_required().destroy(handle))
+        except BaseException:  # noqa: BLE001 - preserve a durable retry after any failed cleanup.
+            try:
+                async with self._scope().begin() as work:
+                    current = await work.connection.fetchrow(
+                        "SELECT * FROM sandboxes WHERE id=$1 FOR UPDATE", identifier
+                    )
+                    if current is None or current["state"] != "creating":
+                        return False
+                    secret_id = await self._vault.store(
+                        work,
+                        self._space,
+                        self._user,
+                        _TOKEN_KIND,
+                        handle.access_token,
+                        private=False,
+                    )
+                    await work.connection.execute(
+                        """UPDATE sandboxes SET provider_sandbox_id=$2,access_secret_id=$3,
+                        state='retiring',retire_after=now() WHERE id=$1 AND state='creating'""",
+                        identifier,
+                        handle.provider_id,
+                        secret_id,
+                    )
+                    await work.commit()
+                return True
+            except BaseException:  # noqa: BLE001 - caller records that recovery also failed.
+                return False
+        try:
+            await self._creation_failed(identifier)
+        except BaseException:  # noqa: BLE001 - provider is gone; stale row is swept later.
+            return True
+        return True
 
     async def _replace_handle(
         self, row: asyncpg.Record, handle: Handle, state: str, action: str | None

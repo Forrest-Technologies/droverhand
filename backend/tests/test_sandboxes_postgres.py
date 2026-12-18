@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import secrets
 from collections.abc import AsyncIterator, Mapping
@@ -8,13 +9,14 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 
 from drover.accounts.credentials import Identity, Tickets
 from drover.accounts.routes import Authentication
 from drover.accounts.service import Accounts
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantWork
 from drover.http import Problem, problem_reply
 from drover.policy import DEFAULT
 from drover.sandboxes import sandbox_routes
@@ -27,6 +29,7 @@ from drover.sandboxes.protocol import (
     SecretPayload,
     Spec,
 )
+from drover.sandboxes.runtime import SandboxRuntime
 from drover.vault import Vault
 
 
@@ -47,6 +50,10 @@ class SyntheticProvider:
         self.paused: set[str] = set()
         self.token = "synthetic-access-token"  # noqa: S105 - inert test credential
         self.secret_submissions: list[tuple[int, int, bool]] = []
+        self.block_secret = False
+        self.secret_started = asyncio.Event()
+        self.secret_release = asyncio.Event()
+        self.run_started = asyncio.Event()
 
     async def create(self, spec: Spec) -> Handle:
         self.created.append(spec)
@@ -74,6 +81,7 @@ class SyntheticProvider:
 
     async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
         assert handle.access_token == self.token
+        self.run_started.set()
         self.commands.append(command)
         yield Output("stdout", b"hello " + self.token.encode())
         yield Output("stderr", b"warning")
@@ -91,7 +99,25 @@ class SyntheticProvider:
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
         assert handle.access_token == self.token
         assert payload.value == "one-time-value"
+        self.secret_started.set()
+        if self.block_secret:
+            await self.secret_release.wait()
         self.secret_submissions.append((payload.x, payload.y, payload.submit))
+
+
+class FailingStoreVault(Vault):
+    async def store(
+        self,
+        work: TenantWork,
+        space: UUID,
+        user: UUID,
+        kind: str,
+        value: str,
+        *,
+        private: bool = False,
+    ) -> UUID:
+        del work, space, user, kind, value, private
+        raise RuntimeError("synthetic vault failure")
 
 
 async def _seed(
@@ -270,15 +296,28 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert card.json()["label"] == "API key"
         assert card.json()["windowTitle"] == "Sign in"
         assert card.json()["screenshot"]
-        submitted = await owner_client.post(
-            path + "/secret-input",
-            json={
-                "toolCallId": str(call),
-                "value": "one-time-value",
-                "x": 21,
-                "y": 31,
-            },
+        provider.block_secret = True
+        provider.run_started.clear()
+        submission = asyncio.create_task(
+            owner_client.post(
+                path + "/secret-input",
+                json={
+                    "toolCallId": str(call),
+                    "value": "one-time-value",
+                    "x": 21,
+                    "y": 31,
+                },
+            )
         )
+        await asyncio.wait_for(provider.secret_started.wait(), timeout=2)
+        command_during_secret = asyncio.create_task(
+            owner_client.post(path + "/commands", json={"command": "printf focused"})
+        )
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(provider.run_started.wait()), timeout=0.05)
+        provider.secret_release.set()
+        submitted = await submission
+        assert (await command_during_secret).status_code == 200
         assert submitted.status_code == 204, submitted.text
         assert provider.secret_submissions == [(21, 31, True)]
         saved_call = await database.fetchrow(
@@ -323,4 +362,28 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
     assert "one-time-value" not in audit
     assert not await database.fetchval(
         "SELECT EXISTS(SELECT 1 FROM run_events WHERE data::text LIKE '%one-time-value%')"
+    )
+
+
+async def test_successful_provider_create_is_compensated_when_vault_store_fails(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _, space, bot = await _seed(database, app_pool)
+    provider = SyntheticProvider()
+    runtime = SandboxRuntime(
+        app_pool,
+        FailingStoreVault([os.urandom(32)]),
+        provider,
+        DEFAULT,
+        space,
+        owner.user_id,
+    )
+
+    with pytest.raises(RuntimeError, match="synthetic vault failure"):
+        await runtime.run(bot, "printf hello")
+
+    assert provider.destroyed == ["provider-" + provider.created[0].idempotency_key.hex]
+    assert (
+        await database.fetchval("SELECT state FROM sandboxes WHERE owner_bot_id=$1", bot)
+        == "destroyed"
     )

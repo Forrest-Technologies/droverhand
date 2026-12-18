@@ -7,7 +7,7 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.sandboxes.protocol import Handle, SandboxProvider
-from drover.sandboxes.runtime import sandbox_lock
+from drover.sandboxes.runtime import sandbox_operation
 from drover.vault import Vault
 
 _KIND = "sandbox_token"
@@ -45,7 +45,7 @@ class SandboxSweeper:
         return finished
 
     async def _one(self, space: UUID, identifier: UUID, now: datetime) -> bool:
-        async with sandbox_lock(space, identifier):
+        async with sandbox_operation(self._tenant, space, identifier):
             return await self._one_locked(space, identifier, now)
 
     async def _one_locked(self, space: UUID, identifier: UUID, now: datetime) -> bool:

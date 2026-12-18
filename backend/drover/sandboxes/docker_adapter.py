@@ -39,6 +39,27 @@ _KILL = (
     'p=$(cat "/run/drover/$0.pid" 2>/dev/null) && [ -n "$p" ] || exit 0; '
     'kill -s KILL -- "-$p" 2>/dev/null; rm -f "/run/drover/$0.pid"; exit 0'
 )
+_POINTER_DOWN = """
+file="/run/drover/pointer-$3.pid"
+if [ -s "$file" ]; then
+  old=$(cat "$file")
+  case "$old" in ''|*[!0-9]*) ;; *) kill -- "$old" 2>/dev/null || true ;; esac
+fi
+xdotool mousemove "$1" "$2" mousedown "$3" || exit $?
+setsid bash -c 'sleep 15; [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0; DISPLAY=:0 xdotool mouseup "$1"; rm -f -- "$2"' bash "$3" "$file" \
+  </dev/null >/dev/null 2>&1 &
+printf '%s' "$!" > "$file"
+"""
+_POINTER_UP = """
+file="/run/drover/pointer-$1.pid"
+if [ -s "$file" ]; then
+  old=$(cat "$file")
+  case "$old" in ''|*[!0-9]*) ;; *) kill -- "$old" 2>/dev/null || true ;; esac
+fi
+rm -f -- "$file"
+shift
+exec xdotool "$@"
+"""
 _KEY_SYMBOLS = {
     "alt": "Alt_L",
     "alt_left": "Alt_L",
@@ -266,30 +287,12 @@ class DockerSandboxProvider:
                 raise DockerAdapterError("A sandbox with this creation key already exists.")
             token = secrets.token_urlsafe(32)
             labels = _labels(spec, token)
-            await self._expect(
-                await self._engine.request(
-                    "POST", f"{_API}/volumes/create", {"Name": name, "Labels": labels}
-                ),
-                {201},
-            )
-            created = await self._engine.request(
-                "POST",
-                f"{_API}/containers/create?name={name}",
-                self._profile(spec, name, labels),
-            )
-            if created.status not in {201}:
-                raise DockerAdapterError("The sandbox container could not be created.")
-            try:
-                await self._expect(
-                    await self._engine.request("POST", f"{_API}/containers/{name}/start"),
-                    {204, 304},
-                )
-            except BaseException:
-                await self._engine.request("DELETE", f"{_API}/containers/{name}?force=true")
-                await self._remove_volume(name)
-                raise
+            await self._ensure_volume(name, spec, token, labels)
+            await self._ensure_container(name, spec, token, labels)
+            handle = Handle(name, spec.space_id, spec.group_id, token)
+            await self._ensure_started(handle)
             self._recent[name] = token
-            return Handle(name, spec.space_id, spec.group_id, token)
+            return handle
 
     async def pause(self, handle: Handle) -> None:
         await self._verified(handle)
@@ -449,6 +452,87 @@ class DockerSandboxProvider:
     async def _inspect_volume(self, name: str) -> dict[str, Any] | None:
         reply = await self._engine.request("GET", f"{_API}/volumes/{_segment(name)}")
         return None if reply.status == 404 else reply.json()
+
+    async def _ensure_volume(
+        self,
+        name: str,
+        spec: Spec,
+        token: str,
+        labels: Mapping[str, str],
+    ) -> None:
+        try:
+            reply = await self._engine.request(
+                "POST", f"{_API}/volumes/create", {"Name": name, "Labels": labels}
+            )
+        except BaseException:
+            volume = await self._inspect_volume(name)
+            if volume is not None and _volume_matches(volume, spec.space_id, spec.group_id, token):
+                return
+            raise
+        if reply.status == 201:
+            return
+        volume = await self._inspect_volume(name)
+        if volume is None or not _volume_matches(volume, spec.space_id, spec.group_id, token):
+            raise DockerAdapterError("The sandbox volume could not be created.")
+
+    async def _ensure_container(
+        self,
+        name: str,
+        spec: Spec,
+        token: str,
+        labels: Mapping[str, str],
+    ) -> None:
+        try:
+            created = await self._engine.request(
+                "POST",
+                f"{_API}/containers/create?name={name}",
+                self._profile(spec, name, labels),
+            )
+        except BaseException:
+            found = await self._inspect(name)
+            if found is not None and _matches(found, spec.space_id, spec.group_id, token):
+                return
+            if found is None:
+                await self._remove_owned_volume(name, spec.space_id, spec.group_id, token)
+            raise
+        if created.status == 201:
+            return
+        found = await self._inspect(name)
+        if found is not None and _matches(found, spec.space_id, spec.group_id, token):
+            return
+        if found is None:
+            await self._remove_owned_volume(name, spec.space_id, spec.group_id, token)
+        raise DockerAdapterError("The sandbox container could not be created.")
+
+    async def _ensure_started(self, handle: Handle) -> None:
+        failure: BaseException | None = None
+        try:
+            reply = await self._engine.request(
+                "POST", f"{_API}/containers/{handle.provider_id}/start"
+            )
+            if reply.status in {204, 304}:
+                return
+            failure = DockerAdapterError("The sandbox container could not be started.")
+        except BaseException as error:  # noqa: BLE001 - reconcile an ambiguous engine outcome.
+            failure = error
+        found = await self._inspect(handle.provider_id)
+        if (
+            found is not None
+            and _matches(found, handle.space_id, handle.group_id, handle.access_token)
+            and _running(found)
+        ):
+            return
+        try:
+            await self.destroy(handle)
+        except BaseException as cleanup:  # noqa: BLE001 - preserve the original start failure.
+            failure.add_note(f"Provider cleanup also failed with {type(cleanup).__name__}.")
+        if failure is not None:
+            raise failure
+
+    async def _remove_owned_volume(self, name: str, space: UUID, group: UUID, token: str) -> None:
+        volume = await self._inspect_volume(name)
+        if volume is not None and _volume_matches(volume, space, group, token):
+            await self._remove_volume(name)
 
     async def _create_exec(
         self, handle: Handle, arguments: tuple[str, ...], command: Command
@@ -635,14 +719,33 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
             *repeat,
             _button(action.get("button")),
         )
-    elif kind in {"down", "up"}:
-        verb = "mousedown" if kind == "down" else "mouseup"
-        args = (
-            "mousemove",
-            str(action.get("x", 0)),
-            str(action.get("y", 0)),
-            verb,
-            _button(action.get("button")),
+    elif kind == "down":
+        button = _button(action.get("button"))
+        return Command(
+            "/bin/bash",
+            (
+                "-c",
+                _POINTER_DOWN,
+                "bash",
+                str(action["x"]),
+                str(action["y"]),
+                button,
+            ),
+            30,
+            environment=display,
+        )
+    elif kind == "up":
+        button = _button(action.get("button"))
+        move = (
+            ("mousemove", str(action["x"]), str(action["y"]))
+            if "x" in action and "y" in action
+            else ()
+        )
+        return Command(
+            "/bin/bash",
+            ("-c", _POINTER_UP, "bash", button, *move, "mouseup", button),
+            10,
+            environment=display,
         )
     elif kind == "move":
         args = ("mousemove", str(action["x"]), str(action["y"]))
