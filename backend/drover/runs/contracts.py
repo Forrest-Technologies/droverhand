@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_serializer
+from pydantic import BaseModel, ConfigDict, PlainSerializer, field_serializer
+
+from drover.timestamps import format_offset
+
+Offset = Annotated[datetime, PlainSerializer(format_offset, return_type=str, when_used="json")]
 
 
 class WireModel(BaseModel):
@@ -41,8 +45,8 @@ class RunSummary(WireModel):
     attempt: int
     lastEventSeq: int
     usage: UsageTotals
-    startedAt: datetime | None
-    finishedAt: datetime | None
+    startedAt: Offset | None
+    finishedAt: Offset | None
 
 
 class RunRow(WireModel):
@@ -56,8 +60,8 @@ class RunRow(WireModel):
     started: str
     scheduleId: UUID | None
     asked: str | None
-    startedAt: datetime | None
-    finishedAt: datetime | None
+    startedAt: Offset | None
+    finishedAt: Offset | None
     waitingForCaller: bool
 
 
@@ -77,7 +81,7 @@ class WaitingOnCaller(WireModel):
     toolTitle: str | None
     arguments: str
     kind: Literal["approval", "takeover", "secret"]
-    since: datetime | None
+    since: Offset | None
 
 
 class WaitingPage(WireModel):
@@ -90,7 +94,7 @@ class RunEvent(WireModel):
     runId: UUID
     type: str
     data: str
-    createdAt: datetime
+    createdAt: Offset
 
 
 class UserSignal(WireModel):

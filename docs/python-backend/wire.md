@@ -64,8 +64,12 @@ in the test. The reference returns lastEventSeq 0 on the first send and 1
 on the subsequent read. Python immediately reports the committed sequence 1.
 Replay starts at the last event the client actually processed.
 
-This fixture covers one owner and one bot. It excludes streaming, provider
-calls, and latency. The default suite separately checks successful HTTP
+Each server cancels its queued root and both re-read the terminal state.
+Compare the completed SSE replay and its event IDs with and without a
+Last-Event-ID header, including a conflicting query cursor and rejection of
+a negative cursor. Compare decoded outer envelopes while keeping the inner
+data as JSON text. This fixture covers one owner and one bot. It excludes
+long-lived streams, provider calls, and latency. The default suite separately checks successful HTTP
 exchanges against the exported contracts. Its coverage report counts route
 observations by status. A refusal proves only the refusal case.
 

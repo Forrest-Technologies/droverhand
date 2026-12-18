@@ -366,11 +366,30 @@ async def test_durable_send(
             "steers"
         ]
         cancel = sent.headers["location"] + "/cancel"
-        assert (await client.post(cancel)).status_code == 200
+        cancelled = await client.post(cancel)
+        assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+        assert cancelled.json()["statusReason"] == "cancelled_by_user"
+        assert cancelled.json()["lastEventSeq"] == 2
+        assert (await client.post(cancel)).json() == cancelled.json()
+        replay = await client.get(
+            sent.headers["location"] + "/events?after=0", headers={"Last-Event-ID": "1"}
+        )
+        assert (
+            replay.text.count("event: run.cancelled") == 1
+            and "event: run.queued" not in replay.text
+        )
+        assert (await client.get(path)).json()["activeRunId"] not in (
+            None,
+            sent.json()["run"]["id"],
+        )
         assert (
             await client.post(steer, params={"runId": sent.json()["run"]["id"]})
         ).status_code == 409
-        assert await runner.run_one()
+        successor = (await client.get(path)).json()["activeRunId"]
+        stopped = await client.post(f"{prefix}/runs/{successor}/cancel")
+        assert stopped.json()["status"] == "cancelled"
+        assert not await runner.run_one()
+        assert (await client.get(path)).json()["activeRunId"] is None
         assert (await client.get(sent.headers["location"])).json()["status"] == "cancelled"
 
 

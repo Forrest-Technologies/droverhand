@@ -1,5 +1,6 @@
 """Child runs share a fenced event stream and persist across process loss."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from uuid import uuid4
 
@@ -152,3 +153,73 @@ async def test_child_run(
         )
         == "Forty-two"
     )
+
+
+async def test_cancelling_one_branch_spares_root_and_sibling_then_root_ends_tree(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from test_connectors_postgres import _seed
+
+    seed = await _seed(database)
+    child, sibling, grandchild = uuid4(), uuid4(), uuid4()
+    for identifier, parent, depth in (
+        (child, seed.run, 1),
+        (sibling, seed.run, 1),
+        (grandchild, child, 2),
+    ):
+        thread = uuid4()
+        await database.execute(
+            """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,last_activity_at)
+               VALUES($1,$2,$3,$4,$3,'delegation',now())""",
+            thread,
+            seed.space,
+            seed.owner,
+            seed.bot,
+        )
+        await database.execute(
+            """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,parent_run_id,
+               root_run_id,depth,status,tainted,attempt,last_event_seq,usage)
+               VALUES($1,$2,$3,$4,$5,'delegation',$6,$7,$8,'waiting',false,1,0,'{"input_tokens":3}')""",
+            identifier,
+            seed.space,
+            thread,
+            seed.bot,
+            seed.owner,
+            parent,
+            seed.run,
+            depth,
+        )
+    app = FastAPI()
+    app.include_router(
+        command_routes(FixedAuthentication(Identity(seed.owner, uuid4(), "owner")), app_pool)
+    )
+    root = f"/api/spaces/{seed.space}/runs"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://test"
+    ) as client:
+        assert (await client.post(f"{root}/{child}/cancel")).status_code == 200
+        requested = await database.fetch(
+            "SELECT id FROM runs WHERE cancel_requested_at IS NOT NULL"
+        )
+        assert {row["id"] for row in requested} == {child, grandchild}
+        results = await asyncio.gather(
+            *(client.post(f"{root}/{seed.run}/cancel") for _ in range(2))
+        )
+        assert all(result.json()["lastEventSeq"] == 4 for result in results)
+    assert await database.fetchval("SELECT count(*) FROM runs WHERE status='cancelled'") == 4
+    assert (
+        await database.fetchval("SELECT status FROM tool_calls WHERE id=$1", seed.call) == "denied"
+    )
+    assert (
+        await database.fetchval(
+            "SELECT subtree_usage->>'input_tokens' FROM runs WHERE id=$1", seed.run
+        )
+        == "9"
+    )
+    events = await database.fetch(
+        "SELECT seq,run_id,data->>'reason' reason FROM run_events ORDER BY seq"
+    )
+    assert [event["seq"] for event in events] == [1, 2, 3, 4]
+    assert [event["reason"] for event in events] == ["cancelled_by_user"] + [
+        "cancelled_by_parent"
+    ] * 3

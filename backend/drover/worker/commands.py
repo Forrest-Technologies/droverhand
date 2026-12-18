@@ -14,6 +14,7 @@ from drover.runs.repository import Runs
 from drover.runs.signals import RUN_CHANNEL, publish_user_signal
 from drover.spaces import require_space
 from drover.threads.service import Threads
+from drover.worker.cancellation import request_cancel
 from drover.worker.tools import ENABLED
 
 
@@ -103,25 +104,31 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     @router.post("/runs/{run_id:uuid}/cancel")
     async def cancel(request: Request, space_id: UUID, run_id: UUID) -> RunSummary:
         identity = await auth.require(request)
-        role = await require_space(pool, identity, space_id)
         user = identity.user_id
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
-            run = await db.fetchrow(
-                """SELECT r.* FROM runs r JOIN threads t ON r.thread_id=t.id
-                   WHERE r.id=$1 FOR UPDATE OF r""",
+            role = await db.fetchval(
+                "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE",
+                space_id,
+                user,
+            )
+            if not role:
+                raise Problem(404)
+            # Same lock order as Runner._finish.
+            thread = await db.fetchval(
+                "SELECT t.id FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t",
                 run_id,
+            )
+            if not thread:
+                raise Problem(404)
+            run = await db.fetchrow(
+                "SELECT * FROM runs WHERE id=$1 AND thread_id=$2 FOR UPDATE", run_id, thread
             )
             if not run:
                 raise Problem(404)
             if run["principal_user_id"] != user and role not in {"owner", "admin"}:
                 raise Problem(403)
-            await db.execute(
-                """UPDATE runs SET cancel_requested_at=coalesce(cancel_requested_at,now())
-                   WHERE root_run_id=$1 AND status IN ('queued','running','waiting')""",
-                run["root_run_id"],
-            )
-            await db.execute("SELECT pg_notify('drover_runs','')")
+            await request_cancel(pool, work, run)
             await work.commit()
         return await summary(space_id, user, run_id)
 

@@ -590,6 +590,7 @@ async def compare_messages(
                 mismatches.append(
                     (label, a.status_code, b.status_code, differences(a.json(), b.json()))
                 )
+        await compare_cancellation(dotnet, py, writer, space + "/runs/" + run)
     reference_seq = traces[0][0]["run"]["lastEventSeq"]
     python_seq = traces[1][0]["run"]["lastEventSeq"]
     assert (reference_seq, python_seq) == (0, 1)
@@ -601,3 +602,40 @@ async def compare_messages(
         mismatches.append(("post", 202, 202, differences(*traces)))
     if mismatches:
         raise AssertionError(f"Message response differences: {mismatches}")
+
+
+async def compare_cancellation(
+    dotnet: httpx.AsyncClient, py: httpx.AsyncClient, writer: httpx.AsyncClient, path: str
+) -> None:
+    cancelled = await writer.post(path + "/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+    a, b = await dotnet.get(path), await py.get(path)
+    assert same_response(a, b, 200), differences(a.json(), b.json())
+    assert same_response(await dotnet.post(path + "/cancel"), await py.post(path + "/cancel"), 200)
+    events = path + "/events"
+    async with asyncio.timeout(15):
+        for headers, expected in (
+            ({}, ["run.queued", "run.cancelled"]),
+            ({"Last-Event-ID": "1"}, ["run.cancelled"]),
+        ):
+            decoded = []
+            for client in (dotnet, py):
+                stream = await client.get(events + "?after=0", headers=headers)
+                assert stream.status_code == 200 and stream.headers["content-type"].startswith(
+                    "text/event-stream"
+                )
+                assert stream.headers["x-accel-buffering"] == "no"
+                frames = [
+                    json.loads(line[6:])
+                    for line in stream.text.splitlines()
+                    if line.startswith("data: ")
+                ]
+                assert [f["type"] for f in frames] == expected
+                assert [str(f["seq"]) for f in frames] == [
+                    line[4:] for line in stream.text.splitlines() if line.startswith("id: ")
+                ]
+                decoded.append(frames)
+            assert equal(*decoded), differences(decoded[0], decoded[1])
+    assert same_response(
+        await dotnet.get(events + "?after=-1"), await py.get(events + "?after=-1"), 400
+    )
