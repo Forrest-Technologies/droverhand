@@ -24,7 +24,7 @@ def sandbox_secret_routes(
     auth: Authentication, pool: DatabasePool, vault: Vault, policy: Policy
 ) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
-    limit = int(policy.values["MaxSandboxSecretsPerSpace"])
+    limit = policy.limit("MaxSandboxSecretsPerSpace")
 
     async def service(request: Request, space: UUID, *, admin: bool) -> SandboxSecrets:
         identity = await auth.require(request)

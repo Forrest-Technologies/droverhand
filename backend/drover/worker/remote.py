@@ -39,7 +39,6 @@ from drover.worker.web import fetch
 
 LOCAL = {t.name for t in builtins() if t.name.startswith("local.")}
 SCREEN = LOCAL - {
-    "local.browser",
     "local.run",
     "local.agent",
     "local.read_file",
@@ -211,7 +210,10 @@ class Remote:
             run = await c.lock(work)
             if tool.name == "local.pilot":
                 pilot = LocalPilot(
-                    self.pool, ConnectorBroker(self.pool, ScreenPreviews()), self.policy, self.vault
+                    self.pool,
+                    ConnectorBroker(self.pool, ScreenPreviews(), self.policy),
+                    self.policy,
+                    self.vault,
                 )
                 plan = await pilot.prepare(
                     work,
@@ -247,7 +249,7 @@ class Remote:
 
             async def dispatch() -> ToolOutcome:
                 try:
-                    broker = ConnectorBroker(self.pool, ScreenPreviews())
+                    broker = ConnectorBroker(self.pool, ScreenPreviews(), self.policy)
                     return await ConnectorExecution(self.pool, broker).execute(local)
                 except (Problem, ValueError, OSError):
                     return ToolOutcome(

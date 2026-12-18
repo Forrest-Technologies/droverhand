@@ -128,7 +128,7 @@ class RuleSuggestions:
             if gate is None:
                 return None
             metering = None
-            async with asyncio.timeout(max(1, int(self._policy.values["MaxJudgedRuleSeconds"]))):
+            async with asyncio.timeout(max(1, self._policy.limit("MaxJudgedRuleSeconds"))):
                 if self._judge is not None:
                     assessment = await self._judge(gate.prompt)
                 else:

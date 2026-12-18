@@ -83,9 +83,7 @@ def push_routes(
         while windows and next(iter(windows.values()))[0] <= now:
             windows.popitem(last=False)
         expires, count = windows.get(current.user, (now + 60, 0))
-        if count >= int(policy.values["MaxPushTestsPerMinute"]) or (
-            not count and len(windows) >= 65536
-        ):
+        if count >= policy.limit("MaxPushTestsPerMinute") or (not count and len(windows) >= 65536):
             raise Problem(429)
         windows[current.user] = (expires, count + 1)
         status = 503

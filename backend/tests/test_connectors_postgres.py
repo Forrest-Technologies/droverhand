@@ -785,6 +785,35 @@ async def test_connector_capability_changes_cancel_jobs_before_claim_and_renewal
     )
     await database.execute("UPDATE tool_calls SET status='running' WHERE id=$1", seed.call)
 
+    from drover.policy import Policy
+
+    restricted = ConnectorBroker(
+        app_pool, ScreenPreviews(), Policy.resolve(overrides={"AllowLocalScreen": "false"})
+    )
+    queued = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "screen_look",
+        {"window": "1"},
+        bot_id=seed.bot,
+    )
+    assert await restricted.claim(paired.identity, wait_seconds=0) is None
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM connector_jobs WHERE id=$1)", queued
+    )
+    with pytest.raises(Problem) as disabled:
+        await restricted.queue(
+            seed.space,
+            seed.owner,
+            paired.identity.connector_id,
+            seed.call,
+            "screen_look",
+            {"window": "1"},
+            bot_id=seed.bot,
+        )
+    assert disabled.value.status == 403
     stale_folder = await broker.queue(
         seed.space,
         seed.owner,

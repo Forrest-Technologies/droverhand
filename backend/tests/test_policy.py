@@ -81,3 +81,32 @@ async def test_registration(database: asyncpg.Connection, app_pool: DatabasePool
             )
             == 1
         )
+
+
+def test_deployment_override_limits_and_disabled_capabilities() -> None:
+    from drover.policy import _ACTIVE, _RULES, DEFAULT
+
+    settings = {
+        f"Drover__Policy__Rules__{name}": "No limit"
+        if _RULES[name].isLimit
+        else DEFAULT.values[name]
+        for name in _ACTIVE
+    }
+    settings.update(
+        {
+            "Drover__Policy__Rules__AllowLocalScreen": "false",
+            "Drover__Policy__Rules__AllowLiveAvatars": "false",
+            "Drover__Policy__Rules__AllowWebTools": "false",
+            "Drover__Policy__Rules__MaxMemoryNoteCharacters": "37",
+        }
+    )
+    loaded = Policy.load(settings)
+    assert not any(
+        loaded.enabled(name) for name in ("AllowLocalScreen", "AllowLiveAvatars", "AllowWebTools")
+    )
+    assert loaded.limit("MaxMemoryNoteCharacters") == 37
+    for name in _ACTIVE - {"MaxMemoryNoteCharacters"}:
+        if _RULES[name].isLimit:
+            assert loaded.limit(name) == 2147483647
+    with pytest.raises(ValueError):
+        Policy.load({**settings, "drover__policy__rules__allowlocalscreen": "true"})

@@ -86,7 +86,7 @@ def sandbox_routes(
         return {
             "available": provider is not None,
             "openNetwork": "open" in networks,
-            "maxIdleMinutes": int(policy.values["MaxSandboxIdleMinutes"]),
+            "maxIdleMinutes": policy.limit("MaxSandboxIdleMinutes"),
             "desktop": bool(
                 (capabilities is None or capabilities.desktop)
                 and policy.enabled("AllowDesktopSandboxes")

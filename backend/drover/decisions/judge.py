@@ -1,5 +1,6 @@
 """Translate sentence drafts and ask bounded redacted questions outside database scopes."""
 
+import asyncio
 import json
 from dataclasses import replace
 from uuid import UUID
@@ -120,8 +121,9 @@ async def judgments(
                 ]
             )
         try:
-            answer = await current[1].ask(state, questions)
-        except Failure:
+            async with asyncio.timeout(service.policy.limit("MaxJudgedRuleSeconds")):
+                answer = await current[1].ask(state, questions)
+        except (Failure, TimeoutError):
             return {}
         for i, item in enumerate(batch):
             applies = probability(answer.get(f"q{2 * i + 1}"))

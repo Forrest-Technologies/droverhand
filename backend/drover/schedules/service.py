@@ -499,7 +499,7 @@ class Schedules:
         enabled: bool,
         now: datetime,
     ) -> str | None:
-        minutes = int(self.policy.values["MinScheduleIntervalMinutes"])
+        minutes = self.policy.limit("MinScheduleIntervalMinutes")
         if minutes <= 1 or not enabled:
             return None
         floor = timedelta(minutes=minutes)
@@ -586,9 +586,9 @@ class Schedules:
             if counts is None:
                 raise RuntimeError("Schedule counts were not returned.")
             space_count, bot_count = counts["space_count"], counts["bot_count"]
-            if space_count >= int(self.policy.values["MaxSchedulesPerSpace"]):
+            if space_count >= self.policy.limit("MaxSchedulesPerSpace"):
                 raise ScheduleProblem("This space has reached its schedule limit.")
-            if bot_count >= int(self.policy.values["MaxSchedulesPerBot"]):
+            if bot_count >= self.policy.limit("MaxSchedulesPerBot"):
                 raise ScheduleProblem("This bot has reached its schedule limit.")
             signing_secret_id = None
             if auth is not None:
@@ -918,7 +918,7 @@ class Schedules:
             cursor = RoutineDeliveryCursor(receivedAt=shown[-1]["received_at"], id=shown[-1]["id"])
         return RoutineDeliveryPage(
             deliveries=deliveries,
-            retentionDays=int(self.policy.values["RoutineDeliveryLogDays"]),
+            retentionDays=self.policy.limit("RoutineDeliveryLogDays"),
             next=cursor,
         )
 
@@ -1009,11 +1009,13 @@ class Schedules:
             if verified is None:
                 return False
             today, now = datetime.now(UTC).date(), datetime.now(UTC)
-            await db.execute(
-                "DELETE FROM routine_deliveries WHERE schedule_id=$1 AND received_at<$2",
-                schedule_id,
-                now - timedelta(days=int(self.policy.values["RoutineDeliveryLogDays"])),
-            )
+            retention = self.policy.limit("RoutineDeliveryLogDays")
+            if retention < now.toordinal():
+                await db.execute(
+                    "DELETE FROM routine_deliveries WHERE schedule_id=$1 AND received_at<$2",
+                    schedule_id,
+                    now - timedelta(days=retention),
+                )
             calls_today = schedule["calls_today"] if schedule["calls_day"] == today else 0
             started_today = schedule["calls_started_today"] if schedule["calls_day"] == today else 0
             hour_count = (
@@ -1478,7 +1480,7 @@ class Initiative:
         next_check = (
             None
             if level == "off"
-            else now + timedelta(minutes=int(self.policy.values["InitiativeCheckMinutes"]))
+            else now + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes"))
         )
         next_brief = None if level == "off" else _next_brief(quiet.timeZone, brief, now)
         async with self._scope(access).begin() as work:

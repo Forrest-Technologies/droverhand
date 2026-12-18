@@ -45,8 +45,8 @@ async def notes(
     )
     limit, total, enabled = _memory_limits(
         settings or "{}",
-        int(policy.values["MaxMemoryNoteCharacters"]),
-        int(policy.values["MaxMemoryCharactersPerPerson"]),
+        policy.limit("MaxMemoryNoteCharacters"),
+        policy.limit("MaxMemoryCharactersPerPerson"),
     )
     if not enabled:
         return ToolOutcome({"error": "Memory requires an enabled private conversation."}, True)

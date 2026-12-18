@@ -47,8 +47,8 @@ async def plan(
         )
     longest, allowed, _ = _memory_limits(
         raw,
-        int(policy.values["MaxMemoryNoteCharacters"]),
-        int(policy.values["MaxMemoryCharactersPerPerson"]),
+        policy.limit("MaxMemoryNoteCharacters"),
+        policy.limit("MaxMemoryCharactersPerPerson"),
     )
     await MemoryPlans._lock(db, claim.bot, claim.user, _PLAN_LOCK_SEED)
     current = await MemoryPlans._find_plan(db, claim.bot, claim.user) or {}

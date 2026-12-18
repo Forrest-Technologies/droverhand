@@ -200,7 +200,7 @@ def _settings(policy: Policy) -> FileSettings:
         max_file_bytes=maximum("MaxFileBytes", settings.max_file_bytes),
         max_space_bytes=min(
             settings.max_space_bytes,
-            int(policy.values["MaxSpaceFileMegabytes"]) * 1024 * 1024,
+            policy.limit("MaxSpaceFileMegabytes") * 1024 * 1024,
         ),
         max_files_per_message=maximum("MaxFilesPerMessage", settings.max_files_per_message),
     )

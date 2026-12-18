@@ -304,7 +304,7 @@ class InitiativeDispatcher:
                 else json.dumps(settings["quiet_hours"])
             )
             next_check = (
-                now + timedelta(minutes=int(self.policy.values["InitiativeCheckMinutes"]))
+                now + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes"))
                 if holds_check
                 else settings["next_check_at"]
             )
@@ -347,7 +347,7 @@ class InitiativeDispatcher:
             )
             waited = settings["last_pass_at"] is None or now - settings[
                 "last_pass_at"
-            ] >= timedelta(minutes=int(self.policy.values["InitiativePassMinutes"]))
+            ] >= timedelta(minutes=self.policy.limit("InitiativePassMinutes"))
             active = await db.fetchval(
                 """SELECT true FROM runs r JOIN threads t ON t.id=r.thread_id
                    WHERE t.bot_id=$1 AND t.audience_user_id=$2 AND t.origin='initiative'

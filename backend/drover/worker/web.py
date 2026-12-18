@@ -116,8 +116,8 @@ async def fetch(url: object, policy: Policy) -> ToolOutcome:
         return failed
     link = url.strip()
     try:
-        cap = min(int(policy.values["MaxWebPageBytes"]), 8 << 20)
-        async with asyncio.timeout(int(policy.values["MaxWebRequestSeconds"])):
+        cap = min(policy.limit("MaxWebPageBytes"), 8 << 20)
+        async with asyncio.timeout(policy.limit("MaxWebRequestSeconds")):
             for _ in range(6):
                 if len(link) > 8192 or "\\" in link or any(ord(ch) < 32 for ch in link):
                     return failed

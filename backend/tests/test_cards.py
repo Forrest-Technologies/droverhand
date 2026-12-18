@@ -7,11 +7,11 @@ import asyncpg
 import pytest
 from test_mcp_postgres import _seed_execution
 
-from drover.agents import ToolCallRequest
+from drover.agents import ToolCallRequest, ToolOutcome
 from drover.catalog import seed_tools
 from drover.data import DatabasePool
 from drover.http import Problem
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.threads.cards import Answer, card, words
 from drover.threads.service import Threads
 from drover.vault import Vault
@@ -58,6 +58,210 @@ def test_card_data_and_untrusted_answers() -> None:
         with pytest.raises(ValueError):
             assert isinstance(raw, dict)
             card(raw, DEFAULT)
+
+
+def _policy(name: str, value: str) -> Policy:
+    return Policy(DEFAULT.preset, dict(DEFAULT.values) | {name: value}, DEFAULT.terms)
+
+
+def _table(rows: int, columns: int = 1, *, cell: str = "x") -> dict[str, object]:
+    return {
+        "kind": "table",
+        "title": "Table",
+        "columns": [f"Column {index}" for index in range(columns)],
+        "rows": [[cell for _ in range(columns)] for _ in range(rows)],
+    }
+
+
+@pytest.mark.parametrize(
+    ("rule", "maximum", "too_many", "unbounded"),
+    (
+        (
+            "MaxCardReplies",
+            "2",
+            {"kind": "replies", "title": "Reply", "replies": ["A", "B", "C"]},
+            {"kind": "replies", "title": "Reply", "replies": ["A", "B", "C", "D", "E"]},
+        ),
+        (
+            "MaxCardChoices",
+            "2",
+            {"kind": "choices", "title": "Choose", "choices": ["A", "B", "C"]},
+            {
+                "kind": "choices",
+                "title": "Choose",
+                "choices": [str(index) for index in range(9)],
+            },
+        ),
+        (
+            "MaxCardFormFields",
+            "1",
+            {
+                "kind": "form",
+                "title": "Form",
+                "fields": [
+                    {"name": "one", "label": "One", "type": "text"},
+                    {"name": "two", "label": "Two", "type": "text"},
+                ],
+            },
+            {
+                "kind": "form",
+                "title": "Form",
+                "fields": [
+                    {"name": f"field_{index}", "label": str(index), "type": "text"}
+                    for index in range(7)
+                ],
+            },
+        ),
+        (
+            "MaxCardChecklistItems",
+            "1",
+            {
+                "kind": "checklist",
+                "title": "List",
+                "items": [
+                    {"label": "One", "state": "to_do"},
+                    {"label": "Two", "state": "done"},
+                ],
+            },
+            {
+                "kind": "checklist",
+                "title": "List",
+                "items": [{"label": str(index), "state": "to_do"} for index in range(21)],
+            },
+        ),
+        ("MaxCardTableColumns", "1", _table(1, 2), _table(1, 9)),
+        ("MaxCardTableRows", "1", _table(2), _table(51)),
+        (
+            "MaxCardBoardFigures",
+            "1",
+            {
+                "kind": "board",
+                "title": "Board",
+                "figures": [
+                    {"value": "1", "label": "One"},
+                    {"value": "2", "label": "Two"},
+                ],
+            },
+            {
+                "kind": "board",
+                "title": "Board",
+                "figures": [{"value": str(index), "label": str(index)} for index in range(5)],
+            },
+        ),
+        (
+            "MaxCardBoardStates",
+            "1",
+            {
+                "kind": "board",
+                "title": "Board",
+                "figures": [{"value": "1", "label": "One"}],
+                "states": [
+                    {"label": "One", "state": "ok"},
+                    {"label": "Two", "state": "unknown"},
+                ],
+            },
+            {
+                "kind": "board",
+                "title": "Board",
+                "figures": [{"value": "1", "label": "One"}],
+                "states": [{"label": str(index), "state": "ok"} for index in range(7)],
+            },
+        ),
+        (
+            "MaxCardBoardRows",
+            "1",
+            {
+                "kind": "board",
+                "title": "Board",
+                "figures": [{"value": "1", "label": "One"}],
+                "rows": [{"label": "One"}, {"label": "Two"}],
+            },
+            {
+                "kind": "board",
+                "title": "Board",
+                "figures": [{"value": "1", "label": "One"}],
+                "rows": [{"label": str(index)} for index in range(9)],
+            },
+        ),
+    ),
+)
+def test_every_card_collection_limit_and_no_limit(
+    rule: str,
+    maximum: str,
+    too_many: dict[str, object],
+    unbounded: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError):
+        card(too_many, _policy(rule, maximum))
+
+    assert card(unbounded, _policy(rule, "No limit"))["kind"] == unbounded["kind"]
+
+
+def test_card_byte_limit_and_no_limit() -> None:
+    large = _table(50, 2, cell="x" * 200)
+
+    with pytest.raises(ValueError):
+        card(large, _policy("MaxCardBytes", "16384"))
+
+    assert card(large, _policy("MaxCardBytes", "No limit"))["kind"] == "table"
+
+
+def test_choice_field_uses_card_choice_limit_and_no_limit() -> None:
+    def form(options: list[str]) -> dict[str, object]:
+        return {
+            "kind": "form",
+            "title": "Form",
+            "fields": [{"name": "choice", "label": "Choice", "type": "choice", "options": options}],
+        }
+
+    with pytest.raises(ValueError):
+        card(form(["A", "B", "C"]), _policy("MaxCardChoices", "2"))
+
+    result = card(form([str(index) for index in range(9)]), _policy("MaxCardChoices", "No limit"))
+    fields = result["fields"]
+    assert isinstance(fields, list) and len(fields[0]["options"]) == 9
+
+
+async def test_cards_per_reply_limit_and_no_limit(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await _seed_execution(database, Vault([b"c" * 32]))
+    claim = Claim(
+        seed.run, seed.space, seed.user, "worker-one", 1, seed.thread, seed.bot, seed.user
+    )
+    async with claim.begin(app_pool) as work:
+        await seed_tools(work, seed.space)
+        await work.connection.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+            SELECT space_id,$1,id,'allow','current' FROM tools WHERE name='conversation.show'""",
+            seed.bot,
+        )
+        await work.commit()
+
+    limited = Governor(app_pool, claim, _policy("MaxCardsPerReply", "1"))
+    tool = (await limited.prepare())[0][0]
+
+    async def invoke(governor: Governor, model_call_id: str) -> ToolOutcome:
+        return await governor.invoke(
+            ToolCallRequest(
+                str(seed.run),
+                model_call_id,
+                tool.tool_id,
+                "conversation_show",
+                {"kind": "replies", "title": "Continue?", "replies": ["Yes", "No"]},
+                False,
+            )
+        )
+
+    first = await invoke(limited, "card-one")
+    refused = await invoke(limited, "card-two")
+    unbounded = await invoke(
+        Governor(app_pool, claim, _policy("MaxCardsPerReply", "No limit")), "card-three"
+    )
+
+    assert not first.is_error
+    assert refused.is_error
+    assert not unbounded.is_error
 
 
 async def test_duplicate_card_answers_serialize(

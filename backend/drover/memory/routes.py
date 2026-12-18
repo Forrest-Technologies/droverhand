@@ -45,8 +45,8 @@ def memory_routes(
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/bots")
     service = MemoryPlans(
         pool,
-        int(policy.values["MaxMemoryNoteCharacters"]),
-        int(policy.values["MaxMemoryCharactersPerPerson"]),
+        policy.limit("MaxMemoryNoteCharacters"),
+        policy.limit("MaxMemoryCharactersPerPerson"),
     )
 
     async def access(request: Request, space_id: UUID) -> Access:

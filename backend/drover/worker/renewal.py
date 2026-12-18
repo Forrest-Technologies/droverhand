@@ -55,7 +55,8 @@ class SignInRenewal:
     @property
     def tool_interval_seconds(self) -> float:
         passes = max(1, _policy_int(self._policy, "MaxToolSignInRenewalPassesPerHour"))
-        return timedelta(hours=1).total_seconds() / passes
+        # "No limit" removes the policy ceiling but must not spin on an idle queue.
+        return max(1.0, timedelta(hours=1).total_seconds() / passes)
 
     async def renew_due(self) -> RenewalResult:
         """Run one bounded model pass and one policy-sized MCP pass."""

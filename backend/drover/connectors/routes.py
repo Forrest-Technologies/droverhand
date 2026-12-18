@@ -51,7 +51,7 @@ def connector_routes(
     pictures = previews or ScreenPreviews()
     service = Connectors(pool, policy)
     connector_auth = ConnectorAuthentication(pool, tickets)
-    jobs = broker or ConnectorBroker(pool, pictures)
+    jobs = broker or ConnectorBroker(pool, pictures, policy)
 
     @router.get("/spaces/{space_id:uuid}/connectors")
     async def list_connectors(request: Request, space_id: UUID) -> list[object]:

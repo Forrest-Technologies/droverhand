@@ -45,7 +45,7 @@ def _fits(row: asyncpg.Record, bot: asyncpg.Record, policy: Policy) -> bool:
     if tokens == 2147483647:
         return True
     budget = min(
-        int(policy.values["MaxDelegationTreeCostCents"]),
+        policy.limit("MaxDelegationTreeCostCents"),
         settings.get("max_delegation_tree_cost_cents") or 2147483647,
     )
     price = project(row)["price"]

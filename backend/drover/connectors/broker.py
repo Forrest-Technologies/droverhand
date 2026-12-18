@@ -22,6 +22,7 @@ from drover.connectors.previews import MAX_PICTURE_BYTES, ScreenPreviews
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.ids import uuid7
+from drover.policy import DEFAULT, Policy
 
 MAX_ACTIVE_JOBS = 8
 MAX_OUTPUT_BODY_BYTES = 256 * 1024
@@ -158,7 +159,10 @@ class JobResult:
 class ConnectorBroker:
     """Durable connector leases with process-local wakes and bounded transient output."""
 
-    def __init__(self, pool: DatabasePool, previews: ScreenPreviews) -> None:
+    def __init__(
+        self, pool: DatabasePool, previews: ScreenPreviews, policy: Policy = DEFAULT
+    ) -> None:
+        self._policy = policy
         self._pool = pool
         self._previews = previews
         self._condition = asyncio.Condition()
@@ -171,6 +175,12 @@ class ConnectorBroker:
 
     def _scope(self, space_id: UUID, user_id: UUID) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(space_id, user_id))
+
+    def _allowed(self, kind: str) -> bool:
+        return self._policy.enabled("AllowLocalConnectors") and (
+            (kind not in _SCREEN_KINDS and kind != "browser")
+            or self._policy.enabled("AllowLocalScreen")
+        )
 
     async def queue(
         self,
@@ -187,6 +197,8 @@ class ConnectorBroker:
     ) -> UUID:
         if kind not in _KINDS:
             raise ValueError("Unknown connector job kind.")
+        if not self._allowed(kind):
+            raise Problem(403)
         encoded = json.dumps(request, separators=(",", ":"), ensure_ascii=False)
         if len(encoded.encode()) > MAX_RESULT_BYTES:
             raise ValueError("A connector job request must be at most 2 MiB.")
@@ -289,11 +301,15 @@ class ConnectorBroker:
                 or job["lease_expires_at"] <= now
             ):
                 raise Problem(409)
-            if not connector_job_allowed(connector, job) or not await self._authorized(
-                work.connection,
-                job["tool_call_id"],
-                identity.connector_id,
-                connector["only_chosen_bots"],
+            if (
+                not self._allowed(job["kind"])
+                or not connector_job_allowed(connector, job)
+                or not await self._authorized(
+                    work.connection,
+                    job["tool_call_id"],
+                    identity.connector_id,
+                    connector["only_chosen_bots"],
+                )
             ):
                 await work.connection.execute("DELETE FROM connector_jobs WHERE id=$1", job_id)
                 await work.commit()
@@ -498,11 +514,15 @@ class ConnectorBroker:
                 )
                 if candidate is None:
                     break
-                if not connector_job_allowed(connector, candidate) or not await self._authorized(
-                    work.connection,
-                    candidate["tool_call_id"],
-                    identity.connector_id,
-                    connector["only_chosen_bots"],
+                if (
+                    not self._allowed(candidate["kind"])
+                    or not connector_job_allowed(connector, candidate)
+                    or not await self._authorized(
+                        work.connection,
+                        candidate["tool_call_id"],
+                        identity.connector_id,
+                        connector["only_chosen_bots"],
+                    )
                 ):
                     await work.connection.execute(
                         "DELETE FROM connector_jobs WHERE id=$1", candidate["id"]
@@ -521,8 +541,8 @@ class ConnectorBroker:
             await work.commit()
         return self._assignment(job) if job is not None else None
 
-    @staticmethod
     async def _authorized(
+        self,
         connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
         tool_call_id: UUID,
         connector_id: UUID,
@@ -535,7 +555,7 @@ class ConnectorBroker:
                       EXISTS(SELECT 1 FROM effective_grants(r.bot_id) g
                                JOIN tools t ON t.id=g.tool_id AND t.space_id=r.space_id
                               WHERE CASE WHEN c.tool_name='local.pilot' THEN
-                                  t.name='local.look' AND t.source_kind='builtin' AND t.state='available'
+                                  $4::boolean AND t.name='local.look' AND t.source_kind='builtin' AND t.state='available'
                                   AND g.effect='allow' AND EXISTS(
                                     SELECT 1 FROM spaces s JOIN decision_connections d ON d.space_id=s.id
                                     WHERE s.id=r.space_id AND d.status='ready'
@@ -550,6 +570,7 @@ class ConnectorBroker:
             tool_call_id,
             connector_id,
             only_chosen_bots,
+            self._policy.enabled("AllowScreenPilot"),
         )
         return bool(
             authority is not None

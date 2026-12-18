@@ -131,7 +131,7 @@ def create_app(
     grants = PreviewGrants()
     app.add_middleware(
         Boundary,
-        max_voice_bytes=int(policy.values["MaxVoiceRecordingBytes"]),
+        max_voice_bytes=policy.limit("MaxVoiceRecordingBytes"),
         max_file_bytes=files.max_file_bytes,
         max_call_bytes=policy.limit("MaxCallBodyBytes")
         if policy.enabled("AllowCallRoutines")
