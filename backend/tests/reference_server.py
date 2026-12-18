@@ -519,7 +519,64 @@ async def compare_attention(
     assert same_response(await dotnet.get(target), await py.get(target), 200)
     await compare_secret_cancellation(database, dotnet, py, space, run)
     await compare_computer_decisions(database, dotnet, py, space, run)
+    await compare_handback(database, dotnet, py, space, run)
     await compare_waiting(database, dotnet, py, space, run)
+
+
+async def compare_handback(
+    database: asyncpg.Connection[asyncpg.Record],
+    dotnet: httpx.AsyncClient,
+    py: httpx.AsyncClient,
+    space: str,
+    run: UUID,
+) -> None:
+    """Use paired synthetic handovers without attaching a real desktop."""
+    tool = uuid4()
+    await database.execute(
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+           definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+           SELECT $1,space_id,'builtin','computer.handover','Screen','Synthetic','{}',
+                  'screen','write','available',now(),now() FROM runs WHERE id=$2""",
+        tool,
+        run,
+    )
+    for done, note in ((False, None), (False, "  unavailable  "), (True, None)):
+        calls = [uuid4(), uuid4()]
+        await database.execute(
+            """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,
+                   tool_name,arguments,status,is_error,started_at)
+               SELECT item.id,r.space_id,r.principal_user_id,r.id,r.thread_id,$2,
+                   'computer.handover','{}','pending_approval',false,now()
+               FROM runs r CROSS JOIN unnest($1::uuid[]) item(id) WHERE r.id=$3""",
+            calls,
+            tool,
+            run,
+        )
+        await database.execute("UPDATE runs SET status_reason='awaiting_takeover' WHERE id=$1", run)
+        for client, call in zip((dotnet, py), calls, strict=True):
+            path = f"{space}/tool-calls/{call}"
+            a, b = await dotnet.post(path + "/takeover"), await py.post(path + "/takeover")
+            assert same_response(a, b, 200), ("takeover", a.status_code, b.status_code)
+            body = {"done": done, "note": note}
+            answer = await client.post(path + "/handback", json=body)
+            current = await dotnet.get(f"{space}/runs/{run}")
+            assert answer.status_code == current.status_code == 200
+            actual, persisted = answer.json(), current.json()
+            # The .NET tracked root predates the decision event. Return the committed
+            # cursor in Python, as on send and retry, and check every other field.
+            assert persisted["lastEventSeq"] == a.json()["lastEventSeq"] + 1
+            assert actual["lastEventSeq"] == persisted["lastEventSeq"] - int(client is dotnet)
+            actual["lastEventSeq"] = persisted["lastEventSeq"]
+            assert equal(actual, persisted), differences(actual, persisted)
+            a = await dotnet.post(path + "/handback", json=body)
+            b = await py.post(path + "/handback", json=body)
+            assert same_response(a, b, 409), ("replay", a.status_code, b.status_code)
+        assert await database.fetchval(
+            """SELECT a.status=b.status AND a.is_error=b.is_error
+                  AND a.result IS NOT DISTINCT FROM b.result
+               FROM tool_calls a,tool_calls b WHERE a.id=$1 AND b.id=$2""",
+            *calls,
+        ), ("persisted answer", done, note is None)
 
 
 async def compare_secret_cancellation(
