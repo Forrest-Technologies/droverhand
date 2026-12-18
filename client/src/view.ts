@@ -1,0 +1,268 @@
+import type { Activity, Bot, History, Message, Person, Reaction, StoredFile, Thread } from './client.ts'
+import type { RunEnvelope } from './sse.ts'
+import type { WireSession } from './session.ts'
+import type { Sheet } from './poses.ts'
+
+/** The server's default page when the client does not ask for a larger one. */
+export const messagePageLimit = 50
+
+export type LiveRun = {
+    status: string
+    text: string
+    messageId?: string
+    reconnecting: boolean
+    tools: Map<string, Activity['tools'][number]>
+    lastSeq: number
+}
+
+export function liveRun(): LiveRun {
+    return { status: 'queued', text: '', reconnecting: false, tools: new Map(), lastSeq: 0 }
+}
+
+export function activityOf(live: LiveRun): Activity {
+    return {
+        status: live.status,
+        reconnecting: live.reconnecting,
+        message: live.messageId,
+        text: live.text,
+        tools: [...live.tools.values()].map((tool) => ({ ...tool })),
+    }
+}
+
+/** Applies one root-run event. A seq at or below the cursor changes nothing, so a replay after reconnect is safe. */
+export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: string): 'duplicate' | 'cursor' | 'view' {
+    if (event.seq <= live.lastSeq) return 'duplicate'
+    live.lastSeq = event.seq
+    if (event.runId !== rootRunId) return 'cursor'
+    const data = payload(event)
+    if (event.type === 'message.delta') {
+        if (data.kind !== 'text' || typeof data.text !== 'string') return 'cursor'
+        live.text += data.text
+        if (typeof data.messageId === 'string') live.messageId = data.messageId
+        return 'view'
+    }
+    if (event.type === 'run.queued' || event.type === 'run.started' || event.type === 'run.waiting' || isRunEnd(event.type)) {
+        if (typeof data.status === 'string') live.status = data.status
+        return 'view'
+    }
+    if (event.type === 'tool.requested') {
+        if (typeof data.toolCallId !== 'string') return 'cursor'
+        live.tools.set(data.toolCallId, {
+            state: 'requested',
+            toolName: typeof data.toolName === 'string' ? data.toolName : '',
+            title: typeof data.title === 'string' ? data.title : '',
+            arguments: typeof data.arguments === 'string' ? data.arguments : undefined,
+            toolCallId: data.toolCallId,
+            effect: typeof data.effect === 'string' ? data.effect : '',
+        })
+        return 'view'
+    }
+    const toolId = typeof data.toolCallId === 'string' ? data.toolCallId : ''
+    const tool = toolId ? live.tools.get(toolId) : undefined
+    if (!tool) return 'cursor'
+    if (event.type === 'tool.approval_requested') tool.state = 'awaiting_approval'
+    else if (event.type === 'tool.started') tool.state = 'running'
+    else if (event.type === 'tool.approved') tool.state = 'approved'
+    else if (event.type === 'tool.denied') tool.state = 'denied'
+    else if (event.type === 'tool.completed' && typeof data.outcome === 'string') tool.state = data.outcome
+    else return 'cursor'
+    return 'view'
+}
+
+export function projectPerson(session: WireSession): Person {
+    return {
+        sessionOnly: session.sessionOnly,
+        account: session.email,
+        displayName: session.displayName,
+        spaces: session.spaces.map((space) => ({ id: space.id, name: space.name, role: space.role })),
+    }
+}
+
+export function projectBots(value: unknown): Bot[] {
+    if (!Array.isArray(value)) throw new Error('The server’s bots could not be read.')
+    return value.map(projectBot)
+}
+
+export function projectThread(value: unknown): Thread {
+    const record = recordOf(value, 'thread')
+    const thread: Thread = {
+        id: required(record, 'id', 'thread'),
+        botId: required(record, 'botId', 'thread'),
+        isMain: record.isMain === true,
+        isShared: record.isShared === true,
+        lastActivityAt: required(record, 'lastActivityAt', 'thread'),
+    }
+    if (typeof record.title === 'string') thread.title = record.title
+    if (typeof record.activeRunId === 'string') thread.activeRunId = record.activeRunId
+    if (typeof record.projectId === 'string') thread.projectId = record.projectId
+    if (typeof record.contextFromPosition === 'number') thread.contextFromPosition = record.contextFromPosition
+    if (record.attention && typeof record.attention === 'object') {
+        const attention = record.attention as Record<string, unknown>
+        thread.attention = {
+            waitingForYou: attention.waitingForYou === true,
+            hasNew: attention.hasNew === true,
+            failed: attention.failed === true,
+        }
+    }
+    return thread
+}
+
+export function projectMessage(value: unknown, userId: string): Message {
+    const record = recordOf(value, 'message')
+    const parts = Array.isArray(record.parts) ? record.parts : []
+    const text: string[] = []
+    const files: StoredFile[] = []
+    const tools: string[] = []
+    const links: { title: string; site: string; address: string }[] = []
+    let quote: Message['quote']
+    for (const part of parts) {
+        if (!part || typeof part !== 'object') continue
+        const item = part as Record<string, unknown>
+        if (item.kind === 'text' && typeof item.text === 'string') text.push(item.text)
+        if (item.kind === 'tool_call' && typeof item.toolName === 'string') tools.push(item.toolName)
+        if ((item.kind === 'file' || item.kind === 'image') && item.file && typeof item.file === 'object') {
+            files.push(projectFile(item.file as Record<string, unknown>))
+        }
+        if (item.kind === 'source' && typeof item.url === 'string') {
+            links.push({ title: typeof item.text === 'string' && item.text ? item.text : item.url, site: siteOf(item.url), address: item.url })
+        }
+        if (item.kind === 'quote' && typeof item.quotedMessageId === 'string') {
+            quote = {
+                id: item.quotedMessageId,
+                author: typeof item.author === 'string' ? item.author : undefined,
+                text: typeof item.text === 'string' ? item.text : undefined,
+            }
+        }
+    }
+    const createdAt = required(record, 'createdAt', 'message')
+    const message: Message = {
+        id: required(record, 'id', 'message'),
+        timeLabel: timeLabel(createdAt),
+        fullTime: createdAt,
+        role: required(record, 'role', 'message'),
+        createdAt,
+        text: text.join(''),
+        files,
+        pending: record.position == null,
+        steers: record.steers === true,
+        owned: record.role === 'user' && record.authorUserId === userId,
+        tools,
+        edited: record.edited === true,
+        scheduled: typeof record.scheduleId === 'string',
+    }
+    if (typeof record.runId === 'string') message.runId = record.runId
+    if (typeof record.model === 'string') message.model = record.model
+    if (typeof record.steerableRunId === 'string') message.steerableRunId = record.steerableRunId
+    if (record.withheld === true) message.withheld = true
+    if (links.length) message.links = links
+    if (quote) message.quote = quote
+    if (Array.isArray(record.versions)) message.versions = record.versions.filter((item): item is string => typeof item === 'string')
+    if (Array.isArray(record.reactions)) message.reactions = record.reactions.filter(isReaction).map(projectReaction)
+    return message
+}
+
+export function projectHistory(thread: Thread, page: unknown, userId: string): History {
+    const record = recordOf(page, 'history')
+    if (!Array.isArray(record.messages)) throw new Error('The server’s history could not be read.')
+    return {
+        summary: thread,
+        pageSize: messagePageLimit,
+        hasEarlier: record.hasEarlier === true,
+        messages: record.messages.map((item) => projectMessage(item, userId)),
+    }
+}
+
+export function timeLabel(iso: string): string {
+    const date = new Date(iso)
+    if (Number.isNaN(date.getTime())) return ''
+    const hours = String(date.getUTCHours()).padStart(2, '0')
+    const minutes = String(date.getUTCMinutes()).padStart(2, '0')
+    return `${hours}:${minutes}`
+}
+
+function projectBot(value: unknown): Bot {
+    const record = recordOf(value, 'bot')
+    const avatar = record.avatar && typeof record.avatar === 'object' ? (record.avatar as Record<string, unknown>) : {}
+    const bot: Bot = {
+        id: required(record, 'id', 'bot'),
+        name: required(record, 'name', 'bot'),
+        handle: required(record, 'handle', 'bot'),
+        status: required(record, 'status', 'bot'),
+        model: required(record, 'model', 'bot'),
+    }
+    if (typeof record.parentBotId === 'string') bot.parentBotId = record.parentBotId
+    if (typeof avatar.emoji === 'string') bot.emoji = avatar.emoji
+    if (typeof avatar.fileId === 'string') bot.fileId = avatar.fileId
+    if (typeof avatar.sheetFileId === 'string') bot.sheetFileId = avatar.sheetFileId
+    if (avatar.liveFace === true) bot.liveFace = true
+    const sheet = sheetOf(avatar.sheet)
+    if (sheet) bot.sheet = sheet
+    return bot
+}
+
+function projectFile(record: Record<string, unknown>): StoredFile {
+    const file: StoredFile = {
+        id: required(record, 'id', 'file'),
+        name: required(record, 'name', 'file'),
+        size: typeof record.size === 'number' ? record.size : 0,
+        contentType: typeof record.contentType === 'string' ? record.contentType : '',
+        kind: typeof record.kind === 'string' ? record.kind : '',
+    }
+    if (typeof record.width === 'number') file.width = record.width
+    if (typeof record.height === 'number') file.height = record.height
+    if (typeof record.caption === 'string') file.caption = record.caption
+    return file
+}
+
+function projectReaction(record: Record<string, unknown>): Reaction {
+    return {
+        key: required(record, 'key', 'reaction'),
+        count: typeof record.count === 'number' ? record.count : 0,
+        mine: record.mine === true,
+    }
+}
+
+function isReaction(value: unknown): value is Record<string, unknown> {
+    return !!value && typeof value === 'object' && typeof (value as { key?: unknown }).key === 'string'
+}
+
+function sheetOf(value: unknown): Sheet | undefined {
+    if (!value || typeof value !== 'object') return undefined
+    const record = value as Record<string, unknown>
+    if (typeof record.frameWidth !== 'number' || typeof record.frameHeight !== 'number' || !record.states || typeof record.states !== 'object') {
+        return undefined
+    }
+    return record as Sheet
+}
+
+function siteOf(address: string): string {
+    try {
+        return new URL(address).host
+    } catch {
+        return address
+    }
+}
+
+function payload(event: RunEnvelope): Record<string, unknown> {
+    try {
+        const value = JSON.parse(event.data) as unknown
+        return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+    } catch {
+        return {}
+    }
+}
+
+function isRunEnd(type: string): boolean {
+    return type === 'run.completed' || type === 'run.failed' || type === 'run.cancelled'
+}
+
+function recordOf(value: unknown, label: string): Record<string, unknown> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`The server’s ${label} could not be read.`)
+    return value as Record<string, unknown>
+}
+
+function required(record: Record<string, unknown>, name: string, label: string): string {
+    const value = record[name]
+    if (typeof value !== 'string' || !value) throw new Error(`The server’s ${label} could not be read.`)
+    return value
+}

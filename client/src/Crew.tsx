@@ -1,16 +1,9 @@
 import { botLevels, type Policy } from './approvals'
 import React, { useEffect, useMemo, useState } from 'react'
-import {
-    ActivityIndicator,
-    FlatList,
-    Image,
-    Keyboard,
-    ScrollView,
-    View,
-    useWindowDimensions,
-} from 'react-native'
+import { FlatList, Image, Keyboard, ScrollView, View, useWindowDimensions } from 'react-native'
 import { SettingSwitch, Button, Characters, Face, Input, Row, T, Problem, s, Icon } from './ui'
 import { useEditorExit, type Guard } from './useEditorExit'
+import { useBackAction } from './bridge'
 import { characterIndex } from './poses'
 import { useTheme } from './theme'
 import { type Bot, type Request, type Connection, failure } from './client'
@@ -29,6 +22,11 @@ import {
     type Definition,
 } from './crewTree'
 import Tools from './Tools'
+import BotProfile from './BotProfile'
+import { Editor as PreferencesEditor } from './Preferences'
+import { sections, type Section } from './editorSections'
+import ReplyStyle from './ReplyStyle'
+import Expressions from './Expressions'
 
 type Props = {
     beforeLeave: Guard
@@ -67,12 +65,13 @@ export default function Crew({
     const wide = width >= 1080
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
     const back = () => setPanel(undefined)
+    useBackAction(manage && panel?.view === 'tools', back)
     if (manage && panel?.view === 'tools') return <Tools bot={panel.bot} {...{ request, back }} />
     if (manage && panel && panel.view !== 'tools')
         return (
             <Profile
                 key={panel.view === 'create' ? 'new' : panel.bot.id}
-                {...{ beforeLeave, panel, request, bots, back, connections }}
+                {...{ beforeLeave, panel, request, bots, back, connections, space }}
                 saved={(copy) => {
                     if (copy) setPanel({ view: 'edit', bot: copy, copied: true })
                     else back()
@@ -279,6 +278,7 @@ export default function Crew({
 }
 
 function Profile({
+    space,
     beforeLeave,
     panel,
     request,
@@ -288,6 +288,7 @@ function Profile({
     connections,
 }: {
     beforeLeave: Guard
+    space: string
     panel: Panel
     request: Request
     bots: Bot[]
@@ -296,6 +297,7 @@ function Profile({
     connections: () => void
 }) {
     const c = useTheme()
+    const characters = React.useContext(Characters)
     const bot = panel.view === 'create' ? undefined : panel.bot
     const [policy, setPolicy] = useState<Policy>()
     const [handle, setHandle] = useState(''),
@@ -337,15 +339,21 @@ function Profile({
     }
     function chooseSymbol(value: string) {
         preview(null)
+        setError('')
         cannotRead(false)
         setSymbol(value)
     }
-    const [symbol, setSymbol] = useState(''),
-        [customize, toggle] = useState(false)
-    const [tuning, tune] = useState(false),
-        [editedLimits, limits] = useState<LimitEdit>({})
-    const [behavior, modify] = useState<Partial<Behavior>>({}),
-        [advanced, expand] = useState(panel.view === 'edit' && !!panel.behavior)
+    const [symbol, setSymbol] = useState('')
+    const [editedLimits, limits] = useState<LimitEdit>({})
+    const [behavior, modify] = useState<Partial<Behavior>>({})
+    const [section, select] = useState<Section | undefined>(
+        panel.view === 'edit' && panel.behavior
+            ? bot?.status === 'paused'
+                ? 'team'
+                : 'behavior'
+            : undefined,
+    )
+    const [voice, showVoice] = useState(false)
     const [catalog, pickCatalog] = useState(false)
     const [chooseParent, showParent] = useState(false),
         [pickModel, showModels] = useState(false)
@@ -520,6 +528,21 @@ function Profile({
             setSaving(false)
         }
     }
+    useBackAction(true, () => {
+        if (decision) {
+            if (!saving) {
+                setError('')
+                decide(undefined)
+            }
+        } else if (catalog) {
+            pickCatalog(false)
+        } else if (chooseParent || pickModel) {
+            showParent(false)
+            showModels(false)
+        } else {
+            leave()
+        }
+    })
     if (decision) {
         const discard = decision === 'discard',
             copy = decision === 'duplicate',
@@ -613,6 +636,521 @@ function Profile({
             </View>
         )
     }
+
+    const saveButton = (
+        <Button
+            primary
+            title={saving ? 'Saving…' : move ? 'Move' : bot ? 'Save' : 'Create'}
+            disabled={saving || choosing || broken || !valid}
+            press={save}
+        />
+    )
+    const problem = !!error && (
+        <Problem text={error} retry={!key && !original ? () => retry((a) => a + 1) : undefined} />
+    )
+    const portrait =
+        bot &&
+        (picture && !broken ? (
+            <Image
+                accessibilityLabel="Picture preview"
+                source={{ uri: picture }}
+                resizeMode="cover"
+                onError={() => cannotRead(true)}
+                style={{ width: 76, height: 76, borderRadius: 38 }}
+            />
+        ) : (
+            <Face
+                bot={{
+                    ...bot,
+                    fileId: picture === undefined ? original?.fileId : undefined,
+                    emoji: symbol.trim(),
+                }}
+                full
+                size={76}
+            />
+        ))
+    const naming = (
+        <>
+            <T kind="name">Name</T>
+            <Input label="Bot name" value={name} onChangeText={setName} editable={!saving} />
+        </>
+    )
+    const writing = (
+        <Input
+            label="What should this bot do?"
+            multiline
+            style={{ minHeight: 125, maxHeight: 270, textAlignVertical: 'top' }}
+            value={instructions}
+            onChangeText={setInstructions}
+            editable={!saving}
+        />
+    )
+    const models = (
+        <>
+            {providers.length ? (
+                <>
+                    <Row
+                        title="Model connection"
+                        detail={
+                            providers.find((p) => p.id === connection)?.name || 'Choose a connection'
+                        }
+                        press={saving ? undefined : () => showModels(true)}
+                    />
+                    {!!connection && (
+                        <>
+                            <View style={[s.row, { justifyContent: 'space-between' }]}>
+                                <T kind="name">Model</T>
+                                <Button
+                                    title="Choose model"
+                                    disabled={saving}
+                                    press={() => pickCatalog(true)}
+                                />
+                            </View>
+                            <Input
+                                label="Model identifier"
+                                autoCorrect={false}
+                                autoCapitalize="none"
+                                value={model}
+                                onChangeText={setModel}
+                                editable={!saving}
+                            />
+                        </>
+                    )}
+                </>
+            ) : (
+                <>
+                    <T>Add a model connection on your server first.</T>
+                    <Button title="View connections" press={connections} />
+                </>
+            )}
+        </>
+    )
+    if (bot && original && !move) {
+        if (section === 'tools') {
+            return (
+                <Tools
+                    bot={bot}
+                    request={request}
+                    back={() => select(undefined)}
+                    backTitle="Back to profile"
+                />
+            )
+        }
+        const surface = c.characters?.[characters.get(bot.id) ?? characterIndex(bot.id)]?.surface
+        const current = { ...original, ...behavior }
+        const look = original.sheetFileId
+            ? 'Animated character'
+            : picture || (picture === undefined && original.fileId)
+              ? 'Picture'
+              : symbol.trim()
+                ? 'Symbol'
+                : 'Drawn character'
+        const manager = bots.find((b) => b.id === parent)
+        const reports = manager
+            ? 'Reports to ' + manager.name
+            : parent
+              ? 'Manager unavailable'
+              : 'Top level'
+        const needs: Section | undefined =
+            !name.trim() || identity.invalid
+                ? 'profile'
+                : broken
+                  ? 'look'
+                  : !connection || !model.trim()
+                    ? 'model'
+                    : limitEdit.problem
+                      ? 'limits'
+                      : undefined
+        const defaults =
+            (editedLimits.temperature ?? original.temperature ?? '') === '' &&
+            (editedLimits.maxOutputTokens ?? original.maxOutputTokens ?? '') === ''
+        const changeSwitch = (key: keyof Behavior, title: string, detail?: string) => (
+            <View style={s.row}>
+                <View style={s.fill}>
+                    <T>{title}</T>
+                    {!!detail && <T kind="sub">{detail}</T>}
+                </View>
+                <SettingSwitch
+                    accessibilityLabel={title}
+                    disabled={saving}
+                    value={current[key]}
+                    onValueChange={(value) => modify({ ...behavior, [key]: value })}
+                />
+            </View>
+        )
+        const renderSection = (key: Section) => {
+            switch (key) {
+                case 'profile':
+                    return (
+                        <>
+                            {naming}
+                            {!name.trim() && <Problem text="Enter a name for this bot." />}
+                            <Row
+                                title="Handle"
+                                face={<Icon name="Pencil" color={c.sub} size={18} />}
+                                detail={handle}
+                                press={() => chooseHandle(!editingHandle)}
+                                active={editingHandle}
+                            />
+                            {(editingHandle || identity.invalid) && (
+                                <>
+                                    <T kind="sub">
+                                        {original.followsName
+                                            ? 'This handle follows the bot name. Once you save a custom handle, renaming the bot will leave the handle unchanged.'
+                                            : 'Renaming this bot leaves its handle unchanged.'}
+                                    </T>
+                                    <Input
+                                        label="Bot handle"
+                                        autoCapitalize="none"
+                                        autoCorrect={false}
+                                        value={handle}
+                                        onChangeText={setHandle}
+                                        editable={!saving}
+                                    />
+                                    {identity.invalid && (
+                                        <Problem text="Use up to 100 lowercase letters, numbers or hyphens. Start and end with a letter or number." />
+                                    )}
+                                    {handle !== original.handle && (
+                                        <Button
+                                            title="Revert handle"
+                                            disabled={saving}
+                                            press={() => setHandle(original.handle)}
+                                        />
+                                    )}
+                                </>
+                            )}
+                            <T kind="name">Description for other bots</T>
+                            <Input
+                                label="When to ask this bot"
+                                multiline
+                                value={description}
+                                onChangeText={setDescription}
+                                editable={!saving}
+                            />
+                        </>
+                    )
+                case 'instructions':
+                    return (
+                        <>
+                            <T kind="name">What should this bot do?</T>
+                            {writing}
+                            {changeSwitch(
+                                'ignoresSpaceInstructions',
+                                'Ignore shared space instructions',
+                                current.ignoresSpaceInstructions
+                                    ? 'Your personal style still applies.'
+                                    : 'Space instructions follow these instructions. Your personal style comes last.',
+                            )}
+                            <ReplyStyle
+                                portrait={portrait}
+                                surface={surface}
+                                instructions={instructions}
+                                change={setInstructions}
+                                disabled={saving}
+                            />
+                        </>
+                    )
+                case 'look':
+                    return (
+                        <>
+                            <View style={s.center}>{portrait}</View>
+                            {look === 'Drawn character' && <Expressions bot={bot} />}
+                            {original.liveFace || original.sheetFileId ? (
+                                <T>
+                                    This editor keeps the saved look for bots with live avatars or
+                                    animated characters.
+                                </T>
+                            ) : (
+                                <>
+                                    <T kind="name">Picture for this bot</T>
+                                    <T kind="sub">
+                                        Save to share this look with the space. Pictures are cropped to a
+                                        square.
+                                    </T>
+                                    <Button
+                                        title={choosing ? 'Choosing…' : 'Choose picture'}
+                                        disabled={saving || choosing}
+                                        press={choosePicture}
+                                    />
+                                    {broken && (
+                                        <T color={c.error}>
+                                            Couldn’t read that picture. Choose a different file.
+                                        </T>
+                                    )}
+                                    {picture !== undefined && (
+                                        <Button
+                                            title="Revert look"
+                                            disabled={saving}
+                                            press={() => {
+                                                preview(undefined)
+                                                cannotRead(false)
+                                                setSymbol(original?.emoji ?? '')
+                                                setError('')
+                                            }}
+                                        />
+                                    )}
+                                    <T kind="name">Bot symbol</T>
+                                    <View style={wrap}>
+                                        {['🌿', '🛠️', '🪐', '🧭', '🦊', '🔭'].map((v) => (
+                                            <Button
+                                                key={v}
+                                                title={v}
+                                                disabled={saving || choosing}
+                                                active={symbol === v}
+                                                press={() => chooseSymbol(v)}
+                                            />
+                                        ))}
+                                    </View>
+                                    <Input
+                                        label="Custom symbol"
+                                        maxLength={16}
+                                        autoCorrect={false}
+                                        autoCapitalize="none"
+                                        value={symbol}
+                                        editable={!saving && !choosing}
+                                        onChangeText={chooseSymbol}
+                                    />
+                                    <Button
+                                        title="Use drawn character"
+                                        active={
+                                            !symbol &&
+                                            !picture &&
+                                            (!original?.fileId || picture === null)
+                                        }
+                                        disabled={saving || choosing}
+                                        press={() => chooseSymbol('')}
+                                    />
+                                </>
+                            )}
+                        </>
+                    )
+                case 'voice':
+                    return (
+                        <>
+                            <T>
+                                Read aloud and live calls can use different voices. Dictation belongs to
+                                the space.
+                            </T>
+                            <T kind="sub">This editor can show space defaults only.</T>
+                            <Button title="View space voices" press={() => showVoice(true)} />
+                        </>
+                    )
+                case 'avatar':
+                    return (
+                        <>
+                            <View style={s.center}>{portrait}</View>
+                            <T>
+                                {original.liveFace
+                                    ? 'A live avatar is configured for expanded video calls.'
+                                    : 'No video face is configured for this bot.'}
+                            </T>
+                            <T kind="sub">
+                                Compact calls and reduced motion use the still look. This editor cannot
+                                change the video face.
+                            </T>
+                            <Button title="Review still look" press={() => select('look')} />
+                        </>
+                    )
+                case 'model':
+                    return (
+                        <>
+                            {models}
+                            {!!connection && !model.trim() && (
+                                <Problem text="Choose a model or enter its identifier." />
+                            )}
+                        </>
+                    )
+                case 'limits':
+                    return (
+                        <View style={s.group}>
+                            <T kind="sub">For this bot only. Clear a value to use the model default.</T>
+                            <T kind="name">Temperature</T>
+                            <Input
+                                label="Temperature"
+                                placeholder="Model default"
+                                keyboardType="decimal-pad"
+                                autoCorrect={false}
+                                value={editedLimits.temperature ?? String(original.temperature ?? '')}
+                                onChangeText={(temperature) =>
+                                    limits((current) => ({
+                                        ...current,
+                                        temperature,
+                                    }))
+                                }
+                                editable={!saving}
+                            />
+                            <T kind="name">Maximum output tokens</T>
+                            <Input
+                                label="Maximum output tokens"
+                                placeholder="Model default"
+                                keyboardType="number-pad"
+                                value={
+                                    editedLimits.maxOutputTokens ??
+                                    String(original.maxOutputTokens ?? '')
+                                }
+                                onChangeText={(maxOutputTokens) =>
+                                    limits((current) => ({
+                                        ...current,
+                                        maxOutputTokens,
+                                    }))
+                                }
+                                editable={!saving}
+                            />
+                            {!!limitEdit.problem && <Problem text={limitEdit.problem} />}
+                        </View>
+                    )
+                case 'behavior':
+                    return (
+                        <>
+                            {changeSwitch(
+                                'memoryEnabled',
+                                'Personal memory',
+                                'Each person has their own notes.',
+                            )}
+                            {changeSwitch('acceptsBotRequests', 'Accept requests from other bots')}
+                            {changeSwitch('initiativeAllowed', 'Allow initiative')}
+                            {changeSwitch('suggestRules', 'Suggest rules')}
+                        </>
+                    )
+                case 'approvals':
+                    return (
+                        <>
+                            <T kind="name">Ask for approval</T>
+                            <View style={wrap}>
+                                <Button
+                                    title="Follow space"
+                                    disabled={saving}
+                                    press={() => setApproval('space')}
+                                    active={follows}
+                                />
+                                {allowed.map((l) => (
+                                    <Button
+                                        key={l.value}
+                                        title={
+                                            l.value === 'writes'
+                                                ? 'Writes'
+                                                : l.value === 'risky'
+                                                  ? 'Risky actions'
+                                                  : 'Never'
+                                        }
+                                        disabled={saving}
+                                        press={() => setApproval(l.value)}
+                                        active={approval === l.value}
+                                    />
+                                ))}
+                            </View>
+                            {restricted && (
+                                <T kind="sub">The saved choice is restricted by this space or server.</T>
+                            )}
+                            {applied && <T kind="sub">{applied.title}</T>}
+                            {policy?.locked && (
+                                <T kind="sub">This space limits how little a bot can ask.</T>
+                            )}
+                            {!!policy?.floor && <T kind="sub">{policy.floor}</T>}
+                        </>
+                    )
+                case 'team':
+                    return (
+                        <>
+                            <T kind="name">{reports}</T>
+                            <T>Sandbox policy: {original.sandboxPolicy}</T>
+                            {['active', 'paused'].includes(original.status) && (
+                                <>
+                                    <View style={wrap}>
+                                        <Button
+                                            title={
+                                                original.status === 'paused' ? 'Resume bot' : 'Pause bot'
+                                            }
+                                            disabled={dirty || saving || choosing}
+                                            press={() => {
+                                                Keyboard.dismiss()
+                                                setError('')
+                                                decide(original.status === 'paused' ? 'resume' : 'pause')
+                                            }}
+                                        />
+                                        <Button
+                                            title="Duplicate bot"
+                                            disabled={dirty || saving || choosing}
+                                            press={() => {
+                                                Keyboard.dismiss()
+                                                setError('')
+                                                decide('duplicate')
+                                            }}
+                                        />
+                                    </View>
+                                    {dirty && (
+                                        <T kind="sub">
+                                            Save or discard edits before pausing, resuming or copying.
+                                        </T>
+                                    )}
+                                </>
+                            )}
+                        </>
+                    )
+            }
+        }
+        return (
+            <>
+                {voice && (
+                    <PreferencesEditor
+                        panel="voiceOptions"
+                        manage
+                        space={space}
+                        request={request}
+                        close={() => showVoice(false)}
+                        connections={connections}
+                    />
+                )}
+                <BotProfile
+                    name={name.trim() || bot.name}
+                    handle={handle || original.handle}
+                    portrait={portrait}
+                    surface={surface}
+                    summaries={{
+                        profile: description.trim() || 'Add a purpose',
+                        instructions: instructions.trim() || 'Describe how to reply',
+                        look: broken ? 'Choose a different picture' : look,
+                        voice: 'Read aloud and live calls',
+                        avatar: original.liveFace ? 'Video configured' : 'Voice only',
+                        model: model || 'Choose a model',
+                        limits:
+                            limitEdit.problem || (defaults ? 'Model defaults' : 'Custom model settings'),
+                        behavior: current.memoryEnabled ? 'Personal memory on' : 'Personal memory off',
+                        approvals: (follows ? 'Space default — ' : '') + (applied?.title || approval),
+                        tools: 'Review access and grants',
+                        team:
+                            (original.status === 'paused' ? 'Paused' : reports) +
+                            ', sandbox: ' +
+                            original.sandboxPolicy,
+                    }}
+                    selected={section}
+                    select={select}
+                    back={() => leave()}
+                    locked={saving || choosing}
+                    save={
+                        dirty &&
+                        (needs && section !== needs ? (
+                            <Button title={'Review ' + sections[needs][0]} press={() => select(needs)}>
+                                <T color={c.intent}>Review</T>
+                            </Button>
+                        ) : (
+                            saveButton
+                        ))
+                    }
+                    notice={
+                        problem ||
+                        (panel.view === 'edit' && panel.copied && (
+                            <T kind="name" color={c.live}>
+                                Copy created. Review its settings and tool access.
+                            </T>
+                        ))
+                    }
+                >
+                    {renderSection}
+                </BotProfile>
+            </>
+        )
+    }
     return (
         <View style={[s.fill, { maxWidth: 780, width: '100%', alignSelf: 'center' }]}>
             <View style={[s.bar, { borderColor: c.line }]}>
@@ -627,445 +1165,43 @@ function Profile({
                         {move ? 'Move bot' : bot ? 'Edit bot' : 'New bot'}
                     </T>
                 </View>
-                <Button
-                    primary
-                    title={saving ? 'Saving…' : move ? 'Move' : bot ? 'Save' : 'Create'}
-                    disabled={saving || choosing || broken || !valid}
-                    press={save}
-                />
+
+                {!!(key || original) && saveButton}
             </View>
-            {!!error && (
-                <Problem
-                    text={error}
-                    retry={!key && !original ? () => retry((a) => a + 1) : undefined}
-                />
-            )}
+            {problem}
             {busy ? (
-                <ActivityIndicator color={c.intent} />
-            ) : (
+                <View style={s.inset}>
+                    <T kind="sub">Loading bot settings…</T>
+                </View>
+            ) : key || original ? (
                 <ScrollView
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="interactive"
                     contentContainerStyle={s.inset}
                 >
-                    {panel.view === 'edit' && panel.copied && (
-                        <T kind="name" color={c.live}>
-                            Copy created. Review its settings and tool access.
-                        </T>
-                    )}
-                    {bot && (
+                    {move ? (
                         <View style={s.row}>
-                            {picture && !broken ? (
-                                <Image
-                                    accessibilityLabel="Picture preview"
-                                    source={{ uri: picture }}
-                                    resizeMode="cover"
-                                    onError={() => cannotRead(true)}
-                                    style={{ width: 76, height: 76, borderRadius: 38 }}
-                                />
-                            ) : (
-                                <Face
-                                    bot={{
-                                        ...bot,
-                                        fileId: picture === undefined ? original?.fileId : undefined,
-                                        emoji: symbol.trim(),
-                                    }}
-                                    full
-                                    size={76}
-                                />
-                            )}
+                            {portrait}
                             <View style={s.fill}>
-                                <T kind="name">{name || bot.name}</T>
-                                {!move && original && ['active', 'paused'].includes(original.status) ? (
-                                    <T kind="sub">
-                                        {original.status === 'paused' ? 'Paused' : 'Active'}
-                                    </T>
-                                ) : (
-                                    <T kind="sub" one>
-                                        {bot.handle}
-                                    </T>
-                                )}
-                            </View>
-                            {!move && original && !original.liveFace && !original.sheetFileId && (
-                                <Button
-                                    title={customize ? 'Hide look' : 'Change look'}
-                                    disabled={saving}
-                                    press={() => toggle(!customize)}
-                                />
-                            )}
-                        </View>
-                    )}
-                    {bot && !move && original && ['active', 'paused'].includes(original.status) && (
-                        <>
-                            <View style={wrap}>
-                                <Button
-                                    title={original.status === 'paused' ? 'Resume bot' : 'Pause bot'}
-                                    disabled={dirty || saving || choosing}
-                                    press={() => {
-                                        Keyboard.dismiss()
-                                        setError('')
-                                        decide(original.status === 'paused' ? 'resume' : 'pause')
-                                    }}
-                                />
-                                <Button
-                                    title="Duplicate bot"
-                                    disabled={dirty || saving || choosing}
-                                    press={() => {
-                                        Keyboard.dismiss()
-                                        setError('')
-                                        decide('duplicate')
-                                    }}
-                                />
-                            </View>
-                            {dirty && (
-                                <T kind="sub">
-                                    Save or discard edits before pausing, resuming or copying.
+                                <T kind="name">{name}</T>
+                                <T kind="sub" one>
+                                    @{handle}
                                 </T>
-                            )}
-                        </>
-                    )}
-                    {customize && (
-                        <View style={[s.panel, { backgroundColor: c.panel }]}>
-                            <T kind="name">Picture for this bot</T>
-                            <T kind="sub">
-                                Save to share this look with the space. Pictures are cropped to a square.
-                            </T>
-                            <Button
-                                title={choosing ? 'Choosing…' : 'Choose picture'}
-                                disabled={saving || choosing}
-                                press={choosePicture}
-                            />
-                            {broken && (
-                                <T color={c.error}>
-                                    Couldn’t read that picture. Choose a different file.
-                                </T>
-                            )}
-                            {picture !== undefined && (
-                                <Button
-                                    title="Revert look"
-                                    disabled={saving}
-                                    press={() => {
-                                        preview(undefined)
-                                        cannotRead(false)
-                                        setSymbol(original?.emoji ?? '')
-                                        setError('')
-                                    }}
-                                />
-                            )}
-                            <T kind="name">Bot symbol</T>
-                            <View style={wrap}>
-                                {['🌿', '🛠️', '🪐', '🧭', '🦊', '🔭'].map((v) => (
-                                    <Button
-                                        key={v}
-                                        title={v}
-                                        disabled={saving || choosing}
-                                        active={symbol === v}
-                                        press={() => chooseSymbol(v)}
-                                    />
-                                ))}
                             </View>
-                            <Input
-                                label="Custom symbol"
-                                maxLength={16}
-                                autoCorrect={false}
-                                autoCapitalize="none"
-                                value={symbol}
-                                editable={!saving && !choosing}
-                                onChangeText={chooseSymbol}
-                            />
-                            <Button
-                                title="Use drawn character"
-                                active={!symbol && !picture && (!original?.fileId || picture === null)}
-                                disabled={saving || choosing}
-                                press={() => chooseSymbol('')}
-                            />
                         </View>
-                    )}
-                    {!move && (
+                    ) : (
                         <>
-                            <T kind="name">Name</T>
-                            <Input
-                                label="Bot name"
-                                value={name}
-                                onChangeText={setName}
-                                editable={!saving}
-                            />
-                            {original && (
-                                <>
-                                    <Row
-                                        title="Handle"
-                                        detail={original.handle}
-                                        press={() => chooseHandle(!editingHandle)}
-                                        active={editingHandle}
-                                    />
-                                    {editingHandle && (
-                                        <>
-                                            <T kind="sub">
-                                                {original.followsName
-                                                    ? 'This handle follows the bot name. Once you save a custom handle, renaming the bot will leave the handle unchanged.'
-                                                    : 'Renaming this bot leaves its handle unchanged.'}
-                                            </T>
-                                            <Input
-                                                label="Bot handle"
-                                                autoCapitalize="none"
-                                                autoCorrect={false}
-                                                value={handle}
-                                                onChangeText={setHandle}
-                                                editable={!saving}
-                                            />
-                                            {identity.invalid && (
-                                                <Problem text="Use up to 100 lowercase letters, numbers or hyphens. Start and end with a letter or number." />
-                                            )}
-                                            {handle !== original.handle && (
-                                                <Button
-                                                    title="Revert handle"
-                                                    disabled={saving}
-                                                    press={() => setHandle(original.handle)}
-                                                />
-                                            )}
-                                        </>
-                                    )}
-                                </>
-                            )}
+                            {naming}
                             <T kind="name">Instructions</T>
-                            <Input
-                                label="What should this bot do?"
-                                multiline
-                                style={{ minHeight: 125, maxHeight: 270, textAlignVertical: 'top' }}
-                                value={instructions}
-                                onChangeText={setInstructions}
-                                editable={!saving}
-                            />
-                            {bot ? (
-                                <>
-                                    <T kind="name">Description for other bots</T>
-                                    <Input
-                                        label="When to ask this bot"
-                                        multiline
-                                        value={description}
-                                        onChangeText={setDescription}
-                                        editable={!saving}
-                                    />
-                                    {policy && (
-                                        <>
-                                            <T kind="name">Ask for approval</T>
-                                            <View style={wrap}>
-                                                <Button
-                                                    title="Follow space"
-                                                    disabled={saving}
-                                                    press={() => setApproval('space')}
-                                                    active={follows}
-                                                />
-                                                {allowed.map((l) => (
-                                                    <Button
-                                                        key={l.value}
-                                                        title={
-                                                            l.value === 'writes'
-                                                                ? 'Writes'
-                                                                : l.value === 'risky'
-                                                                  ? 'Risky actions'
-                                                                  : 'Never'
-                                                        }
-                                                        disabled={saving}
-                                                        press={() => setApproval(l.value)}
-                                                        active={approval === l.value}
-                                                    />
-                                                ))}
-                                            </View>
-                                            {restricted && (
-                                                <T kind="sub">
-                                                    The saved choice is restricted by this space or
-                                                    server.
-                                                </T>
-                                            )}
-                                            {applied && <T kind="sub">{applied.title}</T>}
-                                            {policy.locked && (
-                                                <T kind="sub">
-                                                    This space limits how little a bot can ask.
-                                                </T>
-                                            )}
-                                            {!!policy.floor && <T kind="sub">{policy.floor}</T>}
-                                        </>
-                                    )}
-                                    {original && (
-                                        <>
-                                            <Row
-                                                title="Bot behavior"
-                                                detail={
-                                                    advanced
-                                                        ? 'Hide options'
-                                                        : 'Memory, requests and instructions'
-                                                }
-                                                press={() => expand(!advanced)}
-                                            />
-                                            {advanced && (
-                                                <View style={[s.panel, { backgroundColor: c.panel }]}>
-                                                    <View style={s.row}>
-                                                        <View style={s.fill}>
-                                                            <T>Personal memory</T>
-                                                            <T kind="sub">
-                                                                Applies to everyone using this bot. Each
-                                                                person has their own notes.
-                                                            </T>
-                                                        </View>
-                                                        <SettingSwitch
-                                                            accessibilityLabel="Personal memory"
-                                                            disabled={saving}
-                                                            value={
-                                                                behavior.memoryEnabled ??
-                                                                original.memoryEnabled
-                                                            }
-                                                            onValueChange={(memoryEnabled) =>
-                                                                modify({ ...behavior, memoryEnabled })
-                                                            }
-                                                        />
-                                                    </View>
-                                                    {(
-                                                        [
-                                                            [
-                                                                'acceptsBotRequests',
-                                                                'Accept requests from other bots',
-                                                            ],
-                                                            ['initiativeAllowed', 'Allow initiative'],
-                                                            ['suggestRules', 'Suggest rules'],
-                                                            [
-                                                                'ignoresSpaceInstructions',
-                                                                'Ignore shared space instructions',
-                                                            ],
-                                                        ] as const
-                                                    ).map(([key, title]) => (
-                                                        <View
-                                                            key={key}
-                                                            style={[s.row, { minHeight: 48 }]}
-                                                        >
-                                                            <View style={s.fill}>
-                                                                <T>{title}</T>
-                                                            </View>
-                                                            <SettingSwitch
-                                                                accessibilityLabel={title}
-                                                                disabled={saving}
-                                                                value={behavior[key] ?? original[key]}
-                                                                onValueChange={(value) =>
-                                                                    modify({ ...behavior, [key]: value })
-                                                                }
-                                                            />
-                                                        </View>
-                                                    ))}
-                                                    <T kind="name">Sandbox policy</T>
-                                                    <T>{original.sandboxPolicy}</T>
-                                                </View>
-                                            )}
-                                        </>
-                                    )}
-                                </>
-                            ) : null}
-                            {providers.length ? (
-                                <>
-                                    <Row
-                                        title="Model connection"
-                                        detail={
-                                            providers.find((p) => p.id === connection)?.name ||
-                                            'Choose a connection'
-                                        }
-                                        press={saving ? undefined : () => showModels(true)}
-                                    />
-                                    {connection && (
-                                        <>
-                                            <View style={[s.row, { justifyContent: 'space-between' }]}>
-                                                <T kind="name">Model</T>
-                                                <Button
-                                                    title="Choose model"
-                                                    disabled={saving}
-                                                    press={() => pickCatalog(true)}
-                                                />
-                                            </View>
-                                            <Input
-                                                label="Model identifier"
-                                                autoCorrect={false}
-                                                autoCapitalize="none"
-                                                value={model}
-                                                onChangeText={setModel}
-                                                editable={!saving}
-                                            />
-                                            {original && (
-                                                <>
-                                                    <Row
-                                                        title="Model settings"
-                                                        detail={
-                                                            tuning
-                                                                ? 'Hide settings'
-                                                                : limitEdit.problem ||
-                                                                  'Temperature and answer length'
-                                                        }
-                                                        active={tuning}
-                                                        press={() => tune(!tuning)}
-                                                    />
-                                                    {tuning && (
-                                                        <View style={s.group}>
-                                                            <T kind="sub">
-                                                                For this bot only. Clear a value to use
-                                                                the model default.
-                                                            </T>
-                                                            <T kind="name">Temperature</T>
-                                                            <Input
-                                                                label="Temperature"
-                                                                keyboardType="decimal-pad"
-                                                                autoCorrect={false}
-                                                                value={
-                                                                    editedLimits.temperature ??
-                                                                    String(original.temperature ?? '')
-                                                                }
-                                                                onChangeText={(temperature) =>
-                                                                    limits((current) => ({
-                                                                        ...current,
-                                                                        temperature,
-                                                                    }))
-                                                                }
-                                                                editable={!saving}
-                                                            />
-                                                            <T kind="name">Maximum output tokens</T>
-                                                            <Input
-                                                                label="Maximum output tokens"
-                                                                keyboardType="number-pad"
-                                                                value={
-                                                                    editedLimits.maxOutputTokens ??
-                                                                    String(
-                                                                        original.maxOutputTokens ?? '',
-                                                                    )
-                                                                }
-                                                                onChangeText={(maxOutputTokens) =>
-                                                                    limits((current) => ({
-                                                                        ...current,
-                                                                        maxOutputTokens,
-                                                                    }))
-                                                                }
-                                                                editable={!saving}
-                                                            />
-                                                            {!!limitEdit.problem && (
-                                                                <Problem text={limitEdit.problem} />
-                                                            )}
-                                                        </View>
-                                                    )}
-                                                </>
-                                            )}
-                                        </>
-                                    )}
-                                </>
-                            ) : (
-                                <>
-                                    <T>Add a model connection on your server first.</T>
-                                    <Button title="View connections" press={connections} />
-                                </>
-                            )}
+                            {writing}
+                            {models}
                         </>
                     )}
-                    {(!bot || move) && (
-                        <Row
-                            title="Reports to"
-                            detail={bots.find((p) => p.id === parent)?.name || 'Top level'}
-                            press={() => showParent(true)}
-                        />
-                    )}
+                    <Row
+                        title="Reports to"
+                        detail={bots.find((p) => p.id === parent)?.name || 'Top level'}
+                        press={() => showParent(true)}
+                    />
                     {move && (
                         <T>
                             Moving this bot also moves its reporting bots. Their available tools may
@@ -1073,7 +1209,7 @@ function Profile({
                         </T>
                     )}
                 </ScrollView>
-            )}
+            ) : null}
         </View>
     )
 }

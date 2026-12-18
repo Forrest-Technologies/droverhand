@@ -1,0 +1,102 @@
+{
+  "id": "end",
+  "summary": "Hangup asks the server to end the call. The microphone closes when ended arrives. A failed frame does not end it. Cancelling while still connecting sends no hangup frame.",
+  "cases": [
+    {
+      "name": "hangup then ended",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice", "maxMinutes": 15 } } },
+        {
+          "hangup": true,
+          "expect": {
+            "phase": "listening",
+            "audio": { "microphone": "open" },
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"hangup\"}" }]
+          }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "ended", "reason": "hung_up" } },
+          "expect": {
+            "phase": "ended",
+            "endReason": "hung_up",
+            "problem": null,
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        },
+        { "capture": { "pcmHex": "0100" }, "expect": { "outbound": [] } }
+      ]
+    },
+    {
+      "name": "the server time limit",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice", "maxMinutes": 15 } } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "ended", "reason": "time_limit" } },
+          "expect": {
+            "phase": "ended",
+            "endReason": "time_limit",
+            "problem": "The call reached this server's limit of 15 minutes. Call again to go on.",
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the provider ends the call",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "ended", "reason": "provider" } },
+          "expect": {
+            "phase": "ended",
+            "endReason": "provider",
+            "problem": "The speech provider ended the call. Call again to go on.",
+            "audio": { "microphone": "closed" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a provider failure during the call does not hang up",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "failed", "message": "The speech provider had a problem. The call can continue." } },
+          "expect": {
+            "phase": "listening",
+            "endReason": null,
+            "problem": "The speech provider had a problem. The call can continue.",
+            "audio": { "microphone": "open", "playback": "open" }
+          }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "bot_saying", "text": "Still here." } },
+          "expect": { "phase": "speaking", "problem": null, "botWords": "Still here." }
+        }
+      ]
+    },
+    {
+      "name": "cancelling while connecting does not send hangup",
+      "steps": [
+        { "probe": { "status": 426 }, "expect": { "phase": "connecting" } },
+        { "accept": true },
+        {
+          "hangup": true,
+          "expect": {
+            "phase": "idle",
+            "outbound": [],
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    }
+  ]
+}

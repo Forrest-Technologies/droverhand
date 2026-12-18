@@ -43,7 +43,7 @@ import {
     type Removed,
 } from './messageActions'
 import Options from './Options'
-import { composerReturn, composerTransfers, revealComposerCaret } from './bridge'
+import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
 
@@ -940,6 +940,10 @@ export default function Chat({
     )
     const { short, inline, maxHeight } = typingLayout(viewport.width, viewport.height, !!run, fontScale)
     const selected = messages.find((v) => v.id === actionId)
+    useBackAction(!!preview || !!selected, () => {
+        if (preview) setPreview(undefined)
+        else if (selected) setActionId(undefined)
+    })
     if (preview)
         return <FilePreview file={preview} request={request} close={() => setPreview(undefined)} />
     if (selected)

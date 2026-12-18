@@ -20,7 +20,17 @@ type Tool = {
     alwaysAsks: boolean
     setup?: string
 }
-export default function Tools({ bot, request, back }: { bot: Bot; request: Request; back: () => void }) {
+export default function Tools({
+    bot,
+    request,
+    back,
+    backTitle = 'Back to crew',
+}: {
+    bot: Bot
+    request: Request
+    back: () => void
+    backTitle?: string
+}) {
     const c = useTheme()
     const [items, setItems] = useState<Tool[]>([]),
         [selected, select] = useState<Tool>(),
@@ -71,7 +81,7 @@ export default function Tools({ bot, request, back }: { bot: Bot; request: Reque
         <View style={[s.page, s.fill]}>
             <View style={s.row}>
                 <Button
-                    title={selected ? 'Back to tools' : 'Back to crew'}
+                    title={selected ? 'Back to tools' : backTitle}
                     icon="‹"
                     disabled={busy && !!selected}
                     press={() => {

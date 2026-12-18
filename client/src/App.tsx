@@ -41,6 +41,7 @@ import type { ReadingPosition } from './reading'
 import Chat from './Chat'
 import Inbox from './Inbox'
 import SideChats from './SideChats'
+import { syncSystemBars, useBackAction } from './bridge'
 
 const choices = ['Chats', 'Projects', 'Crew', 'Connections', 'Settings'] as const
 type Tab = (typeof choices)[number]
@@ -60,6 +61,9 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         () => palette(appearance, catalog, scheme === 'light'),
         [appearance, catalog, scheme],
     )
+    useEffect(() => {
+        syncSystemBars(c.light)
+    }, [c.light])
     const styles = { catalog, appearance, saved, choose, committed, appearanceError }
     const [person, setPerson] = useState<Person>()
     const [address, setAddress] = useState('')
@@ -519,6 +523,19 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
         if (beforeLeave.current) beforeLeave.current(leave)
         else leave()
     }
+    const canStepBack =
+        creating ||
+        (tab === 'Projects' && !!project) ||
+        (tab === 'Chats' && !!thread && !wide) ||
+        !!picker ||
+        tab !== 'Chats'
+    useBackAction(canStepBack, () => {
+        if (creating) closeName()
+        else if (tab === 'Projects' && project) navigate(() => load('Projects'))
+        else if (tab === 'Chats' && thread && !wide) navigate(() => load('Chats'))
+        else if (picker) load(tab)
+        else if (tab !== 'Chats') navigate(() => load('Chats'))
+    })
     const rows = (
         <Inbox
             {...{ bots, request, loading, wide }}

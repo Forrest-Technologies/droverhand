@@ -1,0 +1,61 @@
+{
+  "id": "disconnect",
+  "summary": "A socket that closes without an ended frame ends the call locally as server. There is no resume and no hangup frame.",
+  "cases": [
+    {
+      "name": "lost after ready",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        { "receive": { "kind": "audio", "pcmHex": "0100" }, "expect": { "phase": "speaking" } },
+        {
+          "disconnect": true,
+          "expect": {
+            "phase": "ended",
+            "endReason": "server",
+            "authorization": "upgrade",
+            "problem": "The call was disconnected. Call again to go on.",
+            "outbound": [],
+            "audio": { "microphone": "closed", "playback": "closed", "queuedBytes": 0 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lost before ready",
+      "steps": [
+        { "probe": { "status": 426 }, "expect": { "audio": { "microphone": "closed" } } },
+        { "accept": true, "expect": { "audio": { "playback": "open", "microphone": "closed" } } },
+        {
+          "disconnect": true,
+          "expect": {
+            "phase": "ended",
+            "endReason": "server",
+            "problem": "The call was disconnected. Call again to go on.",
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a failure sentence already showing is kept",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "failed", "message": "The speech provider had a problem. The call can continue." } }
+        },
+        {
+          "disconnect": true,
+          "expect": {
+            "phase": "ended",
+            "endReason": "server",
+            "problem": "The speech provider had a problem. The call can continue."
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "id": "provider-setup",
+  "kind": "provider-setup",
+  "summary": "Provider setup is HTTP, finished before a call. Responses report availability only. This fixture stores no key.",
+  "callSocket": "GET /api/spaces/{spaceId}/threads/{threadId}/call",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/spaces/{spaceId}/voice/options",
+      "role": "member",
+      "response": {
+        "listen": { "sources": [], "selected": null },
+        "speak": { "sources": [], "selected": null },
+        "live": {
+          "sources": [
+            {
+              "connectionId": "00000000-0000-4000-8000-000000000010",
+              "connectionName": "Fixture speech",
+              "model": "fixture-live",
+              "isServer": false,
+              "isPrivateAddress": false,
+              "allowCustomVoice": false
+            }
+          ],
+          "selected": {
+            "connectionId": "00000000-0000-4000-8000-000000000010",
+            "connectionName": "Fixture speech",
+            "model": "fixture-live",
+            "voice": "fixture-voice",
+            "isServer": false,
+            "isPrivateAddress": false,
+            "automatic": true
+          }
+        },
+        "limits": { "maxRecordingBytes": null, "maxReadAloudCharacters": null, "maxCallMinutes": 15 }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{spaceId}/voice/settings",
+      "role": "admin",
+      "requestFields": ["listen", "speak", "live"],
+      "response": { "live": { "sources": [], "selected": null } }
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{spaceId}/voice/voices",
+      "role": "member",
+      "response": [{ "id": "fixture-voice", "name": "Fixture voice" }]
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{spaceId}/voice/simli",
+      "role": "admin",
+      "response": { "available": true, "connected": true }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{spaceId}/voice/simli/key",
+      "role": "admin",
+      "requestFields": ["apiKey"],
+      "echoesSecret": false,
+      "response": { "available": true, "connected": true }
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{spaceId}/voice/simli/key",
+      "role": "admin",
+      "response": { "available": true, "connected": false }
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{spaceId}/voice/simli/faces",
+      "role": "admin",
+      "response": [{ "id": "00000000-0000-4000-8000-000000000020", "name": "Fixture face" }]
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{spaceId}/voice/talking-avatar",
+      "role": "admin",
+      "response": { "available": true, "connected": false }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{spaceId}/voice/talking-avatar/key",
+      "role": "admin",
+      "requestFields": ["apiKey"],
+      "echoesSecret": false,
+      "response": { "available": true, "connected": true }
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{spaceId}/voice/talking-avatar/key",
+      "role": "admin",
+      "response": { "available": true, "connected": false }
+    }
+  ],
+  "botFace": {
+    "fields": ["simliFaceId", "talkingAvatarId"],
+    "liveFace": "The server sets liveFace when either id is present. A request that sends liveFace is ignored.",
+    "audioOnlyWhen": [
+      "Neither face id is set.",
+      "The space has no connected provider for the selected face.",
+      "AllowLiveAvatars is off. The hosted preset turns it off.",
+      "The client is in reduced motion, so it does not send avatar=1.",
+      "The server sends avatar_unavailable or the face produces no picture before its 15 second deadline."
+    ]
+  }
+}

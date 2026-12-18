@@ -29,3 +29,7 @@ export function guardBrowserExit() {
 export function revealComposerCaret() {
     native.revealComposerCaret()
 }
+
+export function useBackAction(_enabled: boolean, _onBack: () => void) {}
+
+export function syncSystemBars(_light: boolean) {}
