@@ -10,6 +10,7 @@ from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.policy import Policy
 from drover.vault import Vault
 
 
@@ -41,7 +42,14 @@ async def test_model_keys(database: asyncpg.Connection, app_pool: DatabasePool) 
     )
     space = await database.fetchval("SELECT id FROM spaces")
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(app_pool, tickets, vault=vault)),
+        transport=httpx.ASGITransport(
+            app=create_app(
+                app_pool,
+                tickets,
+                vault=vault,
+                policy=Policy.load({"Drover__Policy__Rules__MaxModelsPerConnection": "1"}),
+            )
+        ),
         base_url="https://localhost",
         headers={"authorization": "Bearer " + tickets.issue("access", account)},
     ) as client:
@@ -93,6 +101,10 @@ async def test_model_keys(database: asyncpg.Connection, app_pool: DatabasePool) 
             },
         )
         assert changed.status_code == 200
+        denied = await client.put(
+            settings, json={"model": "second", "capabilities": {"contextSize": 302}}
+        )
+        assert denied.status_code == 400 and "already holds 1" in denied.json()["title"]
         assert changed.json()["operatorSet"] == [
             "contextSize",
             "reasoning",

@@ -21,6 +21,7 @@ from drover.bots.service import Access, BotProblem, Bots
 from drover.catalog import builtins
 from drover.data import DatabasePool
 from drover.http import Boundary, Problem, problem_reply
+from drover.policy import Policy
 from drover.schedules import schedule_routes
 
 
@@ -179,6 +180,12 @@ async def test_create_is_idempotent_under_concurrency_and_handles_are_unique(
     assert first.id.version == 8
     assert second.id.version == 7
     assert len(await bots.list_bots(access)) == 2
+    restricted = Bots(app_pool, Policy.load({"Drover__Policy__Rules__MaxBotsPerSpace": "2"}))
+    assert (await restricted.create(access, _request(seed, "Writer", request_id))).id == first.id
+    with pytest.raises(BotProblem, match="at most 2"):
+        await restricted.create(access, _request(seed, "Third"))
+    with pytest.raises(BotProblem, match="at most 2"):
+        await restricted.duplicate(access, first.id)
 
 
 async def test_child_grants_obey_builtin_ceiling_but_connected_grants_are_direct(

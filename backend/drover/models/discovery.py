@@ -52,7 +52,7 @@ async def provider_config(
         row["base_url"],
         key,
         allow_private_network=private,
-        discovery_max_bytes=int(policy.values["MaxModelListBytes"]),
+        discovery_max_bytes=policy.limit("MaxModelListBytes"),
     )
 
 
@@ -70,6 +70,7 @@ def discovery_routes(
         scope = TenantScope(pool.raw_pool, TenantContext(space, identity.user_id))
         names: list[str] = []
         success = False
+        rejected = False
         message = None
         async with scope.begin() as work:
             original = await work.connection.fetchrow(
@@ -87,19 +88,26 @@ def discovery_routes(
             try:
                 async with ProviderClientFactory.create(config) as client:
                     models = await client.list_models()
+                    if len(models) > policy.limit("MaxModelsPerConnection"):
+                        rejected = True
+                        raise ProviderError("Model list exceeds deployment policy.")
                     names = list(
                         dict.fromkeys(
                             m.model_id
                             for m in models
                             if 0 < len(m.model_id) <= 200 and "\0" not in m.model_id
                         )
-                    )[:5000]
+                    )
                     success = True
                     if test:
                         message = f"Connected. The endpoint lists {len(models)} models."
             except (ValueError, OSError, ProviderError):
                 success = False
-        if not success:
+        if rejected:
+            message = (
+                "The provider's model list is larger than this server accepts, so it was not used."
+            )
+        elif not success:
             message = "The provider could not be reached. Check the connection and try again."
         async with scope.begin() as work:
             db = work.connection
@@ -142,7 +150,7 @@ def discovery_routes(
                 )
             result: dict[str, object] = {
                 "succeeded": success,
-                "failure": None if success else "unreachable",
+                "failure": None if success else "rejected" if rejected else "unreachable",
                 "message": message,
             }
             if test:

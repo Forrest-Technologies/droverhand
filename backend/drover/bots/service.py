@@ -41,7 +41,6 @@ from drover.sandboxes import SandboxProvider, ensure_sandbox_tools, sandbox_tool
 _TREE_LOCK_SEED = 0x44524F5645520005
 _HANDLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
 _EFFECT_RANK = {"deny": 0, "ask": 1, "allow": 2}
-_MAX_BOTS = 1000
 
 type DbConnection = (
     asyncpg.Connection[asyncpg.Record] | asyncpg.pool.PoolConnectionProxy[asyncpg.Record]
@@ -341,7 +340,7 @@ class Bots:
                 raise BotProblem("Choose a model for the bot.")
 
             cap = settings.get("max_bots")
-            maximum = min(cap, _MAX_BOTS) if isinstance(cap, int) and cap > 0 else _MAX_BOTS
+            maximum = self._bot_limit(cap)
             live = await work.connection.fetchval(
                 "SELECT count(*) FROM bots WHERE status <> 'removed'"
             )
@@ -1023,13 +1022,16 @@ class Bots:
             _TREE_LOCK_SEED,
         )
 
-    @staticmethod
-    async def _require_bot_room(connection: DbConnection, space_id: UUID) -> None:
+    def _bot_limit(self, cap: object) -> int:
+        server = self.policy.limit("MaxBotsPerSpace")
+        return min(cap, server) if type(cap) is int and cap > 0 else server
+
+    async def _require_bot_room(self, connection: DbConnection, space_id: UUID) -> None:
         settings = _json(
             await connection.fetchval("SELECT settings::text FROM spaces WHERE id=$1", space_id)
         )
         cap = settings.get("max_bots")
-        maximum = min(cap, _MAX_BOTS) if isinstance(cap, int) and cap > 0 else _MAX_BOTS
+        maximum = self._bot_limit(cap)
         live = await connection.fetchval("SELECT count(*) FROM bots WHERE status <> 'removed'")
         if live >= maximum:
             raise BotProblem(

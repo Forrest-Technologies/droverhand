@@ -46,6 +46,9 @@ _RULES = {
     r.name: r for r in map(Rule.model_validate, json.loads((_ROOT / "policy.json").read_bytes()))
 }
 _ACTIVE = {
+    "MaxBotsPerSpace",
+    "MaxModelsPerConnection",
+    "MaxModelListBytes",
     "MaxDocumentPages",
     "MaxSpaceFileMegabytes",
     "MaxFilesPerMessage",
@@ -132,6 +135,12 @@ class Policy:
         return cls.resolve(
             env.get("DROVER_POLICY", preset or "self_hosted"), overrides, terms=terms
         )
+
+    def limit(self, name: str) -> int:
+        if not _RULES[name].isLimit:
+            raise ValueError(name)
+        value = self.values[name]
+        return _MAX if value == "No limit" else int(value)
 
     def enabled(self, name: str) -> bool:
         value = self.values[name]

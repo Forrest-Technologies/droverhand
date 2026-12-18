@@ -17,6 +17,7 @@ from drover.accounts.service import Accounts
 from drover.agents.events import AgentEvent, RunFinished
 from drover.app import create_app
 from drover.data import DatabasePool
+from drover.policy import Policy
 from drover.vault import Vault
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim
@@ -86,6 +87,17 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         path = f"{prefix}/model-connections/{cid}"
         assert (await client.post(path + "/test")).json()["succeeded"]
         assert len((await client.post(path + "/models/refresh")).json()["models"]) == 2
+        limited = Policy.load({"Drover__Policy__Rules__MaxModelsPerConnection": "1"})
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(
+                app=create_app(app_pool, tickets, vault=vault, policy=limited)
+            ),
+            base_url="https://localhost",
+            headers={"authorization": "Bearer " + tickets.issue("access", user)},
+        ) as restricted:
+            refusal = (await restricted.post(path + "/models/refresh")).json()
+            assert refusal["failure"] == "rejected" and not refusal["succeeded"]
+            assert len(refusal["models"]) == 2
         created = await client.post(
             prefix + "/bots",
             json={

@@ -12,6 +12,7 @@ from pydantic.alias_generators import to_camel
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
+from drover.policy import DEFAULT, Policy
 from drover.spaces import require_space
 
 _EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max"}
@@ -154,7 +155,8 @@ def _numbers(values: dict[str, object]) -> str | None:
     )
 
 
-def catalog_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+def catalog_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DEFAULT) -> APIRouter:
+    maximum = policy.limit("MaxModelsPerConnection")
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/model-connections/{connection_id:uuid}")
 
     @router.get("/models")
@@ -207,11 +209,11 @@ def catalog_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                         "SELECT count(*) FROM model_catalog WHERE model_connection_id=$1",
                         connection,
                     )
-                    >= 5000
+                    >= maximum
                 ):
                     raise Problem(
                         400,
-                        "This connection already holds 5000 models, the most this server keeps for one connection.",
+                        f"This connection already holds {maximum} models, the most this server keeps for one connection.",
                     )
                 entry = await db.fetchrow(
                     """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,last_seen_at)
