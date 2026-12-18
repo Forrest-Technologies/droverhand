@@ -83,15 +83,16 @@ type Words = {
     kind?: 'title' | 'chatName' | 'name' | 'body' | 'sub' | 'mono'
     color?: string
     one?: boolean
+    lines?: number
     select?: boolean
     center?: boolean
 }
-export function T({ children, kind = 'body', color, one, select, center }: Words) {
+export function T({ children, kind = 'body', color, one, lines, select, center }: Words) {
     const c = useTheme()
     return (
         <Text
             selectable={select}
-            numberOfLines={one ? 1 : undefined}
+            numberOfLines={one ? 1 : lines}
             accessibilityRole={kind === 'title' ? 'header' : undefined}
             style={[
                 s[kind],
@@ -136,6 +137,7 @@ export function Icon({
     )
 }
 export function Button({
+    ref,
     title,
     icon,
     press,
@@ -147,6 +149,7 @@ export function Button({
     children,
 }: {
     title: string
+    ref?: React.Ref<React.ComponentRef<typeof View>>
     icon?: string
     press: () => void
     hold?: () => void
@@ -159,6 +162,7 @@ export function Button({
     const c = useTheme()
     return (
         <Pressable
+            ref={ref}
             accessibilityLabel={title}
             accessibilityRole="button"
             disabled={disabled}
@@ -230,6 +234,7 @@ export function Face({
     working?: boolean
     index?: number
 }) {
+    const c = useTheme()
     const load = React.useContext(Pictures)
     const [photo, setPhoto] = React.useState<{ id: string; uri: string }>()
     useEffect(() => {
@@ -299,7 +304,19 @@ export function Face({
                 style={{ width: size, height: size, borderRadius: size * 0.48 }}
             />
         ) : bot?.emoji ? (
-            <Text style={{ fontSize: size * 0.74 }}>{bot.emoji}</Text>
+            <Text
+                adjustsFontSizeToFit
+                numberOfLines={1}
+                style={{
+                    maxWidth: size,
+                    color: c.ink,
+                    fontSize: /^[a-z0-9]+$/i.test(bot.emoji)
+                        ? size / Math.max(1.35, bot.emoji.length * 0.8)
+                        : size * 0.74,
+                }}
+            >
+                {bot.emoji}
+            </Text>
         ) : (
             <Image
                 accessible={false}
@@ -413,12 +430,49 @@ export function Problem({ text, retry }: { text: string; retry?: () => void }) {
 
 export function SettingSwitch(props: React.ComponentProps<typeof Switch>) {
     const c = useTheme()
+    // The web Switch limits its input to the height of the thumb, even with hitSlop.
+    if (Platform.OS === 'web') {
+        // Pressable handles Enter, but only binds Space for the button role.
+        return (
+            <Pressable
+                onKeyDown={(event) => {
+                    if (event.nativeEvent.key !== ' ' || props.disabled) return
+                    event.preventDefault()
+                    if (!event.nativeEvent.repeat) props.onValueChange?.(!props.value)
+                }}
+                accessibilityRole="switch"
+                accessibilityLabel={props.accessibilityLabel}
+                aria-checked={!!props.value}
+                disabled={props.disabled}
+                onPress={() => props.onValueChange?.(!props.value)}
+                style={[s.center, { width: 48, height: 48 }]}
+            >
+                <View
+                    style={{
+                        width: 44,
+                        padding: 3,
+                        borderRadius: 12,
+                        alignItems: props.value ? 'flex-end' : 'flex-start',
+                        backgroundColor: props.value ? c.intent : c.edge,
+                    }}
+                >
+                    <View
+                        style={{
+                            width: 18,
+                            height: 18,
+                            borderRadius: 9,
+                            backgroundColor: props.value ? c.on : c.base,
+                        }}
+                    />
+                </View>
+            </Pressable>
+        )
+    }
     return (
         <View style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
             <Switch
                 {...props}
                 hitSlop={{ top: 9, bottom: 9, left: 0, right: 0 }}
-                style={Platform.OS === 'web' ? { height: 24 } : undefined}
                 trackColor={{ true: c.intent, false: c.edge }}
             />
         </View>

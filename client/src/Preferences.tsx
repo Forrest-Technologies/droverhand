@@ -59,7 +59,7 @@ export default function Preferences(props: Props) {
         </>
     )
 }
-function Editor({
+export function Editor({
     panel,
     request,
     manage,
