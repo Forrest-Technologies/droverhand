@@ -7,6 +7,7 @@ import hmac
 import json
 import secrets
 import struct
+import time
 from base64 import b64decode, b64encode
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -98,6 +99,11 @@ class Tickets:
         except (InvalidToken, ValueError):
             return None
         return None
+
+    def due_for_renewal(self, token: str) -> bool:
+        """Called only after authenticating the session ticket."""
+        padded = token + "=" * (-len(token) % 4)
+        return time.time() - self._keys.extract_timestamp(padded.encode()) >= 300
 
     def protect(self, purpose: str, context: tuple[str, ...], payload: bytes) -> str:
         header = json.dumps([purpose, *context], separators=(",", ":")).encode() + b"\0"

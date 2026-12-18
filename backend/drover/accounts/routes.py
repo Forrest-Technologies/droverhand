@@ -61,8 +61,10 @@ class Authentication:
             if not identity or not await self.accounts.current(identity):
                 raise Problem(401)
             return identity
-        identity = self.tickets.read("session", request.cookies.get(_SESSION))
-        if identity and not await self.accounts.current(identity, renew=True):
+        token = request.cookies.get(_SESSION, "")
+        identity = self.tickets.read("session", token)
+        renew = identity is not None and self.tickets.due_for_renewal(token)
+        if identity and not await self.accounts.current(identity, renew=renew):
             identity = None
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             proof = self.tickets.read("csrf", request.headers.get("x-xsrf-token"))
@@ -76,6 +78,26 @@ class Authentication:
                 or proof.session_id != (identity.session_id if identity else _ANONYMOUS)
             ):
                 raise Problem(400, "The antiforgery token is missing or invalid.")
+        if identity and renew:
+            renewal = Response()
+            renewal.set_cookie(
+                _SESSION,
+                self.tickets.issue("session", identity),
+                secure=True,
+                httponly=True,
+                samesite="lax",
+            )
+            proof = self.tickets.read("csrf", request.cookies.get("XSRF-TOKEN"))
+            if (
+                proof
+                and proof.user_id == identity.user_id
+                and proof.session_id == identity.session_id
+                and proof.stamp == request.cookies.get(_ANTIFORGERY)
+            ):
+                renewal.set_cookie(
+                    "XSRF-TOKEN", self.tickets.issue("csrf", proof), secure=True, samesite="strict"
+                )
+            request.state.session_renewal = renewal.headers.getlist("set-cookie")
         return identity
 
     async def require(self, request: Request) -> Identity:

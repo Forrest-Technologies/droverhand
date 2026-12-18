@@ -125,6 +125,10 @@ class Boundary:
                 headers["x-frame-options"] = "DENY"
                 if api:
                     headers.setdefault("cache-control", "no-store")
+                    # An explicit sign-out, stamp change or antiforgery rotation takes priority.
+                    if message["status"] < 400 and "set-cookie" not in headers:
+                        for cookie in scope.get("state", {}).get("session_renewal", ()):
+                            headers.append("set-cookie", cookie)
                 if scope.get("scheme") == "https":
                     headers["strict-transport-security"] = "max-age=15552000"
             await send(message)

@@ -1,4 +1,5 @@
 import secrets
+import time
 from uuid import uuid4
 
 import asyncpg
@@ -178,3 +179,54 @@ async def test_preferences(database: asyncpg.Connection, app_pool: DatabasePool)
             "blocks": [],
         }
         assert (await client.put(path, json=saved)).status_code == 400
+
+
+async def test_cookie_renewal_and_recovery_wire(
+    app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from drover.accounts.service import Accounts
+
+    accounts = Accounts(app_pool)
+    email = f"{uuid4()}@example.test"
+    first, second, third = (secrets.token_urlsafe(20) for _ in range(3))
+    identity = await accounts.create_first(email, "User", first)
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+    ) as client:
+        cookie = "__Host-Drover.Session"
+        await client.get("/api/antiforgery")
+        headers = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
+        signed = await client.post(
+            "/api/sign-in", headers=headers, json={"email": email, "password": first}
+        )
+        assert signed.status_code == 200
+        initial = client.cookies[cookie]
+        assert (await client.get("/api/model-provider-kinds")).status_code == 200
+        assert client.cookies[cookie] == initial
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now + 301)
+        assert (await client.get("/api/session")).status_code == 200
+        assert client.cookies[cookie] != initial
+        headers = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
+        change = {"currentPassword": first, "newPassword": second}
+        assert (await client.post("/api/account/password", json=change)).status_code == 400
+        updated = await client.post("/api/account/password", headers=headers, json=change)
+        assert updated.status_code == 204
+        assert not await accounts.current(identity)
+        assert (await client.get("/api/session")).status_code == 200
+        code = await accounts.issue_reset(email)
+        assert code
+        headers = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
+        body = {"email": email, "code": code, "newPassword": third}
+        assert (
+            await client.post("/api/password-reset", headers=headers, json=body)
+        ).status_code == 204
+        assert (await client.get("/api/session")).status_code == 401
+        await client.get("/api/antiforgery")
+        headers = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
+        assert (
+            await client.post("/api/password-reset", headers=headers, json=body)
+        ).status_code == 400
+        assert await accounts.sign_in(email, third, None)
