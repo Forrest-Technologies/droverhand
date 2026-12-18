@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import secrets
+import threading
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 
 from drover.accounts.credentials import Identity, Tickets
@@ -14,6 +16,7 @@ from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
 from drover.files import FileSettings
+from drover.files.preview import sanitize_html
 
 
 async def _client(
@@ -97,6 +100,7 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
     tmp_path: Path,
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner, member, space, bot = await _seed(database, app_pool)
     tickets = Tickets([Fernet.generate_key()])
@@ -186,8 +190,17 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
             assert (
                 await preview.get("/preview/file", params={"grant": revoked})
             ).status_code == 404
+            sanitizer_threads: list[int] = []
+
+            def record_thread(source: str) -> str:
+                sanitizer_threads.append(threading.get_ident())
+                return sanitize_html(source)
+
+            monkeypatch.setattr("drover.files.routes.sanitize_html", record_thread)
             shown = await preview.get("/preview/file", params={"grant": grant})
             assert shown.status_code == 200
+            # Parsing up to 2 MiB of HTML must not stall the event loop.
+            assert sanitizer_threads and threading.get_ident() not in sanitizer_threads
             assert "<p>safe</p>" in shown.text and "script" not in shown.text
             assert "script-src 'none'" in shown.headers["content-security-policy"]
             assert (await preview.get("/preview/file", params={"grant": grant})).status_code == 404

@@ -44,6 +44,7 @@ from drover.models.fallbacks import fallback_routes
 from drover.models.picker import picker_routes
 from drover.policy import DEFAULT, Policy
 from drover.projects import project_routes
+from drover.proxies import TrustedProxies
 from drover.push.channel import Channel
 from drover.push.routes import push_routes
 from drover.rules.routes import rule_routes
@@ -60,6 +61,7 @@ from drover.threads.activity import activity_routes
 from drover.threads.exports import export_routes
 from drover.threads.routes import thread_routes
 from drover.threads.versions import version_routes
+from drover.throttle import RateLimits
 from drover.vault import Vault
 from drover.voice.cellular import CellularQueue, cellular_routes
 from drover.voice.phone import phone_routes
@@ -80,7 +82,10 @@ def create_app(
     setup_code: str | None = None,
     push: Channel | None = None,
     sandbox_provider: SandboxProvider | None = None,
+    proxies: TrustedProxies | None = None,
+    limits: RateLimits | None = None,
 ) -> FastAPI:
+    limits = limits or RateLimits()
     scheduler = SchedulerStatus()
     previews = ScreenPreviews()
     cellular = CellularQueue(policy)
@@ -137,6 +142,8 @@ def create_app(
         if policy.enabled("AllowCallRoutines")
         else 0,
         preview_origin=files.preview_origin,
+        proxies=proxies,
+        limits=limits,
     )
     app.add_exception_handler(Problem, problem_reply)
 
@@ -177,7 +184,15 @@ def create_app(
         SandboxBroker(pool, vault, sandbox_provider, policy) if vault and sandbox_provider else None
     )
     app.include_router(
-        connector_routes(auth, pool, tickets, policy, previews=previews, screens=screens)
+        connector_routes(
+            auth,
+            pool,
+            tickets,
+            policy,
+            previews=previews,
+            screens=screens,
+            output_limit=limits.connector_output,
+        )
     )
     app.include_router(space_routes(auth, pool))
     app.include_router(thread_routes(auth, pool, files, policy))

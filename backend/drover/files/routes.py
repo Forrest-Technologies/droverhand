@@ -1,5 +1,6 @@
 """Authenticated file routes and isolated HTML preview delivery."""
 
+import asyncio
 import hashlib
 import hmac
 from urllib.parse import quote, urlsplit
@@ -24,6 +25,11 @@ _PREVIEW_POLICY = (
     "object-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; font-src data:; "
     "style-src 'unsafe-inline'; media-src 'none'; sandbox"
 )
+
+
+# Sanitizing is pure-Python parsing: about 0.4 s of CPU for the 2 MiB limit. It runs on
+# worker threads so other requests keep being served, two at a time so it cannot take every core.
+_SANITIZERS = asyncio.Semaphore(2)
 
 
 class RevokePreview(BaseModel):
@@ -224,9 +230,11 @@ def preview_routes(
         ):
             raise Problem(404)
         try:
-            rendered = sanitize_html(content.decode("utf-8-sig", "strict"))
+            source = content.decode("utf-8-sig", "strict")
         except UnicodeDecodeError as failure:
             raise Problem(404) from failure
+        async with _SANITIZERS:
+            rendered = await asyncio.to_thread(sanitize_html, source)
         ancestor = settings.app_origin or "'none'"
         headers = {
             "Content-Security-Policy": f"{_PREVIEW_POLICY}; frame-ancestors {ancestor}",

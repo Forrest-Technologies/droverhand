@@ -69,7 +69,7 @@ def sandbox_routes(
     @router.get("/options")
     async def options(request: Request, space_id: UUID, bot_id: UUID) -> dict[str, object]:
         del bot_id
-        await member_runtime(request, space_id)
+        await runtime(request, space_id)
         capabilities = provider.capabilities if provider else None
         networks = [
             network

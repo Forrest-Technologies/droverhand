@@ -1,7 +1,6 @@
 """Web Push single-record encryption (RFC 8291) and VAPID (RFC 8292)."""
 
 import base64
-import ipaddress
 import json
 import os
 import secrets
@@ -19,7 +18,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from yarl import URL
 
 from drover.keys import private_bytes
-from drover.providers.transport import ValidatedResolver, _is_refused
+from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
 from drover.vault import Vault
 
 
@@ -51,11 +50,9 @@ def address(endpoint: str) -> URL:
     ):
         raise ValueError("Invalid address")
     try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return url
-    if _is_refused(str(ip)) or ip.is_multicast:
-        raise ValueError("Invalid address")
+        outbound_host(endpoint, allow_private_network=False)
+    except (ValueError, OutboundBlockedError):
+        raise ValueError("Invalid address") from None
     return url
 
 
@@ -118,11 +115,12 @@ class Channel:
         if not path:
             return None
         raw = private_bytes(Path(path))
-        if raw.startswith(b"DHV1"):
-            empty = UUID(int=0)
-            value = decode(Vault.load().open(empty, empty, empty, "web_push_signing_key", raw))
-        else:
-            value = decode(raw.decode("ascii").strip())
+        # The key is kept under the vault's keys, as the previous server kept it under its key
+        # ring. A bare key on disk is refused; cutover/README.md says how an existing one is sealed.
+        if not raw.startswith(b"DHV1"):
+            raise ValueError("DROVER_PUSH_KEY_FILE must hold the sealed push signing key")
+        empty = UUID(int=0)
+        value = decode(Vault.load().open(empty, empty, empty, "web_push_signing_key", raw))
         if len(value) != 32:
             raise ValueError("Invalid push signing key")
         return cls(
@@ -167,7 +165,7 @@ class Channel:
             }
             async with (
                 aiohttp.ClientSession(
-                    connector=aiohttp.TCPConnector(resolver=ValidatedResolver(False)),
+                    connector=guarded_connector(False),
                     cookie_jar=aiohttp.DummyCookieJar(),
                     trust_env=False,
                     auto_decompress=False,

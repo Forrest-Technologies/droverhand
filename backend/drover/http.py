@@ -2,16 +2,17 @@
 
 import asyncio
 import re
-from collections import OrderedDict
 from dataclasses import dataclass
 from http import HTTPStatus
-from time import monotonic
 from urllib.parse import urlsplit
 
 from fastapi import Request
 from starlette.datastructures import Headers, MutableHeaders, QueryParams
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from drover.proxies import TrustedProxies
+from drover.throttle import RateLimits
 
 _CSP = (
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
@@ -35,6 +36,14 @@ _ACCOUNT_PATHS = frozenset(
         "/api/connector/refresh",
     }
 )
+# Attempts that check a credential share one allowance for each address. The push test has a
+# limit of its own for each person, kept by its route once the person is known.
+_SIGN_IN_PATHS = _ACCOUNT_PATHS - {
+    "/api/push/device/test",
+    "/api/account/appearance",
+    "/api/account/style",
+}
+_SIGN_IN_RETURN = "/api/model-sign-in/return/"
 
 
 @dataclass
@@ -77,27 +86,26 @@ class Boundary:
         max_file_bytes: int = 25 * 1024 * 1024,
         max_call_bytes: int = 1024 * 1024,
         preview_origin: str | None = None,
+        proxies: TrustedProxies | None = None,
+        limits: RateLimits | None = None,
     ) -> None:
         self._max_voice_bytes = max_voice_bytes
         self._max_file_bytes = max_file_bytes
         self._max_call_bytes = min(max_call_bytes, 16 * 1024 * 1024)
         self._preview = urlsplit(preview_origin) if preview_origin else None
         self.app = app
-        self._windows: OrderedDict[str, tuple[float, int]] = OrderedDict()
-
-    def _permitted(self, address: str) -> bool:
-        now = monotonic()
-        while self._windows and next(iter(self._windows.values()))[0] <= now:
-            self._windows.popitem(last=False)
-        if address not in self._windows and len(self._windows) >= 65536:
-            return False
-        deadline, count = self._windows.get(address, (now + 60, 0))
-        if count >= 10:
-            return False
-        self._windows[address] = deadline, count + 1
-        return True
+        # With no proxy named the forwarded headers are never looked at.
+        self._proxies = proxies or None
+        limits = limits or RateLimits()
+        self._sign_ins = limits.sign_in.windows()
+        self._calls = limits.routine_call.windows()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # The client address and the scheme are settled here, once, for everything behind this
+        # boundary: the limits below, the preview origin, HSTS, and every route and socket that
+        # reads the request's address, scheme or URL.
+        if self._proxies is not None and scope["type"] in {"http", "websocket"}:
+            self._proxies.apply(scope)
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -155,11 +163,17 @@ class Boundary:
             return
         if api and path.endswith("/"):
             scope = dict(scope, path=path[:-1])
-        if scope["method"] == "POST" and scope["path"] in _ACCOUNT_PATHS:
-            peer = scope.get("client")
-            if not self._permitted(peer[0] if peer else "unknown"):
-                await Response(status_code=429)(scope, receive, respond)
-                return
+        peer = scope.get("client")
+        address = peer[0] if peer else "unknown"
+        if (
+            scope["path"] in _SIGN_IN_PATHS
+            if scope["method"] == "POST"
+            else scope["method"] == "GET"
+            and scope["path"].startswith(_SIGN_IN_RETURN)
+            and "/" not in scope["path"][len(_SIGN_IN_RETURN) :]
+        ) and not self._sign_ins.permit(address):
+            await Response(status_code=429)(scope, receive, respond)
+            return
         if scope["method"] == "POST" and re.fullmatch(
             r"/api/spaces/[a-fA-F0-9-]{32,36}/(?:(?:threads|projects)/[a-fA-F0-9-]{32,36}/files|bots/[a-fA-F0-9-]{32,36}/look/picture)",
             scope["path"],
@@ -194,6 +208,11 @@ class Boundary:
         )
         limit = 65536 if scope["path"] in _ACCOUNT_PATHS else 1048576
         if public_call:
+            # One address's calls are counted across every routine. A call past the limit is
+            # answered as every other refused call is.
+            if not self._calls.permit(address):
+                await Response(status_code=404)(scope, receive, respond)
+                return
             limit = self._max_call_bytes
             declared = headers_in.get("content-length", "0")
             if (

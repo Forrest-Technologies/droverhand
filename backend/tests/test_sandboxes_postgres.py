@@ -48,6 +48,7 @@ class SyntheticProvider:
         self.created: list[Spec] = []
         self.commands: list[Command] = []
         self.inputs: list[Mapping[str, object]] = []
+        self.down: set[str] = set()
         self.destroyed: list[str] = []
         self.paused: set[str] = set()
         self.token = "synthetic-access-token"  # noqa: S105 - inert test credential
@@ -103,7 +104,19 @@ class SyntheticProvider:
 
     async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
         assert handle.access_token == self.token
+        kind, button = action["kind"], str(action.get("button") or "left")
+        if kind == "free":
+            # The sandbox's own record of a press, which a real one keeps as a marker file.
+            if button in self.down:
+                raise OSError("Synthetic: the button is down")
+            return
         self.inputs.append(action)
+        if kind == "down":
+            self.down.add(button)
+        elif kind == "up":
+            self.down.discard(button)
+        elif kind == "release_held":
+            self.down.clear()
 
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
         assert handle.access_token == self.token
@@ -247,7 +260,9 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert initial.json()["state"] == "none"
         assert initial.json()["hasSandbox"] is True
         assert (await member_client.get(path)).status_code == 403
-        options = await member_client.get(path + "/options")
+        # The previous server keeps the options under the bot editor, for owners and admins.
+        assert (await member_client.get(path + "/options")).status_code == 403
+        options = await owner_client.get(path + "/options")
         assert options.status_code == 200
         assert options.json() == {
             "available": True,

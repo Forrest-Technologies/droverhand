@@ -196,7 +196,7 @@ def rule_routes(
 
     @router.get("/bots/{bot_id}/rules")
     async def list_bot(request: Request, space_id: UUID, bot_id: UUID) -> list[dict[str, object]]:
-        user = await access(request, space_id)
+        user = await access(request, space_id, admin=True)
         try:
             async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
                 rules = (await store.list(work, bot_id)).rules
