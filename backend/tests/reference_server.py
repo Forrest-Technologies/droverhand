@@ -1,4 +1,4 @@
-"""Opt-in side-by-side reads against an already built, trusted reference server."""
+"""Opt-in side-by-side reads and writes against an already built, trusted reference server."""
 
 from __future__ import annotations
 
@@ -170,7 +170,7 @@ def cookies(client: httpx.AsyncClient) -> dict[str, str]:
     }
 
 
-async def test_reference_reads(
+async def test_reference_contracts(
     database: asyncpg.Connection[asyncpg.Record],
     app_pool: DatabasePool,
 ) -> None:
@@ -286,3 +286,89 @@ async def test_reference_reads(
                     failed.append(re.sub("[a-f0-9-]{36}", "{}", path))
             if failed:
                 raise AssertionError(f"Reference response mismatch on {failed}")
+            # Refresh the request token after sign-in. The cookie identity is now different.
+            assert (await dotnet.get("/api/antiforgery")).status_code == 204
+            dotnet.headers.update(cookies(dotnet))
+            await compare_writes(dotnet, py, f"/api/spaces/{space}", str(bot))
+
+
+def same_response(first: httpx.Response, second: httpx.Response, status: int) -> bool:
+    if first.status_code != status or second.status_code != status:
+        return False
+    if status == 204:
+        return not first.content and not second.content
+    return first.headers.get("content-type", "").split(";")[0] == second.headers.get(
+        "content-type", ""
+    ).split(";")[0] and equal(first.json(), second.json())
+
+
+async def compare_writes(
+    dotnet: httpx.AsyncClient, py: httpx.AsyncClient, space: str, bot: str
+) -> None:
+    style = "/api/account/style"
+    appearance = "/api/account/appearance"
+    instructions = space + "/instructions"
+    defaults = space + "/bot-defaults"
+    initiative = f"{space}/bots/{bot}/initiative"
+    initial = await dotnet.get(defaults)
+    assert initial.status_code == 200
+    values = initial.json()["defaults"]
+    cases: list[tuple[str, dict[str, object], int]] = [
+        (style, {"text": "  Short 🌻  "}, 204),
+        (style, {"text": "🌻" * 2001}, 400),
+        (style, {"text": ""}, 204),
+        (
+            appearance,
+            {
+                "themeId": "test-theme",
+                "mode": "black",
+                "accent": "theme",
+                "liveness": "trail-ticker",
+            },
+            204,
+        ),
+        (
+            appearance,
+            {"themeId": "1", "mode": "light", "accent": "theme", "liveness": "trail-ticker"},
+            400,
+        ),
+        (instructions, {"blocks": [], "defaultStyle": "Brief"}, 200),
+        (defaults, {"defaults": {**values, "memoryEnabled": True}}, 200),
+        (initiative + "/pause", {"paused": True, "timeZone": "UTC"}, 200),
+        (initiative + "/pause", {"paused": False, "timeZone": "UTC"}, 200),
+    ]
+    failures = []
+    for index, (path, body, status) in enumerate(cases):
+        read = initiative if path.endswith("/pause") else path
+        first = await dotnet.put(path, json=body)
+        first_read = await dotnet.get(read)
+        cross_read = await py.get(read)
+        # A no-op Python handler must not inherit the reference server's successful write.
+        if status < 400:
+            reset: dict[str, object]
+            if path == style:
+                reset = {"text": "Earlier"}
+            elif path == appearance:
+                reset = {"themeId": "earlier", "mode": "dark", "accent": "blue", "liveness": "all"}
+            elif path == instructions:
+                reset = {"blocks": [], "defaultStyle": "Earlier"}
+            elif path == defaults:
+                reset = {"defaults": {**values, "memoryEnabled": False}}
+            else:
+                reset = {"paused": not body["paused"], "timeZone": "UTC"}
+            assert (await dotnet.put(path, json=reset)).status_code == status
+            assert not equal(first_read.json(), (await py.get(read)).json())
+        second = await py.put(path, json=body)
+        second_read = await py.get(read)
+        final_read = await dotnet.get(read)
+        if not same_response(first, second, status):
+            failures.append((index, "PUT", first.status_code, second.status_code))
+        for direction, response in (
+            ("Python read", cross_read),
+            ("Python write", second_read),
+            ("reference read", final_read),
+        ):
+            if not same_response(first_read, response, 200):
+                failures.append((index, direction, first_read.status_code, response.status_code))
+    if failures:
+        raise AssertionError(f"Write comparison failed on {failures}")

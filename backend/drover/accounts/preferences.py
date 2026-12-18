@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
-from drover.http import Problem
+from drover.http import BAD_REQUEST_TYPE, Problem
 from drover.spaces import require_space
 
 
@@ -160,6 +160,7 @@ def preference_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             return JSONResponse(
                 {
                     "title": "One or more validation errors occurred.",
+                    "type": BAD_REQUEST_TYPE,
                     "status": 400,
                     "errors": errors,
                 },

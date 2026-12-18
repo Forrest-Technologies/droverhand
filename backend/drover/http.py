@@ -43,11 +43,18 @@ class Problem(Exception):
     title: str = ""
 
 
+BAD_REQUEST_TYPE = "https://tools.ietf.org/html/rfc9110#section-15.5.1"
+
+
 def problem_reply(request: Request, error: Exception) -> Response:
     if not isinstance(error, Problem):
         raise error
     return JSONResponse(
-        {"status": error.status, "title": error.title or HTTPStatus(error.status).phrase},
+        {
+            "status": error.status,
+            "title": error.title or HTTPStatus(error.status).phrase,
+            **({"type": BAD_REQUEST_TYPE} if error.status == 400 else {}),
+        },
         status_code=error.status,
         media_type="application/problem+json",
     )

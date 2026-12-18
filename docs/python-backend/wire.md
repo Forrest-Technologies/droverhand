@@ -16,7 +16,7 @@ In the server projection, key partial content by messageId and partIndex. Bracke
 
 Route every command through existing services. Reject client-supplied identity, tool authority, invented history and unvalidated state patches. Never expose a raw framework execution endpoint or treat a client tool result as authorization. Keep Drover's API available for all non-agent features.
 
-## Side-by-side reference reads
+## Side-by-side reference reads and writes
 
 Run the optional comparison from `backend` with a trusted Release build of the
 planning branch's server, a .NET 11 SDK and the existing disposable PostgreSQL
@@ -35,10 +35,14 @@ and bot. Both implementations read the same rows under the application role.
 The reference uses browser sign-in and the Python app uses a bearer session.
 The harness compares 44 successful reads including object keys, values, null
 omission, and array ordering. JSON numbers compare by value and remain distinct
-from booleans and strings. Only route templates are reported on mismatch.
+from booleans and strings. Nine PUT cases cover account style and appearance,
+space instructions and bot defaults, and initiative pause and resume. These
+include two rejected updates. Both servers read back the changes. After a
+successful reference write, the test restores a contrasting value before
+Python performs its write, so an ignored update cannot pass by accident.
 
-This is one initial state. It does not cover writes, negative cases, streaming,
-provider calls, or latency. The default suite separately checks successful HTTP
+This fixture covers one owner and one bot. It excludes streaming, provider
+calls, and latency. The default suite separately checks successful HTTP
 exchanges against the exported contracts. Its coverage report counts route
 observations by status. A refusal proves only the refusal case.
 

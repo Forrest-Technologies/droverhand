@@ -18,9 +18,22 @@ def _datetime(value: object) -> object:
     return datetime.fromisoformat(value) if isinstance(value, str) else value
 
 
+def _offset(value: datetime) -> str:
+    # System.Text.Json trims fractional zeros but preserves DateTimeOffset's UTC offset.
+    seconds = value.replace(microsecond=0).isoformat()
+    if not value.microsecond:
+        return seconds
+    fraction = f"{value.microsecond:06d}".rstrip("0")
+    return f"{seconds[:19]}.{fraction}{seconds[19:]}"
+
+
 WireCost = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 WireUuid = Annotated[UUID, BeforeValidator(_uuid)]
-WireDatetime = Annotated[datetime, BeforeValidator(_datetime)]
+WireDatetime = Annotated[
+    datetime,
+    BeforeValidator(_datetime),
+    PlainSerializer(_offset, return_type=str, when_used="json"),
+]
 
 
 class WireModel(BaseModel):
