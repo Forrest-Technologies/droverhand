@@ -11,7 +11,7 @@ import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 from xml.sax.saxutils import quoteattr
 
 import asyncpg
@@ -386,7 +386,6 @@ async def compare_projects(
     dotnet: httpx.AsyncClient, py: httpx.AsyncClient, root: str, bot: str
 ) -> None:
     from datetime import datetime
-    from uuid import UUID
 
     for invalid in (
         {"name": " "},
@@ -518,6 +517,59 @@ async def compare_attention(
         run,
     )
     assert same_response(await dotnet.get(target), await py.get(target), 200)
+    await compare_secret_cancellation(database, dotnet, py, space, run)
+
+
+async def compare_secret_cancellation(
+    database: asyncpg.Connection[asyncpg.Record],
+    dotnet: httpx.AsyncClient,
+    py: httpx.AsyncClient,
+    space: str,
+    run: UUID,
+) -> None:
+    tool = uuid4()
+    await database.execute(
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+           definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+           SELECT $1,space_id,'builtin','computer.ask_secret','Secret','Synthetic','{}',
+                  'secret','write','available',now(),now() FROM runs WHERE id=$2""",
+        tool,
+        run,
+    )
+    await database.execute("UPDATE runs SET status_reason='awaiting_takeover' WHERE id=$1", run)
+    calls = [uuid4(), uuid4()]
+    for call in calls:
+        await database.execute(
+            """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,
+                    tool_name,arguments,status,is_error,started_at)
+               SELECT $1,space_id,principal_user_id,id,thread_id,$2,
+                    'computer.ask_secret','{}','pending_approval',false,now() FROM runs WHERE id=$3""",
+            call,
+            tool,
+            run,
+        )
+    for client, call, reason in zip(
+        (dotnet, py), calls, ("awaiting_takeover", "awaiting_approval"), strict=True
+    ):
+        path = f"{space}/tool-calls/{call}/decision"
+        for approved, expected in ((True, 409), (False, 200), (False, 409)):
+            body = {"approved": approved, "reason": "discard"}
+            if expected == 409:
+                a, b = await dotnet.post(path, json=body), await py.post(path, json=body)
+                assert same_response(a, b, 409), (a.status_code, b.status_code)
+            else:
+                answer = await client.post(path, json=body)
+                assert answer.status_code == 200
+                assert answer.json()["statusReason"] == reason
+                current = f"{space}/runs/{run}"
+                a, b = await dotnet.get(current), await py.get(current)
+                assert same_response(a, b, 200), differences(a.json(), b.json())
+                assert await database.fetchval(
+                    """SELECT status='denied' AND NOT is_error
+                       AND result='{"typed":false,"note":"The person cancelled."}'::jsonb
+                       FROM tool_calls WHERE id=$1""",
+                    call,
+                )
 
 
 def differences(left: object, right: object, path: str = "") -> list[str]:
@@ -546,7 +598,6 @@ async def compare_messages(
     dotnet: httpx.AsyncClient, py: httpx.AsyncClient, space: str, bot: str
 ) -> None:
     from datetime import datetime
-    from uuid import UUID
 
     mismatches = []
     traces = []
@@ -665,7 +716,6 @@ async def compare_retries(
     space: str,
     bot: str,
 ) -> None:
-    from uuid import UUID
 
     created = await py.post(f"{space}/bots/{bot}/threads", json={})
     assert created.status_code == 201

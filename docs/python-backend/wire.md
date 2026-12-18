@@ -67,8 +67,19 @@ Replay starts at the last event the client actually processed.
 Each server cancels its queued root and both re-read the terminal state.
 Compare the completed SSE replay and its event IDs with and without a
 Last-Event-ID header, including a conflicting query cursor and rejection of
-a negative cursor. Compare decoded outer envelopes while keeping the inner
-data as JSON text. This fixture covers one owner and one bot. It excludes
+a negative cursor. Check the empty 400 response for malformed query values
+and the problem document for an unknown stream. Compare decoded outer
+envelopes while keeping the inner data as JSON text.
+
+Exercise retries after deleting retained events in the disposable database.
+The newest failed root remains eligible. A stale retry and writes to a
+delegated conversation must return matching conflict documents. As on the
+first send, Python reports the committed event sequence on a successful retry.
+
+With two pending secret requests, verify that ordinary approval fails,
+each cancellation records an untyped result, and a duplicate decision
+fails. The first cancellation leaves the screen reserved. The second
+releases it. This fixture covers one owner and one bot. It excludes
 long-lived streams, provider calls, and latency. The default suite separately checks successful HTTP
 exchanges against the exported contracts. Its coverage report counts route
 observations by status. A refusal proves only the refusal case.
