@@ -1,14 +1,16 @@
+import { chatAttachmentActions } from './attachmentHandlers.ts'
 import { botDefinitionActions } from './botDefinitionHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
-import { createDroverClient } from './api.ts'
-import type { ClientOptions } from './session.ts'
+import { createDroverClient, type DroverClientOptions } from './api.ts'
 
 /** Pilot actions this transport speaks. Every other inventory name stays on the pilot gateway. */
 export const implementedActions = [
     ...botDefinitionActions,
     'address',
     'appearance',
+    'attach',
     'bots',
+    'detach',
     'draft',
     'history',
     'inbox',
@@ -16,6 +18,7 @@ export const implementedActions = [
     'logout',
     'open',
     'parts',
+    'preview',
     'resume',
     'saveDraft',
     'saveParts',
@@ -29,9 +32,7 @@ export const implementedActions = [
     'watch',
 ] as const
 
-export function createApiTransport(
-    options: ClientOptions & { sleep?: (ms: number, signal: AbortSignal) => Promise<void> },
-): Request {
+export function createApiTransport(options: DroverClientOptions): Request {
     const client = createDroverClient(options)
     const implemented = new Set<string>(implementedActions)
     return async function transport<T>(
@@ -72,6 +73,7 @@ async function dispatch(
         return undefined
     }
     scope(client, args)
+    if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {

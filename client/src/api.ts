@@ -1,5 +1,18 @@
+import { createBoundedAttachmentFetch, type AttachmentPlatformFetch } from './attachmentFetch.ts'
+import { createAttachmentGateway, type AttachmentAuthorize } from './attachmentGateway.ts'
+import {
+    createAttachmentHandlers,
+    type AttachmentFetch,
+    type DownloadedAttachment,
+    type HtmlPreview,
+} from './attachmentHandlers.ts'
+import {
+    isPickProblem,
+    resolveAttachmentHandle,
+    type HostFileOperations,
+} from './attachmentHost.ts'
 import { handleBotDefinition } from './botDefinitionHandlers.ts'
-import type { Activity, Bot, History, Message, Signal, Thread } from './client.ts'
+import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { builtinThemes } from './palette.ts'
 import { ApiError } from './http.ts'
@@ -32,9 +45,27 @@ export type SendInput = {
     quoteId?: string
 }
 
-export function createDroverClient(options: ClientOptions & { sleep?: (ms: number, signal: AbortSignal) => Promise<void> }) {
+export type DroverClientOptions = ClientOptions & {
+    sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+    files?: HostFileOperations
+    attachmentFetch?: AttachmentFetch
+    /**
+     * Temporary mint used until #1839 adds `session.authorize(scope, method)`.
+     * Screens never receive this. A missing mint fails closed.
+     */
+    authorize?: AttachmentAuthorize
+}
+
+export function createDroverClient(options: DroverClientOptions) {
     const session = createSession(options)
     const local = createLocalStore(options.store)
+    const attachments = createAttachmentHandlers(
+        createAttachmentGateway(session, {
+            fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
+            authorize: options.authorize,
+            timeoutMs: options.timeoutMs,
+        }),
+    )
     const subscriptions = new Map<number, AbortController>()
     session.onReset(() => {
         for (const controller of subscriptions.values()) controller.abort()
@@ -159,6 +190,31 @@ export function createDroverClient(options: ClientOptions & { sleep?: (ms: numbe
             if (!sent.run || typeof sent.run.id !== 'string') throw new Error('The server’s message could not be read.')
             return { message: projectMessage(sent.message, session.person?.userId ?? ''), run: sent.run.id }
         },
+        async chatAttachment(action: string, args: Params = {}, onEvent?: (event: Signal) => void): Promise<unknown> {
+            if (action === 'attach') {
+                const picked = await resolveAttachmentHandle(options.files, args)
+                if (picked == null) return null
+                if (isPickProblem(picked)) return picked
+                const next: Params = { ...args, handle: picked }
+                delete next.ticket
+                return attachments.handle('attach', next, onEvent)
+            }
+            return attachments.handle(action, args, onEvent)
+        },
+        async downloadAttachment(file: string): Promise<DownloadedAttachment> {
+            const saved = await attachments.download({ file })
+            await options.files?.save?.(saved)
+            return saved
+        },
+        mintHtmlPreview(file: string): Promise<HtmlPreview> {
+            return attachments.mintHtmlPreview({ file })
+        },
+        revokeHtmlPreview(file: string, grant: string): Promise<void> {
+            return attachments.revokeHtmlPreview({ file, grant })
+        },
+        cancelAttachment(localId?: string) {
+            attachments.cancel(localId)
+        },
         async markSeen(threadId: string): Promise<void> {
             await session.request('PUT', spacePath(`/threads/${encodeURIComponent(threadId)}/seen`))
         },
@@ -244,4 +300,9 @@ export function createDroverClient(options: ClientOptions & { sleep?: (ms: numbe
         if (!current || !person || !space) throw new Error('Choose an account and a space first.')
         return { origin: current, userId: person.userId, spaceId: space, threadId }
     }
+}
+
+function platformFetch(fetchImpl: ClientOptions['fetch']): AttachmentPlatformFetch | undefined {
+    if (!fetchImpl) return undefined
+    return fetchImpl as unknown as AttachmentPlatformFetch
 }

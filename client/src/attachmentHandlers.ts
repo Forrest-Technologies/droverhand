@@ -278,7 +278,15 @@ export function createAttachmentHandlers(gateway: AttachmentGateway) {
             if (type === 'text/html' && disposition !== 'attachment') {
                 throw new Error('This file cannot be shown on this server.')
             }
-            const bytes = await response.bytes(maxFileBytes, gate.signal)
+            let bytes: Uint8Array
+            try {
+                bytes = await response.bytes(maxFileBytes, gate.signal)
+            } catch (error) {
+                if (error instanceof Error && /larger than the limit/.test(error.message)) {
+                    throw new ApiError(413, oversizeProblem(maxFileBytes).problem, 'too_large')
+                }
+                throw error
+            }
             if (bytes.byteLength > maxFileBytes) throw new ApiError(413, oversizeProblem(maxFileBytes).problem, 'too_large')
             ensure(gateway, scope)
             return {
