@@ -415,12 +415,21 @@ only while the face is talking and moves that position by the picture clock, so 
 is showing, not the speech most recently sent. If a face is sent speech and does not say it started talking within
 two seconds, the server places pictures from when the speech was sent for the rest of the call. On a video call
 the client keeps the first sound of each answer off the loudspeaker until the face's first picture of that answer
-arrives, for at most one second, so the voice and the lips start together; after a face misses that second the
-client does not wait for it again until it shows an answer. A person talking over the bot drops any voice that
-was being kept. Frames
-with a speech position wait briefly for the device's audio playback to reach that position. If playback stops
-advancing or video stays more than a second ahead, the newest picture shows while timing recovers. The call stays
-connecting and leaves the microphone off until the first usable picture arrives or avatar setup falls back to
+arrives, for at most one second. After a face misses that second the client does not wait for it again until
+it shows an answer. A person talking over the bot drops any voice that was being kept.
+
+Pictures without speech positions can animate an idle face. During held or playing audio the client skips
+them, since their arrival time cannot identify a spoken word. It discards interrupted pictures with their audio.
+The first timed picture waits for the device to play samples from that answer. After that, each update shows
+the newest picture whose speech position playback has reached. The queue drops expired pictures and skips
+older ones when playback catches up. A stalled clock never releases future speech. Only pictures presented
+to the call surface reset the four-second stall timer. Android estimates audible progress from the track's
+presentation timestamp and bounds it by the playback head and the samples offered to the device. After a
+restart or underrun, Android may still report the previous timestamp. The client waits up to 100 ms for
+that stale sample to change. Missing or persistently stale timestamps fall back to the playback head,
+which can lead audible output on some routes.
+
+The call stays connecting and leaves the microphone off until the first usable picture arrives or avatar setup falls back to
 voice and the bot's usual look. For a call that starts with video, the server starts the provider's avatar session
 while it opens the live model, so the call waits for the slower of the two. The server requests a keyframe when
 decoding needs one. After four seconds
