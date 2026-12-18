@@ -121,6 +121,21 @@ jobs:
         # The analyzers run in the builds above; this checks the layout of the files only, without a restore.
         run: dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared tests/Drover.Native.UITests/App
 
+  openapi-contract:
+    name: OpenAPI contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the client TypeScript compiler
+        run: npm ci --prefix client --ignore-scripts --no-audit --no-fund
+      - name: Check v1 drift, dialect, generated types, and SSE fixtures
+        run: python3 -B -m unittest discover -s contracts/openapi
+
   engine-tests:
     name: Engine tests
     runs-on: ubuntu-latest
