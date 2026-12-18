@@ -108,6 +108,7 @@ class PhoneConnections:
             raise Problem(400, f"The kind {kind} is not available on this server.")
         key = _key(body.apiKey.get_secret_value() if body.apiKey else None)
         async with self._scope(space, user).begin() as work:
+            await _require_admin(work, space, user)
             if await work.connection.fetchval(
                 "SELECT true FROM phone_connections WHERE kind=$1", kind
             ):
@@ -116,7 +117,8 @@ class PhoneConnections:
             row = await work.connection.fetchrow(
                 """INSERT INTO phone_connections
                 (id,space_id,kind,key_secret_id,status,created_by_user_id)
-                VALUES($1,$2,$3,$4,'pending',$5) RETURNING *""",
+                VALUES($1,$2,$3,$4,'pending',$5)
+                ON CONFLICT(space_id,kind) DO NOTHING RETURNING *""",
                 uuid4(),
                 space,
                 kind,
@@ -124,7 +126,7 @@ class PhoneConnections:
                 user,
             )
             if row is None:
-                raise Problem(409)
+                raise Problem(409, f"{provider.display_name} is already connected in this space.")
             await _audit(work, space, user, "phone_caller.connected", row["id"])
             await work.commit()
         return self._view(row)
@@ -135,6 +137,7 @@ class PhoneConnections:
         self._allowed()
         key = _key(body.apiKey.get_secret_value() if body.apiKey else None)
         async with self._scope(space, user).begin() as work:
+            await _require_admin(work, space, user)
             row = await work.connection.fetchrow(
                 "SELECT * FROM phone_connections WHERE kind=$1 FOR UPDATE", kind.strip()
             )
@@ -160,6 +163,7 @@ class PhoneConnections:
     async def disconnect(self, space: UUID, user: UUID, kind: str) -> None:
         self._allowed()
         async with self._scope(space, user).begin() as work:
+            await _require_admin(work, space, user)
             row = await work.connection.fetchrow(
                 "SELECT * FROM phone_connections WHERE kind=$1 FOR UPDATE", kind.strip()
             )
@@ -178,6 +182,7 @@ class PhoneConnections:
         normalized = kind.strip()
         provider = self._providers.get(normalized)
         async with self._scope(space, user).begin() as work:
+            await _require_admin(work, space, user)
             row = await work.connection.fetchrow(
                 "SELECT * FROM phone_connections WHERE kind=$1", normalized
             )
@@ -199,6 +204,7 @@ class PhoneConnections:
             answer = await provider.test(key)
             succeeded, failure, message = answer.succeeded, answer.failure, answer.message
         async with self._scope(space, user).begin() as work:
+            await _require_admin(work, space, user)
             current = await work.connection.fetchrow(
                 "SELECT * FROM phone_connections WHERE kind=$1 FOR UPDATE", normalized
             )
@@ -267,6 +273,16 @@ def _key(value: str | None) -> str:
     if not key or len(key) > 512 or any(character.isspace() for character in key):
         raise Problem(400, "Paste the key without spaces or line breaks.")
     return key
+
+
+async def _require_admin(work: TenantWork, space: UUID, user: UUID) -> None:
+    if not await work.connection.fetchval(
+        """SELECT true FROM memberships WHERE space_id=$1 AND user_id=$2
+           AND role IN ('owner','admin') FOR SHARE""",
+        space,
+        user,
+    ):
+        raise Problem(403)
 
 
 async def _audit(work: TenantWork, space: UUID, user: UUID, action: str, target: UUID) -> None:
