@@ -59,11 +59,10 @@ async def discover_oauth(issuer: str, *, allow_private_network: bool) -> OAuthMe
     token = published.get("token_endpoint")
     if not all(isinstance(value, str) for value in (found_issuer, authorization, token)):
         raise ValueError("The sign-in service metadata is incomplete.")
-    if _origin(cast_str(found_issuer)).netloc != parsed.netloc:
+    if not _same_origin(_origin(cast_str(found_issuer)), parsed):
         raise ValueError("The sign-in service named a different issuer.")
-    if (
-        _origin(cast_str(authorization)).netloc != parsed.netloc
-        or _origin(cast_str(token)).netloc != parsed.netloc
+    if not _same_origin(_origin(cast_str(authorization)), parsed) or not _same_origin(
+        _origin(cast_str(token)), parsed
     ):
         raise ValueError("The sign-in service endpoints leave their pinned issuer.")
     registration = published.get("registration_endpoint")
@@ -114,6 +113,8 @@ async def exchange_code(
     allow_private_network: bool,
 ) -> dict[str, object]:
     endpoint = _origin(metadata.token_endpoint)
+    if not _same_origin(endpoint, _origin(metadata.issuer)):
+        raise ValueError("The token endpoint leaves its pinned issuer.")
     form = {
         "grant_type": "authorization_code",
         "client_id": client_id,
@@ -150,7 +151,7 @@ async def refresh_tokens(
         raise OAuthRefreshError("The tool sign-in cannot be renewed.", sign_in_required=True)
     endpoint = _origin(metadata.token_endpoint)
     issuer = _origin(metadata.issuer)
-    if endpoint.netloc != issuer.netloc:
+    if not _same_origin(endpoint, issuer):
         raise OAuthRefreshError("The token endpoint leaves its pinned issuer.")
     form = {
         "grant_type": "refresh_token",
@@ -206,7 +207,7 @@ async def register_client(
         raise ValueError("The sign-in service does not register clients automatically.")
     endpoint = _origin(metadata.registration_endpoint)
     issuer = _origin(metadata.issuer)
-    if endpoint.netloc != issuer.netloc:
+    if not _same_origin(endpoint, issuer):
         raise ValueError("The client registration endpoint leaves its pinned issuer.")
     async with SecureTransport(
         endpoint._replace(path="", query="", fragment="").geturl(),
@@ -215,7 +216,7 @@ async def register_client(
     ) as transport:
         response = await transport.request_json(
             "POST",
-            endpoint.path,
+            _path(endpoint),
             body={
                 "client_name": "DroverHand",
                 "redirect_uris": [redirect_uri],
@@ -261,3 +262,7 @@ def cast_str(value: object) -> str:
 def _path(endpoint: SplitResult) -> str:
     path = endpoint.path or "/"
     return f"{path}?{endpoint.query}" if endpoint.query else path
+
+
+def _same_origin(left: SplitResult, right: SplitResult) -> bool:
+    return left.scheme == right.scheme and left.netloc.lower() == right.netloc.lower()

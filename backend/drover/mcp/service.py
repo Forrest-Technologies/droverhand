@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
@@ -26,18 +27,22 @@ Trust = Literal["trusted", "untrusted"]
 ProtocolMode = Literal["automatic", "stateless_only", "session_only"]
 
 
+class McpCredentialError(McpError):
+    pass
+
+
 class ConnectionBody(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    name: str | None
-    url: str | None
-    authKind: AuthKind = "none"
+    name: str | None = None
+    url: str | None = None
+    authKind: str | None = None
     headerName: str | None = None
     headerValue: str | None = Field(default=None, repr=False)
-    trust: Trust = "untrusted"
-    protocolMode: ProtocolMode = "automatic"
+    trust: str | None = None
+    protocolMode: str | None = None
     clientId: str | None = None
     clientSecret: str | None = Field(default=None, repr=False)
-    signInScope: Literal["space", "per_user"] = "per_user"
+    signInScope: str | None = None
     issuer: str | None = None
 
 
@@ -67,7 +72,7 @@ class McpConnections:
         install_id: UUID | None = None,
         settings: dict[str, str] | None = None,
     ) -> McpRefresh:
-        name, url = _validate(body, self._policy)
+        name, url, auth_kind, trust, protocol_mode, credential_scope = _validate(body, self._policy)
         identifier = uuid4()
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             slug = await _free_slug(work.connection, name)
@@ -76,7 +81,7 @@ class McpConnections:
                     "clientId": body.clientId.strip(),
                     "issuer": body.issuer.strip(),
                 }
-                if body.authKind == "oauth" and body.clientId and body.issuer
+                if auth_kind == "oauth" and body.clientId and body.issuer
                 else None
             )
             if oauth is not None and body.clientSecret:
@@ -95,13 +100,13 @@ class McpConnections:
                 name,
                 slug,
                 url,
-                body.authKind,
-                body.signInScope if body.authKind == "oauth" else "space",
+                auth_kind,
+                credential_scope if auth_kind == "oauth" else "space",
                 json.dumps(oauth) if oauth is not None else None,
-                body.trust,
-                body.protocolMode,
+                trust,
+                protocol_mode,
             )
-            if body.authKind == "header":
+            if auth_kind == "header":
                 secret = await self._vault.store(
                     work,
                     space,
@@ -131,7 +136,7 @@ class McpConnections:
                 if linked is None:
                     raise ValueError("The extension is missing or already connected.")
             await work.commit()
-        if body.authKind == "oauth":
+        if auth_kind == "oauth":
             return McpRefresh(
                 await self.get(space, user, identifier),
                 (),
@@ -146,12 +151,14 @@ class McpConnections:
             )
             if row is None:
                 raise LookupError("Tool connection not found.")
-            return _connection_view(row)
+            statuses = await _sign_in_statuses(work, [row], user)
+            return _connection_view(row, statuses.get(connection_id))
 
     async def list_connections(self, space: UUID, user: UUID) -> list[dict[str, object]]:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             rows = await work.connection.fetch("SELECT * FROM tool_connections ORDER BY name,id")
-            return [_connection_view(row) for row in rows]
+            statuses = await _sign_in_statuses(work, rows, user)
+            return [_connection_view(row, statuses.get(row["id"])) for row in rows]
 
     async def list_tools(
         self, space: UUID, user: UUID, connection_id: UUID
@@ -180,6 +187,12 @@ class McpConnections:
                 protocol = client.protocol
         except LookupError:
             raise
+        except McpCredentialError as failure:
+            return McpRefresh(
+                await self.get(space, user, connection_id),
+                tuple(await self.list_tools(space, user, connection_id)),
+                str(failure),
+            )
         except (McpError, ValueError):
             await self._record_failure(space, user, connection_id)
             connection = await self.get(space, user, connection_id)
@@ -221,7 +234,7 @@ class McpConnections:
                     audience,
                 )
                 if credential is None:
-                    raise McpError("This connection needs a working credential.")
+                    raise McpCredentialError("This connection needs a working credential.")
                 kind = "tool_header" if auth_kind == "header" else "oauth_tokens"
                 secret = await self._vault.reveal(
                     work, space, credential["secret_id"], kind, audience=audience
@@ -267,6 +280,9 @@ class McpConnections:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await work.connection.fetchrow(
                 """UPDATE tool_connections SET trust=COALESCE($2,trust),
+                       negotiated_protocol=CASE
+                         WHEN $3::text IS NOT NULL AND protocol_mode<>$3 THEN NULL
+                         ELSE negotiated_protocol END,
                        protocol_mode=COALESCE($3,protocol_mode)
                      WHERE id=$1 RETURNING *""",
                 connection_id,
@@ -276,7 +292,7 @@ class McpConnections:
             if row is None:
                 raise LookupError("Tool connection not found.")
             await work.commit()
-            return _connection_view(row)
+        return await self.get(space, user, connection_id)
 
     async def replace_header(
         self,
@@ -286,7 +302,12 @@ class McpConnections:
         name: str | None,
         value: str | None,
     ) -> dict[str, object]:
-        if not _valid_header(name) or not value or len(value) > 4096:
+        if (
+            not _valid_header(name)
+            or not value
+            or len(value) > 4096
+            or any(_is_control(character) for character in value)
+        ):
             raise ValueError("Give the connection a safe header name and value.")
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await work.connection.fetchrow(
@@ -391,10 +412,6 @@ class McpConnections:
                 )
                 if removed_install is None:
                     raise ValueError("The extension does not own this tool connection.")
-            secret_ids = await work.connection.fetch(
-                "SELECT secret_id FROM tool_connection_credentials WHERE tool_connection_id=$1",
-                connection_id,
-            )
             oauth = connection["oauth"]
             if isinstance(oauth, str):
                 oauth = json.loads(oauth)
@@ -413,17 +430,11 @@ class McpConnections:
             await work.connection.execute(
                 "DELETE FROM tools WHERE tool_connection_id=$1", connection_id
             )
-            await work.connection.execute(
-                "DELETE FROM tool_connection_credentials WHERE tool_connection_id=$1", connection_id
-            )
+            await work.connection.fetchval("SELECT sys.forget_tool_credentials($1)", connection_id)
             await work.connection.execute(
                 "DELETE FROM oauth_flows WHERE tool_connection_id=$1", connection_id
             )
             await work.connection.execute("DELETE FROM tool_connections WHERE id=$1", connection_id)
-            for secret in secret_ids:
-                await work.connection.execute(
-                    "DELETE FROM secrets WHERE id=$1", secret["secret_id"]
-                )
             if client_secret_id is not None:
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", client_secret_id)
             await work.commit()
@@ -451,6 +462,21 @@ class McpConnections:
             )
             await work.commit()
             return True
+
+    async def sign_in_status(
+        self, space: UUID, user: UUID, connection_id: UUID
+    ) -> tuple[str, str] | None:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await work.connection.fetchrow(
+                "SELECT * FROM tool_connections WHERE id=$1 AND auth_kind='oauth'",
+                connection_id,
+            )
+            if row is None:
+                return None
+            statuses = await _sign_in_statuses(work, [row], user)
+            return cast(str, row["credential_scope"]), statuses.get(
+                connection_id
+            ) or "needs_sign_in"
 
     async def oauth_configuration(
         self, space: UUID, user: UUID, connection_id: UUID
@@ -656,6 +682,33 @@ class McpConnections:
             await work.commit()
             return bool(found)
 
+    async def resolve_oauth_flow(
+        self, user: UUID, state_hash: str
+    ) -> tuple[UUID, UUID, UUID] | None:
+        async with TenantScope(self._pool.raw_pool, TenantContext(user_id=user)).begin() as work:
+            row = await work.connection.fetchrow(
+                """SELECT space_id,user_id,tool_connection_id
+                     FROM sys.resolve_oauth_state($1)""",
+                state_hash,
+            )
+            await work.commit()
+            if row is None:
+                return None
+            return row["space_id"], row["user_id"], row["tool_connection_id"]
+
+    async def discard_oauth_flow(
+        self, space: UUID, user: UUID, connection_id: UUID, state_hash: str
+    ) -> None:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            await work.connection.execute(
+                """DELETE FROM oauth_flows
+                    WHERE state_hash=$1 AND tool_connection_id=$2 AND audience_user_id=$3""",
+                state_hash,
+                connection_id,
+                user,
+            )
+            await work.commit()
+
     async def _record_failure(self, space: UUID, user: UUID, connection_id: UUID) -> None:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             await work.connection.execute(
@@ -734,9 +787,7 @@ class McpConnections:
                                         {
                                             "title": row["title"],
                                             "description": row["description"],
-                                            "inputSchema": json.dumps(
-                                                row["input_schema"], separators=(",", ":")
-                                            ),
+                                            "inputSchema": _json_text(row["input_schema"]),
                                         }
                                     ),
                                 )
@@ -774,7 +825,10 @@ class McpConnections:
             return added, changed, missing, reviews
 
 
-def _validate(body: ConnectionBody, policy: Policy) -> tuple[str, str]:
+def _validate(
+    body: ConnectionBody,
+    policy: Policy,
+) -> tuple[str, str, AuthKind, Trust, ProtocolMode, Literal["space", "per_user"]]:
     if not policy.enabled("AllowToolConnections"):
         raise ValueError("Tool connections are turned off on this server.")
     name = (body.name or "").strip()
@@ -788,19 +842,113 @@ def _validate(body: ConnectionBody, policy: Policy) -> tuple[str, str]:
         raise ValueError(
             "The tool connection address cannot contain credentials, query, or fragment."
         )
-    if body.authKind == "header" and (
-        not _valid_header(body.headerName) or not body.headerValue or len(body.headerValue) > 4096
+    auth_kind = _choice(body.authKind, "none", {"none", "header", "oauth"})
+    trust = _choice(body.trust, "untrusted", {"trusted", "untrusted"})
+    protocol_mode = _choice(
+        body.protocolMode,
+        "automatic",
+        {"automatic", "stateless_only", "session_only"},
+    )
+    credential_scope = _choice(body.signInScope, "per_user", {"space", "per_user"})
+    if auth_kind == "header" and (
+        not _valid_header(body.headerName)
+        or not body.headerValue
+        or len(body.headerValue) > 4096
+        or any(_is_control(character) for character in body.headerValue)
     ):
         raise ValueError("Give the connection a safe header name and value.")
-    if body.authKind == "oauth" and bool(body.clientId) != bool(body.issuer):
-        raise ValueError("A fixed OAuth client needs both a client id and issuer.")
+    if auth_kind == "oauth":
+        _validate_oauth_client(body, parsed.scheme)
     if (
-        body.authKind != "none"
+        auth_kind != "none"
         and parsed.scheme != "https"
         and not policy.enabled("AllowPrivateAddresses")
     ):
         raise ValueError("A credentialed connection must use https.")
-    return name, url
+    return (
+        name,
+        url,
+        cast(AuthKind, auth_kind),
+        cast(Trust, trust),
+        cast(ProtocolMode, protocol_mode),
+        cast("Literal['space', 'per_user']", credential_scope),
+    )
+
+
+def _choice(value: str | None, default: str, choices: set[str]) -> str:
+    selected = default if value is None or not value.strip() else value.strip().lower()
+    if selected not in choices:
+        raise ValueError("One of the connection's settings has a value this server does not know.")
+    return selected
+
+
+def _validate_oauth_client(body: ConnectionBody, connection_scheme: str) -> None:
+    client_id = body.clientId
+    issuer = body.issuer
+    has_client = bool(client_id and client_id.strip())
+    has_issuer = bool(issuer and issuer.strip())
+    if has_client != has_issuer:
+        raise ValueError("A fixed OAuth client needs both a client id and issuer.")
+    if client_id is not None and (
+        len(client_id) > 2048 or any(_is_control(character) for character in client_id)
+    ):
+        raise ValueError(
+            "Enter a client id of up to 2048 characters, on one line, or leave it empty."
+        )
+    if body.clientSecret and not has_client:
+        raise ValueError("A client secret needs the client id it belongs to.")
+    if body.clientSecret is not None and (
+        len(body.clientSecret) > 4096
+        or any(_is_control(character) for character in body.clientSecret)
+    ):
+        raise ValueError("Enter a client secret of up to 4096 characters, on one line.")
+    if not has_issuer:
+        return
+    issuer_value = cast(str, issuer)
+    parsed = urlsplit(issuer_value.strip())
+    if (
+        len(issuer_value) > 2048
+        or parsed.scheme not in ({"http", "https"} if connection_scheme == "http" else {"https"})
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(
+            "Enter the sign-in service's web address, starting with https://, with nothing after the path."
+        )
+
+
+def _is_control(value: str) -> bool:
+    return unicodedata.category(value) == "Cc"
+
+
+async def _sign_in_statuses(
+    work: TenantWork,
+    connections: list[asyncpg.Record],
+    user: UUID,
+) -> dict[UUID, str]:
+    audiences = {
+        row["id"]: _SHARED if row["credential_scope"] == "space" else user
+        for row in connections
+        if row["auth_kind"] == "oauth"
+    }
+    if not audiences:
+        return {}
+    rows = await work.connection.fetch(
+        """SELECT tool_connection_id,audience_user_id,status
+             FROM tool_connection_credentials
+            WHERE tool_connection_id=ANY($1::uuid[])""",
+        list(audiences),
+    )
+    statuses: dict[UUID, str] = {}
+    for row in rows:
+        connection_id = cast(UUID, row["tool_connection_id"])
+        if audiences.get(connection_id) != row["audience_user_id"]:
+            continue
+        statuses[connection_id] = "signed_in" if row["status"] == "active" else "needs_reconnect"
+    return statuses
 
 
 def _valid_header(value: str | None) -> bool:
@@ -857,7 +1005,7 @@ def _definition(tool: ListedTool) -> str:
     )
 
 
-def _connection_view(row: asyncpg.Record) -> dict[str, object]:
+def _connection_view(row: asyncpg.Record, sign_in: str | None = None) -> dict[str, object]:
     item = dict(row)
     oauth = item["oauth"]
     if isinstance(oauth, str):
@@ -875,13 +1023,16 @@ def _connection_view(row: asyncpg.Record) -> dict[str, object]:
         "lastListedAt": item["last_listed_at"],
         "lastError": item["last_error"],
         "signInScope": item["credential_scope"],
-        "signIn": None,
+        "signIn": (None if item["auth_kind"] != "oauth" else sign_in or "needs_sign_in"),
         "issuer": oauth.get("issuer") if isinstance(oauth, dict) else None,
     }
 
 
 def _tool_view(row: asyncpg.Record, connection_id: UUID, label: str) -> dict[str, object]:
     item = dict(row)
+    reviewed = item["reviewed_definition"]
+    if isinstance(reviewed, str):
+        reviewed = json.loads(reviewed)
     return {
         "id": item["id"],
         "connectionId": connection_id,
@@ -895,8 +1046,12 @@ def _tool_view(row: asyncpg.Record, connection_id: UUID, label: str) -> dict[str
         "inputSchema": item["input_schema"],
         "definitionHash": item["definition_hash"],
         "needsReview": item["reviewed_definition"] is not None,
-        "reviewed": item["reviewed_definition"],
+        "reviewed": reviewed,
     }
+
+
+def _json_text(value: object) -> str:
+    return value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))
 
 
 def _policy_int(policy: Policy, name: str) -> int:

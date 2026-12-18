@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
@@ -221,6 +222,80 @@ async def test_native_oauth_ticket_is_user_bound_and_one_use(
         )
         assert oversized.json()["connected"] is False
 
+        stale_state = "state-from-another-server-instance"
+        stale_hash = hashlib.sha256(stale_state.encode()).hexdigest()
+        await service.put_oauth_flow(space, owner.user_id, connection, stale_hash)
+        stale_wrong_user = await client.get(
+            "/oauth/mcp/callback",
+            params={"state": stale_state, "code": "stale-code"},
+            headers=authorization(other),
+            follow_redirects=False,
+        )
+        assert stale_wrong_user.headers["location"] == "/?tool-sign-in=failed"
+        assert await database.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM oauth_flows WHERE state_hash=$1)", stale_hash
+        )
+        stale_owner = await client.get(
+            "/oauth/mcp/callback",
+            params={"state": stale_state, "code": "stale-code"},
+            headers=authorization(owner),
+            follow_redirects=False,
+        )
+        assert parse_qs(urlsplit(stale_owner.headers["location"]).query) == {
+            "tool-sign-in": ["failed"],
+            "space": [str(space)],
+            "connection": [str(connection)],
+        }
+        assert not await database.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM oauth_flows WHERE state_hash=$1)", stale_hash
+        )
+
+        await client.post(
+            f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+            headers=authorization(owner),
+        )
+        web_begin = await client.post(
+            f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+            headers=authorization(owner),
+        )
+        assert (
+            await database.fetchval(
+                "SELECT count(*) FROM oauth_flows WHERE tool_connection_id=$1", connection
+            )
+            == 1
+        )
+        web_state = parse_qs(urlsplit(web_begin.json()["authorizationUrl"]).query)["state"][0]
+        anonymous = await client.get(
+            "/oauth/mcp/callback",
+            params={"state": web_state, "code": "web-code"},
+            follow_redirects=False,
+        )
+        assert anonymous.status_code == 401
+        wrong_browser = await client.get(
+            "/oauth/mcp/callback",
+            params={"state": web_state, "code": "web-code"},
+            headers=authorization(other),
+            follow_redirects=False,
+        )
+        assert wrong_browser.headers["location"] == "/?tool-sign-in=failed"
+        web_finish = await client.get(
+            "/oauth/mcp/callback",
+            params={"state": web_state, "code": "web-code"},
+            headers=authorization(owner),
+            follow_redirects=False,
+        )
+        web_location = parse_qs(urlsplit(web_finish.headers["location"]).query)
+        assert web_location == {
+            "tool-sign-in": ["connected"],
+            "space": [str(space)],
+            "connection": [str(connection)],
+        }
+        signed_out = await client.delete(
+            f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+            headers=authorization(owner),
+        )
+        assert signed_out.status_code == 204
+
         begin = await client.post(
             f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
             json={"returnTo": "http://127.0.0.1:43210"},
@@ -250,6 +325,312 @@ async def test_native_oauth_ticket_is_user_bound_and_one_use(
             )
             == 1
         )
+
+
+async def test_connection_http_contract_reports_caller_sign_in_and_enforces_scope(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@mcp.test", "Owner", "correct horse battery staple"
+    )
+    member = await accounts.register(
+        f"{uuid4()}@mcp.test", "Member", "correct horse battery staple", None
+    )
+    space = cast(
+        UUID,
+        await database.fetchval("SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id),
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+        uuid4(),
+        space,
+        member.user_id,
+    )
+    vault = Vault([b"s" * 32])
+    tickets = Tickets([Fernet.generate_key()])
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        mcp_routes(
+            Authentication(accounts, tickets),
+            app_pool,
+            vault,
+            DEFAULT,
+            public_base_url="https://drover.example.test",
+        )
+    )
+
+    def authorization(identity: object) -> dict[str, str]:
+        from drover.accounts.credentials import Identity
+
+        return {"authorization": "Bearer " + tickets.issue("access", cast(Identity, identity))}
+
+    shared_body = {
+        "name": "Shared tools",
+        "url": "https://tools.example.test/mcp",
+        "authKind": "oauth",
+        "clientId": "shared-client",
+        "issuer": "https://login.example.test",
+        "signInScope": "space",
+    }
+    personal_body = {
+        **shared_body,
+        "name": "Personal tools",
+        "clientId": "personal-client",
+        "signInScope": "per_user",
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://drover.example.test"
+    ) as client:
+        client_document = await client.get("/oauth/client.json")
+        assert client_document.status_code == 200
+        assert client_document.json()["client_id"] == (
+            "https://drover.example.test/oauth/client.json"
+        )
+        assert client_document.json()["redirect_uris"] == [
+            "https://drover.example.test/oauth/mcp/callback"
+        ]
+
+        invalid = await client.post(
+            f"/api/spaces/{space}/tool-connections",
+            json={**shared_body, "authKind": "unknown"},
+            headers=authorization(owner),
+        )
+        assert invalid.status_code == 400
+        invalid_secret = await client.post(
+            f"/api/spaces/{space}/tool-connections",
+            json={**shared_body, "clientSecret": "do-not-show\n"},
+            headers=authorization(owner),
+        )
+        assert invalid_secret.status_code == 400
+        assert "do-not-show" not in invalid_secret.text
+
+        async def synthetic_refresh(
+            self: McpConnections,
+            space_id: UUID,
+            user_id: UUID,
+            connection_id: UUID,
+        ) -> McpRefresh:
+            return McpRefresh(await self.get(space_id, user_id, connection_id), (), None)
+
+        monkeypatch.setattr(McpConnections, "refresh", synthetic_refresh)
+        header = await client.post(
+            f"/api/spaces/{space}/tool-connections",
+            json={
+                "name": "Header tools",
+                "url": "https://tools.example.test/mcp",
+                "authKind": "header",
+                "headerName": "Authorization",
+                "headerValue": "Bearer synthetic",
+            },
+            headers=authorization(owner),
+        )
+        assert header.status_code == 201
+        header_id = UUID(header.json()["connection"]["id"])
+        invalid_header = await client.put(
+            f"/api/spaces/{space}/tool-connections/{header_id}/header",
+            json={"headerName": "Authorization", "headerValue": "Bearer secret\n"},
+            headers=authorization(owner),
+        )
+        assert invalid_header.status_code == 400
+        assert "secret" not in invalid_header.text
+        tool_id = uuid4()
+        await database.execute(
+            """INSERT INTO tools
+               (id,space_id,source_kind,tool_connection_id,name,title,description,input_schema,
+                definition_hash,sensitivity,state,first_seen_at,last_seen_at,reviewed_definition)
+               VALUES($1,$2,'mcp',$3,'documents.read','Read document','Read one document','{}',
+                      'definition-two','read','available',now(),now(),
+                      '{"title":"Old title","description":"Old description","inputSchema":"{}"}')""",
+            tool_id,
+            space,
+            header_id,
+        )
+        listed_tools = await client.get(
+            f"/api/spaces/{space}/tool-connections/{header_id}/tools",
+            headers=authorization(member),
+        )
+        assert listed_tools.status_code == 200
+        assert listed_tools.json()[0]["id"] == str(tool_id)
+        stale_review = await client.post(
+            f"/api/spaces/{space}/tool-connections/{header_id}/tools/{tool_id}/review",
+            json={"definitionHash": "definition-one"},
+            headers=authorization(owner),
+        )
+        assert stale_review.status_code == 409
+        accepted_review = await client.post(
+            f"/api/spaces/{space}/tool-connections/{header_id}/tools/{tool_id}/review",
+            json={"definitionHash": "definition-two"},
+            headers=authorization(owner),
+        )
+        assert accepted_review.status_code == 200
+        assert accepted_review.json()["needsReview"] is False
+        assert (
+            await client.delete(
+                f"/api/spaces/{space}/tool-connections/{header_id}",
+                headers=authorization(owner),
+            )
+        ).status_code == 204
+
+        shared = await client.post(
+            f"/api/spaces/{space}/tool-connections",
+            json=shared_body,
+            headers=authorization(owner),
+        )
+        assert shared.status_code == 201
+        shared_id = UUID(shared.json()["connection"]["id"])
+        assert shared.json()["connection"]["signIn"] == "needs_sign_in"
+        assert "clientSecret" not in shared.text
+        unsigned_refresh = await client.post(
+            f"/api/spaces/{space}/tool-connections/{shared_id}/refresh",
+            headers=authorization(owner),
+        )
+        assert unsigned_refresh.status_code == 200
+        assert unsigned_refresh.json()["connection"]["status"] == "pending"
+        assert unsigned_refresh.json()["connection"]["signIn"] == "needs_sign_in"
+
+        member_begin = await client.post(
+            f"/api/spaces/{space}/tool-connections/{shared_id}/sign-in",
+            headers=authorization(member),
+        )
+        assert member_begin.status_code == 403
+        member_sign_out = await client.delete(
+            f"/api/spaces/{space}/tool-connections/{shared_id}/sign-in",
+            headers=authorization(member),
+        )
+        assert member_sign_out.status_code == 403
+
+        service = McpConnections(app_pool, vault, DEFAULT)
+        await service.store_oauth_tokens(
+            space,
+            owner.user_id,
+            shared_id,
+            UUID(int=0),
+            {"access_token": "shared-access"},
+        )
+        member_list = await client.get(
+            f"/api/spaces/{space}/tool-connections",
+            headers=authorization(member),
+        )
+        assert member_list.json()[0]["signIn"] == "signed_in"
+        await database.execute(
+            """UPDATE tool_connection_credentials SET status='needs_reconnect'
+                 WHERE tool_connection_id=$1""",
+            shared_id,
+        )
+        reconnect_list = await client.get(
+            f"/api/spaces/{space}/tool-connections",
+            headers=authorization(owner),
+        )
+        assert reconnect_list.json()[0]["signIn"] == "needs_reconnect"
+
+        invalid_update = await client.put(
+            f"/api/spaces/{space}/tool-connections/{shared_id}",
+            json={"trust": "unknown"},
+            headers=authorization(owner),
+        )
+        assert invalid_update.status_code == 400
+        forbidden_remove = await client.delete(
+            f"/api/spaces/{space}/tool-connections/{shared_id}",
+            headers=authorization(member),
+        )
+        assert forbidden_remove.status_code == 403
+        removed = await client.delete(
+            f"/api/spaces/{space}/tool-connections/{shared_id}",
+            headers=authorization(owner),
+        )
+        assert removed.status_code == 204
+
+        personal = await client.post(
+            f"/api/spaces/{space}/tool-connections",
+            json=personal_body,
+            headers=authorization(owner),
+        )
+        personal_id = UUID(personal.json()["connection"]["id"])
+        await service.store_oauth_tokens(
+            space,
+            owner.user_id,
+            personal_id,
+            owner.user_id,
+            {"access_token": "personal-access"},
+        )
+        owner_list = await client.get(
+            f"/api/spaces/{space}/tool-connections",
+            headers=authorization(owner),
+        )
+        member_list = await client.get(
+            f"/api/spaces/{space}/tool-connections",
+            headers=authorization(member),
+        )
+        assert owner_list.json()[0]["signIn"] == "signed_in"
+        assert member_list.json()[0]["signIn"] == "needs_sign_in"
+        connected = await client.post(
+            f"/api/spaces/{space}/tool-connections/{personal_id}/sign-in",
+            headers=authorization(owner),
+        )
+        assert connected.json() == {
+            "step": "connected",
+            "authorizationUrl": None,
+            "problem": None,
+        }
+        await service.store_oauth_tokens(
+            space,
+            member.user_id,
+            personal_id,
+            member.user_id,
+            {"access_token": "member-access"},
+        )
+        credential_secrets = [
+            row["secret_id"]
+            for row in await database.fetch(
+                """SELECT secret_id FROM tool_connection_credentials
+                     WHERE tool_connection_id=$1""",
+                personal_id,
+            )
+        ]
+        assert len(credential_secrets) == 2
+        removed_personal = await client.delete(
+            f"/api/spaces/{space}/tool-connections/{personal_id}",
+            headers=authorization(owner),
+        )
+        assert removed_personal.status_code == 204
+        assert (
+            await database.fetchval(
+                "SELECT count(*) FROM tool_connection_credentials WHERE tool_connection_id=$1",
+                personal_id,
+            )
+            == 0
+        )
+        assert (
+            await database.fetchval(
+                "SELECT count(*) FROM secrets WHERE id=ANY($1::uuid[])",
+                credential_secrets,
+            )
+            == 0
+        )
+
+    unconfigured = FastAPI()
+    unconfigured.add_exception_handler(Problem, problem_reply)
+    unconfigured.include_router(
+        mcp_routes(Authentication(accounts, tickets), app_pool, vault, DEFAULT)
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=unconfigured),
+        base_url="https://drover.example.test",
+    ) as client:
+        missing_public_url = await client.post(
+            f"/api/spaces/{space}/tool-connections",
+            json=personal_body,
+            headers=authorization(owner),
+        )
+    assert missing_public_url.status_code == 400
+    assert "DROVER_PUBLIC_URL" in missing_public_url.text
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM tool_connections WHERE name='Personal tools')"
+    )
 
 
 @dataclass(frozen=True, slots=True)

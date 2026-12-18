@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 
+import pytest
+
 from drover.mcp.client import McpClient, McpEndpoint, McpError, _decode_response
-from drover.mcp.oauth import OAuthMetadata, begin_oauth
-from drover.mcp.routes import _read_return
+from drover.mcp.oauth import OAuthMetadata, begin_oauth, register_client
+from drover.mcp.routes import _public_client_document_allowed, _public_origin, _read_return
 from drover.mcp.service import ConnectionBody, _valid_header
 
 
@@ -81,6 +83,32 @@ class _Transport:
         return None
 
 
+class _JsonResponse:
+    def __init__(self) -> None:
+        self.status = 201
+        self.body: object = {"client_id": "registered-client"}
+
+
+class _OAuthTransport:
+    requested_path: str | None = None
+
+    def __init__(self, *_: object, **__: object) -> None:
+        pass
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    async def request_json(
+        self, method: str, path: str, *, body: object | None = None
+    ) -> _JsonResponse:
+        del method, body
+        type(self).requested_path = path
+        return _JsonResponse()
+
+
 async def test_scripted_mcp_initializes_and_lists(monkeypatch: Any) -> None:
     monkeypatch.setattr("drover.mcp.client.SecureTransport", _Transport)
     async with McpClient(McpEndpoint(uuid4(), "https://tools.example.test/mcp")) as client:
@@ -143,3 +171,45 @@ def test_native_return_allowlist_refuses_open_redirects() -> None:
     assert _read_return("https://attacker.example/steal") is None
     assert _read_return("http://localhost:43210") is None
     assert _read_return("http://127.0.0.1:43210/path") is None
+
+
+def test_public_oauth_origin_drops_paths_and_client_document_requires_public_https() -> None:
+    assert (
+        _public_origin("https://drover.example.test/native/?ignored")
+        == "https://drover.example.test"
+    )
+    assert _public_origin("https://drover.example.test/native/") == "https://drover.example.test"
+    assert _public_origin("https://user@drover.example.test") is None
+    assert _public_client_document_allowed("https://drover.example.test")
+    assert not _public_client_document_allowed("http://drover.example.test")
+    assert not _public_client_document_allowed("https://127.0.0.1")
+
+
+async def test_oauth_registration_preserves_endpoint_query_and_refuses_downgrade(
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr("drover.mcp.oauth.SecureTransport", _OAuthTransport)
+    registered = await register_client(
+        OAuthMetadata(
+            "https://login.example.test",
+            "https://login.example.test/authorize",
+            "https://login.example.test/token",
+            "https://login.example.test/register?tenant=one",
+        ),
+        redirect_uri="https://drover.example.test/oauth/mcp/callback",
+        allow_private_network=False,
+    )
+    assert registered.client_id == "registered-client"
+    assert _OAuthTransport.requested_path == "/register?tenant=one"
+
+    with pytest.raises(ValueError, match="pinned issuer"):
+        await register_client(
+            OAuthMetadata(
+                "https://login.example.test",
+                "https://login.example.test/authorize",
+                "https://login.example.test/token",
+                "http://login.example.test/register",
+            ),
+            redirect_uri="https://drover.example.test/oauth/mcp/callback",
+            allow_private_network=False,
+        )
