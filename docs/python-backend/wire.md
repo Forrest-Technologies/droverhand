@@ -55,6 +55,15 @@ tool events and summary responses. A synthetic failed run verifies that marking
 a thread seen clears the failure indicator while retaining the cause and limit.
 A wait without a pending approval must not prompt the person to act.
 
+Both servers accept an initial message, a steering message and a queued
+message in separate conversations. Compare each accepted response after
+checking generated IDs and timestamps, then compare both readers on each
+persisted conversation. Check the message list, page, thread and run, including
+which pending messages can be steered. One intentional correction is pinned
+in the test. The reference returns lastEventSeq 0 on the first send and 1
+on the subsequent read. Python immediately reports the committed sequence 1.
+Replay starts at the last event the client actually processed.
+
 This fixture covers one owner and one bot. It excludes streaming, provider
 calls, and latency. The default suite separately checks successful HTTP
 exchanges against the exported contracts. Its coverage report counts route

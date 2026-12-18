@@ -223,7 +223,7 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
         "position": row["position"],
         "role": row["role"],
         "runId": row["run_id"],
-        "createdAt": row["created_at"],
+        "createdAt": format_offset(row["created_at"]),
         "steers": row["steers"],
         "withheld": row["withheld"],
         "scheduleId": row["schedule_id"],
@@ -458,7 +458,16 @@ class Threads:
                         window[-1]["position"],
                     )
             rows = await db.fetch(
-                """SELECT m.*,r.principal_user_id FROM messages m LEFT JOIN runs r ON m.run_id=r.id
+                """SELECT m.*,r.principal_user_id,
+                  CASE WHEN m.author_user_id=sys.current_user_id() AND m.role='user'
+                    AND m.position IS NULL AND m.run_id IS NULL AND m.schedule_id IS NULL
+                    AND m.mark IS NULL AND NOT m.withheld AND m.deleted_at IS NULL AND NOT m.steers
+                  THEN (SELECT active.id FROM runs active WHERE active.thread_id=$1
+                    AND active.parent_run_id IS NULL AND active.cancel_requested_at IS NULL
+                    AND active.principal_user_id=sys.current_user_id()
+                    AND active.status IN ('queued','waiting','running') ORDER BY active.id LIMIT 1)
+                  END AS steerable_run_id
+               FROM messages m LEFT JOIN runs r ON m.run_id=r.id
                WHERE m.thread_id=$1 AND m.shelved_at IS NULL AND
                  ((m.position IS NULL AND $2::int IS NULL) OR (m.position>=coalesce($3::int,0) AND ($2 IS NULL OR m.position<$2)))
                ORDER BY m.position NULLS LAST,m.created_at,m.id""",
@@ -494,7 +503,8 @@ class Threads:
             rendered = [
                 message_view(r)
                 | {
-                    "reactions": counts.get(r["id"]),
+                    "reactions": counts.get(r["id"], []),
+                    "steerableRunId": r["steerable_run_id"],
                     "versions": versions.get(r["parent_id"]) if r["position"] is not None else None,
                     "suggestion": suggestions.get(r["id"]),
                 }
@@ -580,7 +590,7 @@ class Threads:
                 raise Problem(409, "This conversation is read-only.")
             active = await db.fetchrow(
                 """SELECT id, principal_user_id, cancel_requested_at FROM runs WHERE thread_id=$1
-                   AND status IN ('queued','waiting','running')""",
+                   AND parent_run_id IS NULL AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",
                 thread,
             )
             last = None

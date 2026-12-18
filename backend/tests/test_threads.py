@@ -99,6 +99,9 @@ async def test_durable_send(
         messages = (await client.get(path + "/messages")).json()
         assert [m["position"] for m in messages] == [1, None, None]
         assert [m["parts"][0]["text"] for m in messages] == ["Hello", "Steer", "Queue"]
+        assert [m["steerableRunId"] for m in messages] == [None, None, run["id"]]
+        assert all(m["reactions"] == [] for m in messages)
+        assert all(m["createdAt"].endswith("+00:00") for m in messages)
         find = prefix + "/threads/search"
         assert (await client.post(find, json={"query": " "})).status_code == 400
         assert not (await client.post(find, json={"query": "Steer"})).json()["hits"]

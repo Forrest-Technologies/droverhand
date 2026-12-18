@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import secrets
@@ -291,6 +292,7 @@ async def test_reference_contracts(
             dotnet.headers.update(cookies(dotnet))
             await compare_writes(dotnet, py, f"/api/spaces/{space}", str(bot))
             await compare_projects(dotnet, py, f"/api/spaces/{space}/projects", str(bot))
+            await compare_messages(dotnet, py, f"/api/spaces/{space}", str(bot))
             await compare_attention(database, dotnet, py, f"/api/spaces/{space}", str(bot))
 
 
@@ -512,3 +514,90 @@ async def compare_attention(
         run,
     )
     assert same_response(await dotnet.get(target), await py.get(target), 200)
+
+
+def differences(left: object, right: object, path: str = "") -> list[str]:
+    """Report field paths without writing message text or credentials to diagnostics."""
+    if equal(left, right):
+        return []
+    if isinstance(left, dict) and isinstance(right, dict):
+        result = []
+        for key in sorted(left.keys() | right.keys()):
+            field = f"{path}.{key}"
+            if key not in left or key not in right:
+                result.append(field)
+            else:
+                result.extend(differences(left[key], right[key], field))
+        return result
+    if isinstance(left, list) and isinstance(right, list) and len(left) == len(right):
+        return [
+            item
+            for i, (a, b) in enumerate(zip(left, right, strict=True))
+            for item in differences(a, b, f"{path}[{i}]")
+        ]
+    return [path]
+
+
+async def compare_messages(
+    dotnet: httpx.AsyncClient, py: httpx.AsyncClient, space: str, bot: str
+) -> None:
+    from datetime import datetime
+    from uuid import UUID
+
+    mismatches = []
+    traces = []
+    for writer in (dotnet, py):
+        created = await writer.post(f"{space}/bots/{bot}/threads", json={})
+        assert created.status_code == 201
+        thread = created.json()["id"]
+        path = created.headers["location"]
+        messages = path + "/messages"
+        for invalid in ({"text": " "}, {"text": "Hello", "whenBusy": "unknown"}):
+            a, b = await dotnet.post(messages, json=invalid), await py.post(messages, json=invalid)
+            if not same_response(a, b, 400):
+                mismatches.append(
+                    ("invalid", a.status_code, b.status_code, differences(a.json(), b.json()))
+                )
+        run = None
+        trace = []
+        for body in (
+            {"text": "Hello 🌻"},
+            {"text": "Steer"},
+            {"text": "Later", "whenBusy": "queue"},
+        ):
+            sent = await writer.post(messages, json=body)
+            assert sent.status_code == 202
+            response = sent.json()
+            run = run or response["run"]["id"]
+            assert sent.headers["location"] == space + "/runs/" + run
+            assert response["run"]["id"] == run
+            message = response["message"]
+            assert UUID(message["id"]).version == 7 and message["threadId"] == thread
+            assert datetime.fromisoformat(message["createdAt"]).utcoffset() is not None
+            message["createdAt"] = "time"
+            message["id"] = "message"
+            trace.append(response)
+        assert isinstance(run, str)
+        traces.append(json.loads(json.dumps(trace).replace(run, "run").replace(thread, "thread")))
+        for label, url in (
+            ("thread", path),
+            ("messages", messages),
+            ("page", messages + "/page"),
+            ("run", space + "/runs/" + run),
+        ):
+            a, b = await dotnet.get(url), await py.get(url)
+            if not same_response(a, b, 200):
+                mismatches.append(
+                    (label, a.status_code, b.status_code, differences(a.json(), b.json()))
+                )
+    reference_seq = traces[0][0]["run"]["lastEventSeq"]
+    python_seq = traces[1][0]["run"]["lastEventSeq"]
+    assert (reference_seq, python_seq) == (0, 1)
+    # The reference response still holds the pre-append cursor. Python reports the
+    # committed run. Compare the reference re-read with the committed Python cursor.
+    assert traces[0][1]["run"]["lastEventSeq"] == python_seq
+    traces[0][0]["run"]["lastEventSeq"] = python_seq
+    if not equal(*traces):
+        mismatches.append(("post", 202, 202, differences(*traces)))
+    if mismatches:
+        raise AssertionError(f"Message response differences: {mismatches}")
