@@ -1,14 +1,15 @@
 """Microsoft Agent Framework runtime behind DroverHand-owned contracts."""
 
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import cast
+from typing import Protocol, cast
 
 from agent_framework import (
     Agent,
     AgentResponseUpdate,
     AgentSession,
+    ChatContext,
     ChatMiddleware,
     ChatOptions,
     Content,
@@ -50,6 +51,19 @@ class ApprovalResponse:
     approved: bool
 
 
+class InferenceCheck(Protocol):
+    async def before_inference(self) -> None: ...
+
+
+class _BeforeInference(ChatMiddleware):
+    def __init__(self, check: InferenceCheck) -> None:
+        self.check = check
+
+    async def process(self, context: ChatContext, call_next: Callable[[], Awaitable[None]]) -> None:
+        await self.check.before_inference()
+        await call_next()
+
+
 @dataclass(frozen=True, slots=True)
 class RunRequest:
     run_id: str
@@ -57,7 +71,7 @@ class RunRequest:
     messages: Sequence[CanonicalMessage]
     tools: Sequence[ToolDefinition] = ()
     approvals: Sequence[ApprovalResponse] = ()
-    checks: Sequence[ChatMiddleware] = ()
+    checks: Sequence[InferenceCheck] = ()
 
 
 class AgentRuntime:
@@ -83,7 +97,11 @@ class AgentRuntime:
         agent = Agent(
             client=client,
             tools=build_tools(request.tools),
-            middleware=[*request.checks, ToolCallSanitizer(gate), gate],
+            middleware=[
+                *(_BeforeInference(check) for check in request.checks),
+                ToolCallSanitizer(gate),
+                gate,
+            ],
             context_providers=[FrameworkHistoryProvider(canonical)],
             require_per_service_call_history_persistence=True,
         )

@@ -1,11 +1,8 @@
 """Reserve a model call while the claim is live, without holding a connection during inference."""
 
 import json
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
-
-from agent_framework import ChatContext, ChatMiddleware
 
 from drover.agents.events import UsageRecorded
 from drover.data import DatabasePool
@@ -20,7 +17,7 @@ class MeteredUsage(UsageRecorded):
     selected: Selection
 
 
-class Meter(ChatMiddleware):
+class Meter:
     def __init__(
         self, pool: DatabasePool, claim: Claim, policy: Policy, selected: Selection
     ) -> None:
@@ -29,7 +26,7 @@ class Meter(ChatMiddleware):
         self.policy = policy
         self.selected = selected
 
-    async def process(self, context: ChatContext, call_next: Callable[[], Awaitable[None]]) -> None:
+    async def before_inference(self) -> None:
         c = self.claim
         async with c.begin(self.pool) as work:
             run = await c.lock(work)
@@ -73,4 +70,3 @@ class Meter(ChatMiddleware):
             self.pool, self.policy
         ).recheck_before_inference(c.space, c.bot, c.user, brief=row["title"] == "Morning brief"):
             raise RunLimit("initiative_disabled")
-        await call_next()
