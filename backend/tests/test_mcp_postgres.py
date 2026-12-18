@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from dataclasses import dataclass
 from typing import Any, cast
@@ -25,7 +26,7 @@ from drover.mcp import (
     McpConnections,
     McpRunContext,
 )
-from drover.mcp.oauth import OAuthMetadata
+from drover.mcp.oauth import OAuthMetadata, RegisteredClient
 from drover.mcp.routes import mcp_routes
 from drover.mcp.service import McpRefresh
 from drover.policy import DEFAULT
@@ -325,6 +326,239 @@ async def test_native_oauth_ticket_is_user_bound_and_one_use(
             )
             == 1
         )
+
+
+async def test_shared_oauth_rechecks_admin_and_signout_during_exchange(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@mcp.test", "Owner", "correct horse battery staple"
+    )
+    admin = await accounts.register(
+        f"{uuid4()}@mcp.test", "Admin", "correct horse battery staple", None
+    )
+    space = cast(
+        UUID,
+        await database.fetchval("SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id),
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'admin')",
+        uuid4(),
+        space,
+        admin.user_id,
+    )
+    vault = Vault([b"g" * 32])
+    service = McpConnections(app_pool, vault, DEFAULT)
+    created = await service.create(
+        space,
+        owner.user_id,
+        ConnectionBody(
+            name="Shared OAuth",
+            url="https://tools.example.test/mcp",
+            authKind="oauth",
+            clientId="shared-client",
+            issuer="https://login.example.test",
+            signInScope="space",
+        ),
+    )
+    connection = cast(UUID, created.connection["id"])
+    started = [asyncio.Event(), asyncio.Event()]
+    release = [asyncio.Event(), asyncio.Event()]
+    exchanges = 0
+
+    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
+        del issuer, allow_private_network
+        return OAuthMetadata(
+            "https://login.example.test",
+            "https://login.example.test/authorize",
+            "https://login.example.test/token",
+        )
+
+    async def exchange(*args: object, **kwargs: object) -> dict[str, object]:
+        nonlocal exchanges
+        del args, kwargs
+        index = exchanges
+        exchanges += 1
+        started[index].set()
+        await release[index].wait()
+        return {"access_token": f"synthetic-{index}", "token_type": "Bearer"}
+
+    async def refresh(
+        self: McpConnections, space_id: UUID, user_id: UUID, connection_id: UUID
+    ) -> McpRefresh:
+        del self, space_id, user_id, connection_id
+        return McpRefresh({}, (), None)
+
+    monkeypatch.setattr("drover.mcp.routes.discover_oauth", discover)
+    monkeypatch.setattr("drover.mcp.routes.exchange_code", exchange)
+    monkeypatch.setattr(McpConnections, "refresh", refresh)
+    tickets = Tickets([Fernet.generate_key()])
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        mcp_routes(
+            Authentication(accounts, tickets),
+            app_pool,
+            vault,
+            DEFAULT,
+            public_base_url="https://drover.example.test",
+        )
+    )
+
+    def authorization(identity: object) -> dict[str, str]:
+        from drover.accounts.credentials import Identity
+
+        return {"authorization": "Bearer " + tickets.issue("access", cast(Identity, identity))}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://drover.example.test"
+    ) as client:
+        first = await client.post(
+            f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+            headers=authorization(owner),
+        )
+        first_state = parse_qs(urlsplit(first.json()["authorizationUrl"]).query)["state"][0]
+        first_callback = asyncio.create_task(
+            client.get(
+                "/oauth/mcp/callback",
+                params={"state": first_state, "code": "first"},
+                headers=authorization(owner),
+                follow_redirects=False,
+            )
+        )
+        await started[0].wait()
+        await database.execute(
+            "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2",
+            space,
+            owner.user_id,
+        )
+        release[0].set()
+        assert "tool-sign-in=failed" in (await first_callback).headers["location"]
+        assert not await database.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM tool_connection_credentials WHERE tool_connection_id=$1)",
+            connection,
+        )
+
+        await database.execute(
+            "UPDATE memberships SET role='owner' WHERE space_id=$1 AND user_id=$2",
+            space,
+            owner.user_id,
+        )
+        second = await client.post(
+            f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+            headers=authorization(owner),
+        )
+        second_state = parse_qs(urlsplit(second.json()["authorizationUrl"]).query)["state"][0]
+        second_callback = asyncio.create_task(
+            client.get(
+                "/oauth/mcp/callback",
+                params={"state": second_state, "code": "second"},
+                headers=authorization(owner),
+                follow_redirects=False,
+            )
+        )
+        await started[1].wait()
+        signed_out = await client.delete(
+            f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+            headers=authorization(admin),
+        )
+        assert signed_out.status_code == 204
+        release[1].set()
+        assert "tool-sign-in=failed" in (await second_callback).headers["location"]
+        assert not await database.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM tool_connection_credentials WHERE tool_connection_id=$1)",
+            connection,
+        )
+
+
+async def test_dynamic_oauth_client_store_rechecks_admin_after_registration(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@mcp.test", "Owner", "correct horse battery staple"
+    )
+    space = cast(
+        UUID,
+        await database.fetchval("SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id),
+    )
+    vault = Vault([b"d" * 32])
+    service = McpConnections(app_pool, vault, DEFAULT)
+    created = await service.create(
+        space,
+        owner.user_id,
+        ConnectionBody(
+            name="Dynamic OAuth",
+            url="https://tools.example.test/mcp",
+            authKind="oauth",
+            signInScope="space",
+        ),
+    )
+    connection = cast(UUID, created.connection["id"])
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def discover(issuer: str, *, allow_private_network: bool) -> OAuthMetadata:
+        del issuer, allow_private_network
+        return OAuthMetadata(
+            "https://tools.example.test",
+            "https://tools.example.test/authorize",
+            "https://tools.example.test/token",
+            "https://tools.example.test/register",
+        )
+
+    async def register(*args: object, **kwargs: object) -> RegisteredClient:
+        del args, kwargs
+        started.set()
+        await release.wait()
+        return RegisteredClient("registered-client", "registered-secret")
+
+    monkeypatch.setattr("drover.mcp.routes.discover_oauth", discover)
+    monkeypatch.setattr("drover.mcp.routes.register_client", register)
+    tickets = Tickets([Fernet.generate_key()])
+    app = FastAPI()
+    app.add_exception_handler(Problem, problem_reply)
+    app.include_router(
+        mcp_routes(
+            Authentication(accounts, tickets),
+            app_pool,
+            vault,
+            DEFAULT,
+            public_base_url="https://drover.example.test",
+        )
+    )
+
+    def authorization() -> dict[str, str]:
+        return {"authorization": "Bearer " + tickets.issue("access", owner)}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://drover.example.test"
+    ) as client:
+        beginning = asyncio.create_task(
+            client.post(
+                f"/api/spaces/{space}/tool-connections/{connection}/sign-in",
+                headers=authorization(),
+            )
+        )
+        await started.wait()
+        await database.execute(
+            "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2",
+            space,
+            owner.user_id,
+        )
+        release.set()
+        assert (await beginning).status_code == 403
+
+    oauth = await database.fetchval("SELECT oauth FROM tool_connections WHERE id=$1", connection)
+    assert not oauth
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM secrets WHERE space_id=$1 AND kind='oauth_client_secret')",
+        space,
+    )
 
 
 async def test_connection_http_contract_reports_caller_sign_in_and_enforces_scope(

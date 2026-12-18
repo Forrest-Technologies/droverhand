@@ -57,6 +57,14 @@ class McpRefresh:
     grants_for_review: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class OAuthAttempt:
+    config: dict[str, object]
+    audience: UUID
+    generation: str
+    configuration_hash: str
+
+
 class McpConnections:
     def __init__(self, pool: DatabasePool, vault: Vault, policy: Policy) -> None:
         self._pool = pool
@@ -442,24 +450,30 @@ class McpConnections:
 
     async def sign_out(self, space: UUID, user: UUID, connection_id: UUID) -> bool:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
-            row = await work.connection.fetchrow(
-                "SELECT credential_scope FROM tool_connections WHERE id=$1 AND auth_kind='oauth'",
-                connection_id,
-            )
-            if row is None:
+            try:
+                row = await _oauth_context(work, space, user, connection_id, lock=True)
+            except LookupError:
                 return False
-            audience = _SHARED if row["credential_scope"] == "space" else user
+            audience = _oauth_audience(row, user)
+            if audience == _SHARED:
+                await work.connection.execute(
+                    "UPDATE tool_connections SET oauth=oauth WHERE id=$1", connection_id
+                )
+            await work.connection.execute(
+                "DELETE FROM oauth_flows WHERE tool_connection_id=$1 AND audience_user_id=$2",
+                connection_id,
+                user,
+            )
             credential = await work.connection.fetchrow(
                 """DELETE FROM tool_connection_credentials
                     WHERE tool_connection_id=$1 AND audience_user_id=$2 RETURNING secret_id""",
                 connection_id,
                 audience,
             )
-            if credential is None:
-                return False
-            await work.connection.execute(
-                "DELETE FROM secrets WHERE id=$1", credential["secret_id"]
-            )
+            if credential is not None:
+                await work.connection.execute(
+                    "DELETE FROM secrets WHERE id=$1", credential["secret_id"]
+                )
             await work.commit()
             return True
 
@@ -480,22 +494,36 @@ class McpConnections:
 
     async def oauth_configuration(
         self, space: UUID, user: UUID, connection_id: UUID
-    ) -> tuple[dict[str, object], UUID]:
+    ) -> OAuthAttempt:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
-            row = await work.connection.fetchrow(
-                """SELECT oauth,credential_scope,url FROM tool_connections
-                    WHERE id=$1 AND auth_kind='oauth'""",
-                connection_id,
+            row = await _oauth_context(work, space, user, connection_id, lock=False)
+            return _oauth_attempt(row, user)
+
+    async def validate_oauth_attempt(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        state_hash: str,
+        attempt: OAuthAttempt,
+    ) -> bool:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            try:
+                row = await _oauth_context(work, space, user, connection_id, lock=False)
+            except (LookupError, PermissionError):
+                return False
+            if not _oauth_attempt_matches(row, user, attempt):
+                return False
+            return bool(
+                await work.connection.fetchval(
+                    """SELECT true FROM oauth_flows
+                        WHERE state_hash=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+                          AND expires_at>now()""",
+                    state_hash,
+                    connection_id,
+                    user,
+                )
             )
-            if row is None:
-                raise LookupError("OAuth connection not found.")
-            oauth = row["oauth"]
-            if isinstance(oauth, str):
-                oauth = json.loads(oauth)
-            config = dict(oauth) if isinstance(oauth, dict) else {}
-            config["resource"] = row["url"]
-            audience = _SHARED if row["credential_scope"] == "space" else user
-            return config, audience
 
     async def store_oauth_client(
         self,
@@ -504,8 +532,12 @@ class McpConnections:
         connection_id: UUID,
         config: dict[str, object],
         client_secret: str | None,
-    ) -> None:
+        attempt: OAuthAttempt,
+    ) -> OAuthAttempt:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await _oauth_context(work, space, user, connection_id, lock=True)
+            if not _oauth_attempt_matches(row, user, attempt):
+                raise PermissionError("The OAuth connection changed during sign-in.")
             if client_secret is not None:
                 config["clientSecretId"] = str(
                     await self._vault.store(work, space, user, "oauth_client_secret", client_secret)
@@ -517,7 +549,27 @@ class McpConnections:
             )
             if changed == "UPDATE 0":
                 raise LookupError("OAuth connection not found.")
+            updated = await _oauth_context(work, space, user, connection_id, lock=False)
             await work.commit()
+            return _oauth_attempt(updated, user)
+
+    async def reveal_oauth_sign_in_client_secret(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        secret_id: UUID,
+        attempt: OAuthAttempt,
+    ) -> str:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await _oauth_context(work, space, user, connection_id, lock=False)
+            if attempt.config.get("clientSecretId") != str(secret_id) or not _oauth_attempt_matches(
+                row, user, attempt
+            ):
+                raise PermissionError("The OAuth connection changed during sign-in.")
+            return await self._vault.reveal(
+                work, space, secret_id, "oauth_client_secret", audience=_SHARED
+            )
 
     async def store_oauth_tokens(
         self,
@@ -526,9 +578,31 @@ class McpConnections:
         connection_id: UUID,
         audience: UUID,
         tokens: dict[str, object],
-    ) -> None:
+        *,
+        state_hash: str | None = None,
+        attempt: OAuthAttempt | None = None,
+    ) -> bool:
         expires_at = _token_expiry(tokens)
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            if attempt is not None:
+                try:
+                    row = await _oauth_context(work, space, user, connection_id, lock=True)
+                except (LookupError, PermissionError):
+                    return False
+                if (
+                    state_hash is None
+                    or audience != attempt.audience
+                    or not _oauth_attempt_matches(row, user, attempt)
+                    or not await work.connection.fetchval(
+                        """DELETE FROM oauth_flows
+                            WHERE state_hash=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+                              AND expires_at>now() RETURNING true""",
+                        state_hash,
+                        connection_id,
+                        user,
+                    )
+                ):
+                    return False
             old = await work.connection.fetchrow(
                 """SELECT id,secret_id FROM tool_connection_credentials
                     WHERE tool_connection_id=$1 AND audience_user_id=$2 FOR UPDATE""",
@@ -567,6 +641,7 @@ class McpConnections:
                 )
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", old["secret_id"])
             await work.commit()
+            return True
 
     async def rotate_oauth_tokens(
         self,
@@ -649,13 +724,21 @@ class McpConnections:
         user: UUID,
         connection_id: UUID,
         state_hash: str,
-    ) -> None:
+        attempt: OAuthAttempt | None = None,
+    ) -> OAuthAttempt:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            row = await _oauth_context(work, space, user, connection_id, lock=True)
+            if attempt is not None and not _oauth_attempt_matches(row, user, attempt):
+                raise PermissionError("The OAuth connection changed during sign-in.")
             await work.connection.execute(
                 "DELETE FROM oauth_flows WHERE tool_connection_id=$1 AND audience_user_id=$2",
                 connection_id,
                 user,
             )
+            if _oauth_audience(row, user) == _SHARED:
+                await work.connection.execute(
+                    "UPDATE tool_connections SET oauth=oauth WHERE id=$1", connection_id
+                )
             await work.connection.execute(
                 """INSERT INTO oauth_flows
                    (state_hash,space_id,audience_user_id,tool_connection_id,expires_at)
@@ -665,7 +748,9 @@ class McpConnections:
                 user,
                 connection_id,
             )
+            updated = await _oauth_context(work, space, user, connection_id, lock=False)
             await work.commit()
+            return _oauth_attempt(updated, user)
 
     async def take_oauth_flow(
         self, space: UUID, user: UUID, connection_id: UUID, state_hash: str
@@ -823,6 +908,80 @@ class McpConnections:
             )
             await work.commit()
             return added, changed, missing, reviews
+
+
+async def _oauth_context(
+    work: TenantWork,
+    space: UUID,
+    user: UUID,
+    connection_id: UUID,
+    *,
+    lock: bool,
+) -> asyncpg.Record:
+    role = await work.connection.fetchval(
+        "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2 FOR SHARE", space, user
+    )
+    if role is None:
+        raise PermissionError("This membership is no longer available.")
+    query = (
+        """SELECT xmin::text generation,oauth,credential_scope,url
+             FROM tool_connections
+            WHERE id=$1 AND auth_kind='oauth' AND status<>'disabled'
+            FOR UPDATE"""
+        if lock
+        else """SELECT xmin::text generation,oauth,credential_scope,url
+                  FROM tool_connections
+                 WHERE id=$1 AND auth_kind='oauth' AND status<>'disabled'"""
+    )
+    row = await work.connection.fetchrow(query, connection_id)
+    if row is None:
+        raise LookupError("OAuth connection not found.")
+    if row["credential_scope"] == "space" and role not in {"owner", "admin"}:
+        raise PermissionError("Only a space administrator can change shared credentials.")
+    return row
+
+
+def _oauth_audience(row: asyncpg.Record, user: UUID) -> UUID:
+    return _SHARED if row["credential_scope"] == "space" else user
+
+
+def _oauth_configuration_hash(row: asyncpg.Record) -> str:
+    oauth = row["oauth"]
+    if isinstance(oauth, str):
+        oauth = json.loads(oauth)
+    canonical = json.dumps(
+        {
+            "credentialScope": row["credential_scope"],
+            "oauth": oauth if isinstance(oauth, dict) else {},
+            "resource": row["url"],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _oauth_attempt(row: asyncpg.Record, user: UUID) -> OAuthAttempt:
+    oauth = row["oauth"]
+    if isinstance(oauth, str):
+        oauth = json.loads(oauth)
+    config = dict(oauth) if isinstance(oauth, dict) else {}
+    config["resource"] = row["url"]
+    return OAuthAttempt(
+        config,
+        _oauth_audience(row, user),
+        str(row["generation"]),
+        _oauth_configuration_hash(row),
+    )
+
+
+def _oauth_attempt_matches(row: asyncpg.Record, user: UUID, attempt: OAuthAttempt) -> bool:
+    audience = _oauth_audience(row, user)
+    return (
+        audience == attempt.audience
+        and _oauth_configuration_hash(row) == attempt.configuration_hash
+        and (audience != _SHARED or str(row["generation"]) == attempt.generation)
+    )
 
 
 def _validate(

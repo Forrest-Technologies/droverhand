@@ -25,7 +25,7 @@ from drover.mcp.oauth import (
     exchange_code,
     register_client,
 )
-from drover.mcp.service import ConnectionBody, McpConnections, McpRefresh
+from drover.mcp.service import ConnectionBody, McpConnections, McpRefresh, OAuthAttempt
 from drover.policy import Policy
 from drover.spaces import require_space
 from drover.vault import Vault
@@ -64,6 +64,7 @@ class _Pending:
     user: UUID
     connection: UUID
     audience: UUID
+    attempt: OAuthAttempt
     metadata: OAuthMetadata
     client_id: str
     client_secret: str | None
@@ -228,14 +229,17 @@ def mcp_routes(
 
     @router.delete("/{connection_id}/sign-in", status_code=204)
     async def sign_out(request: Request, space_id: UUID, connection_id: UUID) -> None:
-        user, role = await member(request, space_id)
-        status = await service.sign_in_status(space_id, user, connection_id)
-        if status is None:
-            raise Problem(404)
-        if status[0] == "space" and role not in ("owner", "admin"):
-            raise Problem(403)
-        if not await service.sign_out(space_id, user, connection_id):
-            raise Problem(404)
+        try:
+            user, role = await member(request, space_id)
+            status = await service.sign_in_status(space_id, user, connection_id)
+            if status is None:
+                raise Problem(404)
+            if status[0] == "space" and role not in ("owner", "admin"):
+                raise Problem(403)
+            if not await service.sign_out(space_id, user, connection_id):
+                raise Problem(404)
+        except PermissionError as failure:
+            raise Problem(403) from failure
 
     @router.post("/{connection_id}/sign-in")
     async def begin_sign_in(
@@ -247,7 +251,8 @@ def mcp_routes(
         await purge_expired()
         user, role = await member(request, space_id)
         try:
-            config, audience = await service.oauth_configuration(space_id, user, connection_id)
+            attempt_context = await service.oauth_configuration(space_id, user, connection_id)
+            config, audience = attempt_context.config, attempt_context.audience
             if audience.int == 0 and role not in ("owner", "admin"):
                 raise Problem(403)
             if public_origin is None:
@@ -274,16 +279,27 @@ def mcp_routes(
                 )
                 client_id, client_secret = registered.client_id, registered.client_secret
                 config.update({"clientId": client_id, "issuer": metadata.issuer})
-                await service.store_oauth_client(
-                    space_id, user, connection_id, config, client_secret
+                attempt_context = await service.store_oauth_client(
+                    space_id,
+                    user,
+                    connection_id,
+                    config,
+                    client_secret,
+                    attempt_context,
                 )
             elif isinstance(config.get("clientSecretId"), str):
-                client_secret = await service.reveal_oauth_client_secret(
-                    space_id, user, UUID(str(config["clientSecretId"]))
+                client_secret = await service.reveal_oauth_sign_in_client_secret(
+                    space_id,
+                    user,
+                    connection_id,
+                    UUID(str(config["clientSecretId"])),
+                    attempt_context,
                 )
             attempt = begin_oauth(metadata, client_id=client_id, redirect_uri=redirect_uri)
             state_hash = hashlib.sha256(attempt.state.encode()).hexdigest()
-            await service.put_oauth_flow(space_id, user, connection_id, state_hash)
+            attempt_context = await service.put_oauth_flow(
+                space_id, user, connection_id, state_hash, attempt_context
+            )
             account = (user, connection_id)
             if (earlier := by_account.pop(account, None)) is not None:
                 pending.pop(earlier, None)
@@ -294,6 +310,7 @@ def mcp_routes(
                 user,
                 connection_id,
                 audience,
+                attempt_context,
                 metadata,
                 client_id,
                 client_secret,
@@ -309,6 +326,8 @@ def mcp_routes(
             }
         except LookupError as failure:
             raise Problem(404) from failure
+        except PermissionError as failure:
+            raise Problem(403) from failure
         except Problem:
             raise
         except (ValueError, TypeError, OSError):
@@ -391,7 +410,13 @@ def mcp_routes(
             or error is not None
             or not code
             or issuer not in (None, flow.metadata.issuer)
-            or not await service.take_oauth_flow(flow.space, flow.user, flow.connection, state_hash)
+            or not await service.validate_oauth_attempt(
+                flow.space,
+                flow.user,
+                flow.connection,
+                state_hash,
+                flow.attempt,
+            )
         ):
             return False
         try:
@@ -404,9 +429,17 @@ def mcp_routes(
                 verifier=flow.verifier,
                 allow_private_network=await service.private_allowed(flow.space, flow.user),
             )
-            await service.store_oauth_tokens(
-                flow.space, flow.user, flow.connection, flow.audience, tokens
+            stored = await service.store_oauth_tokens(
+                flow.space,
+                flow.user,
+                flow.connection,
+                flow.audience,
+                tokens,
+                state_hash=state_hash,
+                attempt=flow.attempt,
             )
+            if not stored:
+                return False
             await service.refresh(flow.space, flow.user, flow.connection)
             return True
         except (ValueError, TypeError, OSError):
