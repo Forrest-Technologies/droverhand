@@ -125,7 +125,7 @@ def create_app(
         yield
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, redirect_slashes=False)
-    files = file_settings or FileSettings.from_environment()
+    files = (file_settings or FileSettings.from_environment()).constrained(policy)
     grants = PreviewGrants()
     app.add_middleware(
         Boundary,

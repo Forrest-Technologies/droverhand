@@ -46,6 +46,10 @@ _RULES = {
     r.name: r for r in map(Rule.model_validate, json.loads((_ROOT / "policy.json").read_bytes()))
 }
 _ACTIVE = {
+    "MaxDocumentPages",
+    "MaxSpaceFileMegabytes",
+    "MaxFilesPerMessage",
+    "MaxFileBytes",
     "AllowMemoryService",
     "SpaceAdminsSeeServerStatus",
     "AllowPrivateAddresses",

@@ -13,6 +13,7 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.files.inspection import FileFacts, clean_name, inspect
+from drover.files.reading import extract
 from drover.files.settings import FileSettings
 from drover.files.storage import (
     FileTooLargeError,
@@ -243,17 +244,31 @@ class Files:
             saved = await self.store.save(self.space, key, chunks, self.settings.max_file_bytes)
         except FileTooLargeError:
             return UploadResult(problem="too_large")
-        facts = inspect(saved.head, clean_name(name))
-        if owner_kind == "thread":
-            async with self.scope.begin() as work:
-                abilities = await _abilities(work.connection, owner, self.settings)
-            if abilities is None:
-                await asyncio.to_thread(self.store.delete, self.space, key)
-                return UploadResult(problem="not_found")
-            if refusal := _refusal(facts.kind, abilities):
-                await asyncio.to_thread(self.store.delete, self.space, key)
-                return UploadResult(problem=refusal)
         try:
+            facts = inspect(saved.head, clean_name(name))
+            vision = False
+            if owner_kind == "thread":
+                async with self.scope.begin() as work:
+                    abilities = await _abilities(work.connection, owner, self.settings)
+                if abilities is None:
+                    await asyncio.to_thread(self.store.delete, self.space, key)
+                    return UploadResult(problem="not_found")
+                if refusal := _refusal(facts.kind, abilities):
+                    await asyncio.to_thread(self.store.delete, self.space, key)
+                    return UploadResult(problem=refusal)
+                vision = abilities.model_reads_images
+            note = None
+            if facts.kind == "document" and owner_kind in {"thread", "project"}:
+                path = self.store.path(self.space, key)
+                if path is None:
+                    raise FileNotFoundError
+                reading = await extract(
+                    path,
+                    facts.content_type,
+                    self.settings.max_file_bytes,
+                    self.settings.max_document_pages,
+                )
+                note = reading.note(vision)
             stored = await self._keep(
                 file_id,
                 key,
@@ -263,6 +278,7 @@ class Files:
                 owner_kind,
                 owner,
                 created_by_bot,
+                note,
             )
         except BaseException:
             await asyncio.to_thread(self.store.delete, self.space, key)
@@ -288,6 +304,7 @@ class Files:
         owner_kind: str,
         owner: UUID,
         created_by_bot: UUID | None,
+        note: str | None,
     ) -> StoredFile | bool | str | None:
         async with self.scope.begin() as work:
             db = work.connection
@@ -339,7 +356,7 @@ class Files:
                 return False
             row = await db.fetchrow(
                 f"""INSERT INTO files({_FILE_COLUMNS}) VALUES (
-                   $1,$2,$3,$4,$5,$6,$15,NULL,$7,$8,$9,$10,$11,$16,$12,$13,$14,NULL,now())
+                   $1,$2,$3,$4,$5,$6,$15,NULL,$7,$8,$9,$10,$11,$16,$12,$13,$14,$17,now())
                    RETURNING {_FILE_COLUMNS}""",  # noqa: S608 - fixed column declarations.
                 file_id,
                 self.space,
@@ -359,6 +376,7 @@ class Files:
                 facts.preview,
                 owner if owner_kind == "bot" else None,
                 created_by_bot,
+                note,
             )
             if row is None:
                 raise RuntimeError("The stored file row was not returned.")

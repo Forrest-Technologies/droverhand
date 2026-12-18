@@ -57,11 +57,20 @@ class Documents:
 
 
 async def _parse(content: bytes) -> dict[str, object]:
+    result = await isolated(content)
+    if set(result) not in ({"pages"}, {"refusal"}):
+        raise ValueError
+    return result
+
+
+async def isolated(content: bytes, *arguments: str) -> dict[str, object]:
+    worker = "reading_worker.py" if arguments else "pdf_worker.py"
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
         "-B",
-        str(Path(__file__).with_name("pdf_worker.py")),
+        str(Path(__file__).with_name(worker)),
+        *arguments,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -72,8 +81,8 @@ async def _parse(content: bytes) -> dict[str, object]:
         if process.returncode or len(output) > 14 * 1024 * 1024:
             raise ValueError
         result = json.loads(output)
-        if not isinstance(result, dict) or set(result) not in ({"pages"}, {"refusal"}):
-            raise ValueError
+        if not isinstance(result, dict):
+            raise OSError("Invalid parser reply")
         return result
     finally:
         if process.returncode is None:
