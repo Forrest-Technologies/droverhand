@@ -1,0 +1,223 @@
+DroverHand Android React host — draft third-party notices
+Audit inventory for #1836. Not packaged into an APK. Not a distribution.
+No component below is approved by this file.
+
+This draft lists the release runtime of client/android as resolved on
+2026-12-18. A later candidate must regenerate the inventory. Copyright
+notices below are the notices required if a reviewed distribution later
+ships the matching artifact.
+
+================================================================
+1. Maven artifacts whose POM license is Apache-2.0, MIT, or BSD
+================================================================
+
+POM names are recorded in release-pom-licenses.tsv. AndroidX AARs that
+carry META-INF LICENSE.txt files use the Apache License 2.0.
+
+Apache-2.0 components include the AndroidX, Kotlin, OkHttp, Okio,
+fbjni, SoLoader, JSpecify, JetBrains annotations, Guava
+ListenableFuture, jsr305 (POM), and javax.inject artifacts on
+release-runtime-classpath.txt.
+
+MIT components include:
+  com.facebook.react:react-android:0.88.2
+  com.facebook.hermes:hermes-android:260318099.0.5
+  com.facebook.fresco:*:3.7.0
+  com.facebook.infer.annotation:infer-annotation:0.18.0
+  com.facebook.yoga:proguard-annotations:1.19.0
+
+React Native 0.88.2 and Hermes 260318099.0.5 declare:
+
+  MIT License
+
+  Copyright (c) Meta Platforms, Inc. and affiliates.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Fresco 3.7.0 declares the same MIT terms, Copyright (c) Meta Platforms,
+Inc. and affiliates.
+
+The MIT and Apache POM licenses do not cover the native and data files
+in sections 2 through 5.
+
+================================================================
+2. Bolts Tasks 1.4.0 — BSD copyright license plus PATENTS v2
+================================================================
+
+Artifact: com.parse.bolts:bolts-tasks:1.4.0
+SHA-256: 9bc51e3eca853a9df2fbac62c2317db2c9ea619b95b5531c30440243daaccee2
+Brought in by Fresco 3.7.0. Present in the unsigned release APK.
+The Maven JAR contains neither LICENSE nor PATENTS. The texts below
+are from the BoltsFramework/Bolts-Android 1.4.0 tag.
+
+Pending maintainer review. PATENTS v2 is not on licenses/allowed.json.
+
+----- LICENSE (1.4.0 tag) -----
+
+BSD License
+
+For Bolts software
+
+Copyright (c) 2013-present, Facebook, Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+ list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+ this list of conditions and the following disclaimer in the documentation
+ and/or other materials provided with the distribution.
+
+ * Neither the name Facebook nor the names of its contributors may be used to
+ endorse or promote products derived from this software without specific
+ prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+----- PATENTS (1.4.0 tag) -----
+
+Additional Grant of Patent Rights Version 2
+
+"Software" means the Bolts software distributed by Facebook, Inc.
+
+Facebook, Inc. ("Facebook") hereby grants to each recipient of the Software
+("you") a perpetual, worldwide, royalty-free, non-exclusive, irrevocable
+(subject to the termination provision below) license under any Necessary
+Claims, to make, have made, use, sell, offer to sell, import, and otherwise
+transfer the Software. For avoidance of doubt, no license is granted under
+Facebook's rights in any patent claims that are infringed by (i) modifications
+to the Software made by you or any third party or (ii) the Software in
+combination with any software or other technology.
+
+The license granted hereunder will terminate, automatically and without notice,
+if you (or any of your subsidiaries, corporate affiliates or agents) initiate
+directly or indirectly, or take a direct financial interest in, any Patent
+Assertion: (i) against Facebook or any of its subsidiaries or corporate
+affiliates, (ii) against any party if such Patent Assertion arises in whole or
+in part from any software, technology, product or service of Facebook or any of
+its subsidiaries or corporate affiliates, or (iii) against any party relating
+to the Software. Notwithstanding the foregoing, if Facebook or any of its
+subsidiaries or corporate affiliates files a lawsuit alleging patent
+infringement against you in the first instance, and you respond by filing a
+patent infringement counterclaim in that lawsuit against that party that is
+unrelated to the Software, the license granted hereunder will not terminate
+under section (i) of this paragraph due to such counterclaim.
+
+A "Necessary Claim" is a claim of a patent owned by Facebook that is
+necessarily infringed by the Software standing alone.
+
+A "Patent Assertion" is any lawsuit or other action alleging direct, indirect,
+or contributory infringement or inducement to infringe any patent, including a
+cross-claim or counterclaim.
+
+================================================================
+3. OkHttp 4.9.2 Public Suffix List — MPL-2.0 data
+================================================================
+
+Artifact: com.squareup.okhttp3:okhttp:4.9.2
+SHA-256: 3b2ee1b768c1df28c30d2fe6b38dda4d2c519210e30ca3d27950618c563c92de
+The JAR and the unsigned release APK contain:
+  okhttp3/internal/publicsuffix/publicsuffixes.gz
+  okhttp3/internal/publicsuffix/NOTICE
+
+The OkHttp POM reports Apache-2.0. The bundled NOTICE says:
+
+  Note that publicsuffixes.gz is compiled from The Public Suffix List:
+  https://publicsuffix.org/list/public_suffix_list.dat
+
+  It is subject to the terms of the Mozilla Public License, v. 2.0:
+  https://mozilla.org/MPL/2.0/
+
+MPL-2.0 is not on licenses/allowed.json. Pending maintainer review.
+
+================================================================
+4. Native libraries inside the React Native and Hermes release AARs
+================================================================
+
+These components are compiled into the JNI libraries listed in
+native-arm64.sha256. The react-android and hermes-android AARs ship no
+LICENSE or NOTICE files. Each item is pending review unless its terms
+are already on the allowlist and a notice is preserved.
+
+Hermes 260318099.0.5 / libhermesvm.so
+  - Hermes engine: MIT, Meta Platforms, Inc. and affiliates
+  - Boost 1.86.0 Context, exported as hoost_*: Boost Software License 1.0
+    https://www.boost.org/LICENSE_1_0.txt
+  - LLVH Support (LLVM fork): Apache License 2.0 with LLVM Exceptions
+    Source: facebook/hermes tag hermes-v260318099.0.5 external/llvh/LICENSE.txt
+  - Dragonbox: Apache-2.0 WITH LLVM-exception or Boost Software License 1.0
+  - dtoa.c and g_fmt.c: Lucent permissive terms; keep both notices
+  - ZIP / miniz: source paths present in the unstripped library; confirm
+    with a link map before treating ZIP as shipped or absent
+
+React Native 0.88.2 / libreactnative.so, libjsi.so, libhermestooling.so
+  - Folly: Apache-2.0
+  - glog: BSD-style Google terms
+  - double-conversion: BSD-3-Clause
+  - Yoga: MIT
+  - fmt headers: MIT, confirm the vendored LICENSE in the 0.88.2 Android tree
+  - Boost 1.83.0 headers: Boost Software License 1.0
+
+fbjni 0.7.0 / libfbjni.so: Apache-2.0
+Android NDK libc++ / libc++_shared.so: Apache-2.0 with LLVM Exceptions
+
+================================================================
+5. Fresco native codecs
+================================================================
+
+libnative-imagetranscoder.so contains libjpeg-turbo 2.1.5.1
+(build 20240418) and the string:
+
+  Copyright (C) @COPYRIGHT_YEAR@ The libjpeg-turbo Project and many others
+
+libjpeg-turbo uses a BSD-style license plus the Independent JPEG Group
+license. IJG is not on licenses/allowed.json. Pending review.
+
+libimagepipeline.so and libnative-filters.so ship in the APK. This audit
+did not find libpng, giflib, or libwebp version strings in those two
+libraries.
+
+================================================================
+6. JavaScript bundle
+================================================================
+
+The Android Metro release bundle checks reachable npm packages against
+licenses/allowed.json. The audit bundle of index.android.js reported 17
+runtime packages. That check does not replace the native inventory.
+
+================================================================
+7. What a later distribution still needs
+================================================================
+
+- Maintainer decisions on every pending item in RELEASE-REVIEW.md
+- Notices packaged with the APK or shown in the app
+- A release application id, signing, and a working assembleRelease
+- A regenerated inventory after any React Native, Hermes, Fresco, or
+  OkHttp change
