@@ -721,9 +721,7 @@ def _sentence_cut(window: str) -> int:
         character = window[index]
         if character in "\n。！？":
             return index + 1
-        if character in ".!?" and (
-            index == len(window) - 1 or window[index + 1].isspace()
-        ):
+        if character in ".!?" and (index == len(window) - 1 or window[index + 1].isspace()):
             return index + 1
     return 0
 
