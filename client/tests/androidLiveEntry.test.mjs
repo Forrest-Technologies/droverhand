@@ -73,7 +73,7 @@ test('live entry uses the shared client and does not fall back to the sample fix
     assert.equal(themes[0].id, 'daybreak')
     assert.equal(themes[0].variants[0].light.light, true)
     assert.equal(themes[0].variants[0].dark.light, false)
-    await assert.rejects(() => transport('attach', { space: 's', account: 'a' }), /no HTTP mapping for 'attach'/)
+    await assert.rejects(() => transport('attach', { space: 's', account: 'a' }), /Sign in before continuing/)
     assert.equal(fetched, 0)
     assert.equal(picked, 0)
 })

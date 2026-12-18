@@ -38,5 +38,6 @@ The shared-client smoke against a disposable server is separate: see [integratio
 | #1844 | Apple and browser host replacement | Requires transport parity |
 | #1850 | Apple development host without a managed runtime | Shared client; live HTTP from #1851 |
 | #1845 | Editor design, navigation and shared tokens | Consult #1841 before finalizing controls |
+| #1849 | Shared chat attachments on the v1 file API | [attachments.md](attachments.md); uses `session.authorize` from #1839 |
 
 Keep server-side policy and the existing release path intact. See [ADR 0053](../docs/adr/0053-shared-react-client.md).
