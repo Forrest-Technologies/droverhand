@@ -11,12 +11,16 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 import java.io.File
+import java.util.Properties
 import javax.inject.Inject
 import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
     alias(libs.plugins.android.application)
 }
+
+val debugApplicationId = "com.forresttechnologies.drover.client.dev"
+val releaseApplicationId = "ai.droverhand.client"
 
 val useMetroDevServer = providers.gradleProperty("drover.useMetro")
     .map { it.equals("true", ignoreCase = true) }
@@ -25,6 +29,83 @@ val useMetroDevServer = providers.gradleProperty("drover.useMetro")
 val liveTransport = providers.gradleProperty("drover.liveTransport")
     .map { it.equals("true", ignoreCase = true) }
     .orElse(false)
+
+val droverVersionCode = providers.gradleProperty("drover.versionCode").orElse("1").map { raw ->
+    val value = raw.trim().toIntOrNull()
+        ?: throw GradleException("drover.versionCode must be an integer.")
+    if (value < 1) {
+        throw GradleException("drover.versionCode must be a positive integer.")
+    }
+    value
+}
+
+val droverVersionName = providers.gradleProperty("drover.versionName").orElse("0.1.0-react-dev").map { raw ->
+    val value = raw.trim()
+    if (value.isEmpty()) {
+        throw GradleException("drover.versionName must not be blank.")
+    }
+    value
+}
+
+data class UploadSigning(
+    val storeFile: File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+    val storeType: String,
+)
+
+fun firstNonBlank(vararg values: String?): String? =
+    values.firstOrNull { !it.isNullOrBlank() }?.trim()
+
+fun loadKeystoreProperties(): Map<String, String> {
+    val file = rootProject.file("keystore.properties")
+    if (!file.isFile) {
+        return emptyMap()
+    }
+    val loaded = Properties()
+    file.inputStream().use { loaded.load(it) }
+    return loaded.entries.associate { it.key.toString() to it.value.toString() }
+}
+
+fun resolveUploadSigning(): UploadSigning? {
+    val fileProperties = loadKeystoreProperties()
+    fun setting(propertyName: String, envName: String): String? = firstNonBlank(
+        providers.gradleProperty(propertyName).orNull,
+        providers.environmentVariable(envName).orNull,
+        fileProperties[propertyName],
+    )
+
+    val storeFilePath = setting("drover.upload.storeFile", "DROVER_UPLOAD_STORE_FILE")
+    val storePassword = setting("drover.upload.storePassword", "DROVER_UPLOAD_STORE_PASSWORD")
+    val keyAlias = setting("drover.upload.keyAlias", "DROVER_UPLOAD_KEY_ALIAS")
+    val keyPassword = setting("drover.upload.keyPassword", "DROVER_UPLOAD_KEY_PASSWORD")
+    val storeType = setting("drover.upload.storeType", "DROVER_UPLOAD_STORE_TYPE") ?: "PKCS12"
+    val supplied = listOf(storeFilePath, storePassword, keyAlias, keyPassword)
+    if (supplied.all { it == null }) {
+        return null
+    }
+    if (supplied.any { it == null }) {
+        throw GradleException(
+            "Upload signing is incomplete. Set drover.upload.storeFile, drover.upload.storePassword, " +
+                "drover.upload.keyAlias, and drover.upload.keyPassword together, or omit all of them " +
+                "for an unsigned release bundle.",
+        )
+    }
+    val storeFile = rootProject.file(storeFilePath!!)
+    if (!storeFile.isFile) {
+        throw GradleException("Upload keystore was not found at the configured path.")
+    }
+    return UploadSigning(
+        storeFile = storeFile,
+        storePassword = storePassword!!,
+        keyAlias = keyAlias!!,
+        keyPassword = keyPassword!!,
+        storeType = storeType,
+    )
+}
+
+val uploadSigning = resolveUploadSigning()
 
 abstract class BundleAndroidJsTask @Inject constructor(
     private val execOperations: ExecOperations,
@@ -66,30 +147,21 @@ abstract class BundleAndroidJsTask @Inject constructor(
 }
 
 val clientRootDir = rootProject.projectDir.parentFile
-val generatedJsAssetsDir = layout.buildDirectory.dir("generated/drover-js-assets")
-
-val bundleAndroidFixtureJs = tasks.register<BundleAndroidJsTask>("bundleAndroidFixtureJs") {
-    group = "drover"
-    description = "Bundles client/index.android.js with Metro and checks JS licenses against licenses/allowed.json."
-    entryFile.set("index.android.js")
-    bundleScript.set(File(clientRootDir, "bundle.cjs"))
-    sourceFiles.from(
-        fileTree(clientRootDir) {
-            include(
-                "index.android.js",
-                "babel.config.js",
-                "package.json",
-                "package-lock.json",
-                "src/**/*.ts",
-                "src/**/*.tsx",
-                "assets/**/*.json",
-            )
-            exclude("node_modules/**", "dist/**", "android/**")
-        },
-        File(clientRootDir.parentFile, "licenses/allowed.json"),
-    )
-    outputAssetsDir.set(generatedJsAssetsDir)
-}
+val androidJsSources = files(
+    fileTree(clientRootDir) {
+        include(
+            "index.android.js",
+            "babel.config.js",
+            "package.json",
+            "package-lock.json",
+            "src/**/*.ts",
+            "src/**/*.tsx",
+            "assets/**/*.json",
+        )
+        exclude("node_modules/**", "dist/**", "android/**")
+    },
+    File(clientRootDir.parentFile, "licenses/allowed.json"),
+)
 
 android {
     namespace = "com.forresttechnologies.drover.react"
@@ -97,11 +169,11 @@ android {
     buildToolsVersion = libs.versions.buildTools.get()
 
     defaultConfig {
-        applicationId = "com.forresttechnologies.drover.client.dev"
+        applicationId = debugApplicationId
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0-react-dev"
+        versionCode = droverVersionCode.get()
+        versionName = droverVersionName.get()
 
         buildConfigField("boolean", "USE_METRO_DEV_SERVER", useMetroDevServer.get().toString())
         buildConfigField("boolean", "LIVE_TRANSPORT", liveTransport.get().toString())
@@ -112,12 +184,37 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        if (uploadSigning != null) {
+            create("upload") {
+                storeFile = uploadSigning.storeFile
+                storePassword = uploadSigning.storePassword
+                keyAlias = uploadSigning.keyAlias
+                keyPassword = uploadSigning.keyPassword
+                storeType = uploadSigning.storeType
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
         }
         release {
             isMinifyEnabled = false
+            isDebuggable = false
+            // Play / private internal testing always talks to a live server.
+            // Debug keeps the labeled sample unless -Pdrover.liveTransport=true.
+            buildConfigField("boolean", "USE_METRO_DEV_SERVER", "false")
+            buildConfigField("boolean", "LIVE_TRANSPORT", "true")
+            buildConfigField("boolean", "FIXTURE_TRANSPORT_ENABLED", "false")
+            // AGP signs release with the debug key unless this is set. Unsigned
+            // checks stay unsigned; a configured upload key is the only other path.
+            signingConfig = if (uploadSigning != null) {
+                signingConfigs.getByName("upload")
+            } else {
+                null
+            }
         }
     }
 
@@ -129,7 +226,6 @@ android {
     sourceSets {
         getByName("main") {
             res.directories.add("../../../assets/brandkit/03-platforms/android/res")
-            assets.directories.add(generatedJsAssetsDir.get().asFile.absolutePath)
         }
     }
 
@@ -163,10 +259,22 @@ android {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
-        val capName = variant.name.replaceFirstChar { it.uppercaseChar() }
-        tasks.matching { it.name == "merge${capName}Assets" || it.name == "generate${capName}Assets" }.configureEach {
-            dependsOn(bundleAndroidFixtureJs)
+        if (variant.buildType == "release") {
+            variant.applicationId.set(releaseApplicationId)
         }
+        val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+        val bundleTask = tasks.register<BundleAndroidJsTask>("bundle${variantName}AndroidJs") {
+            group = "drover"
+            description = "Bundles client/index.android.js for the ${variant.name} variant and checks JS licenses against licenses/allowed.json."
+            entryFile.set("index.android.js")
+            bundleScript.set(File(clientRootDir, "bundle.cjs"))
+            sourceFiles.from(androidJsSources)
+            outputAssetsDir.set(layout.buildDirectory.dir("generated/drover-js-assets/${variant.name}"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            bundleTask,
+            BundleAndroidJsTask::outputAssetsDir,
+        )
     }
 }
 
