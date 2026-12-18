@@ -15,6 +15,7 @@ from drover.data import DatabasePool, inspect_database_role, require_safe_runtim
 from drover.policy import Policy
 from drover.schema import initialize
 from drover.vault import Vault
+from drover.worker.host import serve
 from drover.worker.runtime import Runtime
 
 
@@ -35,7 +36,7 @@ async def run() -> int:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
         if args.worker:
-            await Runtime(pool, Vault.load(), policy).serve()
+            await serve(Runtime(pool, Vault.load(), policy))
             return 0
         accounts = Accounts(pool)
         if args.reset_password:

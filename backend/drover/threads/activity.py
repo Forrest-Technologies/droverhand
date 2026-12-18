@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query, Request
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantWork
 from drover.http import Problem
+from drover.policy import Policy
 from drover.runs.contracts import RunEvent, UserSignal
 from drover.runs.signals import publish_user_signal
 from drover.spaces import require_space
@@ -156,7 +157,7 @@ async def context(service: Threads, thread: UUID, *, clear: bool) -> dict[str, o
     return results[0]
 
 
-def activity_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+def activity_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/threads/{thread_id:uuid}")
     path = "/messages/{message_id:uuid}/reactions"
 
@@ -198,16 +199,17 @@ def activity_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         threads = await service(request, space_id)
         async with threads.scope.begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT summary,summary_through_position,summary_updated_at FROM threads WHERE id=$1",
+                "SELECT is_main,summary,summary_through_position,summary_updated_at FROM threads WHERE id=$1",
                 thread_id,
             )
             if not row:
                 raise Problem(404)
+            has_summary = row["is_main"] and row["summary"] is not None
             return {
-                "text": row["summary"],
-                "messagesCovered": row["summary_through_position"] or 0,
-                "updatedAt": row["summary_updated_at"],
-                "serverWrites": True,
+                "text": row["summary"] if has_summary else None,
+                "messagesCovered": (row["summary_through_position"] or 0) if has_summary else 0,
+                "updatedAt": row["summary_updated_at"] if has_summary else None,
+                "serverWrites": policy.enabled("AllowConversationSummaries"),
             }
 
     @router.get("/messages/page")

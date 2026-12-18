@@ -33,6 +33,7 @@ from drover.policy import DEFAULT, Policy
 from drover.projects import project_routes
 from drover.runs.routes import run_routes
 from drover.runs.usage import usage_routes
+from drover.sandbox_secrets import sandbox_secret_routes
 from drover.schema import MIGRATION_IDS
 from drover.signins import signin_routes
 from drover.spaces import space_routes
@@ -87,7 +88,7 @@ def create_app(
     auth = Authentication(Accounts(pool), tickets)
     app.include_router(account_routes(auth, setup_code, policy))
     app.include_router(space_routes(auth, pool))
-    app.include_router(thread_routes(auth, pool, files))
+    app.include_router(thread_routes(auth, pool, files, policy))
     app.include_router(run_routes(auth, pool))
     app.include_router(command_routes(auth, pool))
     app.include_router(model_routes(auth, pool, vault, policy))
@@ -96,7 +97,9 @@ def create_app(
     app.include_router(discovery_routes(auth, pool, vault, policy))
     app.include_router(bot_routes(auth, pool))
     app.include_router(project_routes(auth, pool, files))
-    app.include_router(activity_routes(auth, pool))
+    app.include_router(activity_routes(auth, pool, policy))
+    if vault is not None:
+        app.include_router(sandbox_secret_routes(auth, pool, vault, policy))
     app.include_router(file_routes(auth, pool, files, grants))
     app.include_router(preview_routes(pool, files, grants))
     app.include_router(memory_routes(auth, pool, tickets, policy))

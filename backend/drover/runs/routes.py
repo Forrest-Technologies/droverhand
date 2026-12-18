@@ -122,8 +122,8 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
 
     @router.get("/runs/{run_id}", response_model=RunSummary)
     async def get_run(request: Request, space_id: UUID, run_id: UUID) -> RunSummary:
-        user_id, _ = await access(request, space_id)
-        found = await runs.get(space_id, user_id, run_id)
+        user_id, admin = await access(request, space_id)
+        found = await runs.get(space_id, user_id, run_id, admin=admin)
         if found is None:
             raise Problem(404)
         return found

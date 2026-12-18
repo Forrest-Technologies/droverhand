@@ -1,6 +1,7 @@
 import asyncio
 import secrets
-from uuid import uuid4
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
@@ -10,11 +11,14 @@ from drover.accounts.credentials import Tickets
 from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool
+from drover.files import FileSettings
 
 
-async def test_durable_send(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
+async def test_durable_send(
+    database: asyncpg.Connection, app_pool: DatabasePool, tmp_path: Path
+) -> None:
     tickets = Tickets([Fernet.generate_key()])
-    app = create_app(app_pool, tickets)
+    app = create_app(app_pool, tickets, file_settings=FileSettings(tmp_path))
     accounts = Accounts(app_pool)
     account = await accounts.create_first(
         f"{uuid4()}@example.test", "Example", secrets.token_urlsafe(24)
@@ -60,6 +64,16 @@ async def test_durable_send(database: asyncpg.Connection, app_pool: DatabasePool
         messages = (await client.get(path + "/messages")).json()
         assert [m["position"] for m in messages] == [1, None, None]
         assert [m["parts"][0]["text"] for m in messages] == ["Hello", "Steer", "Queue"]
+        find = prefix + "/threads/search"
+        assert (await client.post(find, json={"query": " "})).status_code == 400
+        assert not (await client.post(find, json={"query": "Steer"})).json()["hits"]
+        found = (await client.post(find, json={"query": "hello", "mineOnly": True})).json()
+        (hit,) = found["hits"]
+        assert hit["snippet"] == "Hello" and hit["matches"] == [{"start": 0, "length": 5}]
+        cursor = {"sentAt": hit["sentAt"], "messageId": hit["messageId"]}
+        assert not (await client.post(find, json={"query": "hello", "before": cursor})).json()[
+            "hits"
+        ]
         assert (await client.put(path + "/seen")).status_code == 204
         assert await database.fetchval("SELECT count(*) FROM runs") == 1
         assert await database.fetchval("SELECT type FROM run_events") == "run.queued"
@@ -204,6 +218,27 @@ async def test_durable_send(database: asyncpg.Connection, app_pool: DatabasePool
         assert (await client.get(f"{prefix}/bots/{bot}/side-chats")).json()["chats"][0][
             "id"
         ] == side.json()["id"]
+        assert (await client.delete(path)).status_code == 409
+        side_path = side.headers["location"]
+        model = _ScriptedChatClient([[Content.from_text("Temporary")]])
+        uploaded = await client.post(side_path + "/files?name=note.txt", content=b"temporary")
+        assert uploaded.status_code == 201
+        file_id = uploaded.json()["id"]
+        stored = tmp_path / space.hex / UUID(file_id).hex
+        assert stored.exists()
+        side_message = await client.post(
+            side_path + "/messages", json={"text": "Ephemeral", "fileIds": [file_id]}
+        )
+        assert side_message.status_code == 202
+        assert (await client.delete(side_path)).status_code == 409
+        assert await runner.run_one()
+        assert (await client.delete(side_path)).status_code == 204
+        assert not stored.exists()
+        assert await database.fetchval("SELECT stored_file_bytes FROM spaces") == 0
+        assert (await client.delete(side_path)).status_code == 404
+        assert (await client.get(side_path + "/messages")).status_code == 404
+        assert (await client.get(side_message.headers["location"])).status_code == 200
+        assert (await client.get(side_message.headers["location"] + "/usage")).status_code == 404
         quote = {"threadId": thread, "messageId": current}
         references = [
             {"kind": "bot", "id": str(bot), "start": 3, "length": 2},

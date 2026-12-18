@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import secrets
 from pathlib import Path
 from unittest.mock import create_autospec
 
@@ -11,6 +12,7 @@ from cryptography.fernet import Fernet
 from drover.accounts.credentials import Tickets
 from drover.app import create_app
 from drover.data import DatabasePool
+from drover.vault import Vault
 
 
 def shape(path: str) -> str:
@@ -19,7 +21,7 @@ def shape(path: str) -> str:
 
 def test_registration_inventory() -> None:
     db = create_autospec(DatabasePool, instance=True, spec_set=True)
-    app = create_app(db, Tickets([Fernet.generate_key()]))
+    app = create_app(db, Tickets([Fernet.generate_key()]), vault=Vault([secrets.token_bytes(32)]))
     paths = app.openapi()["paths"]
     implementation = {
         (method.upper(), shape(path))

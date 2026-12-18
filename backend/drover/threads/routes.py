@@ -10,8 +10,11 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.files import FileSettings
 from drover.http import Problem
+from drover.policy import Policy
 from drover.spaces import require_space
+from drover.threads.deletion import delete_side_chat
 from drover.threads.parts import Quote, Reference
+from drover.threads.search import Search, SearchLimiter, search
 from drover.threads.service import Threads
 
 
@@ -30,13 +33,21 @@ class SendMessage(BaseModel):
     quote: Quote | None = None
 
 
-def thread_routes(auth: Authentication, pool: DatabasePool, settings: FileSettings) -> APIRouter:
+def thread_routes(
+    auth: Authentication, pool: DatabasePool, settings: FileSettings, policy: Policy
+) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
     async def service(request: Request, space_id: UUID) -> Threads:
         identity = await auth.require(request)
         await require_space(pool, identity, space_id)
         return Threads(pool, space_id, identity.user_id)
+
+    limiter = SearchLimiter()
+
+    @router.post("/threads/search")
+    async def find(request: Request, space_id: UUID, body: Search) -> dict[str, object]:
+        return await search(await service(request, space_id), body, limiter)
 
     @router.get("/threads")
     async def owned(request: Request, space_id: UUID) -> list[dict[str, object]]:
@@ -66,6 +77,10 @@ def thread_routes(auth: Authentication, pool: DatabasePool, settings: FileSettin
         request: Request, space_id: UUID, thread_id: UUID, message_id: UUID, runId: UUID
     ) -> dict[str, object]:
         return await (await service(request, space_id)).steer(thread_id, message_id, runId)
+
+    @router.delete("/threads/{thread_id:uuid}", status_code=204)
+    async def delete(request: Request, space_id: UUID, thread_id: UUID) -> None:
+        await delete_side_chat(await service(request, space_id), thread_id, settings, policy)
 
     @router.get("/threads/{thread_id:uuid}")
     async def get(request: Request, space_id: UUID, thread_id: UUID) -> dict[str, object]:

@@ -201,3 +201,25 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
         assert (
             await database.fetchval("SELECT stored_file_bytes FROM spaces WHERE id=$1", space) == 0
         )
+
+        from dataclasses import replace
+
+        from drover.files.cleanup import UploadCleanup
+
+        old = await owner_client.post(
+            f"{prefix}/threads/{thread}/files?name=old.txt", content=b"expired"
+        )
+        old_id = UUID(old.json()["id"])
+        old_path = settings.root / space.hex / old_id.hex
+        assert old_path.is_file()
+        await database.execute(
+            "UPDATE files SET created_at=now()-interval '8 days' WHERE id=$1", old_id
+        )
+        assert await UploadCleanup(app_pool, replace(settings, unsent_upload_days=0)).sweep() == 0
+        sweeper = UploadCleanup(app_pool, settings)
+        assert await sweeper.sweep() == 1
+        assert not old_path.exists()
+        assert await sweeper.sweep() == 0
+        assert (
+            await database.fetchval("SELECT stored_file_bytes FROM spaces WHERE id=$1", space) == 0
+        )

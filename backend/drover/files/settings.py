@@ -40,8 +40,11 @@ class FileSettings:
     preview_origin: str | None = None
     app_origin: str | None = None
     sandbox_available: bool = False
+    unsent_upload_days: int = 7
 
     def __post_init__(self) -> None:
+        if not 0 <= self.unsent_upload_days <= 100000:
+            raise ValueError("Files__UnsentUploadDays must be between 0 and 100000.")
         if self.max_file_bytes <= 0 or self.max_space_bytes < self.max_file_bytes:
             raise ValueError("File byte limits are invalid.")
         if self.max_files_per_message <= 0:
@@ -52,6 +55,7 @@ class FileSettings:
         root = Path(os.environ.get("Files__Root", "/var/lib/drover/files"))
         return cls(
             root=root,
+            unsent_upload_days=int(os.getenv("Files__UnsentUploadDays", "7")),
             max_file_bytes=_positive("Policy__MaxFileBytes", 25 * 1024 * 1024),
             max_space_bytes=_positive("Policy__MaxSpaceFileBytes", 10 * 1024 * 1024 * 1024),
             max_files_per_message=_positive("Policy__MaxFilesPerMessage", 10),

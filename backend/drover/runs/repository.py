@@ -203,15 +203,20 @@ class Runs:
         rows = [self._row(record) for record in records]
         return RunPage(runs=rows, next=rows[-1].id if more else None)
 
-    async def get(self, space_id: UUID, user_id: UUID, run_id: UUID) -> RunSummary | None:
+    async def get(
+        self, space_id: UUID, user_id: UUID, run_id: UUID, *, admin: bool = False
+    ) -> RunSummary | None:
         async with self._scope(space_id, user_id).begin() as work:
             record = await work.connection.fetchrow(
                 """
                 SELECT r.*, r.error::text AS error_text, r.usage::text AS usage_text
-                  FROM runs r JOIN threads t ON t.id = r.thread_id
-                 WHERE r.id = $1
+                  FROM runs r WHERE r.id=$1 AND (EXISTS(SELECT 1 FROM threads WHERE id=r.thread_id)
+                    OR ($2 AND EXISTS(SELECT 1 FROM memberships WHERE user_id=$3 AND space_id=r.space_id
+                    AND role IN ('owner','admin'))))
                 """,
                 run_id,
+                admin,
+                user_id,
             )
             await work.commit()
         return self._summary(record) if record is not None else None

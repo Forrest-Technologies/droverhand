@@ -125,3 +125,17 @@ def test_store_refuses_symlink_root(tmp_path: Path) -> None:
     space = uuid4()
     with pytest.raises(UnsafeStorageError):
         store._prepare_folder(space)
+
+
+def test_storage_rejects_redirected_space_directories(tmp_path: Path) -> None:
+    space, file = uuid4(), uuid4()
+    destination = tmp_path / "outside"
+    destination.mkdir()
+    (destination / file.hex).write_bytes(b"private")
+    (tmp_path / space.hex).symlink_to(destination, target_is_directory=True)
+    store = LocalFiles(tmp_path)
+    with pytest.raises(UnsafeStorageError):
+        store.path(space, storage_key(space, file))
+    with pytest.raises(UnsafeStorageError):
+        store.delete(space, storage_key(space, file))
+    assert (destination / file.hex).exists()

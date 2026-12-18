@@ -41,6 +41,8 @@ class LocalFiles:
         expected = f"{space.hex}/"
         if _KEY.fullmatch(key) is None or not key.startswith(expected):
             raise UnsafeStorageError("The storage key does not belong to this space.")
+        if self.root.is_symlink() or (self.root / space.hex).is_symlink():
+            raise UnsafeStorageError("Unsafe file directory.")
         return self.root / space.hex / key[33:]
 
     def _prepare_folder(self, space: UUID) -> Path:

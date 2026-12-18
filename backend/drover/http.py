@@ -163,6 +163,13 @@ class Boundary:
             await self.app(scope, upload, respond)
             return
         limit = 65536 if scope["path"] in _ACCOUNT_PATHS else 1048576
+        if re.fullmatch(
+            r"/api/spaces/[^/]+/sandbox-secrets(?:/[^/]+/(?:scope|binding|description|value))?",
+            scope["path"],
+        ):
+            limit = (
+                128 * 1024 if scope["path"].endswith(("/sandbox-secrets", "/value")) else 16 * 1024
+            )
         if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}:
             body = bytearray()
             while True:
