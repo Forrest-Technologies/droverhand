@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import secrets
 from collections.abc import AsyncIterator, Mapping
@@ -40,6 +41,7 @@ class SyntheticProvider:
         networks=frozenset({"off", "allowlist"}),
         cpu_at_create=True,
         memory_at_create=True,
+        can_lock_egress=True,
     )
 
     def __init__(self) -> None:
@@ -54,6 +56,7 @@ class SyntheticProvider:
         self.secret_started = asyncio.Event()
         self.secret_release = asyncio.Event()
         self.run_started = asyncio.Event()
+        self.network_policies: list[tuple[str, tuple[str, ...]]] = []
 
     async def create(self, spec: Spec) -> Handle:
         self.created.append(spec)
@@ -78,6 +81,12 @@ class SyntheticProvider:
 
     async def destroy(self, handle: Handle) -> None:
         self.destroyed.append(handle.provider_id)
+
+    async def set_network_policy(
+        self, handle: Handle, network: str, allowed_hosts: tuple[str, ...]
+    ) -> Handle:
+        self.network_policies.append((network, allowed_hosts))
+        return handle
 
     async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
         assert handle.access_token == self.token
@@ -242,6 +251,25 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert provider.commands[0].program == "/bin/bash"
         assert provider.commands[0].arguments == ("-l", "-c", "printf hello")
         assert provider.token not in ran.text and "provider-" not in ran.text
+
+        await database.execute(
+            """UPDATE bots SET sandbox_settings=sandbox_settings||
+               '{"network":"allowlist","allowedHosts":["example.test"]}'::jsonb
+               WHERE id=$1""",
+            bot,
+        )
+        changed_network = await owner_client.post(
+            path + "/commands", json={"command": "printf networked"}
+        )
+        assert changed_network.status_code == 200
+        assert provider.network_policies == [("allowlist", ("example.test",))]
+        applied = await database.fetchval(
+            "SELECT applied_network FROM sandboxes WHERE owner_bot_id=$1", bot
+        )
+        assert json.loads(applied) == {
+            "access": "allowlist",
+            "allowedHosts": ["example.test"],
+        }
 
         sandbox_id = await database.fetchval(
             "SELECT id FROM sandboxes WHERE owner_bot_id=$1 AND state='running'", bot

@@ -67,6 +67,12 @@ class ScriptedProvider:
     async def destroy(self, handle: Handle) -> None:
         del handle
 
+    async def set_network_policy(
+        self, handle: Handle, network: str, allowed_hosts: tuple[str, ...]
+    ) -> Handle:
+        del network, allowed_hosts
+        return handle
+
     async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
         assert handle.provider_id == "sandbox-one"
         self.commands.append(command)

@@ -156,6 +156,57 @@ class NetworkGate(FakeEngineGate):
         return reply
 
 
+class TransitionGate(NetworkGate):
+    def __init__(self) -> None:
+        super().__init__()
+        self.containers: dict[str, dict[str, Any]] = {}
+
+    async def request(
+        self, method: str, path: str, body: Mapping[str, object] | None = None
+    ) -> EngineReply:
+        if method == "GET" and path.endswith("/containers/drover/json"):
+            return await super().request(method, path, body)
+        if method == "GET" and "/containers/" in path and path.endswith("/json"):
+            name = path.rsplit("/", 2)[-2]
+            found = self.containers.get(name)
+            return EngineReply(200 if found else 404, json.dumps(found or {}).encode())
+        if method == "POST" and "/containers/create?name=" in path:
+            assert body is not None
+            name = path.partition("?name=")[2]
+            self.containers[name] = {
+                "Config": {
+                    "Image": body["Image"],
+                    "User": body["User"],
+                    "Cmd": body["Cmd"],
+                    "Env": body["Env"],
+                    "Labels": body["Labels"],
+                },
+                "HostConfig": body["HostConfig"],
+                "State": {"Running": False},
+            }
+            return EngineReply(201, b'{"Id":"container"}')
+        if method == "POST" and "/rename?name=" in path:
+            old = path.partition("/containers/")[2].partition("/rename")[0]
+            new = path.partition("?name=")[2]
+            found = self.containers.pop(old, None)
+            if found is None:
+                return EngineReply(404, b"{}")
+            self.containers[new] = found
+            return EngineReply(204, b"")
+        if method == "POST" and path.endswith(("/start", "/stop?t=10")):
+            name = path.partition("/containers/")[2].partition("/")[0]
+            found = self.containers.get(name)
+            if found is None:
+                return EngineReply(404, b"{}")
+            found["State"] = {"Running": path.endswith("/start")}
+            return EngineReply(204, b"")
+        if method == "DELETE" and "/containers/" in path:
+            name = path.partition("/containers/")[2].partition("?")[0]
+            self.containers.pop(name, None)
+            return EngineReply(204, b"")
+        return await super().request(method, path, body)
+
+
 async def test_docker_adapter_uses_only_gate_allowlisted_shapes() -> None:
     gate = FakeEngineGate()
     provider = DockerSandboxProvider(gate, DockerSettings(desktop_image=""))
@@ -302,6 +353,32 @@ async def test_network_settler_keeps_another_process_recent_creation() -> None:
     assert name in gate.networks
 
 
+async def test_live_network_changes_recreate_container_and_keep_home_volume() -> None:
+    gate = TransitionGate()
+    provider = DockerSandboxProvider(
+        gate, DockerSettings(desktop_image="", egress_port=8080), lambda _: "token"
+    )
+    assert await provider.settle()
+    key = uuid4()
+    handle = await provider.create(Spec(uuid4(), uuid4(), key, "off", (), None, False, 2, 512, 300))
+    name = handle.provider_id
+    original_volume = gate.volume
+    assert gate.containers[name]["HostConfig"]["NetworkMode"] == "none"
+
+    await provider.set_network_policy(handle, "allowlist", ("example.test",))
+    network = f"drover-net-{key.hex}"
+    assert gate.containers[name]["HostConfig"]["NetworkMode"] == network
+    assert any("HTTPS_PROXY=" in item for item in gate.containers[name]["Config"]["Env"])
+    assert gate.volume is original_volume
+    assert not any(key != name for key in gate.containers)
+
+    await provider.set_network_policy(handle, "off", ())
+    assert gate.containers[name]["HostConfig"]["NetworkMode"] == "none"
+    assert not any("_PROXY=" in item for item in gate.containers[name]["Config"]["Env"])
+    assert network not in gate.networks
+    assert gate.volume is original_volume
+
+
 async def test_refused_container_create_removes_its_owned_volume() -> None:
     gate = RefusingCreateGate()
     provider = DockerSandboxProvider(gate, DockerSettings(desktop_image=""))
@@ -390,7 +467,7 @@ async def test_adapter_requests_cross_the_real_gate_policy() -> None:
 
 
 async def test_networked_lifecycle_crosses_real_gate_policy() -> None:
-    engine = NetworkGate()
+    engine = TransitionGate()
 
     async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         head, body = await _read_request(reader)
@@ -430,6 +507,8 @@ async def test_networked_lifecycle_crosses_real_gate_policy() -> None:
         handle = await provider.create(
             Spec(uuid4(), uuid4(), key, "allowlist", ("example.test",), None, False, 2, 512, 300)
         )
+        await provider.set_network_policy(handle, "off", ())
+        await provider.set_network_policy(handle, "allowlist", ("example.test",))
         await provider.destroy(handle)
     finally:
         await provider.close()

@@ -417,6 +417,157 @@ class DockerSandboxProvider:
         await self._networks.remove(handle.provider_id)
         self._recent.pop(handle.provider_id, None)
 
+    async def set_network_policy(
+        self,
+        handle: Handle,
+        network: str,
+        allowed_hosts: tuple[str, ...],
+    ) -> Handle:
+        del allowed_hosts  # The broker reads the current tenant policy on every connection.
+        if network not in self.capabilities.networks:
+            raise DockerAdapterError("This Docker adapter cannot provide that network setting.")
+        found = await self._verified(handle)
+        current = _network_mode(found)
+        desired: str | None = None
+        if network != "off":
+            if self._issue_egress is None:
+                raise DockerAdapterError("The sandbox egress broker is unavailable.")
+            try:
+                desired = await self._networks.ensure(handle.provider_id, _container_key(found))
+            except NetworkError as failure:
+                raise DockerAdapterError(
+                    "The sandbox egress network could not be prepared."
+                ) from failure
+        if current == (desired or "none"):
+            return handle
+        await self._recreate_for_network(handle, found, desired)
+        if desired is None:
+            await self._networks.remove(handle.provider_id)
+        return handle
+
+    async def _recreate_for_network(
+        self,
+        handle: Handle,
+        old: Mapping[str, Any],
+        network: str | None,
+    ) -> None:
+        name = handle.provider_id
+        parked = f"drover-{secrets.token_hex(16)}"
+        running = _running(old)
+        body = self._rebuild_profile(old, _container_key(old), network)
+        if running:
+            await self._expect(
+                await self._engine.request("POST", f"{_API}/containers/{_segment(name)}/stop?t=10"),
+                {204, 304},
+            )
+        await self._expect(
+            await self._engine.request(
+                "POST",
+                f"{_API}/containers/{_segment(name)}/rename?name={_segment(parked)}",
+            ),
+            {204},
+        )
+        try:
+            created = await self._engine.request(
+                "POST", f"{_API}/containers/create?name={_segment(name)}", body
+            )
+            if created.status != 201:
+                raise DockerAdapterError("The sandbox network change was refused.")
+            if running:
+                await self._expect(
+                    await self._engine.request("POST", f"{_API}/containers/{_segment(name)}/start"),
+                    {204, 304},
+                )
+        except BaseException as failure:
+            await self._engine.request("DELETE", f"{_API}/containers/{_segment(name)}?force=true")
+            await self._engine.request(
+                "POST",
+                f"{_API}/containers/{_segment(parked)}/rename?name={_segment(name)}",
+            )
+            if running:
+                await self._engine.request("POST", f"{_API}/containers/{_segment(name)}/start")
+            raise DockerAdapterError(
+                "The sandbox network could not be changed; its prior container was restored."
+            ) from failure
+        await self._expect(
+            await self._engine.request(
+                "DELETE", f"{_API}/containers/{_segment(parked)}?force=true"
+            ),
+            {204, 404},
+        )
+
+    def _rebuild_profile(
+        self,
+        old: Mapping[str, Any],
+        identifier: UUID,
+        network: str | None,
+    ) -> dict[str, object]:
+        config = old.get("Config")
+        host = old.get("HostConfig")
+        if not isinstance(config, dict) or not isinstance(host, dict):
+            raise DockerAdapterError("The sandbox container profile was invalid.")
+        profile_host = {
+            key: host[key]
+            for key in (
+                "Memory",
+                "MemorySwap",
+                "NanoCpus",
+                "PidsLimit",
+                "CapDrop",
+                "SecurityOpt",
+                "ReadonlyRootfs",
+                "Init",
+                "Privileged",
+                "Runtime",
+                "Tmpfs",
+                "Mounts",
+                "RestartPolicy",
+                "ShmSize",
+            )
+            if key in host
+        }
+        profile_host["NetworkMode"] = network or "none"
+        raw_environment = config.get("Env")
+        environment = (
+            [
+                item
+                for item in raw_environment
+                if isinstance(item, str) and item.partition("=")[0] not in _PROXY_NAMES
+            ]
+            if isinstance(raw_environment, list)
+            else ["HOME=/home/user"]
+        )
+        if network is not None:
+            if self._issue_egress is None:
+                raise DockerAdapterError("The sandbox egress broker is unavailable.")
+            environment.extend(
+                _proxy_environment(
+                    identifier, self._issue_egress(identifier), self._settings.egress_port
+                )
+            )
+        image, user, command, labels = (
+            config.get("Image"),
+            config.get("User"),
+            config.get("Cmd"),
+            config.get("Labels"),
+        )
+        if (
+            not isinstance(image, str)
+            or not isinstance(user, str)
+            or not isinstance(command, list)
+            or not all(isinstance(item, str) for item in command)
+            or not isinstance(labels, dict)
+        ):
+            raise DockerAdapterError("The sandbox container profile was invalid.")
+        return {
+            "Image": image,
+            "User": user,
+            "Cmd": command,
+            "Env": environment,
+            "Labels": labels,
+            "HostConfig": profile_host,
+        }
+
     async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
         await self._verified(handle, running=True)
         run_token = secrets.token_hex(16)
@@ -782,6 +933,18 @@ def _network_mode(container: Mapping[str, Any]) -> str | None:
     host = container.get("HostConfig")
     value = host.get("NetworkMode") if isinstance(host, dict) else None
     return value if isinstance(value, str) else None
+
+
+def _container_key(container: Mapping[str, Any]) -> UUID:
+    config = container.get("Config")
+    labels = config.get("Labels") if isinstance(config, dict) else None
+    raw = labels.get("drover.key") if isinstance(labels, dict) else None
+    try:
+        return UUID(str(raw))
+    except (ValueError, TypeError) as failure:
+        raise DockerAdapterError(
+            "The sandbox identity did not match its provider record."
+        ) from failure
 
 
 def _volume_matches(volume: Mapping[str, Any], space: UUID, group: UUID, token: str) -> bool:

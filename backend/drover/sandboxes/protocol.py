@@ -91,6 +91,13 @@ class SandboxProvider(Protocol):
 
     async def destroy(self, handle: Handle) -> None: ...
 
+    async def set_network_policy(
+        self,
+        handle: Handle,
+        network: str,
+        allowed_hosts: tuple[str, ...],
+    ) -> Handle: ...
+
     def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]: ...
 
     async def screen(self, handle: Handle) -> Picture: ...

@@ -519,9 +519,20 @@ class SandboxRuntime:
                 raise SandboxRefusal(409, "This bot does not have a sandbox.")
             live = await _live(work, owner["id"])
             if live is not None:
-                return live, await self._handle(work, live)
-            if not create:
-                return None, None
+                handle = await self._handle(work, live)
+                settings = _settings(owner)
+            else:
+                handle = None
+                settings = None
+        if live is not None and handle is not None and settings is not None:
+            return await self._apply_network(live, handle, settings)
+        if not create:
+            return None, None
+        ready: tuple[asyncpg.Record, Handle, dict[str, object]] | None = None
+        async with self._scope().begin() as work:
+            bot, owner = await _bot_and_owner(work, bot_id)
+            if bot["sandbox_policy"] == "none":
+                raise SandboxRefusal(409, "This bot does not have a sandbox.")
             await work.connection.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended($1::text,$2))",
                 str(owner["id"]),
@@ -529,21 +540,24 @@ class SandboxRuntime:
             )
             live = await _live(work, owner["id"])
             if live is not None:
-                return live, await self._handle(work, live)
-            settings = _settings(owner)
-            identifier = uuid4()
-            await work.connection.execute(
-                """INSERT INTO sandboxes
-                (id,space_id,owner_bot_id,policy,provider,provider_sandbox_id,state)
-                VALUES($1,$2,$3,$4,$5,'','creating')""",
-                identifier,
-                self._space,
-                owner["id"],
-                owner["sandbox_policy"],
-                provider.kind,
-            )
-            spec = self._spec(identifier, owner["id"], settings)
-            await work.commit()
+                ready = (live, await self._handle(work, live), _settings(owner))
+            else:
+                settings = _settings(owner)
+                identifier = uuid4()
+                await work.connection.execute(
+                    """INSERT INTO sandboxes
+                    (id,space_id,owner_bot_id,policy,provider,provider_sandbox_id,state)
+                    VALUES($1,$2,$3,$4,$5,'','creating')""",
+                    identifier,
+                    self._space,
+                    owner["id"],
+                    owner["sandbox_policy"],
+                    provider.kind,
+                )
+                spec = self._spec(identifier, owner["id"], settings)
+                await work.commit()
+        if ready is not None:
+            return await self._apply_network(*ready)
         try:
             made = await self._call(provider.create(spec))
             _check_handle(made, self._space, owner["id"])
@@ -589,6 +603,45 @@ class SandboxRuntime:
             raise RuntimeError("Sandbox creation was not persisted.")
         self._created.add(identifier)
         return row, made
+
+    async def _apply_network(
+        self,
+        row: asyncpg.Record,
+        handle: Handle,
+        settings: Mapping[str, object],
+    ) -> tuple[asyncpg.Record, Handle]:
+        provider = self._provider_required()
+        spec = self._spec(row["id"], row["owner_bot_id"], settings)
+        wanted = {"access": spec.network, "allowedHosts": list(spec.allowed_hosts)}
+        current = row["applied_network"]
+        if isinstance(current, str):
+            try:
+                current = json.loads(current)
+            except json.JSONDecodeError:
+                current = None
+        if current == wanted:
+            return row, handle
+        if not provider.capabilities.can_lock_egress:
+            if spec.network != "off":
+                raise SandboxRefusal(409, "This sandbox provider cannot enforce that network.")
+            return row, handle
+        changed = await self._call(
+            provider.set_network_policy(handle, spec.network, spec.allowed_hosts)
+        )
+        _check_handle(changed, self._space, row["owner_bot_id"])
+        async with self._scope().begin() as work:
+            updated = await work.connection.fetchrow(
+                """UPDATE sandboxes SET applied_network=$2::jsonb
+                   WHERE id=$1 AND provider_sandbox_id=$3
+                     AND state IN ('running','paused') RETURNING *""",
+                row["id"],
+                json.dumps(wanted),
+                row["provider_sandbox_id"],
+            )
+            await work.commit()
+        if updated is None:
+            raise SandboxRefusal(409, "The bot's sandbox changed while this was under way.")
+        return updated, changed
 
     async def _existing(self, bot_id: UUID) -> tuple[asyncpg.Record | None, Handle | None]:
         return await self._acquire(bot_id, create=False)
