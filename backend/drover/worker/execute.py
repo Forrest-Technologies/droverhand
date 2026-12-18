@@ -26,6 +26,7 @@ from drover.policy import DEFAULT, Policy
 from drover.push.jobs import PushQueue
 from drover.threads.service import message_view
 from drover.worker.delivery import place, queue_next
+from drover.worker.feed import MemoryFeed
 from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify
 from drover.worker.meter import MeteredUsage
 from drover.worker.replies import selected_quote
@@ -77,8 +78,11 @@ class Runner:
         execute: Execute,
         policy: Policy = DEFAULT,
         push: PushQueue | None = None,
+        *,
+        memory: MemoryFeed | None = None,
     ) -> None:
         self.push = push
+        self.memory = memory
         self.policy = policy
         self.pool = pool
         self.execute = execute
@@ -88,6 +92,8 @@ class Runner:
         if claim is None:
             return False
         await self.run(claim)
+        if self.memory:
+            await self.memory.remember(claim)
         return True
 
     async def run(self, claim: Claim) -> None:

@@ -16,6 +16,7 @@ from drover.push.jobs import PushQueue
 from drover.sandboxes import SandboxSweeper, docker_provider_from_environment
 from drover.schedules import InitiativeDispatcher, ScheduleDispatcher
 from drover.status import CHANNEL
+from drover.worker.feed import MemoryFeed
 from drover.worker.runtime import Runtime
 
 _LOG = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ async def serve(runtime: Runtime) -> None:
         memory = Honcho.load(runtime.policy)
         if memory:
             resources.push_async_callback(memory.transport.aclose)
+            runtime.memory = MemoryFeed(runtime.pool, memory)
             retry = ForgetRetry(runtime.pool, memory)
             tasks.create_task(periodic(retry.sweep, 3600), name="memory-forget")
         channel = Channel.load()

@@ -28,6 +28,7 @@ from drover.rules.runtime import RuleRuntime
 from drover.signins import load_signed_in_provider
 from drover.vault import Vault
 from drover.worker.execute import Runner, StagedSession, Terminal
+from drover.worker.feed import MemoryFeed
 from drover.worker.guardrails import counters, enabled, guarded_history, safe_text
 from drover.worker.ledger import Claim, LeaseLost
 from drover.worker.meter import Meter, MeteredUsage
@@ -40,6 +41,7 @@ class Runtime:
         self.pool = pool
         self.vault = vault
         self.policy = policy
+        self.memory: MemoryFeed | None = None
 
     async def _run_child(self, claim: Claim) -> None:
         await Runner(self.pool, self.execute, self.policy).run(claim)
@@ -107,6 +109,8 @@ class Runtime:
                 row["style"] or instructions.defaultStyle or "",
             ]
         )
+        if self.memory:
+            prompt.append(await self.memory.recall(claim))
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
@@ -169,7 +173,7 @@ class Runtime:
                     )
 
     async def serve(self, push: PushQueue | None = None) -> None:
-        runner = Runner(self.pool, self.execute, self.policy, push)
+        runner = Runner(self.pool, self.execute, self.policy, push, memory=self.memory)
         while True:
             try:
                 if not await runner.run_one():

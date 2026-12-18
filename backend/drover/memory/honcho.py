@@ -23,6 +23,8 @@ class Honcho:
     key: str | None = field(default=None, repr=False)
     limit: int = 1048576
     timeout: int = 5
+    recall_timeout: int = 5
+    maximum: int = 4000
 
     @classmethod
     def load(cls, policy: Policy) -> "Honcho | None":
@@ -37,14 +39,16 @@ class Honcho:
         limit = int(os.getenv(prefix + "MaxResponseBytes", "1048576"))
         timeout = int(os.getenv("Drover__Memory__RememberTimeoutSeconds", "5"))
         request_timeout = int(os.getenv(prefix + "RequestTimeoutSeconds", "10"))
-        if min(timeout, request_timeout, limit) <= 0 or limit > 8388608:
+        recall_timeout = int(os.getenv("Drover__Memory__RecallTimeoutSeconds", "5"))
+        maximum = int(os.getenv("Drover__Memory__RecallMaxCharacters", "4000"))
+        if min(timeout, request_timeout, limit, recall_timeout, maximum) <= 0 or limit > 8388608:
             raise ValueError("Invalid memory service limits")
         transport = SecureTransport(
             os.environ[prefix + "BaseUrl"].strip(),
             allow_private_network=policy.enabled("AllowPrivateAddresses"),
             timeout_seconds=request_timeout,
         )
-        return cls(transport, token, limit, timeout)
+        return cls(transport, token, limit, timeout, recall_timeout, maximum)
 
     async def send(
         self, path: str, body: object | None = None, *, missing_ok: bool = False
@@ -104,3 +108,60 @@ class Honcho:
                 await self.send(f"{root}/sessions/{session.hex}", missing_ok=True)
             previous = current
         raise OSError("More sessions remain to be forgotten")
+
+    async def remember(
+        self, space: UUID, person: UUID, bot: UUID, thread: UUID, turns: list[tuple[UUID, str, str]]
+    ) -> None:
+        root = workspace(space, person)
+        await self.send(
+            f"{root}/sessions",
+            {
+                "id": thread.hex,
+                "peers": {
+                    person.hex: {"observe_me": True, "observe_others": False},
+                    bot.hex: {"observe_me": False, "observe_others": True},
+                },
+                "configuration": {"summary": {"enabled": False}},
+            },
+        )
+        batch = []
+        for speaker, text, at in turns:
+            for start in range(0, len(text), 25000):
+                batch.append(
+                    {
+                        "peer_id": speaker.hex,
+                        "content": text[start : start + 25000],
+                        "created_at": at,
+                    }
+                )
+                if len(batch) == 4:
+                    await self.send(f"{root}/sessions/{thread.hex}/messages", {"messages": batch})
+                    batch = []
+        if batch:
+            await self.send(f"{root}/sessions/{thread.hex}/messages", {"messages": batch})
+
+    async def recall(
+        self, space: UUID, person: UUID, bot: UUID, sources: list[UUID], query: str, maximum: int
+    ) -> str:
+        if not sources or maximum <= 0:
+            return ""
+        root = workspace(space, person)
+        count = min(25, max(1, maximum // 120))
+        search = query[:25000] if count > 1 and query.strip() else None
+        data = await self.send(
+            f"{root}/peers/{bot.hex}/representation",
+            {
+                "target": person.hex,
+                "filters": {"session_id": [item.hex for item in sources[:1000]]},
+                "search_query": search,
+                "search_top_k": max(1, count // 3) if search else None,
+                "include_most_frequent": count >= (3 if search else 2),
+                "max_conclusions": count,
+            },
+            missing_ok=True,
+        )
+        if data is None:
+            return ""
+        if not isinstance(data, dict) or not isinstance(text := data.get("representation"), str):
+            raise OSError("Invalid memory representation")
+        return text.strip()[:maximum]
