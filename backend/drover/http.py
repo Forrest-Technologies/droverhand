@@ -170,6 +170,10 @@ class Boundary:
             limit = (
                 128 * 1024 if scope["path"].endswith(("/sandbox-secrets", "/value")) else 16 * 1024
             )
+        if scope["method"] == "POST" and re.fullmatch(
+            r"/api/spaces/[^/]+/bots/[^/]+/sandbox/.*", scope["path"]
+        ):
+            limit = 65536
         if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}:
             body = bytearray()
             while True:

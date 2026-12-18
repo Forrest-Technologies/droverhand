@@ -1,5 +1,7 @@
 """Tenant-scoped model sign-in attempts and encrypted credential loading."""
 
+from __future__ import annotations
+
 import json
 import os
 import secrets
@@ -10,6 +12,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import aiohttp
+import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import Policy
@@ -42,6 +45,12 @@ SignInKind = Literal[
     "xai_signin",
     "copilot_signin",
 ]
+
+
+class SignInProblem(ProviderError):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +103,7 @@ class ModelSignIns:
         redirect_uri: str | None,
     ) -> SignInStart:
         if not self._policy.offers(kind):
-            raise ProviderError("That kind of sign-in is not available on this server.")
+            raise SignInProblem(400, "That kind of sign-in is not available on this server.")
         if (
             kind
             in (
@@ -105,7 +114,7 @@ class ModelSignIns:
             )
             and self._policy.values["SubscriptionSignIn"] != "Available"
         ):
-            raise ProviderError("Personal plan sign-in needs operator approval.")
+            raise SignInProblem(403, "Personal plan sign-in needs operator approval.")
         supported = (
             "openai_signin",
             "anthropic_signin",
@@ -115,12 +124,12 @@ class ModelSignIns:
             "copilot_signin",
         )
         if kind not in supported:
-            raise ProviderError("That kind of sign-in is not implemented by this backend.")
+            raise SignInProblem(400, "That kind of sign-in is not implemented by this backend.")
         self._expire()
         for attempt_id, earlier in list(self._attempts.items()):
             if earlier.space_id == space_id and earlier.user_id == user_id and earlier.kind == kind:
                 if earlier.finishing:
-                    raise ProviderError("Your earlier sign-in is still finishing.")
+                    raise SignInProblem(409, "Your earlier sign-in is still finishing.")
                 self._attempts.pop(attempt_id, None)
         checked_kind = cast("SignInKind", kind)
         attempt_id = uuid4()
@@ -531,6 +540,7 @@ async def load_signed_in_provider(
             model,
             access_token,
             extra_headers={"User-Agent": "DroverHand"},
+            close_tool_objects=True,
         )
     if kind == "xai_signin":
         return OpenAIResponsesClient(
@@ -663,58 +673,100 @@ async def _refresh_tokens(
     credential_id: UUID,
     kind: OAuthSignInKind,
 ) -> OAuthTokens:
-    scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
-    async with scope.begin() as work:
-        row = await work.connection.fetchrow(
-            """SELECT secret_id
-                 FROM model_connection_credentials
-                WHERE id=$1 AND audience_user_id=$2 AND status='active'
-                FOR UPDATE""",
-            credential_id,
-            user_id,
-        )
-        if row is None:
-            raise ProviderError("The model sign-in is unavailable.")
-        old_secret_id = cast("UUID", row["secret_id"])
-        raw = await vault.reveal(
-            work,
-            space_id,
-            old_secret_id,
-            "oauth_tokens",
-            audience=user_id,
-        )
+    lock_key = int.from_bytes(credential_id.bytes[:8], "big", signed=True)
+    async with pool.acquire() as connection:
+        await connection.execute("SELECT pg_advisory_lock($1)", lock_key)
         try:
-            current = _tokens(json.loads(raw))
-        except json.JSONDecodeError:
-            raise ProviderError("The model sign-in could not be read.") from None
-        if current.expires_at is None or current.expires_at > datetime.now(UTC) + timedelta(
-            minutes=5
-        ):
-            return current
-        value = await refresh_protocol(kind, current)
-        secret_id = await vault.store(
-            work,
-            space_id,
-            user_id,
-            "oauth_tokens",
-            _tokens_json(value),
-            private=True,
-        )
-        await work.connection.execute(
-            """UPDATE model_connection_credentials
-                  SET secret_id=$3,account_label=$4,status='active',renewed_at=now()
-                WHERE id=$1 AND secret_id=$2 AND audience_user_id=$5""",
-            credential_id,
-            old_secret_id,
-            secret_id,
-            value.account_label,
-            user_id,
-        )
-        await work.connection.execute(
-            "DELETE FROM secrets WHERE id=$1 AND kind='oauth_tokens'", old_secret_id
-        )
-        await work.commit()
-    return value
+            transaction = connection.transaction()
+            await transaction.start()
+            try:
+                await _set_tenant(connection, space_id, user_id)
+                row = await connection.fetchrow(
+                    """SELECT c.secret_id,s.ciphertext
+                         FROM model_connection_credentials c
+                         JOIN secrets s ON s.id=c.secret_id
+                        WHERE c.id=$1 AND c.audience_user_id=$2 AND c.status='active'""",
+                    credential_id,
+                    user_id,
+                )
+            finally:
+                await transaction.rollback()
+            if row is None:
+                raise ProviderError("The model sign-in is unavailable.")
+            old_secret_id = cast("UUID", row["secret_id"])
+            try:
+                raw = vault.open(
+                    space_id,
+                    old_secret_id,
+                    user_id,
+                    "oauth_tokens",
+                    cast("bytes", row["ciphertext"]),
+                )
+                current = _tokens(json.loads(raw))
+            except (json.JSONDecodeError, ValueError):
+                raise ProviderError("The model sign-in could not be read.") from None
+            if current.expires_at is None or current.expires_at > datetime.now(UTC) + timedelta(
+                minutes=5
+            ):
+                return current
+
+            # The cross-process advisory lock stays held, but no database transaction is open
+            # while the provider rotates the refresh token.
+            value = await refresh_protocol(kind, current)
+            secret_id = uuid4()
+            transaction = connection.transaction()
+            await transaction.start()
+            try:
+                await _set_tenant(connection, space_id, user_id)
+                await connection.execute(
+                    """INSERT INTO secrets
+                       (id,space_id,audience_user_id,kind,ciphertext,created_by_user_id)
+                       VALUES($1,$2,$3,'oauth_tokens',$4,$3)""",
+                    secret_id,
+                    space_id,
+                    user_id,
+                    vault.seal(
+                        space_id,
+                        secret_id,
+                        user_id,
+                        "oauth_tokens",
+                        _tokens_json(value),
+                    ),
+                )
+                changed = await connection.execute(
+                    """UPDATE model_connection_credentials
+                          SET secret_id=$3,account_label=$4,status='active',renewed_at=now()
+                        WHERE id=$1 AND secret_id=$2 AND audience_user_id=$5""",
+                    credential_id,
+                    old_secret_id,
+                    secret_id,
+                    value.account_label,
+                    user_id,
+                )
+                if changed != "UPDATE 1":
+                    raise ProviderError("The model sign-in changed while it was renewed.")
+                await connection.execute(
+                    "DELETE FROM secrets WHERE id=$1 AND kind='oauth_tokens'", old_secret_id
+                )
+                await transaction.commit()
+            except BaseException:
+                await transaction.rollback()
+                raise
+            return value
+        finally:
+            await connection.execute("SELECT pg_advisory_unlock($1)", lock_key)
+
+
+async def _set_tenant(
+    connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+    space_id: UUID,
+    user_id: UUID,
+) -> None:
+    await connection.execute(
+        "SELECT set_config('drover.space_id',$1,true),set_config('drover.user_id',$2,true)",
+        str(space_id),
+        str(user_id),
+    )
 
 
 async def _runner_begin() -> tuple[str, str]:

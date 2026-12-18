@@ -20,6 +20,7 @@ from drover.agents.events import (
 )
 from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.data import DatabasePool, TenantWork
+from drover.policy import DEFAULT, Policy
 from drover.threads.service import message_view
 from drover.worker.delivery import place, queue_next
 from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify
@@ -65,7 +66,8 @@ class Step:
 
 
 class Runner:
-    def __init__(self, pool: DatabasePool, execute: Execute) -> None:
+    def __init__(self, pool: DatabasePool, execute: Execute, policy: Policy = DEFAULT) -> None:
+        self.policy = policy
         self.pool = pool
         self.execute = execute
 
@@ -157,7 +159,7 @@ class Runner:
                         )
                         return
                     case ApprovalRequested():
-                        await Governor(self.pool, claim).wait(event)
+                        await Governor(self.pool, claim, self.policy).wait(event)
                     case ToolCallRequested() | ToolCallFinished():
                         # The governor commits these events in the transaction that handles the call.
                         continue

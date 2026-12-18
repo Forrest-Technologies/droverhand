@@ -13,6 +13,7 @@ from drover.accounts.credentials import Tickets
 from drover.accounts.preferences import preference_routes
 from drover.accounts.routes import Authentication, account_routes
 from drover.accounts.service import Accounts
+from drover.approvals import approval_routes
 from drover.bots import bot_routes
 from drover.data import (
     DatabasePool,
@@ -103,7 +104,8 @@ def create_app(
     app.include_router(catalog_routes(auth, pool))
     app.include_router(preference_routes(auth, pool))
     app.include_router(discovery_routes(auth, pool, vault, policy))
-    app.include_router(bot_routes(auth, pool))
+    app.include_router(approval_routes(auth, pool, policy))
+    app.include_router(bot_routes(auth, pool, policy))
     app.include_router(project_routes(auth, pool, files))
     app.include_router(activity_routes(auth, pool, policy))
     if vault is not None:

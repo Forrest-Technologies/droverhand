@@ -10,6 +10,8 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.approvals import bot_limit
+from drover.approvals import name as approval_name
 from drover.bots.contracts import (
     BotAvatarBody,
     BotDetail,
@@ -30,6 +32,7 @@ from drover.catalog import builtins
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.ids import uuid7
 from drover.models.fallbacks import validate_fallbacks
+from drover.policy import DEFAULT, Policy
 
 _TREE_LOCK_SEED = 0x44524F5645520005
 _HANDLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
@@ -203,7 +206,7 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
             else None
         ),
         ignoresSpaceInstructions=row["ignores_space_instructions"],
-        approvalLevel=row["approval_level"] or "space",
+        approvalLevel=approval_name(row["approval_level"]),
     )
 
 
@@ -217,8 +220,9 @@ _BOT_COLUMNS = """
 
 
 class Bots:
-    def __init__(self, pool: DatabasePool) -> None:
+    def __init__(self, pool: DatabasePool, policy: Policy = DEFAULT) -> None:
         self._pool = pool
+        self.policy = policy
 
     def _scope(self, access: Access) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(access.space_id, access.user_id))
@@ -711,6 +715,8 @@ class Bots:
                     "risky": "ask_before_risky",
                     "never": "never_ask",
                 }.get(approval, approval)
+                if stored_approval is not None:
+                    await bot_limit(work, bot_id, self.policy, requested=stored_approval)
             avatar = (
                 request.avatar.model_dump(mode="json")
                 if request.avatar is not None

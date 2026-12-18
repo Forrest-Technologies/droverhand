@@ -189,7 +189,7 @@ async def test_durable_send(
         ]
         assert (await client.get(path + "/tool-events?runs=unknown")).status_code == 400
         page = (await client.get(path + "/messages/page?limit=1")).json()
-        assert page["hasEarlier"] and len(page["messages"]) == 2
+        assert page["hasEarlier"] and len(page["messages"]) == 4
         current = page["messages"][0]["id"]
         prior = (await client.get(path + "/messages/page", params={"before": current})).json()
         assert len(prior["messages"]) == 3 and not prior["hasEarlier"]
@@ -202,15 +202,15 @@ async def test_durable_send(
             assert (await client.put(reactions + "/" + key)).json() == [
                 {"key": key, "mine": True, "count": 1}
             ]
-        assert (await client.get(path + "/messages")).json()[-2]["reactions"] == (
+        assert (await client.get(path + "/messages")).json()[-4]["reactions"] == (
             await client.get(reactions)
         ).json()
         assert (await client.delete(reactions + "/bad")).json() == []
         assert (await client.put(reactions + "/other")).status_code == 400
         assert (await client.get(path + "/summary")).json()["text"] is None
-        assert (await client.post(path + "/context/clear")).json()["contextFromPosition"] == 5
+        assert (await client.post(path + "/context/clear")).json()["contextFromPosition"] == 7
         assert await database.fetchval("SELECT count(*) FROM agent_sessions") == 0
-        assert len((await client.get(path + "/messages")).json()) == 5
+        assert len((await client.get(path + "/messages")).json()) == 7
         assert (await client.post(path + "/context/restore")).json()["contextFromPosition"] is None
 
         side = await client.post(f"{prefix}/bots/{bot}/threads", json={"title": "Other"})
@@ -332,3 +332,153 @@ async def test_durable_send(
         ).status_code == 409
         assert await runner.run_one()
         assert (await client.get(sent.headers["location"])).json()["status"] == "cancelled"
+
+
+async def test_live_memory_grants(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
+    from dataclasses import replace
+
+    from drover.agents import ToolCallRequest
+    from drover.worker.ledger import claim_next
+    from drover.worker.tools import Governor
+
+    tickets = Tickets([Fernet.generate_key()])
+    user = await Accounts(app_pool).create_first(
+        f"{uuid4()}@example.test", "Test", secrets.token_urlsafe(24)
+    )
+    space = await database.fetchval("SELECT id FROM spaces")
+    bot, connection = uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO model_connections(id,space_id,name,kind,auth_kind,credential_scope,status)
+        VALUES($1,$2,'Model','openai_compatible','none','space','ready')""",
+        connection,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO bots(id,space_id,name,handle,description_for_bots,instructions,model_connection_id,
+        model,sandbox_policy,status,depth,created_by_user_id,memory_settings)
+        VALUES($1,$2,'Test','test','','',$3,'model','none','active',0,$4,'{"enabled":true}')""",
+        bot,
+        space,
+        connection,
+        user.user_id,
+    )
+    await database.execute("INSERT INTO bot_ancestors VALUES ($1,$2,$2,0)", space, bot)
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+        SELECT $1,$2,id,'ask','current',$3 FROM tools WHERE name LIKE 'memory.%' AND space_id=$1""",
+        space,
+        bot,
+        user.user_id,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        base_url="https://localhost",
+        headers={"authorization": "Bearer " + tickets.issue("access", user)},
+    ) as client:
+        prefix = f"/api/spaces/{space}"
+        approvals = prefix + "/approvals"
+        assert (await client.get(approvals)).json()["level"] == "writes"
+        assert (
+            await client.put(approvals, json={"level": "invalid", "locked": False})
+        ).status_code == 400
+        assert (await client.put(approvals, json={"level": "risky", "locked": True})).json()[
+            "inForce"
+        ] == "risky"
+        thread = (await client.put(prefix + f"/bots/{bot}/main-thread")).json()["id"]
+        path = prefix + f"/threads/{thread}/messages"
+        assert (await client.post(path, json={"text": "Remember this"})).status_code == 202
+        claim = await claim_next(app_pool)
+        assert claim
+        guard = Governor(app_pool, claim)
+        tools, _ = await guard.prepare()
+        offered = {tool.name: tool for tool in tools}
+        assert offered["memory_forget"].requires_approval
+        assert not offered["memory_save"].requires_approval
+        request = ToolCallRequest(
+            str(claim.run),
+            "one",
+            offered["memory_save"].tool_id,
+            "memory_save",
+            {"text": "a  note"},
+            False,
+        )
+        assert (await guard.decide(request)).verdict == "run"
+        assert (
+            await client.put(approvals, json={"level": "writes", "locked": True})
+        ).status_code == 200
+        assert (await guard.invoke(request)).is_error
+        assert await database.fetchval("SELECT count(*) FROM memories") == 0
+        assert (
+            await client.put(approvals, json={"level": "risky", "locked": True})
+        ).status_code == 200
+        assert not (await guard.invoke(request)).is_error
+        assert (await guard.invoke(request)).is_error
+        note = await database.fetchrow("SELECT * FROM memories")
+        assert note and note["text"] == "a note" and note["written_by_bot_id"] == bot
+        assert note["source_message_id"] == UUID((await client.get(path)).json()[1]["id"])
+        await database.execute("UPDATE tool_grants SET review_state='needs_review'")
+        assert (await guard.invoke(replace(request, call_id="two"))).is_error
+        await database.execute("UPDATE bots SET memory_settings='{}'")
+        assert not (await guard.prepare())[0]
+
+        await database.execute("UPDATE bots SET initiative_allowed=true")
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+            SELECT $1,$2,id,'allow','current',$3 FROM tools WHERE name IN ('plan.read','plan.update','crew.list')
+            AND space_id=$1""",
+            space,
+            bot,
+            user.user_id,
+        )
+        offers = {t.name: t.tool_id for t in (await guard.prepare())[0]}
+        add = ToolCallRequest(
+            str(claim.run),
+            "add",
+            offers["plan_update"],
+            "plan_update",
+            {"operation": "add", "list": "goals", "text": "Prepare report"},
+            False,
+        )
+        assert not (await guard.invoke(add)).is_error
+        read = ToolCallRequest(str(claim.run), "read", offers["plan_read"], "plan_read", {}, False)
+        state = (await guard.invoke(read)).result
+        assert isinstance(state, dict) and state["characters_used"] == len("Prepare report")
+        plan_state = await database.fetchval("SELECT content->'goals'->0->>'id' FROM bot_plans")
+        remove = replace(
+            add,
+            call_id="remove",
+            arguments={"operation": "remove", "list": "goals", "entry_id": plan_state},
+        )
+        assert not (await guard.invoke(remove)).is_error
+        await database.execute("UPDATE bots SET initiative_allowed=false")
+        assert (await guard.invoke(replace(read, call_id="off"))).is_error
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+            SELECT $1,$2,id,'allow','current',$3 FROM tools WHERE name IN ('conversation.search','conversation.read')
+            AND space_id=$1""",
+            space,
+            bot,
+            user.user_id,
+        )
+        offers = {t.name: t.tool_id for t in (await guard.prepare())[0]}
+        search = ToolCallRequest(
+            str(claim.run),
+            "find",
+            offers["conversation_search"],
+            "conversation_search",
+            {"query": "remember"},
+            False,
+        )
+        matches = (await guard.invoke(search)).result
+        assert isinstance(matches, dict) and matches["results"]
+        read_history = ToolCallRequest(
+            str(claim.run),
+            "page",
+            offers["conversation_read"],
+            "conversation_read",
+            {"count": 1, "before": 2, "include_tool_results": True},
+            False,
+        )
+        window = (await guard.invoke(read_history)).result
+        assert isinstance(window, dict) and window["earliest_position"] == 1
+        assert await database.fetchval("SELECT tainted FROM runs WHERE id=$1", claim.run)

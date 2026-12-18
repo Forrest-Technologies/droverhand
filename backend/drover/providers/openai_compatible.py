@@ -55,12 +55,14 @@ class OpenAICompatibleChatClient(
         api_key: str | None,
         *,
         extra_headers: Mapping[str, str] | None = None,
+        close_tool_objects: bool = False,
     ) -> None:
         super().__init__()
         self._transport = transport
         self._model = model
         self._api_key = api_key
         self._extra_headers = dict(extra_headers or {})
+        self._close_tool_objects = close_tool_objects
 
     def _inner_get_response(
         self,
@@ -85,7 +87,13 @@ class OpenAICompatibleChatClient(
                 "POST",
                 "/chat/completions",
                 headers=self._headers(),
-                body=_request_body(self._model, messages, options, stream=False),
+                body=_request_body(
+                    self._model,
+                    messages,
+                    options,
+                    stream=False,
+                    close_tool_objects=self._close_tool_objects,
+                ),
             )
         except CancelledError:
             raise
@@ -107,7 +115,13 @@ class OpenAICompatibleChatClient(
                 "POST",
                 "/chat/completions",
                 headers=self._headers(),
-                body=_request_body(self._model, messages, options, stream=True),
+                body=_request_body(
+                    self._model,
+                    messages,
+                    options,
+                    stream=True,
+                    close_tool_objects=self._close_tool_objects,
+                ),
             ) as response:
                 if response.status >= 400 or 300 <= response.status < 400:
                     await response.content.read(64 * 1024)
@@ -210,6 +224,7 @@ def _request_body(
     options: Mapping[str, Any],
     *,
     stream: bool,
+    close_tool_objects: bool,
 ) -> dict[str, object]:
     body: dict[str, object] = {
         "model": options.get("model") or model,
@@ -231,14 +246,14 @@ def _request_body(
             body[key] = options[key]
     tools = normalize_tools(options.get("tools") or [])
     if tools:
-        body["tools"] = _tools_json(tools)
+        body["tools"] = _tools_json(tools, close_tool_objects=close_tool_objects)
         body["tool_choice"] = _tool_choice(options.get("tool_choice"))
     if stream:
         body["stream_options"] = {"include_usage": True}
     return body
 
 
-def _tools_json(tools: Sequence[object]) -> list[dict[str, object]]:
+def _tools_json(tools: Sequence[object], *, close_tool_objects: bool) -> list[dict[str, object]]:
     values: list[dict[str, object]] = []
     for tool in tools:
         if not isinstance(tool, FunctionTool):
@@ -249,11 +264,24 @@ def _tools_json(tools: Sequence[object]) -> list[dict[str, object]]:
                 "function": {
                     "name": tool.name,
                     "description": tool.description,
-                    "parameters": tool.parameters(),
+                    "parameters": _close_objects(tool.parameters())
+                    if close_tool_objects
+                    else tool.parameters(),
                 },
             }
         )
     return values
+
+
+def _close_objects(value: object) -> object:
+    if isinstance(value, list):
+        return [_close_objects(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    closed = {str(key): _close_objects(item) for key, item in value.items()}
+    if closed.get("type") == "object" and "additionalProperties" not in closed:
+        closed["additionalProperties"] = False
+    return closed
 
 
 def _message_json(message: Message) -> list[dict[str, object]]:

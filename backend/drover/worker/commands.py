@@ -14,6 +14,7 @@ from drover.runs.repository import Runs
 from drover.runs.signals import RUN_CHANNEL, publish_user_signal
 from drover.spaces import require_space
 from drover.threads.service import Threads
+from drover.worker.tools import ENABLED
 
 
 class Decision(BaseModel):
@@ -55,7 +56,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 or call["status"] != "pending_approval"
             ):
                 raise Problem(409, "This call is no longer waiting for an answer.")
-            if call["tool_name"] != "time.now" or run["id"] != run["root_run_id"]:
+            if call["tool_name"] not in ENABLED or run["id"] != run["root_run_id"]:
                 raise Problem(409, "This call needs its own decision handler.")
             reason = (body.reason or "").strip()[:1000]
             declined = "The person declined this call." + (

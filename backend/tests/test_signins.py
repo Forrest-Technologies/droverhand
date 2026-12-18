@@ -184,7 +184,7 @@ async def _oauth_server() -> AsyncIterator[tuple[str, list[dict[str, object]]]]:
             }
         )
 
-    def id_token() -> str:
+    def id_token(audience: str, nonce: str | None = None) -> str:
         header = (
             base64.urlsafe_b64encode(
                 json.dumps({"alg": "RS256", "kid": "test"}, separators=(",", ":")).encode()
@@ -192,19 +192,17 @@ async def _oauth_server() -> AsyncIterator[tuple[str, list[dict[str, object]]]]:
             .rstrip(b"=")
             .decode()
         )
+        claims: dict[str, object] = {
+            "iss": "https://auth.openai.com",
+            "aud": audience,
+            "sub": "person-1",
+            "email": "person@example.test",
+            "exp": int(time.time()) + 300,
+        }
+        if nonce is not None:
+            claims["nonce"] = nonce
         payload = (
-            base64.urlsafe_b64encode(
-                json.dumps(
-                    {
-                        "iss": "https://auth.openai.com",
-                        "aud": "app_EMoamEEZ73f0CkXaXp7hrann",
-                        "sub": "person-1",
-                        "email": "person@example.test",
-                        "exp": int(time.time()) + 300,
-                    },
-                    separators=(",", ":"),
-                ).encode()
-            )
+            base64.urlsafe_b64encode(json.dumps(claims, separators=(",", ":")).encode())
             .rstrip(b"=")
             .decode()
         )
@@ -258,7 +256,8 @@ async def _oauth_server() -> AsyncIterator[tuple[str, list[dict[str, object]]]]:
                     "expires_in": 3600,
                 }
             )
-        if request.path == "/oauth/token":
+        if request.path in ("/oauth/token", "/api/accounts/oauth/token"):
+            fields = cast("dict[str, str]", body)
             payload = (
                 base64.urlsafe_b64encode(
                     json.dumps(
@@ -273,7 +272,10 @@ async def _oauth_server() -> AsyncIterator[tuple[str, list[dict[str, object]]]]:
                     "access_token": f"header.{payload}.signature",
                     "refresh_token": "refresh",
                     "expires_in": 3600,
-                    "id_token": id_token(),
+                    "id_token": id_token(
+                        fields["client_id"],
+                        "browser-nonce" if request.path.startswith("/api/") else None,
+                    ),
                     "scope": "openid chatgpt.tokens.use.direct",
                 }
             )
@@ -290,6 +292,7 @@ async def _oauth_server() -> AsyncIterator[tuple[str, list[dict[str, object]]]]:
         "/api/accounts/deviceauth/usercode",
         "/api/accounts/deviceauth/token",
         "/oauth/token",
+        "/api/accounts/oauth/token",
     ):
         app.router.add_post(path, answer)
     runner = web.AppRunner(app)
@@ -355,6 +358,19 @@ async def test_offline_oauth_protocols_keep_provider_contracts(
         renewed_xai = await refresh_protocol(
             "xai_signin", OAuthTokens("old", "refresh", details={"account": "same"})
         )
+        browser = ProtocolAttempt(
+            "openai_signin",
+            "http://127.0.0.1:1455/auth/callback",
+            "browser-state",
+            "browser-nonce",
+            "browser-verifier",
+            {"host_id": "urn:uuid:00000000-0000-4000-8000-000000000001"},
+        )
+        browser_step = await begin_protocol(browser)
+        browser_tokens = await finish_protocol(
+            browser,
+            "code=browser-code&state=browser-state&client_id=issued-client",
+        )
 
     assert "code_challenge_method=S256" in poe_step.address
     assert poe_tokens.access_token == "poe-token"  # noqa: S105
@@ -367,6 +383,9 @@ async def test_offline_oauth_protocols_keep_provider_contracts(
     }
     assert renewed_xai.access_token == "token-/oauth2/token"  # noqa: S105
     assert renewed_xai.details == {"account": "same"}
+    assert "nonce=browser-nonce" in browser_step.address
+    assert browser_tokens.details["client_id"] == "issued-client"
+    assert browser_tokens.account_label == "person@example.test"
     requests = {cast("str", item["path"]): cast("dict[str, str]", item["body"]) for item in seen}
     first_xai = next(
         cast("dict[str, str]", item["body"]) for item in seen if item["path"] == "/oauth2/token"

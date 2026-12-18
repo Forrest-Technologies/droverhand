@@ -1,8 +1,9 @@
 """Resolve effective grants and bind each approval to one exact call and run."""
 
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import asyncpg
@@ -15,11 +16,36 @@ from drover.agents import (
     ToolDefinition,
     ToolOutcome,
 )
-from drover.catalog import builtins
+from drover.approvals import bot_limit, effect
+from drover.catalog import Builtin, builtins
 from drover.data import DatabasePool, TenantWork
+from drover.ids import uuid7
+from drover.policy import DEFAULT, Policy
+from drover.worker.conversations import conversation
 from drover.worker.ledger import Claim, append
+from drover.worker.notes import NAMES, notes
+from drover.worker.plans import crew, plan
 
-_CLOCK = next(tool for tool in builtins() if tool.name == "time.now")
+ENABLED = NAMES | {
+    "conversation.search",
+    "conversation.read",
+    "time.now",
+    "crew.list",
+    "plan.read",
+    "plan.update",
+}
+_CATALOG = {t.name: t for t in builtins() if t.name in ENABLED}
+
+
+@dataclass(frozen=True, slots=True)
+class Grant:
+    id: UUID
+    tool: Builtin
+    effect: str
+
+    @property
+    def model_name(self) -> str:
+        return self.tool.name.replace(".", "_")
 
 
 def _iso(value: datetime) -> str:
@@ -47,66 +73,95 @@ def read_time(zone: object) -> ToolOutcome:
 
 
 class Governor:
-    def __init__(self, pool: DatabasePool, claim: Claim) -> None:
+    def __init__(self, pool: DatabasePool, claim: Claim, policy: Policy = DEFAULT) -> None:
         self.pool = pool
         self.claim = claim
+        self.policy = policy
 
-    async def _grant(self, work: TenantWork) -> asyncpg.Record | None:
+    async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
-        if (await c.lock(work))["cancel_requested_at"]:
-            return None
-        return await work.connection.fetchrow(
-            """SELECT t.id,g.effect FROM effective_grants($1) g JOIN tools t ON t.id=g.tool_id
-               JOIN bots b ON b.id=$1 AND b.status='active' AND b.space_id=t.space_id
-               JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$2
-               WHERE t.name='time.now' AND t.source_kind='builtin' AND t.state='available'
-               AND g.effect IN ('ask','allow') AND t.definition_hash=$3""",
+        run = await c.lock(work)
+        if run["cancel_requested_at"]:
+            return {}
+        level = await bot_limit(work, c.bot, self.policy)
+        rows = await work.connection.fetch(
+            """SELECT t.id,t.name,t.definition_hash,g.effect,
+            (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
+            (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM bot_initiative i
+                WHERE i.bot_id=b.id AND i.audience_user_id=$2 AND i.level='off')) AS plans,
+            NOT EXISTS (SELECT 1 FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id
+                WHERE a.descendant_bot_id=b.id AND x.tool_id=t.id AND x.review_state<>'current') AS reviewed
+            FROM effective_grants($1) g JOIN tools t ON t.id=g.tool_id
+            JOIN bots b ON b.id=$1 AND b.status='active' AND b.space_id=t.space_id
+            JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$2
+            JOIN threads h ON h.id=$3 AND h.bot_id=b.id
+            WHERE t.name=ANY($4::text[]) AND t.source_kind='builtin' AND t.state='available'
+            AND g.effect IN ('ask','allow') ORDER BY t.name""",
             c.bot,
             c.user,
-            _CLOCK.definitionHash,
+            c.thread,
+            list(ENABLED),
         )
+        grants = {}
+        for row in rows:
+            tool = _CATALOG[row["name"]]
+            if row["definition_hash"] != tool.definitionHash or (
+                tool.name in NAMES and not row["memory"]
+            ):
+                continue
+            if tool.name.startswith("plan.") and not (
+                row["plans"] and self.policy.enabled("AllowInitiative")
+            ):
+                continue
+            if tool.name == "crew.list" and not self.policy.enabled("AllowBotsBuildingBots"):
+                continue
+            current = effect(
+                tool,
+                row["effect"],
+                level,
+                reviewed=row["reviewed"],
+                force=run["requires_call_approval"]
+                or run["tainted"]
+                or run["trigger"] == "initiative",
+            )
+            grant = Grant(row["id"], tool, current)
+            grants[grant.model_name] = grant
+        return grants
 
     async def prepare(self) -> tuple[list[ToolDefinition], list[ApprovalResponse]]:
         async with self.claim.begin(self.pool) as work:
-            grant = await self._grant(work)
+            grants = await self.grants(work)
             decisions = await work.connection.fetch(
                 """SELECT approval_request_id,status FROM tool_calls WHERE run_id=$1
                    AND approval_request_id IS NOT NULL AND status IN ('approved','denied')
                    AND cleared_at IS NULL ORDER BY id""",
                 self.claim.run,
             )
-            tools = (
-                []
-                if not grant
-                else [
-                    ToolDefinition(
-                        str(grant["id"]),
-                        "time_now",
-                        _CLOCK.description,
-                        _CLOCK.inputSchema,
-                        grant["effect"] == "ask",
-                    )
-                ]
-            )
+            tools = [
+                ToolDefinition(
+                    str(g.id),
+                    g.model_name,
+                    g.tool.description,
+                    g.tool.inputSchema,
+                    g.effect == "ask",
+                )
+                for g in grants.values()
+            ]
             return tools, [
                 ApprovalResponse(r["approval_request_id"], r["status"] == "approved")
                 for r in decisions
             ]
 
     async def decide(self, request: ToolCallRequest) -> ToolCallDecision:
-        if (
-            request.tool_name == "time_now"
-            and request.run_id == str(self.claim.run)
-            and 0 < len(request.call_id) <= 200
-        ):
+        if request.run_id == str(self.claim.run) and 0 < len(request.call_id) <= 200:
             async with self.claim.begin(self.pool) as work:
-                grant = await self._grant(work)
-                if grant and str(grant["id"]) == request.tool_id:
+                grant = (await self.grants(work)).get(request.tool_name)
+                if grant and str(grant.id) == request.tool_id:
                     return ToolCallDecision("run")
         return ToolCallDecision("refuse", "This tool is no longer available.")
 
     async def _record(
-        self, work: TenantWork, grant: asyncpg.Record, call: str, args: str, approval: str | None
+        self, work: TenantWork, grant: Grant, call: str, args: str, approval: str | None
     ) -> asyncpg.Record:
         c = self.claim
         if (
@@ -118,18 +173,19 @@ class Governor:
         row = await work.connection.fetchrow(
             """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
                arguments,status,is_error,model_call_id,approval_request_id,tool_definition_hash)
-               VALUES($1,$2,$3,$4,$5,$6,'time.now',$7,$8,false,$9,$10,$11) RETURNING *""",
-            uuid4(),
+               VALUES($1,$2,$3,$4,$5,$6,$12,$7,$8,false,$9,$10,$11) RETURNING *""",
+            uuid7(),
             c.space,
             c.audience,
             c.run,
             c.thread,
-            grant["id"],
+            grant.id,
             args,
             "pending_approval" if approval else "running",
             call,
             approval,
-            _CLOCK.definitionHash,
+            grant.tool.definitionHash,
+            grant.tool.name,
         )
         if not row:
             raise RuntimeError("Tool request was not recorded")
@@ -139,10 +195,10 @@ class Governor:
             "tool.requested",
             {
                 "toolCallId": row["id"],
-                "toolName": _CLOCK.name,
-                "title": _CLOCK.title,
+                "toolName": grant.tool.name,
+                "title": grant.tool.title,
                 "arguments": args,
-                "effect": grant["effect"],
+                "effect": grant.effect,
                 "via": None,
             },
         )
@@ -151,8 +207,11 @@ class Governor:
     async def wait(self, event: ApprovalRequested) -> None:
         c = self.claim
         async with c.begin(self.pool) as work:
-            grant = await self._grant(work)
-            if event.tool_name != "time_now" or not grant or grant["effect"] != "ask":
+            await work.connection.fetchval(
+                "SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread
+            )
+            grant = (await self.grants(work)).get(event.tool_name)
+            if not grant or grant.effect != "ask":
                 raise ValueError("Grant changed during approval")
             if await work.connection.fetchval(
                 "SELECT true FROM tool_calls WHERE run_id=$1 AND (model_call_id=$2 OR approval_request_id=$3)",
@@ -178,11 +237,14 @@ class Governor:
     async def invoke(self, request: ToolCallRequest) -> ToolOutcome:
         c = self.claim
         refused = ToolOutcome({"error": "This call is not authorized."}, True)
-        if request.run_id != str(c.run) or request.tool_name != "time_now":
+        if request.run_id != str(c.run):
             return refused
         async with c.begin(self.pool) as work:
-            grant = await self._grant(work)
-            if not grant or str(grant["id"]) != request.tool_id:
+            await work.connection.fetchval(
+                "SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread
+            )
+            grant = (await self.grants(work)).get(request.tool_name)
+            if not grant or str(grant.id) != request.tool_id:
                 return refused
             db = work.connection
             args = json.dumps(dict(request.arguments), allow_nan=False)
@@ -199,24 +261,58 @@ class Governor:
                     and row["status"] == "approved"
                     and row["approval_request_id"]
                     and row["same_args"]
-                    and row["tool_definition_hash"] == _CLOCK.definitionHash
-                    and row["tool_id"] == grant["id"]
+                    and row["tool_definition_hash"] == grant.tool.definitionHash
+                    and row["tool_id"] == grant.id
                     and row["decided_at"]
                     and not row["cleared_at"]
                 ):
                     return refused
-            elif grant["effect"] == "allow" and not request.approved:
+            elif grant.effect == "allow" and not request.approved:
                 row = await self._record(work, grant, request.call_id, args, None)
             else:
                 return refused
             await append(work, c, "tool.started", {"toolCallId": row["id"]})
-            result = read_time(request.arguments.get("time_zone"))
+            source = await self._message(
+                work,
+                "assistant",
+                {
+                    "type": "tool_call",
+                    "tool_call_id": str(row["id"]),
+                    "call_id": request.call_id,
+                    "tool_name": grant.model_name,
+                    "arguments": dict(request.arguments),
+                },
+            )
+            if grant.tool.name == "time.now":
+                result = read_time(request.arguments.get("time_zone"))
+            elif grant.tool.name in {"conversation.read", "conversation.search"}:
+                result = await conversation(work, c, request, source)
+            elif grant.tool.name == "crew.list":
+                result = await crew(work, c)
+            elif grant.tool.name.startswith("plan."):
+                result = await plan(work, c, self.policy, request, source)
+            elif grant.tool.name in NAMES:
+                result = await notes(work, c, self.policy, request, source)
+            else:
+                raise ValueError("Unsupported tool")
+            await self._message(
+                work,
+                "tool",
+                {
+                    "type": "tool_result",
+                    "tool_call_id": str(row["id"]),
+                    "call_id": request.call_id,
+                    "is_error": result.is_error,
+                    "result": result.result,
+                },
+            )
             encoded = json.dumps(result.result)
             await db.execute(
                 """UPDATE tool_calls SET status='completed',started_at=now(),
-                finished_at=clock_timestamp(),result=$2 WHERE id=$1""",
+                finished_at=clock_timestamp(),result=$2,is_error=$3 WHERE id=$1""",
                 row["id"],
                 encoded,
+                result.is_error,
             )
             await append(
                 work,
@@ -225,10 +321,29 @@ class Governor:
                 {
                     "toolCallId": row["id"],
                     "outcome": "completed",
-                    "isError": False,
+                    "isError": result.is_error,
                     "preview": encoded[:500],
                     "durationMs": 0,
                 },
             )
             await work.commit()
             return result
+
+    async def _message(self, work: TenantWork, role: str, part: dict[str, object]) -> UUID:
+        c = self.claim
+        message = uuid7()
+        await work.connection.execute(
+            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,run_id,parts,parent_id)
+            SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,$5,$6,$7,$8,last.id FROM (SELECT 1) seed
+            LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$4 AND position IS NOT NULL
+                AND shelved_at IS NULL ORDER BY position DESC LIMIT 1) last ON true""",
+            message,
+            c.space,
+            c.audience,
+            c.thread,
+            role,
+            c.bot,
+            c.run,
+            json.dumps([part]),
+        )
+        return message

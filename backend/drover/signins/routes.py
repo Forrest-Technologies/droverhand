@@ -9,9 +9,10 @@ from pydantic import BaseModel, ConfigDict
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.http import Problem
+from drover.models.connections import connection_view
 from drover.policy import Policy
 from drover.providers import ProviderError
-from drover.signins.service import ModelSignIns
+from drover.signins.service import ModelSignIns, SignInProblem
 from drover.spaces import require_space
 from drover.vault import Vault
 
@@ -96,6 +97,8 @@ def signin_routes(
         user = await access(request, space_id)
         try:
             started = await available().begin(space_id, user, body.kind, body.redirectUri)
+        except SignInProblem as failure:
+            raise Problem(failure.status, str(failure)) from failure
         except ProviderError as failure:
             raise Problem(400, str(failure)) from failure
         return {
@@ -114,9 +117,10 @@ def signin_routes(
     ) -> dict[str, object]:
         if len(body.query) > 16 * 1024:
             raise Problem(400, "That return is too long to be a sign-in's.")
+        user = await access(request, space_id)
         result = await available().finish(
             space_id,
-            await access(request, space_id),
+            user,
             attempt_id,
             body.query,
         )
@@ -124,7 +128,12 @@ def signin_routes(
             raise Problem(404)
         if result.state != "done":
             raise Problem(400, result.problem or "Sign-in was cancelled.")
-        return {"state": result.state, "connectionId": result.connection_id}
+        if result.connection_id is None:
+            raise Problem(404)
+        summary = await connection_view(pool, space_id, user, result.connection_id)
+        if summary is None:
+            raise Problem(404)
+        return summary
 
     @router.get(root + "/sign-in/{attempt_id:uuid}")
     async def read(
@@ -132,16 +141,22 @@ def signin_routes(
         space_id: UUID,
         attempt_id: UUID,
     ) -> dict[str, object]:
+        user = await access(request, space_id)
         result = await available().read(
             space_id,
-            await access(request, space_id),
+            user,
             attempt_id,
         )
         if result is None:
             raise Problem(404)
+        connection = (
+            None
+            if result.connection_id is None
+            else await connection_view(pool, space_id, user, result.connection_id)
+        )
         return {
             "state": result.state,
-            "connectionId": result.connection_id,
+            "connection": connection,
             "problem": result.problem,
         }
 

@@ -119,6 +119,27 @@ def _view(row: asyncpg.Record) -> dict[str, object]:
     }
 
 
+async def connection_view(
+    pool: DatabasePool,
+    space_id: UUID,
+    user_id: UUID,
+    connection_id: UUID,
+) -> dict[str, object] | None:
+    """Read one connection through the same private projection as the list route."""
+    async with TenantScope(pool.raw_pool, TenantContext(space_id, user_id)).begin() as work:
+        row = await work.connection.fetchrow(
+            """SELECT c.*,s.status own_status,s.account_label
+                 FROM model_connections c
+                 LEFT JOIN model_connection_credentials s
+                   ON s.model_connection_id=c.id AND s.audience_user_id=$1
+                WHERE c.space_id=$2 AND c.id=$3""",
+            user_id,
+            space_id,
+            connection_id,
+        )
+    return None if row is None else _view(row)
+
+
 def model_routes(
     auth: Authentication, pool: DatabasePool, vault: Vault | None, policy: Policy
 ) -> APIRouter:

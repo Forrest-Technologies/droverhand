@@ -24,6 +24,7 @@ from drover.signins import load_signed_in_provider
 from drover.vault import Vault
 from drover.worker.execute import Runner, StagedSession, Terminal
 from drover.worker.ledger import Claim, LeaseLost
+from drover.worker.notes import recall
 from drover.worker.tools import Governor
 
 
@@ -40,7 +41,6 @@ class Runtime:
             if (
                 run["trigger"] not in {"message", "schedule", "initiative"}
                 or (run["trigger"] == "initiative" and not self.policy.enabled("AllowInitiative"))
-                or run["requires_call_approval"]
                 or run["cancel_requested_at"]
             ):
                 raise ValueError("Unavailable run")
@@ -69,6 +69,8 @@ class Runtime:
                 )
             )
             instructions = await load_instructions(work, claim.space)
+            memory = await recall(work, claim)
+            await work.commit()
         prompt = [
             b.text
             for b in instructions.blocks or []
@@ -77,6 +79,7 @@ class Runtime:
         prompt.extend(
             [
                 row["instructions"],
+                memory,
                 row["project_instructions"] or "",
                 row["style"] or instructions.defaultStyle or "",
             ]
@@ -85,7 +88,7 @@ class Runtime:
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
         messages.extend(history)
-        governor = Governor(self.pool, claim)
+        governor = Governor(self.pool, claim, self.policy)
         tools, approvals = await governor.prepare()
         request = RunRequest(str(claim.run), key, messages, tools, approvals)
         provider = (
@@ -107,7 +110,7 @@ class Runtime:
                 yield Terminal(event.outcome, sessions) if isinstance(event, RunFinished) else event
 
     async def serve(self) -> None:
-        runner = Runner(self.pool, self.execute)
+        runner = Runner(self.pool, self.execute, self.policy)
         while True:
             try:
                 if not await runner.run_one():
