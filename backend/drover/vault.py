@@ -9,6 +9,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from drover.data import TenantWork
+from drover.keys import private_bytes
 
 _SHARED = UUID(int=0)
 _VERSION = b"DHV1"
@@ -23,12 +24,7 @@ class Vault:
     @classmethod
     def load(cls) -> "Vault":
         path = Path(os.environ["DROVER_VAULT_KEYS_FILE"])
-        with path.open("rb") as stream:
-            if os.fstat(stream.fileno()).st_mode & 0o077:
-                raise PermissionError("Restrict vault key access to the service account")
-            raw = stream.read(4097)
-        if len(raw) > 4096:
-            raise ValueError("Invalid vault keys file")
+        raw = private_bytes(path)
         return cls(
             [base64.b64decode(line, altchars=b"-_", validate=True) for line in raw.splitlines()]
         )

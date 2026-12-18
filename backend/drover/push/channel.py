@@ -18,7 +18,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from yarl import URL
 
+from drover.keys import private_bytes
 from drover.providers.transport import ValidatedResolver, _is_refused
+from drover.vault import Vault
 
 
 def encode(value: bytes) -> str:
@@ -115,10 +117,12 @@ class Channel:
         path = os.getenv("DROVER_PUSH_KEY_FILE")
         if not path:
             return None
-        file = Path(path)
-        if file.stat().st_mode & 0o077:
-            raise PermissionError("Restrict the private push key to the service account")
-        value = decode(file.read_text("ascii").strip())
+        raw = private_bytes(Path(path))
+        if raw.startswith(b"DHV1"):
+            empty = UUID(int=0)
+            value = decode(Vault.load().open(empty, empty, empty, "web_push_signing_key", raw))
+        else:
+            value = decode(raw.decode("ascii").strip())
         if len(value) != 32:
             raise ValueError("Invalid push signing key")
         return cls(

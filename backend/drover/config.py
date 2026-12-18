@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from drover.accounts.credentials import Tickets
+from drover.keys import private_bytes
 
 
 def secret(setting: str) -> str:
@@ -83,9 +84,7 @@ def runtime_database() -> Database:
 
 def ticket_keys() -> Tickets:
     path = Path(os.environ["DROVER_TICKET_KEYS_FILE"])
-    if path.stat().st_mode & 0o077:
-        raise PermissionError("Restrict ticket key access to the service account")
-    keys = path.read_bytes().splitlines()
+    keys = private_bytes(path).splitlines()
     if not 1 <= len(keys) <= 8:
         raise ValueError("Invalid ticket key count")
     return Tickets(keys)
