@@ -209,7 +209,7 @@ internal sealed class TalkWorkspace : Grid
         Children.Add(gate);
 
         model.PropertyChanged += (_, _) => QueueDraw();
-        call.WorkspaceChanged += QueueDraw;
+        call.PropertyChanged += (_, _) => QueueDraw();
         Loaded += async (_, _) => await call.Open();
         model.RailCloseFocusRequested += () =>
         {

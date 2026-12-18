@@ -462,15 +462,6 @@ public sealed partial class NativeInterfaceRuleTests
     }
 
     [Fact]
-    public void The_workspace_leaves_live_frame_notifications_to_the_call_surface()
-    {
-        var workspace = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/TalkWorkspace.cs").Text;
-
-        workspace.Should().Contain("call.WorkspaceChanged += QueueDraw");
-        workspace.Should().NotContain("call.PropertyChanged +=");
-    }
-
-    [Fact]
     public void The_suggestion_card_has_at_most_one_primary_button()
     {
         var source = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/RuleSuggestionCard.cs").Text;

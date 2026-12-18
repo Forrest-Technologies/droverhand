@@ -360,6 +360,10 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
 
         private readonly Android.Media.AudioTrack track;
 
+        private readonly Android.Media.AudioTimestamp timestamp = new();
+
+        private readonly AndroidPlaybackClock playbackClock;
+
         private readonly ILogger logger;
 
         // Held for a call's output and given back with it.
@@ -392,6 +396,9 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
         // True while the writer is handing a piece to the system.
         private bool handing;
 
+        // Frames in the blocking write. The system can play some before Write returns and moves them to givenFrames.
+        private long inFlightFrames;
+
         private bool playing;
 
         #endregion
@@ -401,6 +408,7 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
         public Output(int sampleRate, ILogger logger, CallRoute? route)
         {
             (rate, this.logger, this.route) = (sampleRate, logger, route);
+            playbackClock = new(sampleRate);
             var least = Android.Media.AudioTrack.GetMinBufferSize(sampleRate, Android.Media.ChannelOut.Mono, Android.Media.Encoding.Pcm16bit);
 
             if (least <= 0)
@@ -491,6 +499,11 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
                 }
 
                 waiting.Enqueue(piece);
+                if (!playing)
+                {
+                    playbackClock.Restart(Java.Lang.JavaSystem.NanoTime());
+                }
+
                 playing = true;
             }
 
@@ -513,6 +526,8 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
                 // Paused, flushed and started again, the system drops what it held and its count starts from zero.
                 framesBeforeFlush += PlayedSinceFlush();
                 givenFrames = 0;
+                inFlightFrames = 0;
+                playbackClock.Reset();
                 track.Pause();
                 track.Flush();
                 track.Play();
@@ -530,6 +545,8 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
 
                 framesBeforeFlush += PlayedSinceFlush();
                 givenFrames = 0;
+                inFlightFrames = 0;
+                playbackClock.Reset();
                 waiting.Clear();
                 flushes++;
                 playing = false;
@@ -542,6 +559,7 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
             writing.Join(TimeSpan.FromSeconds(2));
             track.Release();
             track.Dispose();
+            timestamp.Dispose();
             queued.Dispose();
             route?.Dispose();
             return ValueTask.CompletedTask;
@@ -551,9 +569,36 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
 
         #region Private Methods
 
-        // The system counts the frames it has played since it was last flushed, and never more than it was given.
-        // Called with the queue held.
-        private long PlayedSinceFlush() => open ? Math.Min((uint)track.PlaybackHeadPosition, givenFrames) : 0;
+        // The hardware timestamp places a frame on the monotonic clock at the output device. The playback head is
+        // the fallback and upper bound while that timestamp is unavailable or stabilizing. Called with the queue held.
+        private long PlayedSinceFlush()
+        {
+            if (!open)
+            {
+                return 0;
+            }
+
+            if (route is null)
+            {
+                return Math.Min((uint)track.PlaybackHeadPosition, givenFrames);
+            }
+
+            var now = Java.Lang.JavaSystem.NanoTime();
+            if (OperatingSystem.IsAndroidVersionAtLeast(24))
+            {
+                playbackClock.ObserveUnderruns(track.UnderrunCount, now);
+            }
+
+            var query = playbackClock.ShouldQueryTimestamp(now);
+            AndroidPlaybackTimestamp? presentation = null;
+            if (query && track.GetTimestamp(timestamp))
+            {
+                presentation = new(timestamp.FramePosition, timestamp.NanoTime);
+            }
+
+            var offeredFrames = givenFrames + inFlightFrames;
+            return playbackClock.Frames(offeredFrames, (uint)track.PlaybackHeadPosition, now, query, presentation);
+        }
 
         private void Write()
         {
@@ -596,12 +641,27 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
         {
             var at = 0;
 
-            while (open && at < piece.Length && flushes == flushesAtStart)
+            while (at < piece.Length)
             {
+                lock (queueing)
+                {
+                    if (!open || flushes != flushesAtStart)
+                    {
+                        return;
+                    }
+
+                    inFlightFrames = (piece.Length - at) / PcmAudio.BytesPerSample;
+                }
+
                 var taken = track.Write(piece, at, piece.Length - at);
 
                 if (taken < 0)
                 {
+                    lock (queueing)
+                    {
+                        inFlightFrames = 0;
+                    }
+
                     logger.LogWarning("The loudspeaker stopped taking sound ({Code})", taken);
                     return;
                 }
@@ -611,6 +671,7 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
                     if (flushes == flushesAtStart)
                     {
                         givenFrames += taken / PcmAudio.BytesPerSample;
+                        inFlightFrames = 0;
                     }
                 }
 
@@ -641,7 +702,7 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
         {
             lock (queueing)
             {
-                if (!open || !playing || handing || waiting.Count > 0 || (uint)track.PlaybackHeadPosition < givenFrames)
+                if (!open || !playing || handing || waiting.Count > 0 || PlayedSinceFlush() < givenFrames)
                 {
                     return;
                 }

@@ -203,14 +203,17 @@ public sealed class CallViewModelTests : VoiceTest
         await Until(() => model.State is CallState.Speaking);
         var speaker = Playback.Output!;
 
-        // The face is still quiet: its pictures show as they come, and the voice is not heard yet.
+        // The provider reports speech separately from video. An unmarked picture can already be moving.
         await ReceivePicture(2, null, null, model);
-        model.AvatarFrame.Should().Equal(2);
+        model.AvatarFrame.Should().Equal(1);
         speaker.Queued.Should().BeEmpty();
 
         // Its first picture of the answer starts the voice, with all that arrived meanwhile, in order.
         await ReceivePicture(3, 0, 1, model);
         speaker.Queued.Should().HaveCount(2);
+        model.AvatarFrame.Should().Equal(1);
+        speaker.Play(1);
+        Time.Advance(TimeSpan.FromMilliseconds(25));
         model.AvatarFrame.Should().Equal(3);
 
         // What follows sound still playing is not kept back: the face is already in step with it.
@@ -299,6 +302,8 @@ public sealed class CallViewModelTests : VoiceTest
         line.FramesSent.Single(frame => frame.Type is VoiceCallMessages.Interrupt).HeardMs.Should().Be(0);
         Time.Advance(CallViewModel.FaceWait);
         await ReceivePicture(2, 0, 1, model);
+        await ReceivePicture(3, null, null, model);
+        model.AvatarFrame.Should().Equal(1);
         speaker.Queued.Should().BeEmpty();
     }
 
@@ -354,7 +359,7 @@ public sealed class CallViewModelTests : VoiceTest
     }
 
     [Fact]
-    public async Task Waiting_pictures_show_in_step_drop_outside_one_second_and_show_unknown_positions_at_once()
+    public async Task A_far_future_picture_does_not_evict_an_imminent_one_and_stale_pictures_expire()
     {
         var model = await Connected(facedBot, video: true);
         line.Say(new(VoiceCallMessages.Ready) { Model = "sample-realtime", Voice = "sample-voice" });
@@ -379,13 +384,16 @@ public sealed class CallViewModelTests : VoiceTest
         await Until(() => model.Problem == "Window pictures received.");
         speaker.Play(200);
         Time.Advance(TimeSpan.FromMilliseconds(25));
-        model.AvatarFrame.Should().Equal(2);
+        model.AvatarFrame.Should().Equal(3);
         speaker.Play(1101);
         Time.Advance(TimeSpan.FromMilliseconds(25));
         await Until(() => model.AvatarFrame is [4]);
 
-        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [5] });
-        await Until(() => model.AvatarFrame is [5]);
+        await ReceivePicture(5, null, null, model);
+        model.AvatarFrame.Should().Equal(4);
+        speaker.Drain();
+        await ReceivePicture(6, null, null, model);
+        model.AvatarFrame.Should().Equal(6);
 
         line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [9], AvatarAudioMs = 3000 });
         line.Say(new(VoiceCallMessages.Failed) { Message = "Expiring picture received." });
@@ -393,7 +401,7 @@ public sealed class CallViewModelTests : VoiceTest
         Time.Advance(TimeSpan.FromMilliseconds(1001));
         speaker.Play(699);
         Time.Advance(TimeSpan.FromMilliseconds(25));
-        model.AvatarFrame.Should().Equal(5);
+        model.AvatarFrame.Should().Equal(6);
     }
 
     [Fact]
@@ -464,8 +472,10 @@ public sealed class CallViewModelTests : VoiceTest
         var model = await Connected(facedBot, video: true);
         line.Say(new(VoiceCallMessages.Ready));
         line.Play(new byte[4800]);
-        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [1] });
-        await Until(() => Playback.Output!.Queued.Count == 1 && model.AvatarFrame is [1]);
+        await Until(() => Playback.Output!.Queued.Count == 1);
+        Playback.Output!.Play(1);
+        await ReceivePicture(1, 0, 1, model);
+        model.AvatarFrame.Should().Equal(1);
 
         line.Say(new(VoiceCallMessages.PersonStarted));
         await Until(() => line.FramesSent.Any(frame => frame.Type is VoiceCallMessages.Interrupt));
@@ -504,7 +514,8 @@ public sealed class CallViewModelTests : VoiceTest
         line.Say(new(VoiceCallMessages.Ready));
         line.Play(new byte[4800]);
         await Until(() => Playback.Output!.Queued.Count == 1);
-        await ReceivePicture(1, null, null, model);
+        Playback.Output!.Play(1);
+        await ReceivePicture(1, 0, 1, model);
 
         for (var answer = 2; answer <= 4; answer++)
         {
@@ -522,44 +533,145 @@ public sealed class CallViewModelTests : VoiceTest
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Pictures_keep_moving_during_a_playback_stall_or_sustained_lead(bool playbackAdvances)
+    public async Task A_stall_or_sustained_lead_never_presents_future_speech(bool playbackAdvances)
     {
         var model = await Connected(facedBot, video: true);
         line.Say(new(VoiceCallMessages.Ready));
-        line.Play(new byte[16_000]);
-        await Until(() => Playback.Output!.Queued.Count == 1);
+        line.Play(new byte[48_000]);
+        line.Play(new byte[48_000]);
+        await Until(() => Playback.Output!.Queued.Count == 2);
         var speaker = Playback.Output!;
-        await ReceivePicture(1, playbackAdvances ? 1500 : 100, 1, model);
-
-        Time.Advance(TimeSpan.FromMilliseconds(250));
-        if (playbackAdvances)
+        for (var index = 1; index <= 3; index++)
         {
-            speaker.Play(250);
+            if (index > 1)
+            {
+                Time.Advance(TimeSpan.FromMilliseconds(250));
+                if (playbackAdvances)
+                {
+                    speaker.Play(250);
+                }
+            }
+
+            var offset = playbackAdvances ? speaker.PlayedMilliseconds + 1500 : index * 100;
+            await ReceivePicture((byte)index, offset, 1, model);
+            model.AvatarFrame.Should().BeNull();
         }
 
-        await ReceivePicture(2, playbackAdvances ? 1750 : 200, 1, model);
-        model.AvatarFrame.Should().BeNull();
-
-        Time.Advance(TimeSpan.FromMilliseconds(250));
-        if (playbackAdvances)
-        {
-            speaker.Play(250);
-        }
-
-        await ReceivePicture(3, playbackAdvances ? 2000 : 300, 1, model);
-        model.AvatarFrame.Should().Equal(3);
-        if (!playbackAdvances)
-        {
-            await ReceivePicture(4, 400, 1, model);
-            model.AvatarFrame.Should().Equal(4);
-            speaker.Play(10);
-        }
-
-        await ReceivePicture(5, speaker.PlayedMilliseconds + 100, 1, model);
-        model.AvatarFrame.Should().Equal(playbackAdvances ? (byte)3 : (byte)4);
-        speaker.Play(100);
+        speaker.Play(playbackAdvances ? 1250 : 200);
         Time.Advance(TimeSpan.FromMilliseconds(25));
-        model.AvatarFrame.Should().Equal(5);
+        model.AvatarFrame.Should().Equal(2);
+        speaker.Play(playbackAdvances ? 250 : 100);
+        Time.Advance(TimeSpan.FromMilliseconds(25));
+        model.AvatarFrame.Should().Equal(3);
+    }
+
+    [Fact]
+    public async Task Untimed_video_cannot_erase_a_waiting_speech_frame_or_jump_ahead_of_it()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[4800]);
+        await ReceivePicture(2, 50, 1, model);
+        await ReceivePicture(3, null, null, model);
+        model.AvatarFrame.Should().Equal(1);
+        Playback.Output!.Play(50);
+        Time.Advance(TimeSpan.FromMilliseconds(25));
+        model.AvatarFrame.Should().Equal(2);
+    }
+
+    [Fact]
+    public async Task A_late_picture_cannot_rewind_or_replace_newer_due_speech()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        line.Play(new byte[4800]);
+        await ReceivePicture(1, 75, 1, model);
+        Playback.Output!.Play(80);
+        await ReceivePicture(2, 50, 1, model);
+        model.AvatarFrame.Should().Equal(1);
+        await ReceivePicture(3, 60, 1, model);
+        model.AvatarFrame.Should().Equal(1);
+    }
+
+    [Fact]
+    public async Task Future_pictures_cannot_hide_a_stalled_output_and_video_recovers_when_audio_advances()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[48_000]);
+        for (var index = 1; index <= 4; index++)
+        {
+            await ReceivePicture((byte)(index + 1), index * 100, 1, model);
+            Time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        model.AvatarFrame.Should().BeNull();
+        model.AvatarNote.Should().Be(VoiceWords.AvatarUnavailable);
+        model.VideoOn.Should().BeTrue();
+        Playback.Output!.Play(500);
+        await ReceivePicture(6, 500, 1, model);
+        model.AvatarFrame.Should().Equal(6);
+        model.AvatarNote.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_missing_speech_signal_releases_the_voice_but_waits_for_output_before_moving()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[4800]);
+        await Until(() => model.State is CallState.Speaking);
+        Time.Advance(CallViewModel.FaceWait);
+        var speaker = Playback.Output!;
+        speaker.Queued.Should().ContainSingle();
+        await ReceivePicture(2, null, null, model);
+        model.AvatarFrame.Should().Equal(1);
+        speaker.Play(30);
+        await ReceivePicture(3, null, null, model);
+        model.AvatarFrame.Should().Equal(1);
+        await ReceivePicture(4, 30, 1, model);
+        model.AvatarFrame.Should().Equal(4);
+    }
+
+    [Fact]
+    public async Task Ten_answers_wait_for_output_start_and_follow_the_playback_clock()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        var speaker = Playback.Output!;
+        for (var turn = 1; turn <= 10; turn++)
+        {
+            var previous = model.AvatarFrame;
+            line.Play(new byte[48_000]);
+            await ReceivePicture(2, 0, turn, model);
+            speaker.Queued.Should().HaveCount(turn);
+            Time.Advance(TimeSpan.FromMilliseconds(30 * turn));
+            model.AvatarFrame.Should().BeSameAs(previous);
+            speaker.Play(25);
+            Time.Advance(TimeSpan.FromMilliseconds(25));
+            model.AvatarFrame.Should().Equal(2);
+            for (var frame = 1; frame <= 14; frame++)
+            {
+                var due = frame * 1000 / 15;
+                await ReceivePicture((byte)(frame + 2), due, turn, model);
+                speaker.Play(due - 1 - speaker.PlayedMilliseconds % 1000);
+                Time.Advance(TimeSpan.FromMilliseconds(25));
+                model.AvatarFrame.Should().Equal((byte)(frame + 1));
+                speaker.Play(1);
+                Time.Advance(TimeSpan.FromMilliseconds(25));
+                model.AvatarFrame.Should().Equal((byte)(frame + 2));
+            }
+
+            speaker.Play(1000 - speaker.PlayedMilliseconds % 1000);
+            line.Say(new(VoiceCallMessages.BotSaid) { Text = $"Answer {turn}" });
+            await Until(() => model.BotWords == $"Answer {turn}");
+            speaker.Drain();
+            await Until(() => model.State is CallState.Listening);
+        }
     }
 
     [Fact]
@@ -577,12 +689,14 @@ public sealed class CallViewModelTests : VoiceTest
         model.VideoOn.Should().BeTrue();
         model.Problem.Should().BeNull();
 
-        line.Play(1, 2, 3, 4);
+        line.Play(new byte[4800]);
         await Until(() => model.State is CallState.Speaking);
         Playback.Output!.Queued.Should().ContainSingle();
-
-        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [2] });
-        await Until(() => model.AvatarFrame is [2]);
+        await ReceivePicture(2, null, null, model);
+        model.AvatarFrame.Should().BeNull();
+        Playback.Output.Play(20);
+        await ReceivePicture(3, 20, 1, model);
+        model.AvatarFrame.Should().Equal(3);
         model.AvatarNote.Should().BeNull();
     }
 
@@ -873,35 +987,6 @@ public sealed class CallViewModelTests : VoiceTest
         await model.Start(bot, threadId);
         model.Shrunk.Should().BeFalse();
         Server.Requests.Count(request => request.Path == callPath).Should().Be(1);
-    }
-
-    [Fact]
-    public async Task Live_pictures_update_the_call_surface_without_redrawing_the_workspace()
-    {
-        var model = await Ready(facedBot);
-        await model.ToggleVideo();
-        var redraws = 0;
-        var pictures = 0;
-        model.WorkspaceChanged += () => Interlocked.Increment(ref redraws);
-        model.PropertyChanged += (_, change) =>
-        {
-            if (change.PropertyName is nameof(CallViewModel.AvatarFrame))
-            {
-                Interlocked.Increment(ref pictures);
-            }
-        };
-
-        for (var frame = (byte)1; frame <= 15; frame++)
-        {
-            line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [frame] });
-            await Until(() => Volatile.Read(ref pictures) == frame);
-        }
-
-        model.AvatarFrame.Should().Equal((byte)15);
-        redraws.Should().Be(0);
-
-        model.ToggleShrunk();
-        redraws.Should().Be(1);
     }
 
     [Fact]

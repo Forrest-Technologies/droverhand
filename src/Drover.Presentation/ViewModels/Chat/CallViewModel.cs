@@ -37,8 +37,6 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private static readonly TimeSpan avatarFrameWindow = TimeSpan.FromSeconds(1);
 
-    private static readonly TimeSpan avatarPlaybackTimeout = TimeSpan.FromMilliseconds(500);
-
     private static readonly TimeSpan avatarFrameTick = TimeSpan.FromMilliseconds(25);
 
     /// <summary>How long an answer's voice waits for the live face to start saying it, before it plays without it.</summary>
@@ -91,9 +89,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private long lastAvatarFrameAt;
 
-    private AvatarPlaybackProgress? avatarPlayback;
-
-    private long? avatarLeadSince;
+    private long? lastPresentedPosition;
 
     private UnexpectedAvatarAnswer? unexpectedAvatarAnswer;
 
@@ -447,13 +443,6 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     #endregion
 
-    #region Events
-
-    /// <summary>Refresh the surrounding conversation. Only the call surface needs pictures, words and clock ticks.</summary>
-    public event Action? WorkspaceChanged;
-
-    #endregion
-
     #region The Call's Events
 
     private async Task Read(VoiceCall connected, CancellationToken cancellationToken)
@@ -606,12 +595,6 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
             currentAnswerStart = startsAt;
             nextAudioStartsAnswer = false;
             ResetAvatarAnswerRecovery();
-            if (!speaker.IsPlaying)
-            {
-                avatarPlayback = null;
-                avatarLeadSince = null;
-            }
-
             HoldVoiceForFace(speaker, audioFrameOrdinal);
         }
 
@@ -920,48 +903,40 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private void ReceiveAvatarFrame(VoiceCallAvatarFrame frame)
     {
-        var now = time.GetTimestamp();
-        if (frame.AudioMs is not null)
-        {
-            faceMissedVoice = false;
-            // A picture of an earlier answer is the face still finishing that one. Any other is the face on this one.
-            if (heldAnswer is { } held
-                && (frame.Answer is not { } saying || saying >= held || !avatarAnswerStarts.ContainsKey(saying)))
-            {
-                PlayHeldVoice();
-            }
-        }
-
-        if (frame.AudioMs is not { } audioMs)
-        {
-            unexpectedAvatarAnswer = null;
-            avatarLeadSince = null;
-            ShowAvatarFrameWithoutWaiting(frame.Jpeg, now);
-            return;
-        }
-
         if (droppingAnswer)
         {
             return;
         }
 
-        if (AvatarAnswerStart(frame.Answer, now) is not { } startsAt)
+        if (frame.AudioMs is not { } audioMs)
         {
-            if (frame.Answer is null)
+            unexpectedAvatarAnswer = null;
+            // The provider reports speech separately from video. Only show unpositioned pictures
+            // between utterances, when they cannot overtake sound or replace a timed picture.
+            if (heldAnswer is null && waitingAvatarFrames.Count == 0 && audio is not { IsPlaying: true })
             {
-                ShowAvatarFrameWithoutWaiting(frame.Jpeg, now);
+                ShowAvatarFrame(frame.Jpeg);
             }
 
             return;
         }
 
-        if (audio is not { } speaker)
+        faceMissedVoice = false;
+        // A picture of an earlier answer is the face still finishing that one. Any other is the face on this one.
+        if (heldAnswer is { } held
+            && (frame.Answer is not { } saying || saying >= held || !avatarAnswerStarts.ContainsKey(saying)))
         {
-            ShowAvatarFrameWithoutWaiting(frame.Jpeg, now);
+            PlayHeldVoice();
+        }
+
+        var now = time.GetTimestamp();
+        if (AvatarAnswerStart(frame.Answer, now) is not { } startsAt || audio is not { } speaker)
+        {
             return;
         }
 
-        var dueAt = startsAt + (long)Math.Max(0, audioMs);
+        // At offset zero the clock still reads the end of the previous answer until output starts.
+        var dueAt = startsAt + (long)Math.Max(1, audioMs);
         var played = speaker.PlayedMilliseconds;
         if (currentAnswerStart is { } current && dueAt < current && played >= current)
         {
@@ -969,23 +944,19 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         }
 
         unexpectedAvatarAnswer = null;
-        if (!CanTimeAvatarFrame(dueAt, played, now) && dueAt > played)
+        if (dueAt < lastPresentedPosition)
         {
-            ShowAvatarFrameWithoutWaiting(frame.Jpeg, now);
-            return;
-        }
-
-        lastAvatarFrameAt = now;
-        if (dueAt <= played)
-        {
-            RemoveWaitingFramesDueBy(played);
-            ShowAvatarFrame(frame.Jpeg);
-            StopAvatarFrameClockIfIdle();
             return;
         }
 
         InsertWaitingAvatarFrame(new(frame.Jpeg, dueAt, now));
         PruneWaitingAvatarFrames();
+        PresentDueAvatarFrame(played);
+        if (waitingAvatarFrames.Count == 0)
+        {
+            return;
+        }
+
         avatarFrameClock ??= time.CreateTimer(
             _ =>
             {
@@ -1040,31 +1011,10 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         return startsAt;
     }
 
-    private bool CanTimeAvatarFrame(long dueAt, int played, long now)
-    {
-        ObserveAvatarPlayback(played, now);
-        avatarLeadSince = dueAt - played > avatarFrameWindow.TotalMilliseconds ? avatarLeadSince ?? now : null;
-        return avatarPlayback is { } progress && time.GetElapsedTime(progress.Since, now) < avatarPlaybackTimeout
-            && (avatarLeadSince is not { } lead || time.GetElapsedTime(lead, now) < avatarPlaybackTimeout);
-    }
-
-    private void ObserveAvatarPlayback(int played, long now)
-    {
-        if (avatarPlayback is not { } sample || played > sample.Played)
-        {
-            avatarPlayback = new(played, now);
-        }
-    }
-
-    private void ShowAvatarFrameWithoutWaiting(byte[] jpeg, long receivedAt)
-    {
-        lastAvatarFrameAt = receivedAt;
-        ClearWaitingAvatarFrames();
-        ShowAvatarFrame(jpeg);
-    }
-
     private void ShowAvatarFrame(byte[] jpeg)
     {
+        // Receiving future pictures does not mean the person has seen a moving face.
+        lastAvatarFrameAt = time.GetTimestamp();
         AvatarFrame = jpeg;
         if (AvatarNote is null)
         {
@@ -1080,24 +1030,16 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     {
         Volatile.Write(ref avatarTickQueued, 0);
         PruneWaitingAvatarFrames();
-        if (audio is not { } speaker)
+        if (audio is { } speaker && waitingAvatarFrames.Count > 0)
         {
-            if (waitingAvatarFrames.Count > 0)
-            {
-                var latest = waitingAvatarFrames[^1];
-                ClearWaitingAvatarFrames();
-                ShowAvatarFrame(latest.Jpeg);
-            }
-
-            return;
+            PresentDueAvatarFrame(speaker.PlayedMilliseconds);
         }
+    }
 
-        var played = speaker.PlayedMilliseconds;
-        if (waitingAvatarFrames.Count > 0)
-        {
-            ObserveAvatarPlayback(played, time.GetTimestamp());
-        }
-
+    // A stalled output never grants permission to show future speech. When the clock jumps,
+    // present only the newest eligible picture, whether a timer or an incoming frame got here first.
+    private void PresentDueAvatarFrame(int played)
+    {
         var eligible = -1;
         for (var index = waitingAvatarFrames.Count - 1; index >= 0; index--)
         {
@@ -1112,6 +1054,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         {
             var latest = waitingAvatarFrames[eligible];
             waitingAvatarFrames.RemoveRange(0, eligible + 1);
+            lastPresentedPosition = latest.DueAt;
             ShowAvatarFrame(latest.Jpeg);
         }
 
@@ -1136,20 +1079,6 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         waitingAvatarFrames.Insert(index, frame);
     }
 
-    private void RemoveWaitingFramesDueBy(int played)
-    {
-        var removeCount = 0;
-        while (removeCount < waitingAvatarFrames.Count && waitingAvatarFrames[removeCount].DueAt <= played)
-        {
-            removeCount++;
-        }
-
-        if (removeCount > 0)
-        {
-            waitingAvatarFrames.RemoveRange(0, removeCount);
-        }
-    }
-
     private void PruneWaitingAvatarFrames()
     {
         var write = 0;
@@ -1168,26 +1097,10 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
             waitingAvatarFrames.RemoveRange(write, waitingAvatarFrames.Count - write);
         }
 
-        var drop = 0;
-        var count = waitingAvatarFrames.Count;
-        if (count > MostAvatarFramesWaiting)
+        // Bound memory by count and age. A distant timestamp must not evict the next picture due.
+        if (waitingAvatarFrames.Count > MostAvatarFramesWaiting)
         {
-            drop = count - MostAvatarFramesWaiting;
-        }
-
-        if (count - drop >= 2)
-        {
-            var latestDue = waitingAvatarFrames[count - 1].DueAt;
-            var windowMs = avatarFrameWindow.TotalMilliseconds;
-            while (count - drop >= 2 && latestDue - waitingAvatarFrames[drop].DueAt > windowMs)
-            {
-                drop++;
-            }
-        }
-
-        if (drop > 0)
-        {
-            waitingAvatarFrames.RemoveRange(0, drop);
+            waitingAvatarFrames.RemoveRange(MostAvatarFramesWaiting, waitingAvatarFrames.Count - MostAvatarFramesWaiting);
         }
 
         StopAvatarFrameClockIfIdle();
@@ -1205,8 +1118,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         // With no face to wait for, sound kept for it is played.
         PlayHeldVoice();
         ClearWaitingAvatarFrames();
-        avatarPlayback = null;
-        avatarLeadSince = null;
+        lastPresentedPosition = null;
         ResetAvatarAnswerRecovery();
     }
 
@@ -1258,19 +1170,13 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         Changed();
     }
 
-    private void Changed()
-    {
-        OnPropertyChanged(string.Empty);
-        WorkspaceChanged?.Invoke();
-    }
+    private void Changed() => OnPropertyChanged(string.Empty);
 
     private void OptionsChanged() => ui.Post(Changed);
 
     #endregion
 
     #region Nested Types
-
-    private readonly record struct AvatarPlaybackProgress(int Played, long Since);
 
     private readonly record struct UnexpectedAvatarAnswer(long Ordinal, long Since, long LastSeen);
 
