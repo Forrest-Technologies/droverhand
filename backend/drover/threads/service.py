@@ -29,8 +29,9 @@ LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND id=root_run_id
                     AND principal_user_id=sys.current_user_id() ORDER BY id DESC LIMIT 1) mine ON true
 WHERE ($1::uuid IS NULL OR t.id=$1) AND ($2::uuid IS NULL OR t.bot_id=$2)
   AND ($1 IS NOT NULL OR t.archived_at IS NULL)
-  AND ($1 IS NOT NULL OR $2 IS NOT NULL OR t.owner_user_id=sys.current_user_id())
-ORDER BY t.last_activity_at DESC,t.id DESC
+  AND ($3::uuid IS NULL OR t.project_id=$3)
+  AND ($1 IS NOT NULL OR $2 IS NOT NULL OR $3 IS NOT NULL OR t.owner_user_id=sys.current_user_id())
+ORDER BY t.last_activity_at DESC,t.id DESC LIMIT 200
 """
 
 
@@ -141,11 +142,42 @@ class Threads:
         self.user = user
         self.scope = TenantScope(pool.raw_pool, TenantContext(space, user))
 
+    async def assign(self, thread: UUID, project: UUID | None) -> dict[str, object]:
+        async with self.scope.begin() as work:
+            db = work.connection
+            row = await db.fetchrow("SELECT bot_id,owner_user_id FROM threads WHERE id=$1", thread)
+            if not row:
+                raise Problem(404)
+            if row["owner_user_id"] != self.user:
+                raise Problem(403)
+            if project and not await db.fetchval(
+                "SELECT true FROM projects WHERE id=$1 AND (cardinality(bot_ids)=0 OR $2=ANY(bot_ids)) FOR SHARE",
+                project,
+                row["bot_id"],
+            ):
+                raise Problem(404)
+            await db.execute(
+                "UPDATE threads SET project_id=$2 WHERE id=$1 AND owner_user_id=$3",
+                thread,
+                project,
+                self.user,
+            )
+            changed = await db.fetchrow(_FIELDS, thread, None, None)
+            if not changed:
+                raise Problem(404)
+            await work.commit()
+            return summary(changed)
+
     async def list_threads(
-        self, thread: UUID | None = None, bot: UUID | None = None
+        self, thread: UUID | None = None, bot: UUID | None = None, project: UUID | None = None
     ) -> list[dict[str, object]]:
         async with self.scope.begin() as work:
-            rows = await work.connection.fetch(_FIELDS, thread, bot)
+            if project:
+                if not await work.connection.fetchval(
+                    "SELECT true FROM projects WHERE id=$1", project
+                ):
+                    raise Problem(404)
+            rows = await work.connection.fetch(_FIELDS, thread, bot, project)
             return [summary(row) for row in rows]
 
     async def create(
@@ -156,7 +188,11 @@ class Threads:
             state = await db.fetchval("SELECT status FROM bots WHERE id=$1", bot)
             if not state:
                 raise Problem(404)
-            if project and not await db.fetchval("SELECT true FROM projects WHERE id=$1", project):
+            if project and not await db.fetchval(
+                "SELECT true FROM projects WHERE id=$1 AND (cardinality(bot_ids)=0 OR $2=ANY(bot_ids)) FOR SHARE",
+                project,
+                bot,
+            ):
                 raise Problem(404)
             thread = uuid4()
             if state == "active":
@@ -179,7 +215,7 @@ class Threads:
                     bot,
                     self.user,
                 )
-            row = await db.fetchrow(_FIELDS, thread, None) if thread else None
+            row = await db.fetchrow(_FIELDS, thread, None, None) if thread else None
             if not row:
                 raise Problem(404)
             await work.commit()

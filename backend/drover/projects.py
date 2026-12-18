@@ -1,0 +1,244 @@
+"""Project membership, project content, and removal in the same tenant transaction."""
+
+import json
+from uuid import UUID, uuid4
+
+import asyncpg
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel
+
+from drover.accounts.preferences import digest, units
+from drover.accounts.routes import Authentication
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.http import Problem
+from drover.spaces import require_space
+from drover.threads.service import Threads
+
+
+class ProjectChange(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    instructions: str | None = None
+    botIds: list[UUID] | None = None
+
+
+class Membership(BaseModel):
+    projectId: UUID | None = None
+
+
+def view(row: asyncpg.Record) -> dict[str, object]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "description": row["description"],
+        "instructions": row["instructions"],
+        "botIds": row["bot_ids"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def snapshot(row: asyncpg.Record | None) -> dict[str, object] | None:
+    if row is None:
+        return None
+    return {
+        "name": row["name"],
+        "botIds": list(map(str, row["bot_ids"])),
+        "descriptionSha256": digest(row["description"]),
+        "instructionsLength": units(row["instructions"]),
+        "instructionsSha256": digest(row["instructions"]),
+    }
+
+
+async def audit(
+    work: TenantWork,
+    space: UUID,
+    user: UUID,
+    project: UUID,
+    old: asyncpg.Record | None,
+    new: asyncpg.Record | None,
+) -> None:
+    action = "created" if old is None else "removed" if new is None else "updated"
+    await work.connection.execute(
+        """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+        VALUES($1,$2,'user',$3,$4,'project',$5,$6)""",
+        uuid4(),
+        space,
+        user,
+        "project." + action,
+        project,
+        json.dumps({"before": snapshot(old), "after": snapshot(new)}),
+    )
+
+
+def project_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+    router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
+
+    async def access(request: Request, space: UUID, *, admin: bool = False) -> UUID:
+        identity = await auth.require(request)
+        role = await require_space(pool, identity, space)
+        if admin and role not in {"owner", "admin"}:
+            raise Problem(403)
+        return identity.user_id
+
+    @router.get("/projects")
+    async def projects(request: Request, space_id: UUID) -> list[dict[str, object]]:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            return [
+                view(r)
+                for r in await work.connection.fetch(
+                    "SELECT * FROM projects ORDER BY updated_at DESC,id DESC"
+                )
+            ]
+
+    @router.get("/projects/{project_id:uuid}")
+    async def project(request: Request, space_id: UUID, project_id: UUID) -> dict[str, object]:
+        user = await access(request, space_id)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            row = await work.connection.fetchrow("SELECT * FROM projects WHERE id=$1", project_id)
+            if not row:
+                raise Problem(404)
+            return view(row)
+
+    @router.get("/projects/{project_id:uuid}/threads")
+    async def conversations(
+        request: Request, space_id: UUID, project_id: UUID
+    ) -> list[dict[str, object]]:
+        user = await access(request, space_id)
+        return await Threads(pool, space_id, user).list_threads(project=project_id)
+
+    async def change(
+        request: Request, space: UUID, body: ProjectChange, project: UUID | None = None
+    ) -> dict[str, object]:
+        user = await access(request, space, admin=True)
+        async with TenantScope(pool.raw_pool, TenantContext(space, user)).begin() as work:
+            db = work.connection
+            old = (
+                await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project)
+                if project
+                else None
+            )
+            if project and not old:
+                raise Problem(404)
+            name = (body.name if body.name is not None else old["name"] if old else "").strip()
+            instructions = (
+                body.instructions
+                if body.instructions is not None
+                else old["instructions"]
+                if old
+                else ""
+            )
+            description = (
+                body.description.strip()
+                if body.description is not None
+                else old["description"]
+                if old
+                else ""
+            )
+            bots = (
+                sorted(set(body.botIds))
+                if body.botIds is not None
+                else old["bot_ids"]
+                if old
+                else []
+            )
+            if not name or units(name) > 200:
+                raise Problem(400, "Give the project a name of up to 200 characters.")
+            if units(description) > 500:
+                raise Problem(400, "Keep the description to 500 characters or fewer.")
+            if body.botIds and len(bots) != await db.fetchval(
+                "SELECT count(*) FROM bots WHERE id=ANY($1::uuid[]) AND status<>'removed'", bots
+            ):
+                raise Problem(400, "Choose bots that are still in this space.")
+            if units(instructions) > 32000:
+                raise Problem(400, "Keep the instructions under 32000 characters.")
+            if old and (name, description, instructions, bots) == (
+                old["name"],
+                old["description"],
+                old["instructions"],
+                old["bot_ids"],
+            ):
+                return view(old)
+            if project is None:
+                project = uuid4()
+                new = await db.fetchrow(
+                    """INSERT INTO projects(id,space_id,name,description,instructions,bot_ids)
+                  VALUES($1,$2,$3,$4,$5,$6) RETURNING *""",
+                    project,
+                    space,
+                    name,
+                    description,
+                    instructions,
+                    bots,
+                )
+            else:
+                new = await db.fetchrow(
+                    """UPDATE projects SET name=$2,description=$3,instructions=$4,bot_ids=$5,
+                    updated_at=now() WHERE id=$1 RETURNING *""",
+                    project,
+                    name,
+                    description,
+                    instructions,
+                    bots,
+                )
+            if not new:
+                raise Problem(409)
+            await audit(work, space, user, project, old, new)
+            await work.commit()
+            return view(new)
+
+    @router.post("/projects", status_code=201)
+    async def create(
+        request: Request, response: Response, space_id: UUID, body: ProjectChange
+    ) -> dict[str, object]:
+        result = await change(request, space_id, body)
+        response.headers["location"] = f"/api/spaces/{space_id}/projects/{result['id']}"
+        return result
+
+    @router.put("/projects/{project_id:uuid}")
+    async def update(
+        request: Request, space_id: UUID, project_id: UUID, body: ProjectChange
+    ) -> dict[str, object]:
+        return await change(request, space_id, body, project_id)
+
+    @router.put("/threads/{thread_id:uuid}/project")
+    async def assign(
+        request: Request, space_id: UUID, thread_id: UUID, body: Membership
+    ) -> dict[str, object]:
+        user = await access(request, space_id)
+        return await Threads(pool, space_id, user).assign(thread_id, body.projectId)
+
+    @router.delete("/projects/{project_id:uuid}", status_code=204)
+    async def remove(request: Request, space_id: UUID, project_id: UUID) -> None:
+        user = await access(request, space_id, admin=True)
+        async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            db = work.connection
+            old = await db.fetchrow("SELECT * FROM projects WHERE id=$1 FOR UPDATE", project_id)
+            if not old:
+                raise Problem(404)
+            # PostgreSQL stages storage cleanup via trg_files_project_delete in this transaction.
+            await db.execute("DELETE FROM files WHERE project_id=$1", project_id)
+            await db.execute("SELECT sys.clear_project_threads($1)", project_id)
+            for row in await db.fetch(
+                "DELETE FROM sandbox_secrets WHERE project_id=$1 RETURNING id,secret_id,name",
+                project_id,
+            ):
+                await db.execute(
+                    "DELETE FROM secrets WHERE id=$1 AND kind='sandbox_environment'",
+                    row["secret_id"],
+                )
+                await db.execute(
+                    """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                    VALUES($1,$2,'user',$3,'sandbox_secret.deleted','sandbox_secret',$4,$5)""",
+                    uuid4(),
+                    space_id,
+                    user,
+                    row["id"],
+                    json.dumps({"name": row["name"]}),
+                )
+            await db.execute("DELETE FROM projects WHERE id=$1", project_id)
+            await audit(work, space_id, user, project_id, old, None)
+            await work.commit()
+
+    return router

@@ -92,15 +92,35 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         assert created.status_code == 201, created.text
         bot = created.json()["id"]
         thread = (await client.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
+        projects = prefix + "/projects"
+        assert (
+            await client.post(projects, json={"name": "bad", "botIds": [str(uuid4())]})
+        ).status_code == 400
+        project = await client.post(
+            projects, json={"name": "Project", "botIds": [bot, bot], "instructions": "In scope."}
+        )
+        assert project.status_code == 201
+        target = project.headers["location"]
+        assert (await client.put(target, json={"description": " Changed "})).json()["botIds"] == [
+            bot
+        ]
+        assert (await client.get(target)).json()["description"] == "Changed"
+        assigned = await client.put(
+            f"{prefix}/threads/{thread}/project", json={"projectId": project.json()["id"]}
+        )
+        assert assigned.status_code == 200
+        assert (await client.get(target + "/threads")).json()[0]["id"] == thread
         messages = f"{prefix}/threads/{thread}/messages"
         sent = await client.post(messages, json={"text": "Hi"})
         assert sent.status_code == 202
         assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
         assert len(called) == 1
-        assert [m["content"] for m in called[0]["messages"]] == ["Be clear.", "Hi"]
+        assert [m["content"] for m in called[0]["messages"]] == ["Be clear.", "In scope.", "Hi"]
         state = (await client.get(sent.headers["location"])).json()
         assert state["status"] == "completed"
         assert (await client.get(messages)).json()[-1]["parts"][0]["text"] == "Hello world"
+        assert (await client.delete(target)).status_code == 204
+        assert (await client.get(f"{prefix}/threads/{thread}")).json()["projectId"] is None
         assert await database.fetchval("SELECT input_tokens FROM usage_records") == 9
         await database.execute(
             """UPDATE spaces SET settings=settings||'{"allow_private_addresses":false}'::jsonb"""

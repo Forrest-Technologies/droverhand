@@ -26,6 +26,7 @@ from drover.models.catalog import catalog_routes
 from drover.models.connections import model_routes
 from drover.models.discovery import discovery_routes
 from drover.policy import DEFAULT, Policy
+from drover.projects import project_routes
 from drover.runs.routes import run_routes
 from drover.schema import MIGRATION_IDS
 from drover.spaces import space_routes
@@ -82,4 +83,5 @@ def create_app(
     app.include_router(preference_routes(auth, pool))
     app.include_router(discovery_routes(auth, pool, vault, policy))
     app.include_router(bot_routes(auth, pool))
+    app.include_router(project_routes(auth, pool))
     return app

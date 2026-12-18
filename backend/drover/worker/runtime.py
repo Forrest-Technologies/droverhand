@@ -44,6 +44,7 @@ class Runtime:
                 raise ValueError("Unavailable run")
             row = await db.fetchrow(
                 """SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
+                (SELECT instructions FROM projects WHERE id=t.project_id) project_instructions,
                 (SELECT text FROM user_output_styles WHERE user_id=$3) AS style
                 FROM threads t JOIN bots b ON b.id=t.bot_id AND b.status='active'
                 JOIN model_connections c ON c.id=coalesce(t.model_connection_id,b.model_connection_id)
@@ -65,7 +66,13 @@ class Runtime:
             for b in instructions.blocks or []
             if b.enabled and b.text and not row["ignores_space_instructions"]
         ]
-        prompt.extend([row["instructions"], row["style"] or instructions.defaultStyle or ""])
+        prompt.extend(
+            [
+                row["instructions"],
+                row["project_instructions"] or "",
+                row["style"] or instructions.defaultStyle or "",
+            ]
+        )
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
