@@ -17,6 +17,7 @@ from drover.runs.repository import Runs
 from drover.runs.signals import publish_user_signal
 from drover.threads.cards import Answer, answer_text
 from drover.threads.parts import Quote, Reference, assemble
+from drover.timestamps import format_offset
 
 _FIELDS = """
 SELECT t.*, active.id active_id, recent.id finished_id, recent.status finished_status,
@@ -48,8 +49,8 @@ def summary(row: asyncpg.Record, *, created: bool = False) -> dict[str, object]:
         timing = {
             "runId": row["finished_id"],
             "status": row["finished_status"],
-            "startedAt": row["started_at"],
-            "finishedAt": row["finished_at"],
+            "startedAt": format_offset(row["started_at"]) if row["started_at"] else None,
+            "finishedAt": format_offset(row["finished_at"]),
         }
     failed = row["mine_status"] == "failed"
     return {
@@ -57,7 +58,7 @@ def summary(row: asyncpg.Record, *, created: bool = False) -> dict[str, object]:
         "botId": row["bot_id"],
         "isShared": row["audience_user_id"].int == 0,
         "title": row["title"],
-        "lastActivityAt": row["last_activity_at"],
+        "lastActivityAt": format_offset(row["last_activity_at"]),
         "activeRunId": row["active_id"],
         "isMain": row["is_main"],
         "projectId": row["project_id"],
@@ -228,7 +229,10 @@ class Threads:
             rows = await db.fetch(query, None, bot, None, before, cursor)
             return {
                 "chats": [summary(r) for r in rows[:30]],
-                "older": {"lastActivityAt": rows[29]["last_activity_at"], "id": rows[29]["id"]}
+                "older": {
+                    "lastActivityAt": format_offset(rows[29]["last_activity_at"]),
+                    "id": rows[29]["id"],
+                }
                 if len(rows) > 30
                 else None,
             }

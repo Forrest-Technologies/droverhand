@@ -417,6 +417,7 @@ async def compare_projects(
             assert same_response(await writer.get(path), await reader.get(path), 200), (
                 path.removeprefix(root).replace(record["id"], "{project}")
             )
+        await compare_thread(writer, reader, root.removesuffix("/projects"), bot, record["id"])
         edited = await reader.put(location, json={"name": " New name ", "botIds": []})
         assert edited.status_code == 200 and edited.json()["name"] == "New name"
         assert edited.json()["botIds"] is None
@@ -433,3 +434,45 @@ async def compare_projects(
             assert first.status_code == second.status_code == 404
             assert first.content == second.content, (method, suffix)
     assert equal(*records)
+
+
+async def compare_thread(
+    writer: httpx.AsyncClient, reader: httpx.AsyncClient, space: str, bot: str, project: str
+) -> None:
+    owner = f"{space}/bots/{bot}"
+    main = await writer.put(owner + "/main-thread")
+    reopened = await reader.put(owner + "/main-thread")
+    assert same_response(main, reopened, 200) or same_response(
+        await writer.put(owner + "/main-thread"), reopened, 200
+    )
+    created = await writer.post(owner + "/threads", json={"title": "A test conversation"})
+    assert created.status_code == 201
+    thread = space + "/threads/" + created.json()["id"]
+    assert created.headers["location"] == thread
+    project_threads = space + "/projects/" + project + "/threads"
+    paths = [
+        thread,
+        thread + "/messages",
+        thread + "/messages/page",
+        thread + "/summary",
+        thread + "/tool-events",
+        owner + "/threads",
+        space + "/threads",
+        project_threads,
+    ]
+    issues = []
+    for phase in ("new", "filed", "unfiled"):
+        if phase != "new":
+            target = project if phase == "filed" else None
+            result = await reader.put(thread + "/project", json={"projectId": target})
+            assert result.status_code == 200 and result.json()["projectId"] == target
+            assert len((await writer.get(project_threads)).json()) == int(phase == "filed")
+        for index, path in enumerate(paths):
+            a, b = await writer.get(path), await reader.get(path)
+            if not same_response(a, b, 200):
+                issues.append((phase, index, a.status_code, b.status_code))
+    if issues:
+        raise AssertionError(f"Thread comparisons failed on {issues}")
+    assert (await reader.put(thread + "/seen")).status_code == 204
+    assert (await reader.delete(thread)).status_code == 204
+    assert (await writer.get(thread)).status_code == 404
