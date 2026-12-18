@@ -238,6 +238,15 @@ class Runs:
         self, space_id: UUID, user_id: UUID, root_run_id: UUID, after: int
     ) -> tuple[list[RunEvent], bool, int]:
         async with self._scope(space_id, user_id).begin() as work:
+            # Read terminal state first. Once terminal, a short page exhausts the
+            # visible stream even when its final sequence numbers are private.
+            run = await work.connection.fetchrow(
+                """
+                SELECT r.status, r.last_event_seq
+                  FROM runs r JOIN threads t ON t.id = r.thread_id WHERE r.id = $1
+                """,
+                root_run_id,
+            )
             records = await work.connection.fetch(
                 """
                 SELECT e.seq, e.run_id, e.type, e.data::text AS data, e.created_at
@@ -248,13 +257,6 @@ class Runs:
                 root_run_id,
                 after,
                 EVENT_PAGE_SIZE,
-            )
-            run = await work.connection.fetchrow(
-                """
-                SELECT r.status, r.last_event_seq
-                  FROM runs r JOIN threads t ON t.id = r.thread_id WHERE r.id = $1
-                """,
-                root_run_id,
             )
             await work.commit()
         if run is None:

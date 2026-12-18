@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
-from starlette.responses import StreamingResponse
+from starlette.responses import Response, StreamingResponse
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
@@ -21,7 +21,7 @@ from drover.spaces import require_space
 
 _OUTCOMES = frozenset({"queued", "running", "waiting", "completed", "failed", "cancelled"})
 _TRIGGERS = frozenset({"message", "schedule", "delegation", "initiative"})
-_CURSOR = re.compile(r"\d+")
+_CURSOR = re.compile(r"[0-9]+")
 _MAX_INT64 = 9_223_372_036_854_775_807
 _HEARTBEAT_SECONDS = 15.0
 
@@ -32,17 +32,34 @@ def _sse(event: str, data: object, identifier: int | None = None) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def _after(request: Request, query: str | None) -> int:
+def _sequence(value: str, *, signed: bool) -> int | None:
+    if signed:
+        value = value.strip(" \t\r\n\v\f")
+    negative = signed and value.startswith("-")
+    if signed and value.startswith(("-", "+")):
+        value = value[1:]
+    if not _CURSOR.fullmatch(value):
+        return None
+    digits = value.lstrip("0") or "0"
+    if len(digits) > 19:
+        return None
+    number = int(digits)
+    if number > _MAX_INT64 + int(negative):
+        return None
+    return -number if negative else number
+
+
+def _after(request: Request, query: str | None) -> int | None:
+    # Query binding precedes Last-Event-ID handling in the original endpoint.
+    cursor = _sequence(query, signed=True) if query is not None else 0
+    if cursor is None or len(request.query_params.getlist("after")) > 1:
+        return None
     headers = request.headers.getlist("last-event-id")
-    if len(headers) > 1:
+    if headers:
+        cursor = _sequence(headers[0], signed=False)
+    if len(headers) > 1 or cursor is None or cursor < 0:
         raise Problem(400, "The cursor must be a sequence number of zero or more.")
-    value = headers[0] if headers else query if query is not None else "0"
-    if len(value) > 19 or not _CURSOR.fullmatch(value):
-        raise Problem(400, "The cursor must be a sequence number of zero or more.")
-    parsed = int(value)
-    if parsed > _MAX_INT64:
-        raise Problem(400, "The cursor must be a sequence number of zero or more.")
-    return parsed
+    return cursor
 
 
 def _choice(value: str | None, choices: frozenset[str], title: str) -> str | None:
@@ -134,11 +151,13 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         space_id: UUID,
         run_id: UUID,
         after: str | None = Query(default=None),
-    ) -> StreamingResponse:
-        cursor = _after(request, after)
+    ) -> Response:
         user_id, _ = await access(request, space_id)
+        cursor = _after(request, after)
+        if cursor is None:
+            return Response(status_code=400)
         if not await runs.can_watch(space_id, user_id, run_id):
-            raise Problem(404)
+            raise Problem(404, "Not Found")
 
         async def stream() -> AsyncIterator[bytes]:
             last = cursor
@@ -156,7 +175,7 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                             stored.model_dump(mode="json"),
                             stored.seq,
                         )
-                    if ended and last >= last_event:
+                    if ended and (len(events) < EVENT_PAGE_SIZE or last >= last_event):
                         return
                     if len(events) == EVENT_PAGE_SIZE:
                         continue

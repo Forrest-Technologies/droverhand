@@ -283,6 +283,22 @@ async def test_run_routes_replay_terminal_events_and_honor_last_event_id(
     assert duplicate.status_code == 400
 
 
+async def test_terminal_replay_stops_at_last_visible_event(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    # A tail gap can remain after retention or when later descendants are private.
+    await database.execute("UPDATE runs SET last_event_seq=2 WHERE id=$1", seed.run_id)
+    identity = Identity(seed.user_id, uuid4(), "stamp")
+    transport = httpx.ASGITransport(app=_app(app_pool, identity))
+    async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
+        async with asyncio.timeout(3):
+            stream = await client.get(f"/api/spaces/{seed.space_id}/runs/{seed.run_id}/events")
+    assert stream.status_code == 200
+    assert stream.text.count("id: ") == 1
+    assert "id: 1\nevent: run.completed\n" in stream.text
+
+
 async def test_waiting_calls_keep_typed_takeover_contract(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:

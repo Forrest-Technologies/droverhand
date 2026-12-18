@@ -639,3 +639,16 @@ async def compare_cancellation(
     assert same_response(
         await dotnet.get(events + "?after=-1"), await py.get(events + "?after=-1"), 400
     )
+    missing = path.rsplit("/", 1)[0] + "/00000000-0000-0000-0000-000000000000"
+    assert same_response(
+        await dotnet.get(missing + "/events"), await py.get(missing + "/events"), 404
+    )
+    for suffix in ("x", "9223372036854775808", "1&after=2", "", "١"):
+        for client in (dotnet, py):
+            invalid = await client.get(events + "?after=" + suffix)
+            assert invalid.status_code == 400 and not invalid.content
+    for client in (dotnet, py):
+        resumed = await client.get(events + "?after=%2B1")
+        assert resumed.status_code == 200 and resumed.text.count("data: ") == 1
+        padded = await client.get(events, headers={"Last-Event-ID": "0" * 32 + "1"})
+        assert padded.content == resumed.content
