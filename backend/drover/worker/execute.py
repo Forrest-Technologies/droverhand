@@ -28,7 +28,7 @@ from drover.sandboxes import SandboxBroker
 from drover.threads.service import message_view
 from drover.worker.delivery import place, queue_next
 from drover.worker.feed import MemoryFeed
-from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify
+from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify, roll_up_usage
 from drover.worker.meter import MeteredUsage
 from drover.worker.replies import selected_quote
 from drover.worker.tools import Governor
@@ -373,7 +373,7 @@ class Runner:
             await work.connection.execute(
                 """UPDATE runs SET status=$2::text,status_reason=$3,error=$4,lease_owner=NULL,
                    lease_expires_at=NULL,finished_at=CASE WHEN $2='waiting' THEN NULL ELSE now() END,
-                   waiting_since=CASE WHEN $2='waiting' THEN now() END,subtree_usage=usage WHERE id=$1""",
+                   waiting_since=CASE WHEN $2='waiting' THEN now() END WHERE id=$1""",
                 claim.run,
                 status,
                 reason,
@@ -389,6 +389,7 @@ class Runner:
                   AND status IN ('queued','running','waiting')""",
                     claim.run,
                 )
+            await roll_up_usage(work, claim)
             if status != "waiting" and not claim.root:
                 await queue_next(self.pool, work, claim)
             await notify(work, claim, "approval.waiting" if status == "waiting" else "run.finished")

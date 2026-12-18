@@ -12,7 +12,7 @@ from test_mcp_postgres import _seed_execution
 
 from drover.accounts.credentials import Identity
 from drover.agents import ApprovalRequested, ToolCallRequest
-from drover.agents.events import AgentEvent, RunFinished, TextDelta
+from drover.agents.events import AgentEvent, RunFinished, TextDelta, UsageRecorded
 from drover.agents.governance import ChildWaiting
 from drover.catalog import seed_tools
 from drover.data import DatabasePool
@@ -73,6 +73,7 @@ async def test_child_run(
             yield ApprovalRequested("request-one", "clock", "time_now", "{}")
             yield RunFinished("waiting")
             return
+        yield UsageRecorded(11, 7, 3, 0)
         yield TextDelta("Forty-two", None)
         yield RunFinished("completed")
 
@@ -126,6 +127,18 @@ async def test_child_run(
     assert (await governor.invoke(request)).is_error
     assert (
         await database.fetchval("SELECT count(*) FROM runs WHERE parent_run_id=$1", seed.run) == 1
+    )
+    assert (
+        await database.fetchval(
+            "SELECT subtree_usage->>'input_tokens' FROM runs WHERE id=$1", seed.run
+        )
+        == "11"
+    )
+    assert (
+        await database.fetchval(
+            "SELECT subtree_usage->>'cached_tokens' FROM runs WHERE id=$1", invoked[0].run
+        )
+        == "3"
     )
     events = await database.fetch(
         "SELECT * FROM run_events WHERE root_run_id=$1 ORDER BY seq", seed.run

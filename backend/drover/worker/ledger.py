@@ -95,30 +95,58 @@ async def claim_next(pool: DatabasePool) -> Claim | None:
 async def append(work: TenantWork, claim: Claim, kind: str, data: dict[str, object]) -> None:
     if claim.root:
         await claim.lock(work)
-    seq = await work.connection.fetchval(
-        """UPDATE runs SET last_event_seq=last_event_seq+1
-           WHERE id=$1 AND status='running' AND lease_owner=$2 AND attempt=$3
-           AND lease_expires_at>clock_timestamp() RETURNING last_event_seq""",
+    # Keep sequence allocation, the event and the commit-time wakeup in one round trip.
+    inserted = await work.connection.fetchval(
+        """WITH allocated AS (
+              UPDATE runs SET last_event_seq=last_event_seq+1
+              WHERE id=$1 AND status='running' AND lease_owner=$2 AND attempt=$3
+                AND lease_expires_at>clock_timestamp() RETURNING last_event_seq
+           ), written AS (
+              INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
+              SELECT $4,$1,last_event_seq,$5,$6,$7,$8,$9::jsonb FROM allocated RETURNING seq
+           )
+           SELECT seq,pg_notify($10,$11) FROM written""",
         claim.root or claim.run,
         claim.owner,
         claim.attempt,
-    )
-    if not seq:
-        raise LeaseLost()
-    await work.connection.execute(
-        """INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-           VALUES($1,$8,$3,$2,$4,$5,$6,$7)""",
         claim.space,
         claim.run,
-        seq,
         claim.thread,
         claim.audience,
         kind,
         json.dumps(data, default=str, allow_nan=False),
-        claim.root or claim.run,
+        RUN_CHANNEL,
+        (claim.root or claim.run).hex,
     )
+    if not inserted:
+        raise LeaseLost()
+
+
+async def roll_up_usage(work: TenantWork, claim: Claim) -> None:
+    # Recompute from each run's own usage. A waiting child can finish in a later
+    # attempt, so incrementing ancestor totals would count prior turns twice.
     await work.connection.execute(
-        "SELECT pg_notify($1,$2)", RUN_CHANNEL, (claim.root or claim.run).hex
+        """WITH RECURSIVE ancestors(id,parent_run_id) AS (
+               SELECT id,parent_run_id FROM runs WHERE id=$1
+               UNION
+               SELECT r.id,r.parent_run_id FROM runs r JOIN ancestors a ON a.parent_run_id=r.id
+                   WHERE r.root_run_id=$2
+           ), subtree(ancestor,id) AS (
+               SELECT id,id FROM ancestors
+               UNION
+               SELECT s.ancestor,r.id FROM subtree s JOIN runs r ON r.parent_run_id=s.id
+                   WHERE r.root_run_id=$2
+           ), totals AS (
+               SELECT s.ancestor,jsonb_build_object(
+                     'input_tokens',coalesce(sum((usage->>'input_tokens')::bigint),0),
+                     'output_tokens',coalesce(sum((usage->>'output_tokens')::bigint),0),
+                     'cached_tokens',coalesce(sum((usage->>'cached_tokens')::bigint),0),
+                     'cost',coalesce(sum((usage->>'cost')::numeric),0)) AS value
+               FROM subtree s JOIN runs ON runs.id=s.id GROUP BY s.ancestor
+           )
+           UPDATE runs r SET subtree_usage=totals.value FROM totals WHERE r.id=totals.ancestor""",
+        claim.run,
+        claim.root or claim.run,
     )
 
 
