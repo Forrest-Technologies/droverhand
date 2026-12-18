@@ -38,6 +38,7 @@ from drover.schedules.contracts import (
     RoutineEventFilter,
     ScheduleCheckBody,
     ScheduleCheckResponse,
+    SchedulePage,
     UpdateInitiativeRequest,
 )
 from drover.schedules.cron import CronProblem, next_occurrences, zone
@@ -101,6 +102,7 @@ def _schedule(
         callSecret=secret,
         callAuth=RoutineCallAuth.model_validate(call_auth) if call_auth else None,
         eventFilter=RoutineEventFilter.model_validate(event_filter) if event_filter else None,
+        acceptingCalls=row["accepting_calls"],
         maxCallsPerDay=row["max_calls_per_day"],
         callsADayCap=cap,
         callsStartedToday=row["calls_started_today"],
@@ -123,7 +125,12 @@ def _clean_text(value: str | None) -> str:
 
 
 def _validate_body(
-    body: BotScheduleBody, policy: Policy, now: datetime, *, signed_calls: bool
+    body: BotScheduleBody,
+    policy: Policy,
+    now: datetime,
+    *,
+    signed_calls: bool,
+    existing_auth: RoutineCallAuth | None = None,
 ) -> tuple[str, list[datetime], RoutineCallAuth | None]:
     trigger = (body.trigger or "time").strip().lower()
     if trigger not in {"time", "call"}:
@@ -135,7 +142,7 @@ def _validate_body(
     if trigger == "call":
         if not policy.enabled("AllowCallRoutines"):
             raise ScheduleProblem("Routines started by a call are turned off on this server.")
-        auth = _resolve_call_auth(body)
+        auth = _resolve_call_auth(body, existing_auth)
         if auth is not None and not signed_calls:
             raise ScheduleProblem("Signed call routines require a configured signing-key vault.")
         if body.maxCallsPerDay is not None and body.maxCallsPerDay < 1:
@@ -155,14 +162,16 @@ def _validate_body(
     return trigger, occurrences, None
 
 
-def _resolve_call_auth(body: BotScheduleBody) -> RoutineCallAuth | None:
+def _resolve_call_auth(
+    body: BotScheduleBody, existing: RoutineCallAuth | None = None
+) -> RoutineCallAuth | None:
     request = body.callAuth
     if request is None:
-        if body.eventFilter is not None:
+        if body.eventFilter is not None and existing is None:
             raise ScheduleProblem(
                 "Choose signed delivery verification before adding an event filter."
             )
-        return None
+        return existing
     if not any(value is not None for key, value in request.model_dump().items() if key != "secret"):
         return None
     preset = request.preset or "custom"
@@ -429,13 +438,27 @@ class Schedules:
     async def list_space(self, access: Access, *, mine: bool = False) -> list[BotScheduleResponse]:
         async with self._scope(access).begin() as work:
             clause = " AND s.owner_user_id=$1" if mine else ""
+            order = "s.id" if mine else "s.enabled DESC,s.next_run_at NULLS LAST,s.id"
             rows = await work.connection.fetch(
                 _SCHEDULE_SELECT
                 + f" JOIN bots b ON b.id=s.bot_id WHERE b.status<>'removed'{clause} "
-                "ORDER BY s.next_run_at NULLS LAST,s.id",
+                f"ORDER BY {order}",
                 *([access.user_id] if mine else []),
             )
         return [_schedule(row, cap=self._daily_cap(row)) for row in rows]
+
+    async def list_page(self, access: Access, after: UUID | None) -> SchedulePage:
+        async with self._scope(access).begin() as work:
+            rows = await work.connection.fetch(
+                _SCHEDULE_SELECT + " JOIN bots b ON b.id=s.bot_id WHERE b.status<>'removed' "
+                "AND ($1::uuid IS NULL OR s.id>$1) ORDER BY s.id LIMIT 31",
+                after,
+            )
+        shown = rows[:30]
+        return SchedulePage(
+            schedules=[_schedule(row, cap=self._daily_cap(row)) for row in shown],
+            next=shown[-1]["id"] if len(rows) > 30 else None,
+        )
 
     async def check(
         self, access: Access, bot_id: UUID, body: ScheduleCheckBody
@@ -609,9 +632,6 @@ class Schedules:
         active: TenantWork | None = None,
     ) -> BotScheduleResponse | None:
         now = datetime.now(UTC)
-        trigger, occurrences, auth = _validate_body(
-            body, self.policy, now, signed_calls=self.vault is not None
-        )
         async with (
             nullcontext(active) if active is not None else self._scope(access).begin()
         ) as work:
@@ -624,20 +644,62 @@ class Schedules:
             if not row:
                 return None
             owner = row["owner_user_id"] == access.user_id
-            if not owner and (
-                body.enabled
-                or any(
+            stored_auth = _json(
+                json.dumps(row["call_auth"])
+                if row["call_auth"] is not None and not isinstance(row["call_auth"], str)
+                else row["call_auth"],
+                None,
+            )
+            stored_filter = _json(
+                json.dumps(row["event_filter"])
+                if row["event_filter"] is not None and not isinstance(row["event_filter"], str)
+                else row["event_filter"],
+                None,
+            )
+            existing_auth = (
+                RoutineCallAuth.model_validate(stored_auth) if stored_auth is not None else None
+            )
+            trigger, occurrences, auth = _validate_body(
+                body,
+                self.policy,
+                now,
+                signed_calls=self.vault is not None,
+                existing_auth=existing_auth,
+            )
+            if not owner:
+                changes_auth = body.callAuth is not None and (
+                    body.callAuth.secret is not None
+                    or stored_auth != (auth.model_dump(exclude_none=True) if auth else None)
+                )
+                changes_filter = body.eventFilter is not None and (
+                    stored_filter != body.eventFilter.model_dump()
+                )
+                rewrites = any(
                     (
-                        body.prompt != row["prompt"],
-                        body.threadMode != row["thread_mode"],
+                        changes_auth,
+                        changes_filter,
                         trigger != row["trigger"],
+                        trigger == "time" and (body.cron or "").strip() != row["cron"],
+                        trigger == "time" and (body.timeZone or "").strip() != row["time_zone"],
+                        (body.prompt or "").strip() != row["prompt"],
+                        body.threadMode != row["thread_mode"],
                     )
                 )
-            ):
-                raise ScheduleProblem(
-                    "Only the person who made this schedule can change what it sends or when, or turn it back on, because it runs as them. You can turn it off or remove it.",
-                    403,
-                )
+                if rewrites or (body.enabled and not row["enabled"]):
+                    raise ScheduleProblem(
+                        "Only the person who made this schedule can change what it sends or when, or turn it back on, because it runs as them. You can turn it off or remove it."
+                    )
+                if row["enabled"] and not body.enabled:
+                    await db.execute(
+                        "UPDATE bot_schedules SET enabled=false,next_run_at=NULL WHERE id=$1",
+                        schedule_id,
+                    )
+                changed = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
+                if active is None:
+                    await work.commit()
+                if changed is None:
+                    raise RuntimeError("The updated schedule could not be read.")
+                return _schedule(changed, cap=self._daily_cap(changed))
             if trigger != row["trigger"]:
                 raise ScheduleProblem(
                     "Remove this routine and add it again to change how it starts."
@@ -654,18 +716,24 @@ class Schedules:
                 )
             ):
                 raise ScheduleProblem(problem)
-            if trigger == "call" and auth is not None:
-                stored_auth = _json(
-                    json.dumps(row["call_auth"])
-                    if not isinstance(row["call_auth"], str)
-                    else row["call_auth"],
-                    None,
+            if (
+                trigger == "call"
+                and auth is not None
+                and stored_auth != auth.model_dump(exclude_none=True)
+            ):
+                raise ScheduleProblem(
+                    "Change signed delivery verification by replacing this routine."
                 )
-                if stored_auth != auth.model_dump(exclude_none=True):
-                    raise ScheduleProblem(
-                        "Change signed delivery verification by replacing this routine."
-                    )
-            maximum = None if body.clearMaxCallsPerDay else body.maxCallsPerDay
+            maximum = (
+                None
+                if body.clearMaxCallsPerDay
+                else body.maxCallsPerDay
+                if body.maxCallsPerDay is not None
+                else row["max_calls_per_day"]
+            )
+            event_filter = (
+                body.eventFilter.model_dump() if body.eventFilter is not None else stored_filter
+            )
             await db.execute(
                 """UPDATE bot_schedules SET cron=$2,time_zone=$3,prompt=$4,thread_mode=$5,enabled=$6,
                    next_run_at=$7,event_filter=$8::jsonb,max_calls_per_day=$9 WHERE id=$1""",
@@ -676,7 +744,7 @@ class Schedules:
                 body.threadMode,
                 body.enabled,
                 occurrences[0] if body.enabled and occurrences else None,
-                json.dumps(body.eventFilter.model_dump()) if body.eventFilter else None,
+                json.dumps(event_filter) if event_filter is not None else None,
                 maximum,
             )
             changed = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
@@ -719,11 +787,10 @@ class Schedules:
     ) -> BotScheduleResponse | None:
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
-                """UPDATE bot_schedules SET accepting_calls=$4 WHERE id=$1 AND bot_id=$2
-                   AND trigger='call' AND owner_user_id=$3 RETURNING id""",
+                """UPDATE bot_schedules SET accepting_calls=$3 WHERE id=$1 AND bot_id=$2
+                   AND trigger='call' RETURNING id""",
                 schedule_id,
                 bot_id,
-                access.user_id,
                 accepting,
             )
             if not row:
@@ -740,14 +807,18 @@ class Schedules:
         async with self._scope(access).begin() as work:
             db = work.connection
             current = await db.fetchrow(
-                """SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2 AND trigger='call'
-                   AND owner_user_id=$3 FOR UPDATE""",
+                "SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2 FOR UPDATE",
                 schedule_id,
                 bot_id,
-                access.user_id,
             )
             if not current:
                 return None
+            if current["trigger"] != "call":
+                raise ScheduleProblem("Only a routine started by a call has a secret.", 409)
+            if not self.policy.enabled("AllowCallRoutines"):
+                raise ScheduleProblem(
+                    "Routines started by a call are turned off on this server.", 409
+                )
             raw_auth = current["call_auth"]
             auth_data = cast(
                 dict[str, object] | None,
@@ -789,13 +860,21 @@ class Schedules:
         return _schedule(found, secret, self._daily_cap(found))
 
     async def deliveries(
-        self, access: Access, schedule_id: UUID, before: datetime | None, before_id: UUID | None
+        self,
+        access: Access,
+        bot_id: UUID,
+        schedule_id: UUID,
+        before: datetime | None,
+        before_id: UUID | None,
     ) -> RoutineDeliveryPage | None:
         if (before is None) != (before_id is None):
-            raise ScheduleProblem("Use both delivery cursor values together.")
+            raise ScheduleProblem("The delivery cursor needs both a time and an id.")
         async with self._scope(access).begin() as work:
             if not await work.connection.fetchval(
-                "SELECT true FROM bot_schedules WHERE id=$1", schedule_id
+                """SELECT true FROM bot_schedules s JOIN bots b ON b.id=s.bot_id
+                   WHERE s.id=$1 AND s.bot_id=$2 AND s.trigger='call' AND b.status<>'removed'""",
+                schedule_id,
+                bot_id,
             ):
                 return None
             rows = await work.connection.fetch(
@@ -836,10 +915,19 @@ class Schedules:
     ) -> tuple[UUID, UUID | None] | None:
         async with self._scope(access).begin() as work:
             schedule = await work.connection.fetchrow(
-                "SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2", schedule_id, bot_id
+                """SELECT s.*,b.name bot_name,b.status bot_status FROM bot_schedules s
+                   JOIN bots b ON b.id=s.bot_id WHERE s.id=$1 AND s.bot_id=$2
+                   AND b.status<>'removed'""",
+                schedule_id,
+                bot_id,
             )
             if not schedule:
                 return None
+            if schedule["bot_status"] == "paused":
+                raise ScheduleProblem(
+                    f"{schedule['bot_name']} is paused, so its routines do not run. Resume it first.",
+                    409,
+                )
             thread, run = await _queue(
                 work.connection, access.space_id, access.user_id, schedule, "schedule"
             )

@@ -22,6 +22,11 @@ def test_registration_inventory() -> None:
     db = create_autospec(DatabasePool, instance=True, spec_set=True)
     app = create_app(db, Tickets([Fernet.generate_key()]), vault=Vault([secrets.token_bytes(32)]))
     paths = app.openapi()["paths"]
+    # Boundary strips trailing slashes before matching, so every API method must
+    # have a directly reachable registration even if it also declares an alias.
+    for path, operations in paths.items():
+        if path.startswith("/api/") and path.endswith("/"):
+            assert operations.keys() <= paths.get(path[:-1], {}).keys(), path
     implementation = {
         (method.upper(), shape(path))
         for path, item in paths.items()

@@ -7,10 +7,18 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+import httpx
 import pytest
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from starlette.responses import Response
 
+from drover.accounts.credentials import Identity
+from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
+from drover.http import Boundary, Problem, problem_reply
 from drover.policy import DEFAULT, Policy
+from drover.schedules import schedule_routes
 from drover.schedules.contracts import (
     BotScheduleBody,
     DailyBudgetBody,
@@ -24,6 +32,53 @@ from drover.schedules.cron import CronProblem, next_occurrences
 from drover.schedules.dispatch import InitiativeDispatcher, ScheduleDispatcher
 from drover.schedules.service import Access, Initiative, ScheduleProblem, Schedules
 from drover.vault import Vault
+
+
+class FixedAuthentication(Authentication):
+    def __init__(self, identity: Identity) -> None:
+        self._identity = identity
+
+    async def require(self, request: Request) -> Identity:
+        del request
+        return self._identity
+
+
+def _app(pool: DatabasePool, identity: Identity) -> FastAPI:
+    app = FastAPI(redirect_slashes=False)
+    app.add_middleware(Boundary)
+    app.add_exception_handler(Problem, problem_reply)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_body(request: Request, error: RequestValidationError) -> Response:
+        del error
+        return problem_reply(request, Problem(400))
+
+    app.include_router(schedule_routes(FixedAuthentication(identity), pool))
+    return app
+
+
+async def _add_person(database: asyncpg.Connection[Any], space_id: UUID, role: str) -> Identity:
+    user_id = uuid4()
+    name = f"schedule-{role}-{user_id.hex[:8]}"
+    await database.execute(
+        """INSERT INTO users(id,user_name,normalized_user_name,email,normalized_email,email_confirmed,
+           security_stamp,concurrency_stamp,phone_number_confirmed,two_factor_enabled,lockout_enabled,access_failed_count)
+           VALUES($1,$2::varchar,upper($2::varchar),$3::varchar,upper($3::varchar),
+           true,$4,$5,false,false,false,0)""",
+        user_id,
+        name,
+        f"{name}@example.test",
+        uuid4().hex,
+        uuid4().hex,
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,$4)",
+        uuid4(),
+        space_id,
+        user_id,
+        role,
+    )
+    return Identity(user_id, uuid4(), "stamp")
 
 
 async def _seed(database: asyncpg.Connection[Any]) -> tuple[Access, UUID]:
@@ -119,7 +174,7 @@ async def test_schedule_crud_run_once_and_call_secret(
     assert await service.receive_call(
         call.callPath.rsplit("/", 1)[-1], call.callSecret, b'{"ok":true}'
     )
-    deliveries = await service.deliveries(access, call.id, None, None)
+    deliveries = await service.deliveries(access, bot_id, call.id, None, None)
     assert deliveries is not None
     assert deliveries.deliveries[0].outcome == "started"
     call_run = await database.fetchrow(
@@ -370,3 +425,225 @@ async def test_initiative_quiet_budget_and_brief_kind_gate_inference(
         bot_id,
     )
     assert not await dispatcher.recheck_before_inference(access.space_id, bot_id, access.user_id)
+
+
+async def test_schedule_http_wire_defaults_roles_and_complete_lifecycle(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    member = await _add_person(database, access.space_id, "member")
+    admin = await _add_person(database, access.space_id, "admin")
+    owner = Identity(access.user_id, uuid4(), "stamp")
+    base = f"/api/spaces/{access.space_id}"
+    bot = f"{base}/bots/{bot_id}"
+    time_body = {
+        "cron": "0 9 * * 1-5",
+        "timeZone": "UTC",
+        "prompt": "Review the queue.",
+        "threadMode": "new_thread",
+        "enabled": True,
+    }
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=_app(app_pool, owner)),
+            base_url="https://owner.test",
+        ) as owner_client,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=_app(app_pool, member)),
+            base_url="https://member.test",
+        ) as member_client,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=_app(app_pool, admin)),
+            base_url="https://admin.test",
+        ) as admin_client,
+    ):
+        defaults = await member_client.get(f"{bot}/initiative")
+        assert defaults.status_code == 200
+        assert defaults.json()["quietHours"] == {
+            "start": "21:00",
+            "end": "07:00",
+            "timeZone": "UTC",
+        }
+        invalid = await member_client.put(f"{bot}/initiative", json={})
+        assert invalid.status_code == 400
+        assert invalid.json()["title"] == "Choose valid initiative settings."
+        saved = await member_client.put(
+            f"{bot}/initiative",
+            json={
+                "level": "draft",
+                "sources": ["conversations", "notes"],
+                "quietHours": {"start": "21:00", "end": "07:00", "timeZone": "UTC"},
+                "briefTime": "08:00",
+                "dailyBudget": {},
+                "actAfterUntrusted": "ask",
+                "mutedTopics": [],
+                "kinds": {},
+                "dreamApply": "review",
+            },
+        )
+        assert saved.status_code == 200
+        assert saved.json()["level"] == "draft"
+        unpaused = await member_client.put(f"{bot}/initiative/pause", json={})
+        assert unpaused.status_code == 200
+        assert unpaused.json()["pausedUntil"] is None
+
+        assert (await member_client.get(f"{base}/schedules/")).status_code == 403
+        assert (await member_client.get(f"{bot}/schedules")).status_code == 404
+        assert (await member_client.post(f"{bot}/schedules/check", json={})).status_code == 403
+        assert (await member_client.get(f"{bot}/schedules/options")).status_code == 404
+        assert (await member_client.get(f"{bot}/schedules/call-presets")).status_code == 404
+        assert (
+            await member_client.put(f"{base}/schedules/call-limit", json={"maxCallsPerDay": None})
+        ).status_code == 404
+
+        checked = await owner_client.post(f"{bot}/schedules/check", json={})
+        assert checked.status_code == 200
+        assert checked.json()["problem"]
+        assert (await owner_client.get(f"{bot}/schedules/options")).status_code == 200
+        presets = await owner_client.get(f"{bot}/schedules/call-presets")
+        assert presets.status_code == 200
+        assert [item["id"] for item in presets.json()] == ["standard_webhooks", "custom"]
+
+        created = await owner_client.post(f"{bot}/schedules", json=time_body)
+        assert created.status_code == 201
+        time_id = UUID(created.json()["id"])
+        assert created.headers["location"] == f"{bot}/schedules/{time_id}"
+        assert created.json()["trigger"] == "time"
+
+        listed = await owner_client.get(f"{bot}/schedules")
+        assert listed.status_code == 200
+        assert [item["id"] for item in listed.json()] == [str(time_id)]
+        legacy = await owner_client.get(f"{base}/schedules/")
+        assert legacy.status_code == 200
+        assert [item["id"] for item in legacy.json()] == [str(time_id)]
+        page = await owner_client.get(f"{base}/schedules/page")
+        assert page.status_code == 200
+        assert page.json()["next"] is None
+        assert [item["id"] for item in page.json()["schedules"]] == [str(time_id)]
+        mine = await owner_client.get(f"{base}/schedules/mine")
+        assert mine.status_code == 200
+        assert [item["id"] for item in mine.json()] == [str(time_id)]
+
+        changed_body = {**time_body, "prompt": "Review the updated queue."}
+        changed = await owner_client.put(f"{bot}/schedules/{time_id}", json=changed_body)
+        assert changed.status_code == 200
+        assert changed.json()["prompt"] == "Review the updated queue."
+        trial = await owner_client.post(f"{bot}/schedules/{time_id}/run-once")
+        assert trial.status_code == 202
+        assert trial.headers["location"] == f"{base}/runs/{trial.json()['runId']}"
+        turned_off = await owner_client.post(f"{base}/schedules/mine/{time_id}/turn-off")
+        assert turned_off.status_code == 200
+        assert turned_off.json()["enabled"] is False
+
+        limited = await owner_client.put(f"{base}/schedules/call-limit", json={"maxCallsPerDay": 9})
+        assert limited.status_code == 204
+        call_body = {
+            "cron": None,
+            "timeZone": None,
+            "prompt": "Read the payload.",
+            "threadMode": "new_thread",
+            "enabled": True,
+            "trigger": "call",
+        }
+        call = await owner_client.post(f"{bot}/schedules", json=call_body)
+        assert call.status_code == 201
+        call_id = UUID(call.json()["id"])
+        call_secret = call.json()["callSecret"]
+        call_path = call.json()["callPath"]
+        assert call_secret and call_path
+        rejected = await owner_client.post(
+            call_path,
+            headers={"X-Drover-Secret": "wrong"},
+            content=b'{"work":"reject"}',
+        )
+        assert rejected.status_code == 404
+        assert rejected.content == b""
+        accepted = await owner_client.post(
+            call_path,
+            headers={"X-Drover-Secret": call_secret},
+            content=b'{"work":"accept"}',
+        )
+        assert accepted.status_code == 202
+        assert accepted.content == b""
+
+        stopped = await admin_client.put(
+            f"{bot}/schedules/{call_id}/accepting-calls", json={"acceptingCalls": False}
+        )
+        assert stopped.status_code == 200
+        assert stopped.json()["acceptingCalls"] is False
+        rotated = await admin_client.post(f"{bot}/schedules/{call_id}/call-secret")
+        assert rotated.status_code == 200
+        assert rotated.json()["callSecret"]
+        deliveries = await admin_client.get(f"{bot}/schedules/{call_id}/deliveries")
+        assert deliveries.status_code == 200
+        assert deliveries.json()["deliveries"][0]["outcome"] == "started"
+        bad_cursor = await admin_client.get(
+            f"{bot}/schedules/{call_id}/deliveries",
+            params={"before": datetime.now(UTC).isoformat()},
+        )
+        assert bad_cursor.status_code == 400
+        assert bad_cursor.json()["title"] == "The delivery cursor needs both a time and an id."
+        wrong_kind = await admin_client.post(f"{bot}/schedules/{time_id}/call-secret")
+        assert wrong_kind.status_code == 409
+        assert wrong_kind.json()["title"] == "Only a routine started by a call has a secret."
+        changed_by_admin = await admin_client.put(
+            f"{bot}/schedules/{time_id}",
+            json={**changed_body, "cron": "30 9 * * 1-5", "enabled": False},
+        )
+        assert changed_by_admin.status_code == 400
+        assert changed_by_admin.json()["title"].startswith(
+            "Only the person who made this schedule can change"
+        )
+
+        removed = await admin_client.delete(f"{bot}/schedules/{time_id}")
+        assert removed.status_code == 204
+        assert (await owner_client.delete(f"{bot}/schedules/{call_id}")).status_code == 204
+
+
+async def test_schedule_page_uses_stable_id_cursor_and_run_once_reports_paused_bot(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    many = Policy.resolve("self_hosted", {"MaxSchedulesPerBot": "40", "MaxSchedulesPerSpace": "40"})
+    service = Schedules(app_pool, many)
+    ids: list[UUID] = []
+    for index in range(31):
+        schedule = await service.create(
+            access,
+            bot_id,
+            BotScheduleBody(
+                cron=f"{index % 60} {index % 24} * * *",
+                timeZone="UTC",
+                prompt=f"Routine {index}.",
+                threadMode="new_thread",
+                enabled=False,
+            ),
+        )
+        assert schedule is not None
+        ids.append(schedule.id)
+    owner = Identity(access.user_id, uuid4(), "stamp")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app(app_pool, owner)),
+        base_url="https://owner.test",
+    ) as client:
+        first = await client.get(f"/api/spaces/{access.space_id}/schedules/page")
+        assert first.status_code == 200
+        assert [UUID(item["id"]) for item in first.json()["schedules"]] == sorted(ids)[:30]
+        assert UUID(first.json()["next"]) == sorted(ids)[29]
+        second = await client.get(
+            f"/api/spaces/{access.space_id}/schedules/page",
+            params={"after": first.json()["next"]},
+        )
+        assert [UUID(item["id"]) for item in second.json()["schedules"]] == sorted(ids)[30:]
+        assert second.json()["next"] is None
+
+        await database.execute("UPDATE bots SET status='paused' WHERE id=$1", bot_id)
+        trial = await client.post(
+            f"/api/spaces/{access.space_id}/bots/{bot_id}/schedules/{ids[0]}/run-once"
+        )
+        assert trial.status_code == 409
+        assert (
+            trial.json()["title"]
+            == "Planner is paused, so its routines do not run. Resume it first."
+        )

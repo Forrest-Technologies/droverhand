@@ -73,11 +73,11 @@ class RoutineEventFilter(WireModel):
 
 
 class BotScheduleBody(WireModel):
-    cron: str | None
-    timeZone: str | None
-    prompt: str | None
-    threadMode: str | None
-    enabled: bool
+    cron: str | None = None
+    timeZone: str | None = None
+    prompt: str | None = None
+    threadMode: str | None = None
+    enabled: bool = False
     trigger: str | None = None
     callAuth: RoutineCallAuthRequest | None = None
     eventFilter: RoutineEventFilter | None = None
@@ -123,8 +123,8 @@ class BotScheduleResponse(WireModel):
 
 
 class ScheduleCheckBody(WireModel):
-    cron: str | None
-    timeZone: str | None
+    cron: str | None = None
+    timeZone: str | None = None
     scheduleId: WireUuid | None = None
     enabled: bool | None = None
 
@@ -240,20 +240,20 @@ class BotInitiativeResponse(WireModel):
 
 
 class UpdateInitiativeRequest(WireModel):
-    level: str | None
-    sources: list[str | None] | None
-    quietHours: QuietHoursBody | None
-    briefTime: str | None
-    dailyBudget: DailyBudgetBody | None
-    actAfterUntrusted: str | None
-    mutedTopics: list[str | None] | None
-    kinds: InitiativeKindsBody | None
-    dreamApply: str | None
+    level: str | None = None
+    sources: list[str | None] | None = None
+    quietHours: QuietHoursBody | None = None
+    briefTime: str | None = None
+    dailyBudget: DailyBudgetBody | None = None
+    actAfterUntrusted: str | None = None
+    mutedTopics: list[str | None] | None = None
+    kinds: InitiativeKindsBody | None = None
+    dreamApply: str | None = None
     changeFeeds: list[WireUuid] | None = None
 
 
 class PauseInitiativeRequest(WireModel):
-    paused: bool
+    paused: bool = False
     timeZone: str | None = None
 
 

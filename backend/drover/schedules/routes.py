@@ -115,8 +115,8 @@ def schedule_routes(
     async def check(
         request: Request, space_id: UUID, bot_id: UUID, body: ScheduleCheckBody
     ) -> ScheduleCheckResponse:
-        await access(request, space_id, admin=True)
-        return await schedules.check(await access(request, space_id, admin=True), bot_id, body)
+        current = await access(request, space_id, admin=True)
+        return await schedules.check(current, bot_id, body)
 
     @router.get(
         "/api/spaces/{space_id:uuid}/bots/{bot_id:uuid}/schedules/options",
@@ -207,13 +207,22 @@ def schedule_routes(
         status_code=202,
     )
     async def run_once(
-        request: Request, space_id: UUID, bot_id: UUID, schedule_id: UUID
+        request: Request,
+        response: Response,
+        space_id: UUID,
+        bot_id: UUID,
+        schedule_id: UUID,
     ) -> ScheduleRunOnceResponse:
-        found = await schedules.run_once(
-            await access(request, space_id, admin=True), bot_id, schedule_id
-        )
+        try:
+            found = await schedules.run_once(
+                await access(request, space_id, admin=True), bot_id, schedule_id
+            )
+        except ScheduleProblem as error:
+            raise translate(error) from error
         if found is None:
             raise Problem(404)
+        if found[1] is not None:
+            response.headers["Location"] = f"/api/spaces/{space_id}/runs/{found[1]}"
         return ScheduleRunOnceResponse(threadId=found[0], runId=found[1])
 
     @router.put(
@@ -244,9 +253,12 @@ def schedule_routes(
     async def replace_secret(
         request: Request, response: Response, space_id: UUID, bot_id: UUID, schedule_id: UUID
     ) -> BotScheduleResponse:
-        found = await schedules.replace_secret(
-            await access(request, space_id, admin=True, hidden=True), bot_id, schedule_id
-        )
+        try:
+            found = await schedules.replace_secret(
+                await access(request, space_id, admin=True, hidden=True), bot_id, schedule_id
+            )
+        except ScheduleProblem as error:
+            raise translate(error) from error
         if found is None:
             raise Problem(404)
         response.headers["Cache-Control"] = "no-store"
@@ -264,10 +276,10 @@ def schedule_routes(
         before: datetime | None = None,
         beforeId: UUID | None = None,
     ) -> RoutineDeliveryPage:
-        del bot_id
         try:
             found = await schedules.deliveries(
                 await access(request, space_id, admin=True, hidden=True),
+                bot_id,
                 schedule_id,
                 before,
                 beforeId,
@@ -278,20 +290,13 @@ def schedule_routes(
             raise Problem(404)
         return found
 
-    @router.get("/api/spaces/{space_id:uuid}/schedules/", response_model=list[BotScheduleResponse])
+    @router.get("/api/spaces/{space_id:uuid}/schedules", response_model=list[BotScheduleResponse])
     async def list_space(request: Request, space_id: UUID) -> list[BotScheduleResponse]:
         return await schedules.list_space(await access(request, space_id, admin=True))
 
     @router.get("/api/spaces/{space_id:uuid}/schedules/page", response_model=SchedulePage)
     async def page(request: Request, space_id: UUID, after: UUID | None = None) -> SchedulePage:
-        found = await schedules.list_space(await access(request, space_id, admin=True))
-        if after:
-            found = found[
-                next(
-                    (index + 1 for index, item in enumerate(found) if item.id == after), len(found)
-                ) :
-            ]
-        return SchedulePage(schedules=found[:30], next=found[29].id if len(found) > 30 else None)
+        return await schedules.list_page(await access(request, space_id, admin=True), after)
 
     @router.put("/api/spaces/{space_id:uuid}/schedules/call-limit", status_code=204)
     async def call_limit(
@@ -331,7 +336,7 @@ def schedule_routes(
     @router.post("/api/calls/{routine_key}", status_code=202)
     async def call(request: Request, routine_key: str) -> Response:
         if not policy.enabled("AllowCallRoutines"):
-            raise Problem(404)
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
         header_values: dict[str, list[str]] = {}
         for name, value in request.scope["headers"]:
             header_values.setdefault(name.decode("latin-1").lower(), []).append(
@@ -346,7 +351,7 @@ def schedule_routes(
             {name: values[0] for name, values in header_values.items() if len(values) == 1},
         )
         if not found:
-            raise Problem(404)
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
         return Response(status_code=202, headers={"Cache-Control": "no-store"})
 
     @router.get(
