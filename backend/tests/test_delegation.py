@@ -217,7 +217,13 @@ async def test_cancelling_one_branch_spares_root_and_sibling_then_root_ends_tree
                 yield RunFinished("completed")
 
             assert claimed is not None
-            await Runner(app_pool, unused)._finish(claimed, None, "completed", None)
+            async with asyncio.timeout(10):
+                _, child_response, root_response = await asyncio.gather(
+                    Runner(app_pool, unused)._finish(claimed, None, "completed", None),
+                    client.post(f"{root}/{grandchild}/cancel"),
+                    client.post(f"{root}/{seed.run}/cancel"),
+                )
+            assert child_response.status_code == root_response.status_code == 200
     assert await database.fetchval("SELECT count(*) FROM runs WHERE status='cancelled'") == 4
     assert (
         await database.fetchval("SELECT status FROM tool_calls WHERE id=$1", seed.call) == "denied"
@@ -232,6 +238,7 @@ async def test_cancelling_one_branch_spares_root_and_sibling_then_root_ends_tree
         "SELECT seq,run_id,data->>'reason' reason FROM run_events ORDER BY seq"
     )
     assert [event["seq"] for event in events] == [1, 2, 3, 4]
+    assert {event["run_id"] for event in events} == {seed.run, child, grandchild, sibling}
     assert [event["reason"] for event in events] == ["cancelled_by_user"] + [
         "cancelled_by_parent"
     ] * 3
