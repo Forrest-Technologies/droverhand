@@ -352,10 +352,10 @@ class Bots:
                     (id, space_id, parent_bot_id, name, handle, description_for_bots,
                      instructions, model_connection_id, model, memory_settings,
                      sandbox_policy, sandbox_settings, status, depth, run_limits,
-                     created_by_user_id)
+                     created_by_user_id,voice)
                 VALUES
                     ($1,$2,$3,$4,$5,'',$6,$7,$8,$9::jsonb,$10,$11::jsonb,'active',$12,
-                     $13::jsonb,$14)
+                     $13::jsonb,$14,$15::jsonb)
                 """,
                 identifier,
                 access.space_id,
@@ -371,6 +371,7 @@ class Bots:
                 parent["depth"] + 1 if parent else 0,
                 json.dumps(run_limits),
                 access.user_id,
+                json.dumps(defaults["voice"]) if defaults.get("voice") else None,
             )
             await self._add_tree(work.connection, access.space_id, identifier, parent)
             await self._grant_defaults(work.connection, access, identifier, parent)
@@ -752,6 +753,43 @@ class Bots:
                 if request.runLimits is not None
                 else _json(row["run_limits"])
             )
+            from drover.bots.defaults import Defaults
+
+            raw_defaults = await work.connection.fetchval(
+                "SELECT settings->'bot_defaults' FROM spaces WHERE id=$1", access.space_id
+            )
+            defaults = Defaults.model_validate(_api_json(raw_defaults, {}))
+            if (
+                memory_settings.get("enabled")
+                and not defaults.memoryChangeable
+                and not defaults.memoryEnabled
+            ):
+                raise BotProblem("The space has disabled bot memory.")
+            network = str(sandbox_settings.get("network", "off"))
+            desktop = bool(sandbox_settings.get("desktop"))
+            if network not in {"off", "allowlist", "open"}:
+                raise BotProblem("Choose a valid sandbox network.")
+            if policy != "none":
+                if defaults.sandbox(policy, network, desktop) != (policy, network, desktop):
+                    raise BotProblem("The sandbox exceeds the space defaults.")
+                if (network == "open" and not self.policy.enabled("AllowOpenSandboxNetwork")) or (
+                    desktop and not self.policy.enabled("AllowDesktopSandboxes")
+                ):
+                    raise BotProblem("This server does not allow those sandbox settings.")
+            voice = row["voice"]
+            if "voice" in request.model_fields_set:
+                voice = None
+                if request.voice and (request.voice.speak or request.voice.live):
+                    for slot in (request.voice.speak, request.voice.live):
+                        if slot and (
+                            not slot.model.strip()
+                            or len(slot.model) > 200
+                            or not await work.connection.fetchval(
+                                "SELECT true FROM model_connections WHERE id=$1", slot.connectionId
+                            )
+                        ):
+                            raise BotProblem("Choose a voice model connection of this space.")
+                    voice = _stored(request.voice.model_dump(mode="json"))
             await work.connection.execute(
                 """
                 UPDATE bots SET name=$2, handle=$3, handle_chosen=$4, avatar=$5::jsonb,
@@ -763,7 +801,7 @@ class Bots:
                     suggest_rules=coalesce($17, suggest_rules),
                     initiative_allowed=coalesce($18, initiative_allowed),
                     ignores_space_instructions=coalesce($19, ignores_space_instructions),
-                    approval_level=$20
+                    approval_level=$20,voice=$21::jsonb
                 WHERE id=$1
                 """,
                 bot_id,
@@ -788,6 +826,7 @@ class Bots:
                 request.initiativeAllowed,
                 request.ignoresSpaceInstructions,
                 stored_approval,
+                voice,
             )
             if request.sandboxSharedWith is not None:
                 await self._replace_shares(

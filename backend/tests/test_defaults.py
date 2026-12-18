@@ -1,0 +1,74 @@
+import secrets
+from uuid import UUID, uuid4
+
+import asyncpg
+import httpx
+from cryptography.fernet import Fernet
+
+from drover.accounts.credentials import Tickets
+from drover.accounts.service import Accounts
+from drover.app import create_app
+from drover.data import DatabasePool
+
+
+async def test_stale_defaults(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
+    tickets = Tickets([Fernet.generate_key()])
+    user = await Accounts(app_pool).create_first(
+        f"{uuid4()}@example.test", "Test", secrets.token_urlsafe(24)
+    )
+    space = await database.fetchval("SELECT id FROM spaces")
+    cid = uuid4()
+    await database.execute(
+        """INSERT INTO model_connections(id,space_id,name,kind,auth_kind,credential_scope,status)
+          VALUES ($1,$2,'Model','openai_compatible','none','space','ready')""",
+        cid,
+        space,
+    )
+    path = f"/api/spaces/{space}/bot-defaults"
+    bots = f"/api/spaces/{space}/bots"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(app_pool, tickets)),
+        base_url="https://localhost",
+        headers={"Authorization": "Bearer " + tickets.issue("access", user)},
+    ) as client:
+        original = (await client.get(path)).json()["defaults"]
+        defaults = original | {
+            "model": "local",
+            "modelConnectionId": str(cid),
+            "memoryEnabled": True,
+        }
+        assert (await client.put(path, json={"defaults": defaults})).status_code == 200
+        one = await client.post(bots, json={"name": "One", "modelConnectionId": str(UUID(int=0))})
+        assert one.status_code == 201
+        locked = defaults | {"memoryEnabled": False, "memoryChangeable": False}
+        preview = (await client.post(path + "/preview", json=locked)).json()
+        assert len(preview["changes"]) == 1
+        assert (
+            await client.post(bots, json={"name": "Two", "modelConnectionId": str(UUID(int=0))})
+        ).status_code == 201
+        stale = await client.put(
+            path, json={"defaults": locked, "fingerprint": preview["fingerprint"]}
+        )
+        assert stale.status_code == 409 and len(stale.json()["changes"]) == 2
+        assert (
+            await database.fetchval(
+                "SELECT count(*) FROM bots WHERE memory_settings->>'enabled'='true'"
+            )
+            == 2
+        )
+        saved = await client.put(
+            path, json={"defaults": locked, "fingerprint": stale.json()["fingerprint"]}
+        )
+        assert saved.status_code == 200
+        assert (
+            await database.fetchval(
+                "SELECT count(*) FROM bots WHERE memory_settings->>'enabled'='true'"
+            )
+            == 0
+        )
+        assert (await client.put(path, json={"defaults": defaults})).status_code == 200
+        change = (await client.get(path + "/apply/memory")).json()
+        assert len(change["changes"]) == 2
+        payload = {"setting": "memory", "fingerprint": change["fingerprint"]}
+        assert (await client.post(path + "/apply", json=payload)).json() == change["changes"]
+        assert (await client.post(path + "/apply", json=payload)).status_code == 409
