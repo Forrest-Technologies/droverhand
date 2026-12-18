@@ -197,6 +197,7 @@ The backend pins resolved versions and artifact hashes in `backend/uv.lock`. The
 | pypdf 7.4.1 | BSD-3-Clause | py-pdf maintainers | Inspect bounded PDF pages in a disposable parser process with external decoding disabled |
 | agent-framework-core 1.29.0 | MIT | Microsoft | Wrapped by the agent runtime for model calls, governance and session state |
 | fastapi 0.168.3 | MIT | FastAPI maintainers | ASGI routes and request validation |
+| anyio 4.16.0 | MIT | AnyIO maintainers | Protects PostgreSQL listener cleanup when an ASGI client disconnects |
 | uvicorn 0.58.0 | BSD-3-Clause | Encode | ASGI process entry point |
 | pydantic 2.14.4 | MIT | Pydantic | Wire contracts and validation |
 | asyncpg 0.32.0 | Apache-2.0 | MagicStack | Wrapped by tenant-scoped PostgreSQL transactions |

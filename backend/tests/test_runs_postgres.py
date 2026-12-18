@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 import pytest
+from anyio import CancelScope
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse
 
@@ -431,3 +432,21 @@ async def test_signal_stream_checks_access_after_waiting(
             reply.text
             == f'event: run.finished\ndata: {{"kind":"run.finished","runId":"{seed.run_id}"}}\n\n'
         )
+
+
+@pytest.mark.parametrize("user_stream", [False, True])
+async def test_disconnected_stream_releases_listener(
+    app_pool: DatabasePool, user_stream: bool
+) -> None:
+    notifications = Notifications(app_pool)
+    pool = app_pool.raw_pool
+    stream = notifications.user(uuid4(), uuid4()) if user_stream else notifications.run(uuid4())
+    with CancelScope() as scope:
+        async with stream:
+            scope.cancel()
+            await asyncio.sleep(0)
+    assert scope.cancelled_caught
+    assert pool.get_size() == pool.get_idle_size()
+    async with notifications.run(uuid4()) as wake:
+        assert not wake.is_set()
+    assert pool.get_size() == pool.get_idle_size()

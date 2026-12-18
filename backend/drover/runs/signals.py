@@ -9,6 +9,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from uuid import UUID
 
 import asyncpg
+from anyio import CancelScope
 
 from drover.data import DatabasePool
 from drover.runs.contracts import UserSignal
@@ -43,13 +44,15 @@ class Notifications:
         try:
             yield wake
         finally:
-            async with self._lock:
-                waiters = self._runs.get(root_run_id)
-                if waiters is not None:
-                    waiters.discard(wake)
-                    if not waiters:
-                        self._runs.pop(root_run_id)
-                await self._remove_reader()
+            # A disconnected ASGI request remains cancelled at every await.
+            with CancelScope(shield=True):
+                async with self._lock:
+                    waiters = self._runs.get(root_run_id)
+                    if waiters is not None:
+                        waiters.discard(wake)
+                        if not waiters:
+                            self._runs.pop(root_run_id)
+                    await self._remove_reader()
 
     @asynccontextmanager
     async def user(self, space_id: UUID, user_id: UUID) -> AsyncIterator[asyncio.Queue[UserSignal]]:
@@ -61,13 +64,15 @@ class Notifications:
         try:
             yield queue
         finally:
-            async with self._lock:
-                readers = self._users.get(key)
-                if readers is not None:
-                    readers.discard(queue)
-                    if not readers:
-                        self._users.pop(key)
-                await self._remove_reader()
+            # A disconnected ASGI request remains cancelled at every await.
+            with CancelScope(shield=True):
+                async with self._lock:
+                    readers = self._users.get(key)
+                    if readers is not None:
+                        readers.discard(queue)
+                        if not readers:
+                            self._users.pop(key)
+                    await self._remove_reader()
 
     async def _add_reader(self) -> None:
         if self._readers == 0:
@@ -83,10 +88,14 @@ class Notifications:
         context = self._pool.acquire()
         connection = await context.__aenter__()
         try:
-            await connection.add_listener(RUN_CHANNEL, self._on_run)
-            await connection.add_listener(USER_CHANNEL, self._on_user)
+            with CancelScope(shield=True):
+                await connection.add_listener(RUN_CHANNEL, self._on_run)
+                await connection.add_listener(USER_CHANNEL, self._on_user)
         except BaseException:
-            await context.__aexit__(None, None, None)
+            # A partially registered listener must never return to the pool.
+            connection.terminate()
+            with CancelScope(shield=True):
+                await context.__aexit__(None, None, None)
             raise
         self._context = context
         self._connection = connection
@@ -100,6 +109,9 @@ class Notifications:
         try:
             await connection.remove_listener(RUN_CHANNEL, self._on_run)
             await connection.remove_listener(USER_CHANNEL, self._on_user)
+        except BaseException:
+            connection.terminate()
+            raise
         finally:
             await context.__aexit__(None, None, None)
 
