@@ -11,6 +11,7 @@ import {
 } from 'react-native'
 import { SettingSwitch, Button, Characters, Face, Input, Row, T, Problem, s, Icon } from './ui'
 import { useEditorExit, type Guard } from './useEditorExit'
+import { useBackAction } from './bridge'
 import { characterIndex } from './poses'
 import { useTheme } from './theme'
 import { type Bot, type Request, type Connection, failure } from './client'
@@ -67,6 +68,7 @@ export default function Crew({
     const wide = width >= 1080
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
     const back = () => setPanel(undefined)
+    useBackAction(manage && panel?.view === 'tools', back)
     if (manage && panel?.view === 'tools') return <Tools bot={panel.bot} {...{ request, back }} />
     if (manage && panel && panel.view !== 'tools')
         return (
@@ -520,6 +522,21 @@ function Profile({
             setSaving(false)
         }
     }
+    useBackAction(true, () => {
+        if (decision) {
+            if (!saving) {
+                setError('')
+                decide(undefined)
+            }
+        } else if (catalog) {
+            pickCatalog(false)
+        } else if (chooseParent || pickModel) {
+            showParent(false)
+            showModels(false)
+        } else {
+            leave()
+        }
+    })
     if (decision) {
         const discard = decision === 'discard',
             copy = decision === 'duplicate',

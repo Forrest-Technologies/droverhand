@@ -13,6 +13,7 @@ import { Button, Face, Input, Problem, Row, T, s } from './ui'
 import { useTheme } from './theme'
 import FilePreview from './FilePreview'
 import { useEditorExit, type Guard } from './useEditorExit'
+import { useBackAction } from './bridge'
 import { bytes, projectChanges, projectChatBots } from './project'
 
 type Props = {
@@ -136,6 +137,11 @@ export default function ProjectView({
         },
         () => ask(true),
     )
+    useBackAction(question || !!file || !!draft || adding, () => {
+        if (question) ask(false)
+        else if (file) preview(undefined)
+        else if (draft || adding) leave()
+    })
     if (question)
         return (
             <ScrollView contentContainerStyle={s.page}>

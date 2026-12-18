@@ -75,7 +75,7 @@ export const s = StyleSheet.create({
     name: { fontWeight: '600', fontSize: 17 },
     body: { fontSize: 16, lineHeight: 23 },
     sub: { fontSize: 14, lineHeight: 20 },
-    mono: { fontFamily: 'Menlo', fontSize: 14, lineHeight: 20 },
+    mono: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14, lineHeight: 20 },
     muted: { opacity: 0.54 },
 })
 type Words = {

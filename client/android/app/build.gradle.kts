@@ -1,0 +1,315 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+import java.io.File
+import javax.inject.Inject
+import javax.xml.parsers.DocumentBuilderFactory
+
+plugins {
+    alias(libs.plugins.android.application)
+}
+
+val useMetroDevServer = providers.gradleProperty("drover.useMetro")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+
+abstract class BundleAndroidJsTask @Inject constructor(
+    private val execOperations: ExecOperations,
+) : DefaultTask() {
+    @get:Input
+    abstract val entryFile: org.gradle.api.provider.Property<String>
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val bundleScript: org.gradle.api.file.RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceFiles: org.gradle.api.file.ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputAssetsDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val outDir = outputAssetsDir.get().asFile
+        outDir.mkdirs()
+        val bundleOut = File(outDir, "index.android.bundle")
+        val clientDir = bundleScript.get().asFile.parentFile
+        val nodeBinary = System.getenv("NODE_BINARY")?.takeIf { it.isNotBlank() } ?: "node"
+        execOperations.exec {
+            workingDir = clientDir
+            commandLine(
+                nodeBinary,
+                bundleScript.get().asFile.absolutePath,
+                "android",
+                "--entry",
+                entryFile.get(),
+                "--out",
+                bundleOut.absolutePath,
+            )
+        }
+    }
+}
+
+val clientRootDir = rootProject.projectDir.parentFile
+val generatedJsAssetsDir = layout.buildDirectory.dir("generated/drover-js-assets")
+
+val bundleAndroidFixtureJs = tasks.register<BundleAndroidJsTask>("bundleAndroidFixtureJs") {
+    group = "drover"
+    description = "Bundles client/index.android.js with Metro and checks JS licenses against licenses/allowed.json."
+    entryFile.set("index.android.js")
+    bundleScript.set(File(clientRootDir, "bundle.cjs"))
+    sourceFiles.from(
+        fileTree(clientRootDir) {
+            include(
+                "index.android.js",
+                "babel.config.js",
+                "package.json",
+                "package-lock.json",
+                "src/**/*.ts",
+                "src/**/*.tsx",
+                "assets/**/*.json",
+            )
+            exclude("node_modules/**", "dist/**", "android/**")
+        },
+        File(clientRootDir.parentFile, "licenses/allowed.json"),
+    )
+    outputAssetsDir.set(generatedJsAssetsDir)
+}
+
+android {
+    namespace = "com.forresttechnologies.drover.react"
+    compileSdk = libs.versions.compileSdk.get().toInt()
+    buildToolsVersion = libs.versions.buildTools.get()
+
+    defaultConfig {
+        applicationId = "com.forresttechnologies.drover.client.dev"
+        minSdk = libs.versions.minSdk.get().toInt()
+        targetSdk = libs.versions.targetSdk.get().toInt()
+        versionCode = 1
+        versionName = "0.1.0-react-dev"
+
+        buildConfigField("boolean", "USE_METRO_DEV_SERVER", useMetroDevServer.get().toString())
+        buildConfigField("boolean", "FIXTURE_TRANSPORT_ENABLED", "true")
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    buildTypes {
+        debug {
+            isMinifyEnabled = false
+        }
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        getByName("main") {
+            res.directories.add("../../../assets/brandkit/03-platforms/android/res")
+            assets.directories.add(generatedJsAssetsDir.get().asFile.absolutePath)
+        }
+    }
+
+    androidResources {
+        noCompress += listOf("bundle")
+    }
+
+    packaging {
+        jniLibs {
+            pickFirsts += setOf(
+                "**/libfbjni.so",
+                "**/libreactnative.so",
+                "**/libjsi.so",
+                "**/libc++_shared.so",
+                "**/libhermesvm.so",
+                "**/libhermestooling.so",
+            )
+            excludes += setOf(
+                "**/libjsc.so",
+                "**/libjsctooling.so",
+            )
+        }
+    }
+
+    testOptions {
+        unitTests.all {
+            it.useTestNG()
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        val capName = variant.name.replaceFirstChar { it.uppercaseChar() }
+        tasks.matching { it.name == "merge${capName}Assets" || it.name == "generate${capName}Assets" }.configureEach {
+            dependsOn(bundleAndroidFixtureJs)
+        }
+    }
+}
+
+dependencies {
+    implementation(libs.react.android)
+    implementation(libs.hermes.android)
+    implementation(libs.androidx.activity.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.window)
+
+    testImplementation(libs.testng)
+}
+
+tasks.register("verifyAndroidDependencyLicenses") {
+    group = "verification"
+    description = "Checks Maven POM licenses (including parent POMs) for resolved Android runtime and unit-test dependencies against licenses/allowed.json."
+    doLast {
+        val strictMode = providers.gradleProperty("drover.strictLicenses")
+            .map { it.equals("true", ignoreCase = true) }
+            .getOrElse(false)
+        val allowedFile = File(clientRootDir.parentFile, "licenses/allowed.json")
+        val allowedLicenses = Regex("\"([^\"]+)\"")
+            .findAll(allowedFile.readText())
+            .map { it.groupValues[1] }
+            .toSet()
+
+        // Transitive ReactAndroid/Fresco artifact whose 1.4.0 tag includes legacy BSD-3-Clause + PATENTS terms.
+        // Tracked for maintainer review under #1836; never added to licenses/allowed.json.
+        val pendingIssue1836Review = mapOf(
+            "com.parse.bolts:bolts-tasks:1.4.0" to "BSD-3-Clause + Facebook PATENTS v2 (transitive via Fresco in react-android; pending #1836 review)",
+        )
+
+        fun normalizeLicense(raw: String): String? {
+            val value = raw.trim().lowercase()
+            return when {
+                value.contains("apache") && value.contains("2") -> "Apache-2.0"
+                value == "apache-2.0" || value == "the apache software license, version 2.0" -> "Apache-2.0"
+                value == "mit" || value == "mit license" || value.contains("the mit license") -> "MIT"
+                value.contains("bsd 3") || value.contains("bsd-3") || value.contains("3-clause bsd") -> "BSD-3-Clause"
+                value.contains("bsd 2") || value.contains("bsd-2") || value.contains("2-clause bsd") -> "BSD-2-Clause"
+                value == "isc" || value == "isc license" -> "ISC"
+                else -> null
+            }
+        }
+
+        val docFactory = DocumentBuilderFactory.newInstance()
+
+        fun resolvePomFile(group: String, name: String, version: String): File? {
+            val id = org.gradle.internal.component.external.model.DefaultModuleComponentIdentifier.newId(
+                org.gradle.api.internal.artifacts.DefaultModuleIdentifier.newId(group, name),
+                version,
+            )
+            val query = dependencies.createArtifactResolutionQuery()
+                .forComponents(listOf(id))
+                .withArtifacts(MavenModule::class.java, MavenPomArtifact::class.java)
+                .execute()
+            return query.resolvedComponents
+                .flatMap { it.getArtifacts(MavenPomArtifact::class.java) }
+                .filterIsInstance<org.gradle.api.artifacts.result.ResolvedArtifactResult>()
+                .map { it.file }
+                .firstOrNull()
+        }
+
+        fun extractLicensesWithParents(pom: File, depth: Int = 0): List<String> {
+            if (depth > 5) return emptyList()
+            val doc = docFactory.newDocumentBuilder().parse(pom)
+            val found = mutableListOf<String>()
+            val nodes = doc.getElementsByTagName("license")
+            for (i in 0 until nodes.length) {
+                val children = nodes.item(i).childNodes
+                for (j in 0 until children.length) {
+                    val child = children.item(j)
+                    if (child.nodeName == "name" && !child.textContent.isNullOrBlank()) {
+                        found.add(child.textContent.trim())
+                    }
+                }
+            }
+            if (found.isNotEmpty()) return found
+            val parentNodes = doc.getElementsByTagName("parent")
+            if (parentNodes.length == 0) return emptyList()
+            val children = parentNodes.item(0).childNodes
+            var pGroup: String? = null
+            var pArtifact: String? = null
+            var pVersion: String? = null
+            for (i in 0 until children.length) {
+                val child = children.item(i)
+                when (child.nodeName) {
+                    "groupId" -> pGroup = child.textContent?.trim()
+                    "artifactId" -> pArtifact = child.textContent?.trim()
+                    "version" -> pVersion = child.textContent?.trim()
+                }
+            }
+            if (pGroup != null && pArtifact != null && pVersion != null) {
+                val parentPom = resolvePomFile(pGroup, pArtifact, pVersion)
+                if (parentPom != null) return extractLicensesWithParents(parentPom, depth + 1)
+            }
+            return emptyList()
+        }
+
+        val inspected = linkedMapOf<String, String>()
+        val unapproved = mutableListOf<String>()
+        val pendingReview = mutableListOf<String>()
+
+        for (configName in listOf("debugRuntimeClasspath", "debugUnitTestRuntimeClasspath")) {
+            val config = configurations.getByName(configName)
+            val components: Set<ResolvedComponentResult> = config.incoming.resolutionResult.allComponents
+            val moduleIds = components.mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+            val pomQuery = dependencies.createArtifactResolutionQuery()
+                .forComponents(moduleIds)
+                .withArtifacts(MavenModule::class.java, MavenPomArtifact::class.java)
+                .execute()
+
+            for (result in pomQuery.resolvedComponents) {
+                val id = result.id.displayName
+                if (inspected.containsKey(id)) continue
+                val pendingReason = pendingIssue1836Review[id]
+                if (pendingReason != null) {
+                    inspected[id] = pendingReason
+                    pendingReview.add("$id -> $pendingReason")
+                    continue
+                }
+                val pomFiles = result.getArtifacts(MavenPomArtifact::class.java)
+                    .filterIsInstance<org.gradle.api.artifacts.result.ResolvedArtifactResult>()
+                    .map { it.file }
+                val licensesFound = pomFiles.flatMap { extractLicensesWithParents(it) }
+                val normalized = licensesFound.mapNotNull(::normalizeLicense).filter { it in allowedLicenses }
+                if (normalized.isNotEmpty()) {
+                    inspected[id] = normalized.distinct().joinToString(", ")
+                } else {
+                    val label = if (licensesFound.isEmpty()) "(missing POM license)" else licensesFound.joinToString(", ")
+                    inspected[id] = label
+                    unapproved.add("$id -> $label")
+                }
+            }
+        }
+
+        logger.lifecycle("Checked ${inspected.size} resolved Android Maven artifacts against ${allowedFile.name}.")
+        if (pendingReview.isNotEmpty()) {
+            logger.warn(
+                "Pending maintainer license review (#1836):\n" + pendingReview.joinToString("\n") { " - $it" },
+            )
+        }
+        if (unapproved.isNotEmpty() || (strictMode && pendingReview.isNotEmpty())) {
+            val combined = unapproved + if (strictMode) pendingReview else emptyList()
+            throw GradleException(
+                "Unapproved or pending Maven POM licenses:\n" + combined.joinToString("\n") { " - $it" },
+            )
+        }
+    }
+}
