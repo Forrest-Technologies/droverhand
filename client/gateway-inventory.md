@@ -2,7 +2,7 @@
 
 Use these 92 action names to check migration coverage in #1839. The second column identifies a starting point in the pilot dispatch code or [managed client](../src/Drover.Client/). A single action can transform data, use several requests or stay local. These names are internal to the pilot. Never generate HTTP paths from them.
 
-`createApiTransport` currently speaks `address`, `appearance`, `bots`, `draft`, `history`, `inbox`, `login`, `logout`, `open`, `parts`, `resume`, `saveDraft`, `saveParts`, `seen`, `send`, `setAppearance`, `signals`, `stop`, `themes`, `unwatch`, and `watch`. Every other row still belongs to `pilotRequest`.
+`createApiTransport` currently speaks `definition`, `updateBot`, `makeBot`, `address`, `appearance`, `bots`, `draft`, `history`, `inbox`, `login`, `logout`, `open`, `parts`, `resume`, `saveDraft`, `saveParts`, `seen`, `send`, `setAppearance`, `signals`, `stop`, `themes`, `unwatch`, and `watch`. Every other row still belongs to `pilotRequest`.
 
 For each migrated action, test the input, projected result, error and authorization behavior. For subscriptions include disconnect and cleanup. For local state include logout, host and tenant changes.
 

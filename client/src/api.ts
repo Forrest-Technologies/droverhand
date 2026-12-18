@@ -1,3 +1,4 @@
+import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import type { Activity, Bot, History, Message, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { builtinThemes } from './palette.ts'
@@ -47,6 +48,23 @@ export function createDroverClient(options: ClientOptions & { sleep?: (ms: numbe
     }
 
     return {
+        async botDefinition(action: string, args: Record<string, unknown>) {
+            const spaceId = session.spaceId
+            if (!spaceId) throw new Error('Choose a space first.')
+            const generation = session.generation
+            function checkScope() {
+                if (session.generation !== generation) throw new Error('The session changed. Reopen the bot.')
+            }
+            return handleBotDefinition({
+                spaceId,
+                async request(method, path, body) {
+                    checkScope()
+                    const result = await session.request(method, path, body)
+                    checkScope()
+                    return result
+                },
+            }, action, args)
+        },
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
         origin: () => session.origin,

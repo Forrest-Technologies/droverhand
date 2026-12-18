@@ -515,6 +515,7 @@ function Profile({
             else
                 await request('updateBot', {
                     bot: bot.id,
+                    saved: original?.saved,
                     previousSymbol: original?.emoji ?? '',
                     previousName: original?.name,
                     previousHandle: original?.handle,

@@ -1,3 +1,4 @@
+import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ApiError } from '../src/http.ts'
@@ -21,7 +22,7 @@ import {
 import {
     CreateBotError,
     botDefinitionActions,
-    botDefinitionRegistration,
+
     createBot,
     handleBotDefinition,
     loadBotDefinition,
@@ -568,20 +569,42 @@ test('a member refusal stays a 403 and a stale Crew name is not written', async 
     assert.deepEqual(http.calls.map((call) => call.method), ['GET'])
 })
 
-test('registration names the three actions, the scoped client, and the stale save', () => {
+test('registered editor checks the original draft and preserves unrelated settings through HTTP', async () => {
     assert.deepEqual(botDefinitionActions, ['definition', 'updateBot', 'makeBot'])
-    for (const phrase of [
-        'implementedActions',
-        'handleBotDefinition',
-        'session.request',
-        'StaleDefinition',
-        'useSpaceFallbacks',
-        'maxJudgedChecks',
-        'reuseRequestId',
-        '/api/spaces/{spaceId}/bots',
-    ]) {
-        assert.equal(botDefinitionRegistration.includes(phrase), true, phrase)
+    for (const action of botDefinitionActions) assert.ok(implementedActions.includes(action))
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.bot }
+    let current = detail()
+    const writes = []
+    const request = createApiTransport({
+        mode: 'browser',
+        readAntiforgery: () => crypto.randomUUID(),
+        fetch: async (url, init) => {
+            const path = new URL(url).pathname
+            if (path === '/api/antiforgery') return Response.json({})
+            if (path === '/api/sign-in') return Response.json({
+                userId: 'owner', email: scope.account, displayName: 'Owner',
+                spaces: [{ id: ids.space, name: 'Sample', slug: 'sample', kind: 'team', role: 'owner' }],
+            })
+            assert.equal(path, definitionPath)
+            if (init.method === 'PUT') {
+                const body = JSON.parse(init.body)
+                writes.push(body)
+                current = { ...current, instructions: body.instructions }
+            }
+            return Response.json(current)
+        },
+    })
+    await request('login', { address: 'https://example.com', email: scope.account, password: crypto.randomUUID() })
+    await assert.rejects(request('definition', { ...scope, space: 'outside' }), /another space/)
+    const { saved } = await request('definition', scope)
+    const updated = await request('updateBot', { ...scope, saved, instructions: 'New instructions' })
+    assert.equal(updated.instructions, 'New instructions')
+    assert.deepEqual(updated.modelSettings.fallbacks, chain)
+    for (const key of ['modelSettings', 'memorySettings', 'sandboxSettings', 'avatar', 'runLimits']) {
+        assert.equal(writes[0][key], null, key)
     }
+    await assert.rejects(request('updateBot', { ...scope, saved, instructions: 'Stale edit' }), StaleDefinition)
+    assert.equal(writes.length, 1)
 })
 
 function createInput() {

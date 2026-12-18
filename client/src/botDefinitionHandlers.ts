@@ -1,31 +1,3 @@
-// HTTP handlers for the v1 bot definition. Screens keep calling definition, updateBot, and makeBot.
-// Wire them from the shared transport; do not import this module from a screen.
-//
-// Registration, in client/src/actions.ts (owned outside this module):
-// 1. Add botDefinitionActions to implementedActions: 'definition', 'updateBot', 'makeBot'.
-// 2. After scope(client, args) in dispatch:
-//      if (action === 'definition' || action === 'updateBot' || action === 'makeBot') {
-//          return handleBotDefinition(scopedHttp, action, args)
-//      }
-// createDroverClient does not expose the session. In client/src/api.ts return two more members:
-//      spaceId: () => session.spaceId ?? '',
-//      request: (method: string, path: string, body?: unknown) => session.request(method, path, body),
-// scopedHttp is { spaceId: client.spaceId(), request: client.request }.
-// definition returns Crew's flat fields plus saved, baseline, and the nested v1 objects.
-// updateBot reads args.bot and args.saved (that saved object). It also reads args.edits or Crew's patch:
-// name, description, instructions, approval, connection, model, handle, limits, symbol, portrait,
-// and the behavior booleans. It GETs the definition, throws StaleDefinition when an edited field
-// changed since saved, and PUTs only changed fields. A sent modelSettings, memorySettings,
-// sandboxSettings, or runLimits object includes fallbacks, useSpaceFallbacks, note limits,
-// size, cpu, memoryMb, and maxJudgedChecks. Null means the server keeps the stored value.
-// Pass args.saved from the definition response. Without it, only previousName, previousHandle,
-// previousChoice, and previousSymbol can detect a stale identity edit.
-// makeBot reads name, instructions, connection, model, parent, and key. key is the CreateBot
-// request id and must be a UUID. POST /api/spaces/{spaceId}/bots, then GET .../bots/{id}/definition.
-// CreateBotError.reuseRequestId is true for status 0 and 5xx: send the same key again.
-// A 4xx refusal sets requestId to null: the next attempt needs a new key.
-// When CreateBotError.botId is set, the bot already exists. PUT its definition and do not POST again.
-
 import { ApiError } from './http.ts'
 import {
     type BotDefinition,
@@ -72,17 +44,6 @@ export class CreateBotError extends Error {
         return this.requestId !== null
     }
 }
-
-export const botDefinitionRegistration = `Add botDefinitionActions to implementedActions in client/src/actions.ts: 'definition', 'updateBot', 'makeBot'.
-After scope(client, args) in dispatch, return handleBotDefinition(scopedHttp, action, args) for those three actions.
-In client/src/api.ts, return spaceId: () => session.spaceId ?? '' and request: (method, path, body) => session.request(method, path, body).
-scopedHttp is { spaceId: client.spaceId(), request: client.request }.
-definition returns Crew fields plus saved, baseline, and nested v1 objects.
-updateBot requires args.bot and args.saved from that response. It accepts args.edits or Crew's patch (name, description, instructions, approval, connection, model, handle, limits, symbol, portrait, behavior booleans).
-It GETs /api/spaces/{spaceId}/bots/{botId}/definition, throws StaleDefinition when an edited field changed, and PUTs only changed fields. Sent nested objects keep fallbacks, useSpaceFallbacks, note limits, sandbox size, and maxJudgedChecks. Null keeps the stored value.
-makeBot reads name, instructions, connection, model, parent, and key (a UUID request id). POST /api/spaces/{spaceId}/bots then GET the definition.
-CreateBotError.reuseRequestId is true on status 0 and 5xx, and the same key must be sent again. On 4xx, requestId is null and the next attempt needs a new key.
-When CreateBotError.botId is set and reuseRequestId is false, PUT that bot's definition and do not POST again.`
 
 export async function loadBotDefinition(http: ScopedHttp, botId: string, locks?: DefinitionLocks): Promise<Draft> {
     const value = await call(http, 'GET', botPath(http, botId, '/definition'))

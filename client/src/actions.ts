@@ -1,9 +1,11 @@
+import { botDefinitionActions } from './botDefinitionHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient } from './api.ts'
 import type { ClientOptions } from './session.ts'
 
 /** Pilot actions this transport speaks. Every other inventory name stays on the pilot gateway. */
 export const implementedActions = [
+    ...botDefinitionActions,
     'address',
     'appearance',
     'bots',
@@ -70,6 +72,7 @@ async function dispatch(
         return undefined
     }
     scope(client, args)
+    if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {
         return client.setAppearance({
