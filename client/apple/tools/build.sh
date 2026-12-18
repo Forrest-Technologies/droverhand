@@ -107,5 +107,19 @@ xcrun --sdk "$sdkname" clang++ \
   -Wl,-rpath,"$rpath" \
   -o "$binary"
 
+# Simulator Keychain needs an ad-hoc signature and the development access group.
+# This uses no Apple account, certificate, or provisioning profile. Device builds
+# stay unsigned. Catalyst keeps the toolchain linker signature.
+if [[ $rid == iossimulator-arm64 ]]; then
+  for framework in "$app/Frameworks/"*.framework; do
+    codesign --force --sign - --timestamp=none "$framework"
+  done
+  codesign --force --sign - --timestamp=none \
+    --identifier ai.droverhand.client.dev \
+    --entitlements "$apple_root/Simulator.entitlements" \
+    "$app"
+  codesign --verify --deep --strict "$app"
+fi
+
 python3 "$apple_root/tools/verify-payload.py" "$app"
 echo "Built $app"

@@ -2,13 +2,13 @@
 
 This directory owns the opt-in Apple development host for [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850). It hosts the shared React screens from `client/src/` with React Native 0.88.2 and Hermes. There is no .NET runtime.
 
-The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Builds are unsigned. There is no signing or distribution step.
+The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Simulator builds are ad-hoc signed with the development Keychain access group. Device builds stay unsigned. Mac Catalyst builds keep the toolchain linker signature and no Keychain entitlements. There is no Apple account, certificate, provisioning profile, or distribution step.
 
 ## Current mode
 
 `client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), and `appleAttachmentFetch` for file bytes. The entry binds NativeModules.DroverHttp before the first request. It does not fall back to a sample fixture or to React Native's default fetch.
 
-Keychain uses the development bundle identifier as the service name, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and fails closed to `sessionOnly` when the Keychain is unavailable. A session-only store refuses `set`, so a refresh token is not treated as saved.
+Keychain uses the development bundle identifier as the service name, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and fails closed to `sessionOnly` when the Keychain is unavailable. Status probes the store before the first secret write. A session-only store refuses `set` of a refresh token, so a volatile session is not treated as saved. Local drafts stay in process memory until sign-out or quit.
 
 The root view is pinned to the keyboard layout guide. Hardware Command+Return and Control+Return send the focused `chat-composer` field. React Native `AppState` follows the scene lifecycle. Shared screens keep using `SafeAreaView`.
 
@@ -47,11 +47,11 @@ Or `./tools/check.sh` to typecheck, run client tests, bundle, and build all thre
 
 Outputs:
 
-- `client/apple/build/iossimulator-arm64/DroverHand Dev.app`
+- `client/apple/build/iossimulator-arm64/DroverHand Dev.app` (ad-hoc signed for simulator Keychain)
 - `client/apple/build/ios-arm64/DroverHand Dev.app` (unsigned)
-- `client/apple/build/maccatalyst-arm64/DroverHand Dev.app` (unsigned)
+- `client/apple/build/maccatalyst-arm64/DroverHand Dev.app` (linker-signed, no Keychain entitlements)
 
-`python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, and the absence of .NET assemblies or a provisioning profile.
+`python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, the absence of .NET assemblies or a provisioning profile, simulator ad-hoc Keychain entitlements, and that device payloads stay unsigned. `./tools/check-keychain.sh` exercises host Keychain storage and compiles the store for each Apple target. It does not launch a simulator.
 
 ## Remaining work
 

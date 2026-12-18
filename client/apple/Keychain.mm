@@ -17,6 +17,18 @@ static BOOL Unavailable(OSStatus status) {
   return status == errSecMissingEntitlement || status == errSecNotAvailable || status == errSecInteractionNotAllowed;
 }
 
+static void Probe(void) {
+  if (sessionOnly) return;
+  NSDictionary *query = @{
+    (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService : Service(),
+    (__bridge id)kSecAttrAccount : @"drover.native.probe",
+    (__bridge id)kSecMatchLimit : (__bridge id)kSecMatchLimitOne,
+  };
+  OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, NULL);
+  if (Unavailable(status)) sessionOnly = YES;
+}
+
 static void EnsureMemory(void) {
   if (!memory) memory = [NSMutableDictionary new];
 }
@@ -36,6 +48,7 @@ static NSMutableDictionary *Query(NSString *key) {
 }
 
 + (NSDictionary *)status {
+  Probe();
   return @{@"available" : @(!sessionOnly), @"sessionOnly" : @(sessionOnly)};
 }
 
