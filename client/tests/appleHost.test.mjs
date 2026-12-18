@@ -17,10 +17,10 @@ test('Apple build includes sibling Networking and Media modules when those files
     assert.match(build, /Networking\/\*\.mm/)
     assert.match(build, /Media\/\*\.mm/)
     const bundle = readFileSync(resolve(root, 'bundle.cjs'), 'utf8')
-    assert.match(bundle, /appleFetchAbsent/)
+    assert.doesNotMatch(bundle, /appleFetchAbsent/)
     const entry = readFileSync(resolve(root, 'index.apple.js'), 'utf8')
     assert.match(entry, /createApiTransport|createAppleEntryTransport/)
-    assert.match(entry, /appleFetch/)
+    assert.match(entry, /bindAppleHttp.*NativeModules.DroverHttp/)
     assert.doesNotMatch(entry, /pilotRequest/)
 })
 

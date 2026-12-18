@@ -82,7 +82,9 @@ async function main() {
     evidence.push(`signed in as ${person.displayName} <${person.account}>`)
 
     const restored = createApiTransport({ mode: 'device', store })
-    const again = await restored('resume', { address: origin })
+    const address = await restored('address')
+    check(address === origin, 'restored origin', origin, address)
+    const again = await restored('resume', { address })
     check(again?.account === sampleEmail, 'session restore account', sampleEmail, again?.account)
     evidence.push('session restore returned the sample account')
 

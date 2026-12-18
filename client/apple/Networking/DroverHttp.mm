@@ -539,7 +539,7 @@ static BOOL DroverHttpLoopbackHost(NSString *host) {
     NSMutableDictionary<NSString *, NSString *> *headers = [NSMutableDictionary dictionary];
     NSMutableArray<NSString *> *cookies = [NSMutableArray array];
     if (http != nil) {
-        [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
+        [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *) {
             NSString *name = [key isKindOfClass:[NSString class]] ? (NSString *)key : [key description];
             if ([name caseInsensitiveCompare:@"Set-Cookie"] == NSOrderedSame) {
                 if ([value isKindOfClass:[NSArray class]]) {

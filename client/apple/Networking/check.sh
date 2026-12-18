@@ -24,7 +24,7 @@ os.symlink(dep, os.path.join(out, "inc/RCTDeprecation/RCTDeprecation.h"))
 PY
 
 xcrun clang++ -std=c++20 -fobjc-arc -fmodules -framework Foundation \
-  "$here/DroverHttp.mm" "$here/DroverHttpCheck.mm" \
+  "$here/DroverHttp.mm" "$here/tests/DroverHttpCheck.mm" \
   -I "$here" -o "$out/DroverHttpCheck"
 "$out/DroverHttpCheck"
 

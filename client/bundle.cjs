@@ -1,5 +1,5 @@
 const { dirname, resolve } = require('node:path')
-const { existsSync, mkdirSync, writeFileSync } = require('node:fs')
+const { mkdirSync, writeFileSync } = require('node:fs')
 const { getDefaultConfig } = require('@react-native/metro-config')
 const { runBuild } = require('metro')
 
@@ -24,18 +24,10 @@ function parseArgs(argv) {
 
 function applyAppleHost(config) {
     const previous = config.resolver.resolveRequest
-    const appleFetch = resolve(__dirname, 'src/appleFetch.ts')
-    const appleFetchAbsent = resolve(__dirname, 'src/appleFetchAbsent.ts')
     const bridge = resolve(__dirname, 'src/bridge.apple.ts')
     config.resolver.resolveRequest = (context, moduleName, platform) => {
         if (moduleName === './bridge' || moduleName.endsWith('/bridge')) {
             return { type: 'sourceFile', filePath: bridge }
-        }
-        if (
-            (moduleName === './src/appleFetch' || moduleName === './appleFetch' || moduleName.endsWith('/appleFetch')) &&
-            !existsSync(appleFetch)
-        ) {
-            return { type: 'sourceFile', filePath: appleFetchAbsent }
         }
         if (previous) return previous(context, moduleName, platform)
         return context.resolveRequest(context, moduleName, platform)

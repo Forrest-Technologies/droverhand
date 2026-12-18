@@ -64,7 +64,7 @@ To build the opt-in live entry instead of the labeled sample:
 The shared client maps sign-in, account appearance, inbox, live signals, opening a conversation, message history, drafts, read status, sending, cancellation and run replay. The Android host supplies storage and streaming HTTP. See `client/src/actions.ts` for the current action list.
 
 1. **Themes and pictures.** Startup loads Daybreak locally before sign-in. Extension themes and the `picture` action for avatars still need integration.
-2. **No saved origin on a cold start.** `address` returns the shared client's in-memory origin, which is null until `login` binds one. The refresh token is stored by that client under `drover.native.refresh:<origin>/`. The head does not remember the origin itself. `resume` therefore does not run until the shared client restores the last origin.
+2. **Cold start.** The shared client restores the last authenticated origin from secure storage before resuming. Check persistence across a process restart on the device.
 3. **File picker.** `pickAndroidFile` is on the bridge and the sample transport calls it for `attach` and `choosePortrait`. The shared action map does not call it, and the head does not implement those actions.
 4. **Session-only storage.** When secure storage reports `sessionOnly`, the device store's `set` fails so the shared session marks the refresh token volatile. The value is not written.
 5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.

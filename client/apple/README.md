@@ -6,7 +6,7 @@ The shipped client stays `com.forresttechnologies.drover.client`. This host uses
 
 ## Current mode
 
-`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, and `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851). If `client/src/appleFetch.ts` is missing, Metro resolves `client/src/appleFetchAbsent.ts` and startup throws. It does not fall back to a sample fixture or to React Native's default fetch.
+`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, and `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851). The entry binds NativeModules.DroverHttp before the first request. It does not fall back to a sample fixture or to React Native's default fetch.
 
 Keychain uses the development bundle identifier as the service name, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and fails closed to `sessionOnly` when the Keychain is unavailable. A session-only store refuses `set`, so a refresh token is not treated as saved.
 
@@ -19,7 +19,7 @@ The root view is pinned to the keyboard layout guide. Hardware Command+Return an
 | #1851 | `client/apple/Networking/*.mm`, `client/src/appleFetch.ts` | `appleFetch` implements `ClientOptions.fetch`. Each `.mm` file is a self-registering React Native module. This host compiles every `Networking/*.mm` into the same binary. |
 | #1853 | `client/apple/Media/*.mm` | Self-registering microphone, playback, and avatar modules. Compiled when present. |
 
-Do not add placeholder Networking or Media sources here. Live HTTP stays unavailable until #1851 lands those files.
+Keep standalone test executables in subdirectories so the app links only one main function.
 
 ## Prerequisites
 
@@ -55,7 +55,7 @@ Outputs:
 
 ## Remaining work
 
-1. Land #1851 before a live HTTPS session. Until then the JS entry fails closed.
+1. Verify the native HTTP module against a live HTTPS session.
 2. Land #1853 for call audio and avatar frames.
 3. Device, simulator, and Catalyst launch checks are separate from this packaging host. This change does not install or start an app.
 4. Native framework licenses remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). This host grants no release exception.

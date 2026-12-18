@@ -1,12 +1,11 @@
-import { AppRegistry } from 'react-native'
+import { AppRegistry, NativeModules } from 'react-native'
 import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
 import { createAppleSecureStorage } from './src/bridge.apple'
-import { appleFetch } from './src/appleFetch'
+import { appleFetch, bindAppleHttp } from './src/appleFetch'
 
-// Live shared HTTP only. Missing #1851 appleFetch fails closed; this host does
-// not register a sample fixture or React Native's default fetch.
+bindAppleHttp(NativeModules.DroverHttp)
 configureTransport(
     createAppleEntryTransport({
         secureStorage: createAppleSecureStorage(),
