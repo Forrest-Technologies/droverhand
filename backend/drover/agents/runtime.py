@@ -9,6 +9,7 @@ from agent_framework import (
     Agent,
     AgentResponseUpdate,
     AgentSession,
+    ChatMiddleware,
     ChatOptions,
     Content,
     Message,
@@ -56,6 +57,7 @@ class RunRequest:
     messages: Sequence[CanonicalMessage]
     tools: Sequence[ToolDefinition] = ()
     approvals: Sequence[ApprovalResponse] = ()
+    checks: Sequence[ChatMiddleware] = ()
 
 
 class AgentRuntime:
@@ -81,7 +83,7 @@ class AgentRuntime:
         agent = Agent(
             client=client,
             tools=build_tools(request.tools),
-            middleware=[ToolCallSanitizer(gate), gate],
+            middleware=[*request.checks, ToolCallSanitizer(gate), gate],
             context_providers=[FrameworkHistoryProvider(canonical)],
             require_per_service_call_history_persistence=True,
         )

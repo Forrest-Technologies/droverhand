@@ -14,6 +14,7 @@ from drover.schedules.contracts import (
     BotScheduleBody,
     BotScheduleResponse,
     PauseInitiativeRequest,
+    RoutineCallAuth,
     RoutineCallPreset,
     RoutineDeliveryPage,
     RoutineOptionsResponse,
@@ -27,15 +28,18 @@ from drover.schedules.contracts import (
 )
 from drover.schedules.service import Access, Initiative, ScheduleProblem, Schedules
 from drover.spaces import require_space
+from drover.vault import Vault
 
 
 def schedule_routes(
     auth: Authentication,
     pool: DatabasePool,
     policy: Policy = DEFAULT,
+    *,
+    vault: Vault | None = None,
 ) -> APIRouter:
     router = APIRouter()
-    schedules = Schedules(pool, policy)
+    schedules = Schedules(pool, policy, vault)
     initiative = Initiative(pool, policy)
 
     async def access(
@@ -111,9 +115,8 @@ def schedule_routes(
     async def check(
         request: Request, space_id: UUID, bot_id: UUID, body: ScheduleCheckBody
     ) -> ScheduleCheckResponse:
-        del bot_id
         await access(request, space_id, admin=True)
-        return await schedules.check(body)
+        return await schedules.check(await access(request, space_id, admin=True), bot_id, body)
 
     @router.get(
         "/api/spaces/{space_id:uuid}/bots/{bot_id:uuid}/schedules/options",
@@ -134,9 +137,28 @@ def schedule_routes(
         response_model=list[RoutineCallPreset],
     )
     async def presets(request: Request, space_id: UUID, bot_id: UUID) -> list[RoutineCallPreset]:
-        del bot_id
-        await access(request, space_id, admin=True, hidden=True)
-        return []
+        current = await access(request, space_id, admin=True, hidden=True)
+        if await schedules.list_bot(current, bot_id) is None:
+            raise Problem(404)
+        return [
+            RoutineCallPreset(
+                id="standard_webhooks", name="Standard Webhooks",
+                auth=RoutineCallAuth(
+                    preset="standard_webhooks", scheme="hmac_sha256",
+                    signatureHeader="webhook-signature", prefix="v1,", encoding="base64",
+                    signedContent="id.timestamp.body", timestampHeader="webhook-timestamp",
+                    toleranceSeconds=300, deliveryIdHeader="webhook-id",
+                    keyEncoding="whsec_base64",
+                ),
+            ),
+            RoutineCallPreset(
+                id="custom", name="Custom",
+                auth=RoutineCallAuth(
+                    preset="custom", scheme="hmac_sha256", encoding="hex",
+                    signedContent="body", keyEncoding="utf8",
+                ),
+            ),
+        ]
 
     @router.put(
         "/api/spaces/{space_id:uuid}/bots/{bot_id:uuid}/schedules/{schedule_id:uuid}",
@@ -298,16 +320,21 @@ def schedule_routes(
 
     @router.post("/api/calls/{routine_key}", status_code=202)
     async def call(request: Request, routine_key: str) -> Response:
+        if not policy.enabled("AllowCallRoutines"):
+            raise Problem(404)
+        header_values: dict[str, list[str]] = {}
+        for name, value in request.scope["headers"]:
+            header_values.setdefault(name.decode("latin-1").lower(), []).append(
+                value.decode("latin-1")
+            )
         secrets = [
-            value.decode("latin-1")
-            for name, value in request.scope["headers"]
-            if name.lower() == b"x-drover-secret"
+            value for value in header_values.get("x-drover-secret", [])
         ]
         supplied = secrets[0] if len(secrets) == 1 else None
-        try:
-            found = await schedules.receive_call(routine_key, supplied, await request.body())
-        except ScheduleProblem as error:
-            raise translate(error) from error
+        found = await schedules.receive_call(
+            routine_key, supplied, await request.body(),
+            {name: values[0] for name, values in header_values.items() if len(values) == 1},
+        )
         if not found:
             raise Problem(404)
         return Response(status_code=202, headers={"Cache-Control": "no-store"})

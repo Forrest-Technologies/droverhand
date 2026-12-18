@@ -18,8 +18,9 @@ from drover.bots.contracts import (
     UpdateBotRequest,
 )
 from drover.bots.service import Access, BotProblem, Bots
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
+from drover.limits import UNLIMITED, Limits
 from drover.policy import DEFAULT, Policy
 from drover.spaces import require_space
 
@@ -34,6 +35,22 @@ def bot_routes(auth: Authentication, pool: DatabasePool, policy: Policy = DEFAUL
         if admin and role not in {"owner", "admin"}:
             raise Problem(403)
         return Access(space_id, identity.user_id)
+
+    @router.get("/{bot_id:uuid}/limits/options")
+    async def options(request: Request, space_id: UUID, bot_id: UUID) -> dict[str, int | None]:
+        principal = await access(request, space_id, admin=True)
+        async with TenantScope(
+            pool.raw_pool, TenantContext(space_id, principal.user_id)
+        ).begin() as work:
+            settings = await work.connection.fetchval(
+                "SELECT settings FROM spaces WHERE id=$1", space_id
+            )
+        limits = Limits.resolve(policy, settings or "{}")
+        return {
+            "maxSteps": None if limits.steps == UNLIMITED else limits.steps,
+            "maxTokens": limits.tokens,
+            "maxDelegations": limits.delegations,
+        }
 
     @router.get("", response_model=list[BotSummary])
     async def list_bots(request: Request, space_id: UUID) -> list[BotSummary]:

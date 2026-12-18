@@ -98,6 +98,8 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         assert created.status_code == 201, created.text
         bot = created.json()["id"]
         thread = (await client.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
+        options = await client.get(prefix + f"/bots/{bot}/limits/options")
+        assert options.status_code == 200 and options.json()["maxSteps"] is None
         star = {"connectionId": str(cid), "model": "local-test", "favorite": True}
         assert (await client.put(prefix + "/model-favorites", json=star)).status_code == 204
         assert (await client.get(prefix + "/models")).json()["models"][0]["favorite"]
@@ -151,6 +153,7 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         assert [m["content"] for m in called[0]["messages"]] == ["Be clear.", "In scope.", "Hi"]
         state = (await client.get(sent.headers["location"])).json()
         assert state["status"] == "completed"
+        assert await database.fetchval("SELECT usage->>'model_calls' FROM runs") == "1"
         assert (await client.get(messages)).json()[-1]["parts"][0]["text"] == "Hello world"
         assert (await client.delete(target)).status_code == 204
         assert (await client.get(f"{prefix}/threads/{thread}")).json()["projectId"] is None
@@ -163,6 +166,18 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         expensive = await client.get(prefix + f"/usage/bots/{bot}/runs", params=period)
         assert expensive.json()["runs"][0]["usage"] == details.json()["own"]
         assert await database.fetchval("SELECT input_tokens FROM usage_records") == 9
+        await database.execute("""UPDATE model_catalog SET pricing='{"input_per_million":2,"output_per_million":5,"currency":"USD"}'
+            WHERE model='spare'""")
+        assert (await client.put(picker, json={"model": "spare"})).status_code == 200
+        priced = await client.post(messages, json={"text": "Priced"})
+        assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
+        totals = (await client.get(priced.headers["location"])).json()["usage"]
+        assert totals["cost"] == 0.000028
+        assert (
+            await database.fetchval("SELECT model FROM usage_records WHERE cost IS NOT NULL")
+            == "spare"
+        )
+        assert (await client.get(messages)).json()[-1]["model"] == "spare"
         # Cancel after the framework has yielded its terminal event but before publication.
         previous = await database.fetchval("SELECT xmin::text FROM agent_sessions")
         assert previous
@@ -188,4 +203,4 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         attempts = await asyncio.gather(*(client.post(location + "/retry") for _ in range(2)))
         assert sorted(attempt.status_code for attempt in attempts) == [202, 409]
         assert await database.fetchval("SELECT count(*) FROM runs WHERE status='queued'") == 1
-        assert len(called) == 2
+        assert len(called) == 3

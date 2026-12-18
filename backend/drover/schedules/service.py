@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import itertools
 import json
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
@@ -13,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.memory.contracts import PlanEntryBody
 from drover.policy import Policy
@@ -37,6 +40,7 @@ from drover.schedules.contracts import (
     UpdateInitiativeRequest,
 )
 from drover.schedules.cron import CronProblem, next_occurrences, zone
+from drover.vault import Vault
 
 EVERYONE = UUID(int=0)
 type DbConnection = asyncpg.pool.PoolConnectionProxy[asyncpg.Record]
@@ -54,6 +58,12 @@ class Access:
     space_id: UUID
     user_id: UUID
     role: str
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedCall:
+    delivery_id: str
+    event_kind: str | None
 
 
 def _json(raw: str | None, default: object) -> object:
@@ -112,8 +122,8 @@ def _clean_text(value: str | None) -> str:
 
 
 def _validate_body(
-    body: BotScheduleBody, policy: Policy, now: datetime
-) -> tuple[str, list[datetime]]:
+    body: BotScheduleBody, policy: Policy, now: datetime, *, signed_calls: bool
+) -> tuple[str, list[datetime], RoutineCallAuth | None]:
     trigger = (body.trigger or "time").strip().lower()
     if trigger not in {"time", "call"}:
         raise ScheduleProblem("Choose whether the routine starts on time or by a call.")
@@ -124,15 +134,12 @@ def _validate_body(
     if trigger == "call":
         if not policy.enabled("AllowCallRoutines"):
             raise ScheduleProblem("Routines started by a call are turned off on this server.")
-        if body.callAuth and any(
-            value is not None
-            for key, value in body.callAuth.model_dump().items()
-            if key != "secret"
-        ):
+        auth = _resolve_call_auth(body)
+        if auth is not None and not signed_calls:
             raise ScheduleProblem("Signed call routines require a configured signing-key vault.")
         if body.maxCallsPerDay is not None and body.maxCallsPerDay < 1:
             raise ScheduleProblem("Choose a positive daily call limit.")
-        return trigger, []
+        return trigger, [], auth
     cron, time_zone = (body.cron or "").strip(), (body.timeZone or "").strip()
     if len(cron) > 100:
         raise ScheduleProblem("Write the time in up to 100 characters.")
@@ -140,13 +147,232 @@ def _validate_body(
         occurrences = next_occurrences(cron, time_zone, now)
     except CronProblem as error:
         raise ScheduleProblem(str(error)) from error
-    return trigger, occurrences
+    if body.callAuth is not None or body.eventFilter is not None or body.maxCallsPerDay is not None:
+        raise ScheduleProblem("Only a routine started by a call can verify, filter, or limit deliveries.")
+    return trigger, occurrences, None
+
+
+def _resolve_call_auth(body: BotScheduleBody) -> RoutineCallAuth | None:
+    request = body.callAuth
+    if request is None:
+        if body.eventFilter is not None:
+            raise ScheduleProblem("Choose signed delivery verification before adding an event filter.")
+        return None
+    if not any(value is not None for key, value in request.model_dump().items() if key != "secret"):
+        return None
+    preset = request.preset or "custom"
+    if preset == "standard_webhooks":
+        auth = RoutineCallAuth(
+            preset=preset, scheme="hmac_sha256", signatureHeader="webhook-signature",
+            prefix="v1,", encoding="base64", signedContent="id.timestamp.body",
+            timestampHeader="webhook-timestamp", toleranceSeconds=300,
+            deliveryIdHeader="webhook-id", eventHeader=request.eventHeader,
+            repositoryPointer=request.repositoryPointer, labelPointer=request.labelPointer,
+            keyEncoding="whsec_base64",
+        )
+    elif preset == "custom":
+        auth = RoutineCallAuth(
+            preset=preset, scheme=request.scheme or "hmac_sha256",
+            signatureHeader=request.signatureHeader, prefix=request.prefix or "",
+            encoding=request.encoding or "hex", signedContent=request.signedContent or "body",
+            timestampHeader=request.timestampHeader, toleranceSeconds=request.toleranceSeconds,
+            deliveryIdHeader=request.deliveryIdHeader, eventHeader=request.eventHeader,
+            repositoryPointer=request.repositoryPointer, labelPointer=request.labelPointer,
+            keyEncoding=request.keyEncoding or "utf8",
+        )
+    else:
+        raise ScheduleProblem("Choose a known call preset.")
+    if (
+        auth.scheme != "hmac_sha256" or auth.encoding not in {"hex", "base64"}
+        or auth.keyEncoding not in {"utf8", "whsec_base64"}
+        or auth.signedContent not in {"body", "id.timestamp.body"}
+        or not auth.signatureHeader
+        or (auth.signedContent == "id.timestamp.body" and (
+            not auth.timestampHeader or not auth.deliveryIdHeader
+            or auth.toleranceSeconds is None or auth.toleranceSeconds <= 0
+        ))
+    ):
+        raise ScheduleProblem("Choose a valid signature header, format, and signed content.")
+    if body.eventFilter is not None and (
+        body.eventFilter.kinds and not auth.eventHeader
+        or body.eventFilter.repositories and not auth.repositoryPointer
+        or body.eventFilter.labels and not auth.labelPointer
+    ):
+        raise ScheduleProblem("The selected signature preset cannot provide every filtered field.")
+    return auth
+
+
+def _within_floor(left: list[datetime], right: list[datetime], floor: timedelta) -> bool:
+    i = j = 0
+    while i < len(left) and j < len(right):
+        difference = left[i] - right[j]
+        if abs(difference) < floor:
+            return True
+        if difference.total_seconds() < 0:
+            i += 1
+        else:
+            j += 1
+    return False
+
+
+def _new_call_secret(auth: RoutineCallAuth | None) -> str:
+    raw = secrets.token_bytes(32)
+    if auth is not None and auth.keyEncoding == "whsec_base64":
+        return "whsec_" + base64.b64encode(raw).decode("ascii")
+    return secrets.token_urlsafe(32)
+
+
+def _header(headers: Mapping[str, str], name: object) -> str | None:
+    if not isinstance(name, str):
+        return None
+    value = headers.get(name.lower())
+    return value.strip() if value and value.strip() else None
+
+
+def _verify_hmac(
+    auth: dict[str, object], secret: str, body: bytes, headers: Mapping[str, str],
+    now: datetime,
+) -> VerifiedCall | None:
+    signature_text = _header(headers, auth.get("signatureHeader"))
+    if signature_text is None:
+        return None
+    delivery_id = _header(headers, auth.get("deliveryIdHeader"))
+    timestamp = _header(headers, auth.get("timestampHeader"))
+    if auth.get("signedContent") == "id.timestamp.body":
+        if delivery_id is None or timestamp is None:
+            return None
+        try:
+            moment = datetime.fromtimestamp(int(timestamp), UTC)
+        except (OverflowError, ValueError):
+            return None
+        tolerance = auth.get("toleranceSeconds")
+        if not isinstance(tolerance, int) or abs((now - moment).total_seconds()) > tolerance:
+            return None
+        signed = delivery_id.encode() + b"." + timestamp.encode() + b"." + body
+    elif auth.get("signedContent") == "body":
+        signed = body
+    else:
+        return None
+    if auth.get("keyEncoding") == "whsec_base64":
+        if not secret.startswith("whsec_"):
+            return None
+        try:
+            key = base64.b64decode(secret[6:], validate=True)
+        except ValueError:
+            return None
+    else:
+        key = secret.encode()
+    expected = hmac.digest(key, signed, "sha256")
+    prefix_value = auth.get("prefix")
+    prefix = prefix_value if isinstance(prefix_value, str) else ""
+    candidates: list[bytes] = []
+    texts: list[str] = []
+    if prefix:
+        start = 0
+        while (found := signature_text.find(prefix, start)) >= 0:
+            start = found + len(prefix)
+            if found and signature_text[found - 1] not in {",", " ", "\t"}:
+                continue
+            end = start
+            while end < len(signature_text) and signature_text[end] not in {",", " ", "\t"}:
+                end += 1
+            if end > start:
+                texts.append(signature_text[start:end])
+    else:
+        texts = signature_text.replace("\t", " ").replace(",", " ").split()
+    for digest in texts:
+        try:
+            decoded = (
+                bytes.fromhex(digest)
+                if auth.get("encoding") == "hex"
+                else base64.b64decode(digest, validate=True)
+            )
+        except ValueError:
+            continue
+        if len(decoded) == 32:
+            candidates.append(decoded)
+    matched = False
+    for candidate in candidates:
+        matched |= hmac.compare_digest(expected, candidate)
+    if not matched:
+        return None
+    return VerifiedCall(
+        delivery_id or hashlib.sha256(signed).hexdigest(),
+        _header(headers, auth.get("eventHeader")),
+    )
+
+
+def _at_pointer(value: object, pointer: str | None) -> object:
+    if pointer is None or (pointer and not pointer.startswith("/")):
+        raise KeyError
+    current = value
+    for encoded in pointer[1:].split("/") if pointer else []:
+        segment = encoded.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, dict):
+            current = current[segment]
+        elif (
+            isinstance(current, list)
+            and segment.isdigit()
+            and (segment == "0" or not segment.startswith("0"))
+        ):
+            current = current[int(segment)]
+        else:
+            raise KeyError
+    return current
+
+
+def _matches_value(value: object, expected: list[object]) -> bool:
+    values = value if isinstance(value, list) else [value]
+    return any(str(item) in {str(choice) for choice in expected} for item in values)
+
+
+def _event_matches(
+    event_filter: dict[str, object], kind: str | None, repository_pointer: str | None,
+    label_pointer: str | None, body: bytes,
+) -> bool:
+    kinds = event_filter.get("kinds")
+    if isinstance(kinds, list) and kinds and kind not in kinds:
+        return False
+    needs_json = any(event_filter.get(key) for key in ("repositories", "labels", "fields"))
+    document: object = None
+    if needs_json:
+        try:
+            document = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return False
+    try:
+        for key, pointer in (("repositories", repository_pointer), ("labels", label_pointer)):
+            expected = event_filter.get(key)
+            if isinstance(expected, list) and expected and not _matches_value(
+                _at_pointer(document, pointer), expected
+            ):
+                return False
+        fields = event_filter.get("fields")
+        if isinstance(fields, list):
+            for field in fields:
+                if not isinstance(field, dict) or not _matches_value(
+                    _at_pointer(document, cast(str | None, field.get("pointer"))),
+                    cast(list[object], field.get("values", [])),
+                ):
+                    return False
+    except (IndexError, KeyError):
+        return False
+    contains = event_filter.get("contains")
+    if isinstance(contains, list) and contains:
+        try:
+            text = body.decode()
+        except UnicodeDecodeError:
+            return False
+        if not any(isinstance(value, str) and value in text for value in contains):
+            return False
+    return True
 
 
 class Schedules:
-    def __init__(self, pool: DatabasePool, policy: Policy) -> None:
+    def __init__(self, pool: DatabasePool, policy: Policy, vault: Vault | None = None) -> None:
         self.pool = pool
         self.policy = policy
+        self.vault = vault
 
     def _scope(self, access: Access) -> TenantScope:
         return TenantScope(self.pool.raw_pool, TenantContext(access.space_id, access.user_id))
@@ -176,19 +402,48 @@ class Schedules:
             )
         return [_schedule(row, cap=self._daily_cap(row)) for row in rows]
 
-    async def check(self, body: ScheduleCheckBody) -> ScheduleCheckResponse:
+    async def check(
+        self, access: Access, bot_id: UUID, body: ScheduleCheckBody
+    ) -> ScheduleCheckResponse:
         cron = body.cron or ""
         time_zone = body.timeZone or ""
         try:
             found = next_occurrences(cron, time_zone, datetime.now(UTC))
-            minimum = int(self.policy.values["MinScheduleIntervalMinutes"])
-            if len(found) > 1 and found[1] - found[0] < timedelta(minutes=minimum):
-                return ScheduleCheckResponse(
-                    problem=f"Leave at least {minimum} minutes between runs.", next=[]
+            async with self._scope(access).begin() as work:
+                problem = await self._interval_problem(
+                    work.connection, bot_id, body.scheduleId, cron, time_zone,
+                    body.enabled is not False, datetime.now(UTC),
                 )
+            if problem:
+                return ScheduleCheckResponse(problem=problem, next=[])
             return ScheduleCheckResponse(problem=None, next=found)
         except CronProblem as error:
             return ScheduleCheckResponse(problem=str(error), next=[])
+
+    async def _interval_problem(
+        self, db: DbConnection, bot_id: UUID, schedule_id: UUID | None, cron: str,
+        time_zone: str, enabled: bool, now: datetime,
+    ) -> str | None:
+        minutes = int(self.policy.values["MinScheduleIntervalMinutes"])
+        if minutes <= 1 or not enabled:
+            return None
+        floor = timedelta(minutes=minutes)
+        own = next_occurrences(cron, time_zone, now, count=512)
+        if any(right - left < floor for left, right in itertools.pairwise(own)):
+            return f"Schedules on this server run at most once every {minutes} minutes. Choose a time that repeats less often."
+        rows = await db.fetch(
+            """SELECT cron,time_zone FROM bot_schedules WHERE bot_id=$1 AND enabled
+               AND trigger='time' AND ($2::uuid IS NULL OR id<>$2)""",
+            bot_id, schedule_id,
+        )
+        for row in rows:
+            try:
+                other = next_occurrences(row["cron"], row["time_zone"], now, count=512)
+            except CronProblem:
+                continue
+            if _within_floor(own, other, floor):
+                return f"With this bot's other routines it would run more often than once every {minutes} minutes, which this server does not allow. Choose a time further from the others."
+        return None
 
     def _daily_cap(self, row: asyncpg.Record) -> int | None:
         own = cast(int | None, row["max_calls_per_day"])
@@ -213,8 +468,10 @@ class Schedules:
         self, access: Access, bot_id: UUID, body: BotScheduleBody
     ) -> BotScheduleResponse | None:
         now = datetime.now(UTC)
-        trigger, occurrences = _validate_body(body, self.policy, now)
-        secret = secrets.token_urlsafe(32) if trigger == "call" else None
+        trigger, occurrences, auth = _validate_body(
+            body, self.policy, now, signed_calls=self.vault is not None
+        )
+        secret = _new_call_secret(auth) if trigger == "call" else None
         call_key = secrets.token_urlsafe(18) if trigger == "call" else None
         schedule_id = uuid7()
         async with self._scope(access).begin() as work:
@@ -224,6 +481,13 @@ class Schedules:
             await db.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", str(access.space_id)
             )
+            if trigger == "time" and (
+                problem := await self._interval_problem(
+                    db, bot_id, None, (body.cron or "").strip(),
+                    (body.timeZone or "").strip(), body.enabled, now,
+                )
+            ):
+                raise ScheduleProblem(problem)
             counts = await db.fetchrow(
                 "SELECT count(*) space_count,count(*) FILTER (WHERE bot_id=$1) bot_count FROM bot_schedules",
                 bot_id,
@@ -235,10 +499,19 @@ class Schedules:
                 raise ScheduleProblem("This space has reached its schedule limit.")
             if bot_count >= int(self.policy.values["MaxSchedulesPerBot"]):
                 raise ScheduleProblem("This bot has reached its schedule limit.")
+            signing_secret_id = None
+            if auth is not None:
+                if self.vault is None or secret is None:
+                    raise ScheduleProblem("Signed call routines require a configured signing-key vault.")
+                secret = body.callAuth.secret if body.callAuth and body.callAuth.secret else secret
+                signing_secret_id = await self.vault.store(
+                    work, access.space_id, access.user_id, "routine_call_signing", secret
+                )
             await db.execute(
                 """INSERT INTO bot_schedules(id,space_id,bot_id,owner_user_id,cron,time_zone,prompt,
-                   thread_mode,enabled,next_run_at,trigger,call_key,call_secret_hash,event_filter,max_calls_per_day)
-                   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15)""",
+                   thread_mode,enabled,next_run_at,trigger,call_key,call_secret_hash,call_auth,
+                   call_signing_secret_id,event_filter,max_calls_per_day)
+                   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16::jsonb,$17)""",
                 schedule_id,
                 access.space_id,
                 bot_id,
@@ -251,7 +524,9 @@ class Schedules:
                 occurrences[0] if body.enabled and occurrences else None,
                 trigger,
                 call_key,
-                hashlib.sha256(secret.encode()).digest() if secret else None,
+                hashlib.sha256(secret.encode()).digest() if secret and auth is None else None,
+                json.dumps(auth.model_dump(exclude_none=True)) if auth else None,
+                signing_secret_id,
                 json.dumps(body.eventFilter.model_dump()) if body.eventFilter else None,
                 body.maxCallsPerDay,
             )
@@ -259,13 +534,16 @@ class Schedules:
             await work.commit()
         if row is None:
             raise RuntimeError("The inserted schedule could not be read.")
-        return _schedule(row, secret, self._daily_cap(row))
+        shown_secret = None if body.callAuth and body.callAuth.secret is not None else secret
+        return _schedule(row, shown_secret, self._daily_cap(row))
 
     async def update(
         self, access: Access, bot_id: UUID, schedule_id: UUID, body: BotScheduleBody
     ) -> BotScheduleResponse | None:
         now = datetime.now(UTC)
-        trigger, occurrences = _validate_body(body, self.policy, now)
+        trigger, occurrences, auth = _validate_body(
+            body, self.policy, now, signed_calls=self.vault is not None
+        )
         async with self._scope(access).begin() as work:
             db = work.connection
             row = await db.fetchrow(
@@ -294,6 +572,22 @@ class Schedules:
                 raise ScheduleProblem(
                     "Remove this routine and add it again to change how it starts."
                 )
+            if trigger == "time" and (
+                problem := await self._interval_problem(
+                    db, bot_id, schedule_id, (body.cron or "").strip(),
+                    (body.timeZone or "").strip(), body.enabled, now,
+                )
+            ):
+                raise ScheduleProblem(problem)
+            if trigger == "call" and auth is not None:
+                stored_auth = _json(
+                    json.dumps(row["call_auth"]) if not isinstance(row["call_auth"], str) else row["call_auth"],
+                    None,
+                )
+                if stored_auth != auth.model_dump(exclude_none=True):
+                    raise ScheduleProblem(
+                        "Change signed delivery verification by replacing this routine."
+                    )
             maximum = None if body.clearMaxCallsPerDay else body.maxCallsPerDay
             await db.execute(
                 """UPDATE bot_schedules SET cron=$2,time_zone=$3,prompt=$4,thread_mode=$5,enabled=$6,
@@ -360,19 +654,46 @@ class Schedules:
     async def replace_secret(
         self, access: Access, bot_id: UUID, schedule_id: UUID
     ) -> BotScheduleResponse | None:
-        secret = secrets.token_urlsafe(32)
         async with self._scope(access).begin() as work:
-            row = await work.connection.fetchrow(
-                """UPDATE bot_schedules SET call_secret_hash=$4 WHERE id=$1 AND bot_id=$2
-                   AND trigger='call' AND owner_user_id=$3 AND call_secret_hash IS NOT NULL RETURNING id""",
-                schedule_id,
-                bot_id,
-                access.user_id,
-                hashlib.sha256(secret.encode()).digest(),
+            db = work.connection
+            current = await db.fetchrow(
+                """SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2 AND trigger='call'
+                   AND owner_user_id=$3 FOR UPDATE""",
+                schedule_id, bot_id, access.user_id,
             )
-            if not row:
+            if not current:
                 return None
-            found = await work.connection.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
+            raw_auth = current["call_auth"]
+            auth_data = cast(
+                dict[str, object] | None,
+                _json(
+                    json.dumps(raw_auth)
+                    if raw_auth is not None and not isinstance(raw_auth, str)
+                    else raw_auth,
+                    None,
+                ),
+            )
+            auth = RoutineCallAuth.model_validate(auth_data) if auth_data else None
+            secret = _new_call_secret(auth)
+            if auth is None:
+                await db.execute(
+                    "UPDATE bot_schedules SET call_secret_hash=$2 WHERE id=$1",
+                    schedule_id, hashlib.sha256(secret.encode()).digest(),
+                )
+            else:
+                if self.vault is None:
+                    raise ScheduleProblem("Signed call routines require a configured signing-key vault.", 409)
+                old = current["call_signing_secret_id"]
+                new = await self.vault.store(
+                    work, access.space_id, access.user_id, "routine_call_signing", secret
+                )
+                await db.execute(
+                    "UPDATE bot_schedules SET call_signing_secret_id=$2 WHERE id=$1",
+                    schedule_id, new,
+                )
+                if old is not None:
+                    await db.execute("DELETE FROM secrets WHERE id=$1", old)
+            found = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
             await work.commit()
         if found is None:
             raise RuntimeError("The call routine could not be read.")
@@ -436,8 +757,14 @@ class Schedules:
             await work.commit()
         return thread, run
 
-    async def receive_call(self, call_key: str, supplied_secret: str | None, body: bytes) -> bool:
-        if not 0 < len(call_key) <= 64 or len(body) > int(self.policy.values["MaxCallBodyBytes"]):
+    async def receive_call(
+        self, call_key: str, supplied_secret: str | None, body: bytes,
+        headers: Mapping[str, str] | None = None,
+    ) -> bool:
+        if (
+            not self.policy.enabled("AllowCallRoutines") or not 0 < len(call_key) <= 64
+            or len(body) > min(int(self.policy.values["MaxCallBodyBytes"]), 16 * 1024 * 1024)
+        ):
             return False
         async with TenantScope(self.pool.raw_pool, TenantContext()).begin() as work:
             found = await work.connection.fetchrow(
@@ -461,12 +788,35 @@ class Schedules:
             )
             if not schedule or not schedule["enabled"] or not schedule["accepting_calls"]:
                 return False
-            expected = schedule["call_secret_hash"]
-            actual = hashlib.sha256((supplied_secret or "").encode()).digest()
-            if expected is None or not hmac.compare_digest(expected, actual):
+            role = await db.fetchval(
+                "SELECT role FROM memberships WHERE space_id=$1 AND user_id=$2",
+                space_id, owner,
+            )
+            bot_status = await db.fetchval("SELECT status FROM bots WHERE id=$1", schedule["bot_id"])
+            if role is None or bot_status in {None, "removed"}:
+                await db.execute(
+                    "UPDATE bot_schedules SET enabled=false,last_outcome=$2 WHERE id=$1",
+                    schedule_id, "owner_left" if role is None else "bot_removed",
+                )
+                await work.commit()
+                return False
+            if role not in {"admin", "owner"} or bot_status != "active":
+                await db.execute(
+                    "UPDATE bot_schedules SET last_outcome=$2,last_run_at=now() WHERE id=$1",
+                    schedule_id, "owner_not_admin" if role not in {"admin", "owner"} else "bot_paused",
+                )
+                await work.commit()
+                return False
+            verified = await self._verify_call(
+                work, schedule, supplied_secret, body, headers or {}
+            )
+            if verified is None:
                 return False
             today, now = datetime.now(UTC).date(), datetime.now(UTC)
             calls_today = schedule["calls_today"] if schedule["calls_day"] == today else 0
+            started_today = (
+                schedule["calls_started_today"] if schedule["calls_day"] == today else 0
+            )
             hour_count = (
                 schedule["calls_this_hour"]
                 if schedule["call_hour_started_at"]
@@ -474,12 +824,49 @@ class Schedules:
                 else 0
             )
             cap = self._daily_cap(schedule)
+            event_filter = cast(
+                dict[str, object] | None,
+                _json(
+                    json.dumps(schedule["event_filter"])
+                    if schedule["event_filter"] is not None and not isinstance(schedule["event_filter"], str)
+                    else schedule["event_filter"],
+                    None,
+                ),
+            )
+            auth = cast(
+                dict[str, object] | None,
+                _json(
+                    json.dumps(schedule["call_auth"])
+                    if schedule["call_auth"] is not None and not isinstance(schedule["call_auth"], str)
+                    else schedule["call_auth"],
+                    None,
+                ),
+            )
+            if event_filter is not None and not _event_matches(
+                event_filter, verified.event_kind,
+                cast(str | None, auth.get("repositoryPointer")) if auth else None,
+                cast(str | None, auth.get("labelPointer")) if auth else None, body,
+            ):
+                filtered = schedule["calls_filtered_today"] if schedule["calls_day"] == today else 0
+                await db.execute(
+                    """UPDATE bot_schedules SET calls_day=$2,calls_today=$3,calls_filtered_today=$4
+                       WHERE id=$1""",
+                    schedule_id, today, calls_today + 1, filtered + 1,
+                )
+                await db.execute(
+                    """INSERT INTO routine_deliveries(id,space_id,schedule_id,delivery_id,outcome,
+                       body_bytes,event_kind) VALUES($1,$2,$3,$4,'filtered',$5,$6)""",
+                    uuid7(), space_id, schedule_id, verified.delivery_id,
+                    len(body), verified.event_kind,
+                )
+                await work.commit()
+                return True
             if hour_count >= int(self.policy.values["MaxCallsPerRoutinePerHour"]):
                 await self._refusal(
                     db, schedule, len(body), "rate_limited", "Too many calls arrived this hour."
                 )
                 accepted = False
-            elif cap is not None and calls_today >= cap:
+            elif cap is not None and started_today >= cap:
                 await self._refusal(
                     db, schedule, len(body), "capped", "The daily call limit was reached."
                 )
@@ -496,7 +883,7 @@ class Schedules:
                     schedule_id,
                     today,
                     calls_today + 1,
-                    (schedule["calls_started_today"] if schedule["calls_day"] == today else 0) + 1,
+                    started_today + 1,
                     now,
                     hour_count + 1,
                     run,
@@ -508,13 +895,40 @@ class Schedules:
                     uuid7(),
                     space_id,
                     schedule_id,
-                    str(uuid7()),
+                    verified.delivery_id,
                     len(body),
                     run,
                 )
                 accepted = True
             await work.commit()
         return accepted
+
+    async def _verify_call(
+        self, work: TenantWork, schedule: asyncpg.Record, supplied_secret: str | None,
+        body: bytes, headers: Mapping[str, str],
+    ) -> VerifiedCall | None:
+        auth_raw = schedule["call_auth"]
+        auth = cast(
+            dict[str, object] | None,
+            _json(
+                json.dumps(auth_raw) if auth_raw is not None and not isinstance(auth_raw, str) else auth_raw,
+                None,
+            ),
+        )
+        if auth is None:
+            expected = schedule["call_secret_hash"]
+            actual = hashlib.sha256((supplied_secret or "").encode()).digest()
+            return VerifiedCall(str(uuid7()), None) if expected is not None and hmac.compare_digest(expected, actual) else None
+        if self.vault is None or schedule["call_signing_secret_id"] is None:
+            return None
+        try:
+            secret = await self.vault.reveal(
+                work, schedule["space_id"], schedule["call_signing_secret_id"],
+                "routine_call_signing",
+            )
+        except ValueError:
+            return None
+        return _verify_hmac(auth, secret, body, headers, datetime.now(UTC))
 
     async def _refusal(
         self, db: DbConnection, schedule: asyncpg.Record, size: int, outcome: str, reason: str

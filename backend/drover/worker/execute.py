@@ -20,10 +20,12 @@ from drover.agents.events import (
 )
 from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.data import DatabasePool, TenantWork
+from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
 from drover.threads.service import message_view
 from drover.worker.delivery import place, queue_next
 from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify
+from drover.worker.meter import MeteredUsage
 from drover.worker.tools import Governor
 
 type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
@@ -166,6 +168,8 @@ class Runner:
             raise RuntimeError("Runtime ended without a terminal event")
         except LeaseLost:
             raise
+        except RunLimit as error:
+            await self._finish(claim, step, "failed", str(error))
         except (ValueError, RuntimeError, OSError):
             await self._finish(claim, step, "failed", "model_unavailable")
 
@@ -195,30 +199,49 @@ class Runner:
 
     async def _usage(self, claim: Claim, step: Step, event: UsageRecorded) -> None:
         async with claim.begin(self.pool) as work:
-            await claim.lock(work)
-            await work.connection.execute(
+            run = await claim.lock(work)
+            db = work.connection
+            if isinstance(event, MeteredUsage):
+                selected = event.selected
+            else:
+                row = await db.fetchrow(
+                    "SELECT model_connection_id,model FROM bots WHERE id=$1", claim.bot
+                )
+                if row is None:
+                    raise LeaseLost()
+                selected = Selection.create(row["model_connection_id"], row["model"], {})
+            cost = selected.cost(event)
+            await db.execute(
                 """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,
                       model,input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id)
-                   SELECT $1,space_id,$2,$2,id,model_connection_id,model,$3,$4,$5,NULL,'USD',$6
-                   FROM bots WHERE id=$7""",
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
                 uuid4(),
+                claim.space,
                 claim.run,
+                run["root_run_id"],
+                claim.bot,
+                selected.connection,
+                selected.model,
                 event.input_tokens,
                 event.output_tokens,
                 event.cached_input_tokens,
+                cost,
+                selected.currency,
                 claim.user,
-                claim.bot,
             )
-            await work.connection.execute(
+            await db.execute(
                 """UPDATE runs SET usage=usage||jsonb_build_object(
                 'input_tokens',coalesce((usage->>'input_tokens')::bigint,0)+$2::bigint,
                 'output_tokens',coalesce((usage->>'output_tokens')::bigint,0)+$3::bigint,
-                'cached_tokens',coalesce((usage->>'cached_tokens')::bigint,0)+$4::bigint)
+                'cached_tokens',coalesce((usage->>'cached_tokens')::bigint,0)+$4::bigint,
+                'cost',coalesce((usage->>'cost')::numeric,0)+coalesce($5::numeric,0),
+                'metered_calls',coalesce((usage->>'metered_calls')::int,0)+CASE WHEN $2>0 OR $3>0 THEN 1 ELSE 0 END)
                 WHERE id=$1""",
                 claim.run,
                 event.input_tokens,
                 event.output_tokens,
                 event.cached_input_tokens,
+                cost,
             )
             await append(
                 work,
@@ -229,8 +252,8 @@ class Runner:
                     "input": event.input_tokens,
                     "output": event.output_tokens,
                     "cached": event.cached_input_tokens,
-                    "cost": None,
-                    "currency": "USD",
+                    "cost": float(cost) if cost is not None else None,
+                    "currency": selected.currency,
                 },
             )
             await work.commit()
@@ -239,8 +262,8 @@ class Runner:
         row = await work.connection.fetchrow(
             """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
                      author_bot_id,run_id,parts,parent_id,model)
-               SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,'assistant',$5,$6,$7,last.id,b.model
-               FROM bots b LEFT JOIN LATERAL (SELECT position,id FROM messages
+               SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,'assistant',$5,$6,$7,last.id,coalesce(t.model,b.model)
+               FROM bots b JOIN threads t ON t.id=$4 AND t.bot_id=b.id LEFT JOIN LATERAL (SELECT position,id FROM messages
                  WHERE thread_id=$4 AND position IS NOT NULL AND shelved_at IS NULL
                  ORDER BY position DESC LIMIT 1) last ON true WHERE b.id=$5 RETURNING *""",
             step.id,

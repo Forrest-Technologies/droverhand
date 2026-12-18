@@ -1,23 +1,29 @@
 from __future__ import annotations
 
+import hmac
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+import pytest
 
 from drover.data import DatabasePool
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.schedules.contracts import (
     BotScheduleBody,
     DailyBudgetBody,
     InitiativeKindsBody,
     QuietHoursBody,
+    RoutineCallAuthRequest,
+    RoutineEventFilter,
     UpdateInitiativeRequest,
 )
 from drover.schedules.cron import CronProblem, next_occurrences
 from drover.schedules.dispatch import InitiativeDispatcher, ScheduleDispatcher
-from drover.schedules.service import Access, Initiative, Schedules
+from drover.schedules.service import Access, Initiative, ScheduleProblem, Schedules
+from drover.vault import Vault
 
 
 async def _seed(database: asyncpg.Connection[Any]) -> tuple[Access, UUID]:
@@ -181,3 +187,146 @@ async def test_initiative_defaults_settings_pause_and_dispatch(
     assert await dispatcher.run_due() == 1
     assert await dispatcher.run_due() == 0
     assert await database.fetchval("SELECT count(*) FROM threads WHERE origin='initiative'") == 1
+
+
+async def test_minimum_interval_is_atomic_and_rechecked_at_dispatch(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    default = Schedules(app_pool, DEFAULT)
+    first = await default.create(
+        access, bot_id,
+        BotScheduleBody(
+            cron="0 * * * *", timeZone="UTC", prompt="First.",
+            threadMode="new_thread", enabled=True,
+        ),
+    )
+    second = await default.create(
+        access, bot_id,
+        BotScheduleBody(
+            cron="15 * * * *", timeZone="UTC", prompt="Second.",
+            threadMode="new_thread", enabled=True,
+        ),
+    )
+    assert first is not None and second is not None
+    strict = Policy.resolve("self_hosted", {"MinScheduleIntervalMinutes": "30"})
+    with pytest.raises(ScheduleProblem, match="other routines"):
+        await Schedules(app_pool, strict).create(
+            access, bot_id,
+            BotScheduleBody(
+                cron="20 * * * *", timeZone="UTC", prompt="Rejected.",
+                threadMode="new_thread", enabled=True,
+            ),
+        )
+    await database.execute(
+        "UPDATE bot_schedules SET next_run_at=now()-interval '1 minute' WHERE id=$1",
+        first.id,
+    )
+    assert await ScheduleDispatcher(app_pool, strict).run_due() == 0
+    assert not await database.fetchval("SELECT enabled FROM bot_schedules WHERE id=$1", first.id)
+
+
+async def test_call_policy_authority_hmac_and_filter_precede_limits(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    vault = Vault([secrets.token_bytes(32)])
+    service = Schedules(app_pool, DEFAULT, vault)
+    call = await service.create(
+        access, bot_id,
+        BotScheduleBody(
+            cron=None, timeZone=None, prompt="Process the signed event.",
+            threadMode="new_thread", enabled=True, trigger="call",
+            callAuth=RoutineCallAuthRequest(
+                preset="custom", signatureHeader="x-signature", signedContent="body",
+                encoding="hex", keyEncoding="utf8",
+            ),
+            eventFilter=RoutineEventFilter(contains=["ship"]), maxCallsPerDay=1,
+        ),
+    )
+    assert call is not None and call.callSecret and call.callPath
+    key = call.callSecret.encode()
+    routine_key = call.callPath.rsplit("/", 1)[-1]
+    ignored = b'{"action":"opened"}'
+    assert await service.receive_call(
+        routine_key, None, ignored,
+        {"x-signature": hmac.digest(key, ignored, "sha256").hex()},
+    )
+    assert await database.fetchval(
+        "SELECT outcome FROM routine_deliveries WHERE schedule_id=$1", call.id
+    ) == "filtered"
+    assert await database.fetchval("SELECT count(*) FROM runs WHERE trigger='schedule'") == 0
+    accepted = b'{"action":"ship"}'
+    assert await service.receive_call(
+        routine_key, None, accepted,
+        {"x-signature": hmac.digest(key, accepted, "sha256").hex()},
+    )
+    assert await database.fetchval("SELECT count(*) FROM runs WHERE trigger='schedule'") == 1
+
+    calls_off = Policy.resolve("self_hosted", {"AllowCallRoutines": "false"})
+    assert not await Schedules(app_pool, calls_off, vault).receive_call(
+        routine_key, None, accepted,
+        {"x-signature": hmac.digest(key, accepted, "sha256").hex()},
+    )
+    await database.execute(
+        "UPDATE memberships SET role='member' WHERE space_id=$1 AND user_id=$2",
+        access.space_id, access.user_id,
+    )
+    assert not await service.receive_call(
+        routine_key, None, accepted,
+        {"x-signature": hmac.digest(key, accepted, "sha256").hex()},
+    )
+    assert await database.fetchval(
+        "SELECT last_outcome FROM bot_schedules WHERE id=$1", call.id
+    ) == "owner_not_admin"
+
+
+async def test_initiative_quiet_budget_and_brief_kind_gate_inference(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    initiative = Initiative(app_pool, DEFAULT)
+    dispatcher = InitiativeDispatcher(app_pool)
+    now = datetime.now(UTC)
+    start = (now - timedelta(minutes=30)).strftime("%H:%M")
+    end = (now + timedelta(minutes=30)).strftime("%H:%M")
+    await initiative.set(
+        access, bot_id,
+        UpdateInitiativeRequest(
+            level="act", sources=["conversations"],
+            quietHours=QuietHoursBody(start=start, end=end, timeZone="UTC"),
+            briefTime="08:00", dailyBudget=DailyBudgetBody(), actAfterUntrusted="ask",
+            mutedTopics=[], kinds=InitiativeKindsBody(morningBrief=False), dreamApply="review",
+        ),
+    )
+    assert not await dispatcher.recheck_before_inference(
+        access.space_id, bot_id, access.user_id
+    )
+    await database.execute(
+        """UPDATE bot_initiative SET quiet_hours='{"start":"00:00","end":"00:00","time_zone":"UTC"}',
+           next_brief_at=now()-interval '1 minute',next_check_at=NULL WHERE bot_id=$1""",
+        bot_id,
+    )
+    assert await dispatcher.run_due() == 0
+    assert await database.fetchval("SELECT count(*) FROM runs WHERE trigger='initiative'") == 0
+    schedule = await Schedules(app_pool, DEFAULT).create(access, bot_id, _time_body())
+    assert schedule is not None
+    queued = await Schedules(app_pool, DEFAULT).run_once(access, bot_id, schedule.id)
+    assert queued is not None and queued[1] is not None
+    connection_id = await database.fetchval(
+        "SELECT id FROM model_connections WHERE space_id=$1", access.space_id
+    )
+    await database.execute(
+        """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,
+           model,input_tokens,output_tokens,cached_tokens,cost,currency)
+           VALUES($1,$2,$3,$3,$4,$5,'test',1,1,0,0,'USD')""",
+        uuid4(), access.space_id, queued[1], bot_id, connection_id,
+    )
+    await database.execute(
+        """UPDATE bot_initiative SET daily_budget='{"tokens":1}',
+           kinds='{"morning_brief":true,"heads_up":true,"ready_draft":true}' WHERE bot_id=$1""",
+        bot_id,
+    )
+    assert not await dispatcher.recheck_before_inference(
+        access.space_id, bot_id, access.user_id
+    )

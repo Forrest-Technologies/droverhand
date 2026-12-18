@@ -120,6 +120,8 @@ def next_occurrences(
                 results.append(instant)
                 if len(results) == count:
                     return results
+    if results:
+        return results
     raise CronProblem(
         "That time never comes: no date matches it. For example, 0 0 30 2 * asks for 30 February."
     )

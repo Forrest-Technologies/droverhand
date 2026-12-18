@@ -15,8 +15,10 @@ from drover.agents import (
     SessionKey,
     TextPart,
 )
-from drover.agents.events import RunFinished
+from drover.agents.events import RunFinished, UsageRecorded
 from drover.data import DatabasePool
+from drover.limits import Selection
+from drover.models.catalog import project
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
@@ -24,6 +26,7 @@ from drover.signins import load_signed_in_provider
 from drover.vault import Vault
 from drover.worker.execute import Runner, StagedSession, Terminal
 from drover.worker.ledger import Claim, LeaseLost
+from drover.worker.meter import Meter, MeteredUsage
 from drover.worker.notes import recall
 from drover.worker.tools import Governor
 
@@ -69,6 +72,15 @@ class Runtime:
                 )
             )
             instructions = await load_instructions(work, claim.space)
+            catalog = await db.fetchrow(
+                "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2",
+                row["id"],
+                row["chosen_model"],
+            )
+            price = project(catalog)["price"] if catalog else {}
+            if not isinstance(price, dict):
+                raise TypeError("Invalid model price")
+            selected = Selection.create(row["id"], row["chosen_model"], price)
             memory = await recall(work, claim)
             await work.commit()
         prompt = [
@@ -90,7 +102,14 @@ class Runtime:
         messages.extend(history)
         governor = Governor(self.pool, claim, self.policy)
         tools, approvals = await governor.prepare()
-        request = RunRequest(str(claim.run), key, messages, tools, approvals)
+        request = RunRequest(
+            str(claim.run),
+            key,
+            messages,
+            tools,
+            approvals,
+            [Meter(self.pool, claim, self.policy, selected)],
+        )
         provider = (
             ProviderClientFactory.create(config)
             if config
@@ -107,7 +126,20 @@ class Runtime:
         sessions = StagedSession(self.pool, fence=claim.lock)
         async with provider as client:
             async for event in AgentRuntime().execute(request, client, governor, sessions):
-                yield Terminal(event.outcome, sessions) if isinstance(event, RunFinished) else event
+                if isinstance(event, UsageRecorded):
+                    yield MeteredUsage(
+                        event.input_tokens,
+                        event.output_tokens,
+                        event.cached_input_tokens,
+                        event.reasoning_tokens,
+                        selected,
+                    )
+                else:
+                    yield (
+                        Terminal(event.outcome, sessions)
+                        if isinstance(event, RunFinished)
+                        else event
+                    )
 
     async def serve(self) -> None:
         runner = Runner(self.pool, self.execute, self.policy)

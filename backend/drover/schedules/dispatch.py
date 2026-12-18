@@ -2,14 +2,37 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from uuid import UUID
+from zoneinfo import ZoneInfo
+
+import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
 from drover.schedules.cron import CronProblem, next_occurrences
-from drover.schedules.service import _next_brief, _queue
+from drover.schedules.service import Schedules, _next_brief, _queue
+
+
+def _quiet_end(quiet: dict[str, object], now: datetime) -> datetime | None:
+    try:
+        selected = ZoneInfo(str(quiet.get("time_zone", "UTC")))
+        start = time.fromisoformat(str(quiet.get("start", "21:00")))
+        end = time.fromisoformat(str(quiet.get("end", "07:00")))
+    except (ValueError, TypeError):
+        return None
+    if start == end:
+        return None
+    local = now.astimezone(selected)
+    inside = local.time() >= start or local.time() < end if start > end else start <= local.time() < end
+    if not inside:
+        return None
+    ends_tomorrow = start > end and local.time() >= start
+    return datetime.combine(
+        local.date() + timedelta(days=1 if ends_tomorrow else 0), end, selected
+    ).astimezone(UTC)
 
 
 class ScheduleDispatcher:
@@ -73,6 +96,16 @@ class ScheduleDispatcher:
                 )
                 await work.commit()
                 return False
+            if await Schedules(self.pool, self.policy)._interval_problem(
+                db, schedule["bot_id"], schedule_id, schedule["cron"],
+                schedule["time_zone"], True, now,
+            ):
+                await db.execute(
+                    "UPDATE bot_schedules SET enabled=false,next_run_at=NULL WHERE id=$1",
+                    schedule_id,
+                )
+                await work.commit()
+                return False
             bot_status = await db.fetchval(
                 "SELECT status FROM bots WHERE id=$1", schedule["bot_id"]
             )
@@ -112,6 +145,76 @@ class InitiativeDispatcher:
     def __init__(self, pool: DatabasePool, policy: Policy = DEFAULT) -> None:
         self.pool = pool
         self.policy = policy
+
+    async def recheck_before_inference(
+        self, space_id: UUID, bot_id: UUID, user_id: UUID, *, brief: bool = False
+    ) -> bool:
+        """Recheck mutable initiative gates immediately before a worker calls a model."""
+        if not self.policy.enabled("AllowInitiative"):
+            return False
+        async with TenantScope(
+            self.pool.raw_pool, TenantContext(space_id, user_id)
+        ).begin() as work:
+            settings = await work.connection.fetchrow(
+                "SELECT * FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2",
+                bot_id, user_id,
+            )
+            return bool(
+                settings
+                and await self._may_infer(work.connection, settings, bot_id, user_id, brief, datetime.now(UTC))
+            )
+
+    async def _may_infer(
+        self, db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        settings: asyncpg.Record, bot_id: UUID, user_id: UUID,
+        brief: bool, now: datetime,
+    ) -> bool:
+        bot = await db.fetchrow("SELECT status,initiative_allowed FROM bots WHERE id=$1", bot_id)
+        role = await db.fetchval(
+            "SELECT role FROM memberships WHERE space_id=sys.current_space() AND user_id=$1", user_id
+        )
+        if (
+            not bot or bot["status"] != "active" or not bot["initiative_allowed"] or role is None
+            or settings["level"] == "off"
+            or settings["paused_until"] and settings["paused_until"] > now
+        ):
+            return False
+        quiet = json.loads(
+            settings["quiet_hours"]
+            if isinstance(settings["quiet_hours"], str)
+            else json.dumps(settings["quiet_hours"])
+        )
+        if _quiet_end(quiet, now) is not None:
+            return False
+        kinds = json.loads(
+            settings["kinds"] if isinstance(settings["kinds"], str) else json.dumps(settings["kinds"])
+        )
+        if brief and not kinds.get("morning_brief", True):
+            return False
+        budget = json.loads(
+            settings["daily_budget"]
+            if isinstance(settings["daily_budget"], str)
+            else json.dumps(settings["daily_budget"])
+        )
+        if not budget:
+            return True
+        selected = ZoneInfo(str(quiet.get("time_zone", "UTC")))
+        local = now.astimezone(selected)
+        day_start = datetime.combine(local.date(), time.min, selected).astimezone(UTC)
+        spend = await db.fetchrow(
+            """SELECT coalesce(sum(u.cost),0) cost,coalesce(sum(u.input_tokens+u.output_tokens),0) tokens
+               FROM usage_records u JOIN runs r ON r.id=u.run_id
+               WHERE u.bot_id=$1 AND r.principal_user_id=$2 AND u.created_at>=$3""",
+            bot_id, user_id, day_start,
+        )
+        if spend is None:
+            return True
+        cost = budget.get("cost")
+        tokens = budget.get("tokens")
+        return not (
+            cost is not None and Decimal(spend["cost"]) >= Decimal(str(cost))
+            or tokens is not None and int(spend["tokens"]) >= int(tokens)
+        )
 
     async def run_due(self, *, limit: int = 50) -> int:
         if not self.policy.enabled("AllowInitiative"):
@@ -185,6 +288,18 @@ class InitiativeDispatcher:
                 if holds_brief
                 else settings["next_brief_at"]
             )
+            quiet_until = _quiet_end(quiet, now)
+            if quiet_until is not None and holds_check:
+                next_check = max(next_check, quiet_until)
+            if not await self._may_infer(db, settings, bot_id, user_id, holds_brief, now):
+                await db.execute(
+                    """UPDATE bot_initiative SET next_check_at=$3,next_brief_at=$4,
+                       last_brief_at=CASE WHEN $5 THEN $6 ELSE last_brief_at END
+                       WHERE bot_id=$1 AND audience_user_id=$2""",
+                    bot_id, user_id, next_check, next_brief, holds_brief, now,
+                )
+                await work.commit()
+                return False
             newest = await db.fetchval(
                 """SELECT max(m.created_at) FROM messages m JOIN threads t ON t.id=m.thread_id
                    WHERE t.bot_id=$1 AND t.audience_user_id=$2""",
