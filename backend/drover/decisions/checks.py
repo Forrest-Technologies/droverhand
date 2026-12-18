@@ -13,7 +13,9 @@ from drover.rules.runtime import JudgmentRequest
 from drover.worker.ledger import append
 
 
-async def reserve(service: Decisions, model: asyncpg.Record) -> tuple[str, str] | None:
+async def reserve(
+    service: Decisions, model: asyncpg.Record, *, pilot: bool = False
+) -> tuple[str, str] | None:
     claim = service.claim
     if not claim:
         return ("", "")
@@ -39,10 +41,27 @@ async def reserve(service: Decisions, model: asyncpg.Record) -> tuple[str, str] 
         usage = json.loads(run["usage"])
         count = usage.get("judged_checks", 0)
         if (
-            count >= limit.judged
+            (not pilot and count >= limit.judged)
+            or limit.unmetered_exhausted(usage)
             or usage.get("input_tokens", 0) + usage.get("output_tokens", 0) >= limit.tokens
         ):
             return None
+        cost = await work.connection.fetchval(
+            "SELECT coalesce(sum((usage->>'cost')::numeric),0) FROM runs WHERE root_run_id=$1",
+            run["root_run_id"],
+        )
+        if Decimal(cost) * 100 >= limit.cents:
+            return None
+        # Each in-flight decision remains unmetered until the provider reports usage.
+        await work.connection.execute(
+            """UPDATE runs SET usage=usage||jsonb_build_object(
+                'unmetered_decisions',coalesce((usage->>'unmetered_decisions')::int,0)+1)
+                WHERE id=$1""",
+            claim.run,
+        )
+        if pilot:
+            await work.commit()
+            return ("", "")
         # Restrict the candidate window before expanding text parts. Never send attachments,
         # other authors' messages, withdrawn content or results from sibling runs.
         context = await work.connection.fetchrow(
@@ -108,6 +127,7 @@ async def record(
             await work.connection.execute(
                 """WITH charged AS (
                     UPDATE runs SET usage=usage||jsonb_build_object(
+                       'unmetered_decisions',greatest(0,(usage->>'unmetered_decisions')::int-CASE WHEN $7>0 THEN 1 ELSE 0 END),
                        'input_tokens',coalesce((usage->>'input_tokens')::bigint,0)+$7::bigint,
                        'cost',coalesce((usage->>'cost')::numeric,0)+coalesce($8::numeric,0))
                     WHERE id=$3 RETURNING id)
@@ -124,6 +144,22 @@ async def record(
                 tokens,
                 cost,
                 claim.user,
+            )
+            step = await work.connection.fetchval(
+                "SELECT count(*) FROM run_events WHERE run_id=$1 AND type='step.started'", claim.run
+            )
+            await append(
+                work,
+                claim,
+                "usage.recorded",
+                {
+                    "step": step,
+                    "input": tokens,
+                    "output": 0,
+                    "cached": 0,
+                    "cost": float(cost) if cost is not None else None,
+                    "currency": "USD",
+                },
             )
         for item in batch:
             score = scores.get(item.rule_id)

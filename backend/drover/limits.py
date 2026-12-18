@@ -32,6 +32,14 @@ class Limits:
     cents: int
     judged: int = UNLIMITED
 
+    def unmetered_exhausted(self, usage: dict[str, Any]) -> bool:
+        calls = int(usage.get("model_calls", 0))
+        unknown = int(usage.get("unmetered_decisions", 0))
+        return (
+            bool(calls or unknown)
+            and max(0, calls - int(usage.get("metered_calls", 0))) + unknown >= self.unmetered
+        )
+
     @classmethod
     def resolve(cls, policy: Policy, space: str, bot: str = "{}") -> "Limits":
         settings = json.loads(space)

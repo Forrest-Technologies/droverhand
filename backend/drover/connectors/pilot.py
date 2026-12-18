@@ -1099,7 +1099,7 @@ class _SystemOneDecider:
             screen.picture is not None and snapshot[0]["revision"] != self._revision
         ):
             raise Failure("decision model unavailable")
-        return await snapshot[1].ask(
+        return await self._decisions.ask_pilot(
             {
                 "goal": redact(plan.goal)[:500],
                 "step": redact(step.intent)[:300],
@@ -1112,6 +1112,7 @@ class _SystemOneDecider:
                 "screen": redact(screen.tree)[:_MAX_TREE],
             },
             questions,
+            snapshot=snapshot,
             picture=screen.picture,
         )
 

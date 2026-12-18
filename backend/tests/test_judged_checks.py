@@ -11,7 +11,7 @@ import pytest
 from test_connectors_postgres import _seed
 
 from drover.data import DatabasePool
-from drover.decisions.client import Client, DecisionAnswer
+from drover.decisions.client import Client, DecisionAnswer, Failure
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.policy import DEFAULT
@@ -118,4 +118,76 @@ async def test_concurrent_run_checks_share_a_durable_budget(
     ) == Decimal("0.002")
     await database.execute("DELETE FROM decision_connections WHERE space_id=$1", seed.space)
     assert await judgments(service, rules, subject) == {}
+    assert calls == 1
+
+
+async def test_pilot_bills_without_spending_rule_checks_or_steps(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = await _seed(database)
+    await database.execute(
+        """INSERT INTO decision_connections (id,space_id,kind,model,status,input_price_per_million)
+           VALUES($1,$2,'typesafe','pilot','ready',5)""",
+        uuid4(),
+        seed.space,
+    )
+    await database.execute(
+        """UPDATE runs SET status='running',status_reason=NULL,lease_owner='worker-1',
+             lease_expires_at=now()+interval '45 seconds',attempt=1 WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute(
+        """UPDATE bots SET run_limits='{"max_judged_checks":0,"max_tokens":2000}' WHERE id=$1""",
+        seed.bot,
+    )
+    claim = Claim(
+        seed.run, seed.space, seed.owner, "worker-1", 1, seed.thread, seed.bot, seed.owner
+    )
+    service = Decisions(app_pool, DEFAULT, None, seed.space, seed.owner, claim=claim)
+    snapshot = await service.snapshot()
+    assert snapshot
+    calls = 0
+
+    async def ask(*args: object, **kwargs: object) -> DecisionAnswer:
+        nonlocal calls
+        calls += 1
+        assert kwargs["picture"] == b"private"
+        return DecisionAnswer({"q1": "answer"}, 2000)
+
+    monkeypatch.setattr(Client, "ask_metered", ask)
+
+    async def infer() -> dict[str, object]:
+        return await service.ask_pilot(
+            {"screen": "private"}, [{"type": "noul"}], snapshot=snapshot, picture=b"private"
+        )
+
+    assert await infer() == {"q1": "answer"}
+    with pytest.raises(Failure):
+        await infer()
+    assert calls == 1
+    usage = json.loads(await database.fetchval("SELECT usage FROM runs WHERE id=$1", seed.run))
+    assert usage["input_tokens"] == 2000 and usage["cost"] == 0.01
+    assert not usage.get("judged_checks") and not usage.get("model_calls")
+    assert await database.fetchval(
+        "SELECT cost FROM usage_records WHERE run_id=$1 AND model_connection_id IS NULL", seed.run
+    ) == Decimal("0.01")
+    event = json.loads(
+        await database.fetchval(
+            "SELECT data FROM run_events WHERE run_id=$1 AND type='usage.recorded'", seed.run
+        )
+    )
+    assert event == {
+        "step": 0,
+        "input": 2000,
+        "output": 0,
+        "cached": 0,
+        "cost": 0.01,
+        "currency": "USD",
+    }
+    await database.execute("""UPDATE bots SET run_limits='{}' WHERE id=$1""", seed.bot)
+    await database.execute(
+        "UPDATE decision_connections SET model='changed' WHERE space_id=$1", seed.space
+    )
+    with pytest.raises(Failure):
+        await infer()
     assert calls == 1

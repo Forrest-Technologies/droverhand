@@ -217,7 +217,7 @@ class ImageTool:
             made = int(usage.get("model_calls", 0))
             if made >= limits.steps:
                 raise RunLimit("step_limit")
-            if made - int(usage.get("metered_calls", 0)) >= limits.unmetered and made:
+            if limits.unmetered_exhausted(usage):
                 raise RunLimit("unmetered_limit")
             if Decimal(usage.get("cost", 0)) * 100 >= limits.cents:
                 raise RunLimit("cost_limit")

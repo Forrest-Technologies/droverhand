@@ -529,19 +529,19 @@ async def test_picture_requires_both_screen_permissions_and_unchanged_provider()
     assert broker.request["treeOnly"] is True
     decisions = AsyncMock()
     model = AsyncMock()
-    model.ask.return_value = {}
+    decisions.ask_pilot.return_value = {}
     decisions.snapshot.return_value = ({"revision": "2"}, model)
     decider = _SystemOneDecider(decisions, gate, "1")
     with pytest.raises(Failure):
         await decider.complete(plan, plan.steps[0], picture)
-    model.ask.assert_not_awaited()
+    decisions.ask_pilot.assert_not_awaited()
     decisions.snapshot.return_value = ({"revision": "1"}, model)
     await decider.complete(plan, plan.steps[0], picture)
-    assert model.ask.await_args.kwargs["picture"] == image
+    assert decisions.ask_pilot.await_args.kwargs["picture"] == image
     gate.interruptions.append("steered")
     with pytest.raises(Failure):
         await decider.complete(plan, plan.steps[0], picture)
-    model.ask.assert_awaited_once()
+    decisions.ask_pilot.assert_awaited_once()
 
 
 def _sight_answer(
@@ -573,7 +573,7 @@ def _sight_answer(
 async def test_sight_chooses_bounded_click_only_after_tree_has_no_candidate() -> None:
     decisions = AsyncMock()
     model = AsyncMock()
-    model.ask.return_value = _sight_answer()
+    decisions.ask_pilot.return_value = _sight_answer()
     decisions.snapshot.return_value = ({"revision": "1"}, model)
     plan = PilotPlan.read(
         {
@@ -589,13 +589,13 @@ async def test_sight_chooses_bounded_click_only_after_tree_has_no_candidate() ->
     )
 
     assert action == PilotAction("local.click", {"do": "click", "x": 30, "y": 80, "button": "left"})
-    assert model.ask.await_args.kwargs["picture"] == b"picture"
+    assert decisions.ask_pilot.await_args.kwargs["picture"] == b"picture"
 
 
 async def test_named_tree_candidate_stays_on_tree_path() -> None:
     decisions = AsyncMock()
     model = AsyncMock()
-    model.ask.return_value = {
+    decisions.ask_pilot.return_value = {
         "q1": {
             "type": "choice",
             "probabilities": {"tap_0": 0.95, "scroll_down": 0.05},
@@ -620,14 +620,14 @@ async def test_named_tree_candidate_stays_on_tree_path() -> None:
     assert action == PilotAction(
         "local.click", {"do": "click", "element": "button-1", "button": "left"}
     )
-    questions = model.ask.await_args.args[1]
+    questions = decisions.ask_pilot.await_args.args[1]
     assert len(questions) == 1 and questions[0]["type"] == "choice"
 
 
 async def test_uncertain_tree_pick_falls_back_to_sight() -> None:
     decisions = AsyncMock()
     model = AsyncMock()
-    model.ask.side_effect = [
+    decisions.ask_pilot.side_effect = [
         {
             "q1": {
                 "type": "choice",
@@ -653,7 +653,7 @@ async def test_uncertain_tree_pick_falls_back_to_sight() -> None:
     )
 
     assert action == PilotAction("local.click", {"do": "click", "x": 30, "y": 40, "button": "left"})
-    assert model.ask.await_count == 2
+    assert decisions.ask_pilot.await_count == 2
 
 
 async def test_sight_refuses_risky_uncertain_or_low_confidence_clicks() -> None:
@@ -679,7 +679,7 @@ async def test_sight_refuses_risky_uncertain_or_low_confidence_clicks() -> None:
     ):
         decisions = AsyncMock()
         model = AsyncMock()
-        model.ask.return_value = answer
+        decisions.ask_pilot.return_value = answer
         decisions.snapshot.return_value = ({"revision": "1"}, model)
 
         action = await _SystemOneDecider(decisions, _Authority(), "1", True).choose(
@@ -697,7 +697,7 @@ async def test_sight_grid_fallback_requires_clear_cell_lead() -> None:
         "type": "choice",
         "probabilities": {"B2": 0.95, "none": 0.05},
     }
-    model.ask.return_value = answer
+    decisions.ask_pilot.return_value = answer
     decisions.snapshot.return_value = ({"revision": "1"}, model)
     plan = PilotPlan.read(
         {
@@ -727,7 +727,7 @@ async def test_sight_typing_rechecks_steering_between_focus_and_text() -> None:
         "type": "choice",
         "probabilities": {"name": 0.95, "none": 0.05},
     }
-    model.ask.return_value = answer
+    decisions.ask_pilot.return_value = answer
     decisions.snapshot.return_value = ({"revision": "1"}, model)
     authority = _Authority(interruptions=[None, None, None, "steered"])
     transport = _Transport()
@@ -761,7 +761,7 @@ async def test_sight_typing_rechecks_steering_between_focus_and_text() -> None:
 async def test_sight_action_still_obeys_action_permission_before_dispatch() -> None:
     decisions = AsyncMock()
     model = AsyncMock()
-    model.ask.return_value = _sight_answer()
+    decisions.ask_pilot.return_value = _sight_answer()
     decisions.snapshot.return_value = ({"revision": "1"}, model)
     authority = _Authority({"local.click": "ask"})
     transport = _Transport()

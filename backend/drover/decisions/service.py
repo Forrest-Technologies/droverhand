@@ -237,6 +237,23 @@ class Decisions:
                 and settings.get("allow_private_addresses") is not False,
             )
 
+    async def ask_pilot(
+        self,
+        state: dict[str, str],
+        questions: list[dict[str, object]],
+        *,
+        snapshot: tuple[asyncpg.Record, Client],
+        picture: bytes | None,
+    ) -> dict[str, object]:
+        from drover.decisions.checks import record, reserve
+
+        model, client = snapshot
+        if self.claim is None or await reserve(self, model, pilot=True) is None:
+            raise Failure("pilot inference unavailable")
+        answer = await client.ask_metered(state, questions, picture=picture)
+        await record(self, (), "pilot", None, model, answer.input_tokens, 0, {}, {})
+        return answer.answers
+
     async def test(self) -> dict[str, object]:
         snapshot = await self.snapshot(test=True)
         if not snapshot:

@@ -52,7 +52,7 @@ class Meter:
                 raise RunLimit("step_limit")
             if usage.get("input_tokens", 0) + usage.get("output_tokens", 0) >= limits.tokens:
                 raise RunLimit("token_limit")
-            if made - usage.get("metered_calls", 0) >= limits.unmetered and made:
+            if limits.unmetered_exhausted(usage):
                 raise RunLimit("unmetered_limit")
             tree_cost = await db.fetchval(
                 "SELECT coalesce(sum((usage->>'cost')::numeric),0) FROM runs WHERE root_run_id=$1",
