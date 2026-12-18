@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from uuid import UUID
 
+from drover.files.filters import strip_png_metadata
 from drover.files.inspection import image_size
 
 MAX_HTML_BYTES = 2 * 1024 * 1024
@@ -180,6 +181,11 @@ def native_preview(content: bytes, content_type: str) -> dict[str, object | None
             return {**empty, "refusal": "malformed"}
         if size[1] * size[2] > MAX_IMAGE_PIXELS:
             return {**empty, "refusal": "tooLarge"}
+        if content_type == "image/png":
+            try:
+                content = strip_png_metadata(content)
+            except ValueError:
+                return {**empty, "refusal": "malformed"}
         return {**empty, "image": base64.b64encode(content).decode("ascii")}
     if content_type.startswith("text/") or content_type in {
         "application/json",
