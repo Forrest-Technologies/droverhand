@@ -38,6 +38,7 @@ from drover.worker.guardrails import counters, enabled, guarded_history, safe_te
 from drover.worker.ledger import Claim, LeaseLost
 from drover.worker.meter import Meter, MeteredUsage
 from drover.worker.notes import recall
+from drover.worker.summaries import ConversationSummarizer
 from drover.worker.tools import Governor
 
 
@@ -49,9 +50,16 @@ class Runtime:
         self.sandbox: SandboxBroker | None = None
         self.memory: MemoryFeed | None = None
         self.suggestions = RuleSuggestions(pool, policy, vault)
+        self.summaries = ConversationSummarizer(pool, vault, policy)
 
     async def _run_child(self, claim: Claim) -> None:
-        await Runner(self.pool, self.execute, self.policy, sandbox=self.sandbox).run(claim)
+        await Runner(
+            self.pool,
+            self.execute,
+            self.policy,
+            sandbox=self.sandbox,
+            after_complete=self.summaries.summarize,
+        ).run(claim)
 
     async def execute(self, claim: Claim) -> AsyncIterator[AgentEvent]:
         self.suggestions.screen_later(claim.space, claim.user, claim.run)
@@ -228,7 +236,13 @@ class Runtime:
 
     async def serve(self, push: PushQueue | None = None) -> None:
         runner = Runner(
-            self.pool, self.execute, self.policy, push, memory=self.memory, sandbox=self.sandbox
+            self.pool,
+            self.execute,
+            self.policy,
+            push,
+            memory=self.memory,
+            sandbox=self.sandbox,
+            after_complete=self.summaries.summarize,
         )
         while True:
             try:

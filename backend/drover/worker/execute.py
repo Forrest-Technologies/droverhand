@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
@@ -34,6 +34,7 @@ from drover.worker.replies import selected_quote
 from drover.worker.tools import Governor
 
 type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
+type AfterComplete = Callable[[Claim], Awaitable[None]]
 
 
 class StagedSession(PostgresSessionStore):
@@ -82,6 +83,7 @@ class Runner:
         *,
         memory: MemoryFeed | None = None,
         sandbox: SandboxBroker | None = None,
+        after_complete: AfterComplete | None = None,
     ) -> None:
         self.push = push
         self.memory = memory
@@ -89,14 +91,19 @@ class Runner:
         self.policy = policy
         self.pool = pool
         self.execute = execute
+        self.after_complete = after_complete
 
     async def run_one(self) -> bool:
         claim = await claim_next(self.pool)
         if claim is None:
             return False
         await self.run(claim)
-        if self.memory:
-            await self.memory.remember(claim)
+        followups = [
+            *(self.memory.remember(claim) for _ in [0] if self.memory is not None),
+            *(self.after_complete(claim) for _ in [0] if self.after_complete is not None),
+        ]
+        if followups:
+            await asyncio.gather(*followups)
         return True
 
     async def run(self, claim: Claim) -> None:
