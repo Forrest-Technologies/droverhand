@@ -11,6 +11,7 @@ from drover.connectors.pilot import (
     PilotScreen,
     _authority_effect,
     _candidates,
+    _exact_action,
 )
 from drover.connectors.pilot_plan import PilotCollect, PilotPlan, PilotPlanError, PilotStep
 from drover.data import TenantWork
@@ -136,7 +137,7 @@ async def test_routine_exact_step_runs_under_fresh_grants_without_model_review()
 
     assert result["reason"] == "done"
     assert [action.tool for action in transport.acted] == ["local.click"]
-    assert authority.checked == ["local.look", "local.click"]
+    assert authority.checked == ["local.click"]
     assert decider.review_calls == 0
 
 
@@ -192,6 +193,61 @@ def test_adaptive_candidates_can_only_type_declared_input() -> None:
     typed = [candidate for candidate in candidates.values() if candidate.tool == "local.type"]
     assert typed
     assert {candidate.step["text"] for candidate in typed} == {"Ada"}
+
+
+def test_exact_moves_are_translated_to_bounded_connector_queue_steps() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "hold then type",
+            "steps": [
+                {
+                    "intent": "Hold the control",
+                    "do": "hold",
+                    "on": "Move",
+                    "ms": 750,
+                    "routine": True,
+                },
+                {
+                    "intent": "Type the name",
+                    "do": "type",
+                    "input": "name",
+                    "inputs": {"name": "Ada"},
+                    "routine": True,
+                },
+            ],
+        }
+    )
+
+    hold = _exact_action(plan.steps[0]).step
+    typed = _exact_action(plan.steps[1]).step
+    assert hold["do"] == "touch"
+    assert cast(list[dict[str, object]], hold["strokes"])[0]["ms"] == 750
+    assert typed == {"do": "type", "on": None, "text": "Ada"}
+
+
+def test_adaptive_hold_candidates_always_release_within_declared_duration() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "move safely",
+            "steps": [
+                {
+                    "intent": "Hold the movement control",
+                    "expect": "The avatar moved",
+                    "holdMs": 750,
+                }
+            ],
+        }
+    )
+    candidates = _candidates(
+        PilotScreen("[left] Move left"), plan.steps[0], frozenset({"local.click"})
+    )
+
+    held = candidates["hold_0"].step
+    stroke = cast(list[dict[str, object]], held["strokes"])[0]
+    assert stroke["ms"] == 750
+    assert candidates["wait_released"].step == {"do": "wait", "ms": 750}
 
 
 class _AuthorityConnection:

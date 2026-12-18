@@ -147,6 +147,7 @@ class PilotRunner:
         unsure: list[str] = []
         screen: PilotScreen | None = None
         for step in plan.steps:
+            action: PilotAction | None
             if actions >= plan.max_actions or time.monotonic() - started >= plan.max_seconds:
                 return _result("budget", step, completed, actions, screen, collected, unsure)
             if step.commit or _requires_planner(step):
@@ -161,23 +162,32 @@ class PilotRunner:
                     return _result(outcome[4], step, completed, actions, screen, collected, unsure)
                 completed += 1
                 continue
-            if await self._permission("local.look", {"window": plan.window}) != "allow":
-                return _result("needs_person", step, completed, actions, screen, collected, unsure)
-            screen = await self._transport.read(plan.window)
-            action = (
-                _exact_action(step)
-                if step.move is not None
-                else await self._decider.choose(plan, step, screen, _OFFERED)
-            )
+            if step.move is not None and step.routine:
+                action = _exact_action(step)
+            else:
+                if await self._permission("local.look", {"window": plan.window}) != "allow":
+                    return _result(
+                        "needs_person", step, completed, actions, screen, collected, unsure
+                    )
+                screen = await self._transport.read(plan.window)
+                action = (
+                    _exact_action(step)
+                    if step.move is not None
+                    else await self._decider.choose(plan, step, screen, _OFFERED)
+                )
             if action is None:
                 return _result("stuck", step, completed, actions, screen, collected, unsure)
             if (
                 step.move is not None
                 and not step.routine
-                and not await self._decider.review(plan, step, action, screen)
+                and not await self._decider.review(plan, step, action, cast(PilotScreen, screen))
             ):
                 return _result("needs_planner", step, completed, actions, screen, collected, unsure)
-            permission = await self._permission(action.tool, action.step)
+            permission = (
+                "allow"
+                if action.step.get("do") == "wait"
+                else await self._permission(action.tool, action.step)
+            )
             if permission != "allow":
                 reason = "needs_person" if permission == "ask" else "needs_planner"
                 return _result(reason, step, completed, actions, screen, collected, unsure)
@@ -219,7 +229,7 @@ class PilotRunner:
             unsure.extend(maybe[: _MAX_COLLECTED - len(unsure)])
             if index + 1 == collect.screens:
                 break
-            action = PilotAction("local.scroll", {"do": "scroll", "direction": "down"})
+            action = PilotAction("local.scroll", {"do": "scroll", "direction": "down", "amount": 3})
             permission = await self._permission(action.tool, action.step)
             if permission != "allow":
                 return (
@@ -675,7 +685,109 @@ def _rule_permission(
 def _exact_action(step: PilotStep) -> PilotAction:
     move = cast(PilotMove, step.move)
     tool = _tool(move.action)
-    return PilotAction(tool, {"do": move.action, **move.values})
+    return PilotAction(tool, _wire_move(move))
+
+
+def _wire_move(move: PilotMove) -> dict[str, object]:
+    values = move.values
+    watched = any(values.get(name) is not None for name in ("see", "gone", "on", "toOn"))
+    base: dict[str, object] = {
+        name: values[name] for name in ("see", "gone") if values.get(name) is not None
+    }
+    if watched:
+        base["waitMs"] = values.get("waitMs", 2_000)
+    action = move.action
+    if action in {"tap", "double_tap", "right_click"}:
+        return {
+            **base,
+            "do": "click",
+            **_at(values),
+            "button": "right" if action == "right_click" else "left",
+            "twice": action == "double_tap",
+        }
+    if action in {"long_press", "hold"}:
+        return {
+            **base,
+            "do": "touch",
+            "strokes": [
+                {
+                    "points": [_point(values)],
+                    "ms": values.get("ms", 650),
+                    "startMs": 0,
+                    "holdMs": 0,
+                }
+            ],
+        }
+    if action in {"swipe", "drag", "pinch_in", "pinch_out"}:
+        return {**base, "do": "touch", "strokes": _gesture(move)}
+    if action == "touch":
+        return {**base, "do": "touch", "strokes": values["fingers"]}
+    if action == "type":
+        return {**base, "do": "type", "on": values.get("on"), "text": values["text"]}
+    if action == "key":
+        return {**base, "do": "key", "keys": values["keys"]}
+    if action == "scroll":
+        return {
+            **base,
+            "do": "scroll",
+            **_at(values),
+            "direction": values["direction"],
+            "amount": values.get("amount", 3),
+        }
+    return {**base, "do": "wait", "ms": values["ms"]}
+
+
+def _gesture(move: PilotMove) -> list[dict[str, object]]:
+    values = move.values
+    start = _point(values)
+    duration = values.get("ms")
+    if move.action == "drag":
+        return [
+            {
+                "points": [start, _point(values, prefix="to")],
+                "ms": duration or 500,
+                "holdMs": 650,
+            }
+        ]
+    if move.action == "swipe":
+        if values.get("direction") is not None:
+            dx, dy = {
+                "up": (0.0, -0.6),
+                "down": (0.0, 0.6),
+                "left": (-0.6, 0.0),
+                "right": (0.6, 0.0),
+            }[cast(str, values["direction"])]
+            start = {**start, "dx": -dx / 2, "dy": -dy / 2}
+            end = {**_point(values), "dx": dx / 2, "dy": dy / 2}
+        else:
+            end = _point(values, prefix="to")
+        return [{"points": [start, end], "ms": duration or 250}]
+    far, near = (0.3, 0.05) if move.action == "pinch_in" else (0.05, 0.3)
+    return [
+        {
+            "points": [{**start, "dx": -far}, {**start, "dx": -near}],
+            "ms": duration or 400,
+        },
+        {
+            "points": [{**start, "dx": far}, {**start, "dx": near}],
+            "ms": duration or 400,
+        },
+    ]
+
+
+def _at(values: Mapping[str, object]) -> dict[str, object]:
+    return {name: values[name] for name in ("on", "x", "y") if values.get(name) is not None}
+
+
+def _point(values: Mapping[str, object], *, prefix: str = "") -> dict[str, object]:
+    on = f"{prefix}On" if prefix else "on"
+    x = f"{prefix}X" if prefix else "x"
+    y = f"{prefix}Y" if prefix else "y"
+    return {
+        name: value
+        for name, value in (("on", values.get(on)), ("x", values.get(x)), ("y", values.get(y)))
+        if value is not None
+    }
 
 
 def _tool(action: str) -> str:
@@ -710,9 +822,29 @@ def _candidates(
         match = _LABEL.match(line)
         if match:
             labels.append((match.group(1), match.group(2)[:120]))
+    if step.hold_ms is not None:
+        for index, (label, _) in enumerate(labels[:30]):
+            result[f"hold_{index}"] = PilotAction(
+                "local.click",
+                {
+                    "do": "touch",
+                    "strokes": [
+                        {
+                            "points": [{"element": label}],
+                            "ms": step.hold_ms,
+                            "startMs": 0,
+                            "holdMs": 0,
+                        }
+                    ],
+                },
+            )
+        result["wait_released"] = PilotAction("local.scroll", {"do": "wait", "ms": step.hold_ms})
+        return result
     if "local.click" in offered:
         for index, (label, _) in enumerate(labels[:30]):
-            result[f"tap_{index}"] = PilotAction("local.click", {"do": "tap", "element": label})
+            result[f"tap_{index}"] = PilotAction(
+                "local.click", {"do": "click", "element": label, "button": "left"}
+            )
     if "local.type" in offered:
         for input_name, text in list(step.inputs.items())[:4]:
             for index, (label, _) in enumerate(labels[:10]):
@@ -720,8 +852,12 @@ def _candidates(
                     "local.type", {"do": "type", "element": label, "text": text}
                 )
     if "local.scroll" in offered:
-        result["scroll_down"] = PilotAction("local.scroll", {"do": "scroll", "direction": "down"})
-        result["scroll_up"] = PilotAction("local.scroll", {"do": "scroll", "direction": "up"})
+        result["scroll_down"] = PilotAction(
+            "local.scroll", {"do": "scroll", "direction": "down", "amount": 3}
+        )
+        result["scroll_up"] = PilotAction(
+            "local.scroll", {"do": "scroll", "direction": "up", "amount": 3}
+        )
     return dict(list(result.items())[:64])
 
 
