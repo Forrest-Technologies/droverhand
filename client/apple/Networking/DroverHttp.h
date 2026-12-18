@@ -7,9 +7,13 @@ FOUNDATION_EXPORT NSString *const DroverHttpOpenFailedMessage;
 FOUNDATION_EXPORT NSString *const DroverHttpReadFailedMessage;
 FOUNDATION_EXPORT NSString *const DroverHttpCancelledMessage;
 FOUNDATION_EXPORT NSString *const DroverHttpConnectFailedMessage;
+/// Hard ceiling for a request body. Attachment uploads stay inside this bound.
+FOUNDATION_EXPORT const NSUInteger DroverHttpMaxBodyBytes;
 
 /// Splits a combined Set-Cookie header without breaking Expires dates.
 NSArray<NSString *> *DroverSplitSetCookieHeader(NSString *_Nullable value);
+/// Decodes a standard Base64 body. Returns nil when the text is not exact Base64 or exceeds the bound.
+NSData *_Nullable DroverHttpDecodeBodyBase64(NSString *_Nullable value);
 
 @interface DroverHttpHead : NSObject
 @property(nonatomic, readonly) NSInteger status;
@@ -25,7 +29,7 @@ NSArray<NSString *> *DroverSplitSetCookieHeader(NSString *_Nullable value);
                               url:(NSString *)url
                            method:(NSString *)method
                           headers:(NSDictionary<NSString *, NSString *> *)headers
-                             body:(nullable NSString *)body
+                             body:(nullable NSData *)body
                             error:(NSError *_Nullable *_Nullable)error;
 /// Returns the next chunk, or nil with a nil error when the body is exhausted.
 - (nullable NSData *)read:(NSString *)requestId error:(NSError *_Nullable *_Nullable)error;

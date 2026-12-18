@@ -6,7 +6,7 @@ The shipped client stays `com.forresttechnologies.drover.client`. This host uses
 
 ## Current mode
 
-`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, and `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851). The entry binds NativeModules.DroverHttp before the first request. It does not fall back to a sample fixture or to React Native's default fetch.
+`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), and `appleAttachmentFetch` for file bytes. The entry binds NativeModules.DroverHttp before the first request. It does not fall back to a sample fixture or to React Native's default fetch.
 
 Keychain uses the development bundle identifier as the service name, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and fails closed to `sessionOnly` when the Keychain is unavailable. A session-only store refuses `set`, so a refresh token is not treated as saved.
 
@@ -16,7 +16,7 @@ The root view is pinned to the keyboard layout guide. Hardware Command+Return an
 
 | Issue | Files this host includes when present | What those files must do |
 | --- | --- | --- |
-| #1851 | `client/apple/Networking/*.mm`, `client/src/appleFetch.ts` | `appleFetch` implements `ClientOptions.fetch`. Each `.mm` file is a self-registering React Native module. This host compiles every `Networking/*.mm` into the same binary. |
+| #1851 | `client/apple/Networking/*.mm`, `client/src/appleFetch.ts`, `client/src/appleAttachmentFetch.ts` | `appleFetch` implements `ClientOptions.fetch`. `appleAttachmentFetch` sends and reads attachment bytes. Each `.mm` file is a self-registering React Native module. This host compiles every `Networking/*.mm` into the same binary. |
 | #1853 | `client/apple/Media/*.mm` | Self-registering microphone, playback, and avatar modules. Compiled when present. |
 
 Keep standalone test executables in subdirectories so the app links only one main function.

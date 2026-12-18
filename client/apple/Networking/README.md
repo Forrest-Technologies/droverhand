@@ -4,7 +4,7 @@ This directory owns the Apple URLSession adapter for [#1851](https://github.com/
 
 `DroverHttpModule.mm` self-registers as `DroverHttp`. The host only needs to compile `DroverHttp.mm` and `DroverHttpModule.mm` into the iOS and Mac Catalyst targets, with this directory on the header search path, and link Foundation. If the objects land in a static library, pass `-ObjC` so `+load` is kept.
 
-The shared fetch port is the named export `appleFetch` in `client/src/appleFetch.ts`. It matches `ClientOptions.fetch`. It reads `DroverHttp` from `globalThis.nativeModuleProxy` or `__turboModuleProxy`. If the host's `NativeModules.DroverHttp` is the live object, bind it once before the first request:
+The shared fetch port is the named export `appleFetch` in `client/src/appleFetch.ts`. It matches `ClientOptions.fetch`. Attachment upload and download use `appleAttachmentFetch` in `client/src/appleAttachmentFetch.ts`, which sends file bytes as `bodyBase64` so a UTF-8 string cannot rewrite them. Both read `DroverHttp` from `globalThis.nativeModuleProxy` or `__turboModuleProxy`. If the host's `NativeModules.DroverHttp` is the live object, bind it once before the first request:
 
 ```ts
 import { NativeModules } from 'react-native'
@@ -14,7 +14,7 @@ bindAppleHttp(NativeModules.DroverHttp)
 // ClientOptions.fetch = appleFetch
 ```
 
-The adapter streams the body, cancels a blocked read, refuses redirects, and does not keep a cookie jar. Each `Set-Cookie` header is returned on its own, including values whose `Expires` date contains a comma. Cookie and authorization values are not written into errors.
+The adapter streams the body, cancels a blocked read, refuses redirects, and does not keep a cookie jar. JSON bodies stay UTF-8 strings. Binary bodies arrive as Base64, decode to the exact bytes, and stop at `DroverHttpMaxBodyBytes`. Each `Set-Cookie` header is returned on its own, including values whose `Expires` date contains a comma. Cookie and authorization values are not written into errors.
 
 ## Verify
 
@@ -23,7 +23,7 @@ From `client/`:
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
 npm run typecheck
-node --test tests/appleFetch.test.mjs
+node --test tests/appleFetch.test.mjs tests/appleAttachmentFetch.test.mjs
 apple/Networking/check.sh
 ```
 

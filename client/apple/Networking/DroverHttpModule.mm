@@ -46,10 +46,33 @@ RCT_EXPORT_METHOD(open:(NSDictionary *)request
     NSString *url = [request[@"url"] isKindOfClass:[NSString class]] ? request[@"url"] : nil;
     NSString *method = [request[@"method"] isKindOfClass:[NSString class]] ? request[@"method"] : @"GET";
     NSDictionary *headers = [request[@"headers"] isKindOfClass:[NSDictionary class]] ? request[@"headers"] : @{};
-    NSString *body = [request[@"body"] isKindOfClass:[NSString class]] ? request[@"body"] : nil;
-    if (requestId.length == 0 || url.length == 0) {
+    BOOL hasText = request[@"body"] != nil && request[@"body"] != [NSNull null];
+    BOOL hasBinary = request[@"bodyBase64"] != nil && request[@"bodyBase64"] != [NSNull null];
+    if (requestId.length == 0 || url.length == 0 || (hasText && hasBinary)) {
         reject(@"HTTP_OPEN_FAILED", DroverHttpOpenFailedMessage, nil);
         return;
+    }
+    NSData *body = nil;
+    if (hasBinary) {
+        if (![request[@"bodyBase64"] isKindOfClass:[NSString class]]) {
+            reject(@"HTTP_OPEN_FAILED", DroverHttpOpenFailedMessage, nil);
+            return;
+        }
+        body = DroverHttpDecodeBodyBase64(request[@"bodyBase64"]);
+        if (body == nil) {
+            reject(@"HTTP_OPEN_FAILED", DroverHttpOpenFailedMessage, nil);
+            return;
+        }
+    } else if (hasText) {
+        if (![request[@"body"] isKindOfClass:[NSString class]]) {
+            reject(@"HTTP_OPEN_FAILED", DroverHttpOpenFailedMessage, nil);
+            return;
+        }
+        body = [(NSString *)request[@"body"] dataUsingEncoding:NSUTF8StringEncoding];
+        if (body == nil) {
+            reject(@"HTTP_OPEN_FAILED", DroverHttpOpenFailedMessage, nil);
+            return;
+        }
     }
     dispatch_async(queue, ^{
         NSError *error = nil;

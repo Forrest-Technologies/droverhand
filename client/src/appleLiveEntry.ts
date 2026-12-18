@@ -1,3 +1,4 @@
+import type { AttachmentFetch } from './attachmentHandlers.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
 import type { Request } from './client.ts'
@@ -20,10 +21,12 @@ export type AppleSecureStorage = {
 export type AppleEntryHost = {
     secureStorage: AppleSecureStorage
     fetch?: FetchLike
+    attachmentFetch?: AttachmentFetch
     files?: HostFileOperations
 }
 
 const unavailable = 'Apple streaming HTTP is unavailable on this host.'
+const attachmentsUnavailable = 'Apple attachment HTTP is unavailable on this host.'
 
 /**
  * The Apple development host uses the shared HTTP client. It fails closed when
@@ -32,10 +35,12 @@ const unavailable = 'Apple streaming HTTP is unavailable on this host.'
  */
 export function createAppleEntryTransport(host: AppleEntryHost): Request {
     if (!host.fetch) throw new Error(unavailable)
+    if (!host.attachmentFetch) throw new Error(attachmentsUnavailable)
     return createApiTransport({
         mode: 'device',
         store: appleDeviceStore(host.secureStorage),
         fetch: host.fetch,
+        attachmentFetch: host.attachmentFetch,
         files: host.files,
     })
 }

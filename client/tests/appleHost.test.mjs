@@ -21,6 +21,7 @@ test('Apple build includes sibling Networking and Media modules when those files
     const entry = readFileSync(resolve(root, 'index.apple.js'), 'utf8')
     assert.match(entry, /createApiTransport|createAppleEntryTransport/)
     assert.match(entry, /bindAppleHttp.*NativeModules.DroverHttp/)
+    assert.match(entry, /attachmentFetch: appleAttachmentFetch/)
     assert.doesNotMatch(entry, /pilotRequest/)
 })
 

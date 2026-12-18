@@ -5,6 +5,7 @@ NSString *const DroverHttpOpenFailedMessage = @"The request could not be opened.
 NSString *const DroverHttpReadFailedMessage = @"The response could not be read.";
 NSString *const DroverHttpCancelledMessage = @"The request was cancelled.";
 NSString *const DroverHttpConnectFailedMessage = @"Couldn’t connect.";
+const NSUInteger DroverHttpMaxBodyBytes = 64 * 1024 * 1024;
 
 static const NSUInteger DroverHttpDefaultChunkBytes = 16 * 1024;
 static const NSUInteger DroverHttpDefaultQueuedBytes = 64 * 1024;
@@ -90,6 +91,28 @@ static BOOL DroverHttpHasCtl(NSString *value) {
         }
     }
     return NO;
+}
+
+NSData *DroverHttpDecodeBodyBase64(NSString *value) {
+    if (value == nil) {
+        return [NSData data];
+    }
+    if (value.length == 0) {
+        return [NSData data];
+    }
+    NSUInteger maxChars = ((DroverHttpMaxBodyBytes + 2) / 3) * 4;
+    if (value.length > maxChars || value.length % 4 != 0) {
+        return nil;
+    }
+    NSData *decoded = [[NSData alloc] initWithBase64EncodedString:value options:0];
+    if (decoded == nil || decoded.length > DroverHttpMaxBodyBytes) {
+        return nil;
+    }
+    NSString *roundTrip = [decoded base64EncodedStringWithOptions:0];
+    if (![roundTrip isEqualToString:value]) {
+        return nil;
+    }
+    return decoded;
 }
 
 static BOOL DroverHttpLoopbackHost(NSString *host) {
@@ -280,7 +303,7 @@ static BOOL DroverHttpLoopbackHost(NSString *host) {
 - (nullable NSURLRequest *)requestWithURL:(NSString *)url
                                    method:(NSString *)method
                                   headers:(NSDictionary<NSString *, NSString *> *)headers
-                                     body:(nullable NSString *)body
+                                     body:(nullable NSData *)body
                                     error:(NSError **)error {
     NSURL *parsed = [NSURL URLWithString:url];
     if (parsed == nil || parsed.scheme.length == 0 || parsed.host.length == 0) {
@@ -342,8 +365,26 @@ static BOOL DroverHttpLoopbackHost(NSString *host) {
         [request setValue:value forHTTPHeaderField:name];
     }
     BOOL allowsBody = ![verb isEqualToString:@"GET"] && ![verb isEqualToString:@"HEAD"];
+    if (allowsBody && body.length > DroverHttpMaxBodyBytes) {
+        if (error) {
+            *error = DroverHttpError(2, DroverHttpOpenFailedMessage);
+        }
+        return nil;
+    }
     if (allowsBody && body != nil) {
-        request.HTTPBody = [body dataUsingEncoding:NSUTF8StringEncoding];
+        request.HTTPBody = body;
+    }
+    NSString *declared = [request valueForHTTPHeaderField:@"Content-Length"];
+    if (declared.length > 0) {
+        NSInteger length = declared.integerValue;
+        NSUInteger actual = allowsBody && body != nil ? body.length : 0;
+        if (length < 0 || (NSUInteger)length != actual ||
+            [declared rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location != NSNotFound) {
+            if (error) {
+                *error = DroverHttpError(2, DroverHttpOpenFailedMessage);
+            }
+            return nil;
+        }
     }
     return request;
 }
@@ -352,7 +393,7 @@ static BOOL DroverHttpLoopbackHost(NSString *host) {
                               url:(NSString *)url
                            method:(NSString *)method
                           headers:(NSDictionary<NSString *, NSString *> *)headers
-                             body:(nullable NSString *)body
+                             body:(nullable NSData *)body
                             error:(NSError **)error {
     if (requestId.length == 0) {
         if (error) {

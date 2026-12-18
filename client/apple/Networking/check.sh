@@ -28,6 +28,11 @@ xcrun clang++ -std=c++20 -fobjc-arc -fmodules -framework Foundation \
   -I "$here" -o "$out/DroverHttpCheck"
 "$out/DroverHttpCheck"
 
+xcrun clang++ -std=c++20 -fobjc-arc -fmodules -framework Foundation \
+  "$here/DroverHttp.mm" "$here/tests/DroverHttpOnce.mm" \
+  -I "$here" -o "$out/DroverHttpOnce"
+(cd "$root/client" && node "$here/tests/appleAttachmentLoopback.mjs" "$out/DroverHttpOnce")
+
 compile() {
   local sdk=$1 target=$2
   shift 2
