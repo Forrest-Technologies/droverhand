@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import unicodedata
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -44,6 +44,13 @@ _FORMATS = {
     "opus": "audio/ogg; codecs=opus",
     "pcm": "audio/pcm",
 }
+_DEFAULT_SPEECH_PIECE_UNITS = 4_000
+_SHORT_SPEECH_PIECE_UNITS = 200
+_SHORT_SPEECH_HOST = "api.groq.com"
+_OPENAI_SPEECH_HOST = "api.openai.com"
+_MAX_SPEECH_BYTES = 64 * 1024 * 1024
+_WAV_HEADER_BYTES = 44
+_UNKNOWN_WAV_LENGTH = (2**32 - 1).to_bytes(4, "little")
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,8 +271,10 @@ class VoiceService:
             raise Problem(
                 409, "This speech model lists no voices. Choose a voice in the voice settings."
             )
-        request = SpeechRequest(candidate.model, spoken, output, words)
-        stream = provider.speak(request)
+        pieces = _split_speech(words, _piece_units(candidate))
+        output = _speech_format(output, candidate, len(pieces))
+        media_type = _FORMATS[output]
+        stream = _speech_audio(provider, candidate.model, spoken, output, pieces)
         try:
             first = await anext(stream)
         except StopAsyncIteration as error:
@@ -649,3 +658,160 @@ def _limit(value: str) -> int:
 def _nullable(value: str) -> int | None:
     limit = _limit(value)
     return None if limit == 2_147_483_647 else limit
+
+
+def _piece_units(candidate: Candidate) -> int:
+    return (
+        _SHORT_SPEECH_PIECE_UNITS
+        if _speech_host(candidate) == _SHORT_SPEECH_HOST
+        else _DEFAULT_SPEECH_PIECE_UNITS
+    )
+
+
+def _speech_format(asked: str, candidate: Candidate, pieces: int) -> str:
+    host = _speech_host(candidate)
+    if host == _SHORT_SPEECH_HOST:
+        return "wav"
+    if pieces <= 1:
+        return asked
+    if host == _OPENAI_SPEECH_HOST and asked in {"wav", "pcm"}:
+        return "pcm"
+    return "mp3"
+
+
+def _speech_host(candidate: Candidate) -> str:
+    if candidate.kind == "openai":
+        return _OPENAI_SPEECH_HOST
+    return (urlsplit(candidate.address or "").hostname or "").casefold().rstrip(".")
+
+
+def _split_speech(text: str, max_units: int) -> tuple[str, ...]:
+    if max_units < 2:
+        raise ValueError("A speech piece must hold at least two UTF-16 units.")
+    pieces: list[str] = []
+    rest = text.strip()
+    while _utf16(rest) > max_units:
+        end = _utf16_prefix(rest, max_units)
+        window = rest[:end]
+        cut = _sentence_cut(window)
+        if cut == 0:
+            space = max(window.rfind(" "), window.rfind("\t"))
+            cut = space if space > 0 else end
+        piece = window[:cut].strip()
+        if piece:
+            pieces.append(piece)
+        rest = rest[cut:].lstrip()
+    if rest:
+        pieces.append(rest)
+    return tuple(pieces)
+
+
+def _utf16_prefix(text: str, max_units: int) -> int:
+    used = 0
+    for index, character in enumerate(text):
+        width = 2 if ord(character) > 0xFFFF else 1
+        if used + width > max_units:
+            return index
+        used += width
+    return len(text)
+
+
+def _sentence_cut(window: str) -> int:
+    for index in range(len(window) - 1, 0, -1):
+        character = window[index]
+        if character in "\n。！？":
+            return index + 1
+        if character in ".!?" and (
+            index == len(window) - 1 or window[index + 1].isspace()
+        ):
+            return index + 1
+    return 0
+
+
+async def _speech_audio(
+    provider: SpeechProvider,
+    model: str,
+    voice: str,
+    format_name: str,
+    pieces: tuple[str, ...],
+) -> AsyncGenerator[bytes]:
+    join = _WavJoin() if format_name == "wav" and len(pieces) > 1 else None
+    total = 0
+    for piece in pieces:
+        stream = provider.speak(SpeechRequest(model, voice, format_name, piece))
+        received = False
+        if join is not None:
+            join.start_piece()
+        try:
+            async for chunk in stream:
+                if not chunk:
+                    continue
+                received = True
+                audio = join.take(chunk) if join is not None else chunk
+                if not audio:
+                    continue
+                total += len(audio)
+                if total > _MAX_SPEECH_BYTES:
+                    raise VoiceProviderError("The speech provider returned too much audio.")
+                yield audio
+        finally:
+            await stream.aclose()
+        if not received:
+            raise VoiceProviderError("The speech provider returned no audio.")
+        if join is not None:
+            join.finish_piece()
+
+
+class _WavJoin:
+    def __init__(self) -> None:
+        self._header = bytearray()
+        self._format: bytes | None = None
+        self._declared_samples = 0
+        self._samples = 0
+        self._pieces = 0
+
+    def start_piece(self) -> None:
+        self._pieces += 1
+        self._header.clear()
+        self._declared_samples = 0
+        self._samples = 0
+
+    def take(self, chunk: bytes) -> bytes:
+        if len(self._header) == _WAV_HEADER_BYTES:
+            self._samples += len(chunk)
+            return chunk
+        needed = _WAV_HEADER_BYTES - len(self._header)
+        self._header.extend(chunk[:needed])
+        samples = chunk[needed:]
+        if len(self._header) < _WAV_HEADER_BYTES:
+            return b""
+        self._validate_header()
+        self._samples += len(samples)
+        if self._pieces > 1:
+            return samples
+        header = bytearray(self._header)
+        header[4:8] = _UNKNOWN_WAV_LENGTH
+        header[40:44] = _UNKNOWN_WAV_LENGTH
+        return bytes(header) + samples
+
+    def finish_piece(self) -> None:
+        if len(self._header) != _WAV_HEADER_BYTES:
+            raise VoiceProviderError("The speech provider returned an invalid WAV file.")
+        if self._declared_samples not in {self._samples, 2**32 - 1}:
+            raise VoiceProviderError("The speech provider returned an invalid WAV file.")
+
+    def _validate_header(self) -> None:
+        header = self._header
+        if (
+            header[:4] != b"RIFF"
+            or header[8:16] != b"WAVEfmt "
+            or int.from_bytes(header[16:20], "little") != 16
+            or header[36:40] != b"data"
+        ):
+            raise VoiceProviderError("The speech provider returned an invalid WAV file.")
+        format_bytes = bytes(header[8:36])
+        if self._format is None:
+            self._format = format_bytes
+        elif format_bytes != self._format:
+            raise VoiceProviderError("The speech provider changed WAV format between pieces.")
+        self._declared_samples = int.from_bytes(header[40:44], "little")
