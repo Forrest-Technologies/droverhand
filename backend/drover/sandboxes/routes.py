@@ -52,16 +52,12 @@ def sandbox_routes(
         del bot_id
         await member_runtime(request, space_id)
         capabilities = provider.capabilities if provider else None
-        networks = (
-            [
-                network
-                for network in ("off", "allowlist", "open")
-                if network in capabilities.networks
-                and (network != "open" or policy.enabled("AllowOpenSandboxNetwork"))
-            ]
-            if capabilities
-            else []
-        )
+        networks = [
+            network
+            for network in ("off", "allowlist", "open")
+            if (capabilities is None or network in capabilities.networks)
+            and (network != "open" or policy.enabled("AllowOpenSandboxNetwork"))
+        ]
         max_cpu = _limit_or_none(policy.values["MaxSandboxCpu"])
         max_memory = _limit_or_none(policy.values["MaxSandboxMemoryMb"])
         sizes = []
@@ -92,7 +88,8 @@ def sandbox_routes(
             "openNetwork": "open" in networks,
             "maxIdleMinutes": int(policy.values["MaxSandboxIdleMinutes"]),
             "desktop": bool(
-                capabilities and capabilities.desktop and policy.enabled("AllowDesktopSandboxes")
+                (capabilities is None or capabilities.desktop)
+                and policy.enabled("AllowDesktopSandboxes")
             ),
             "networks": networks,
             "pauseKeepsProcesses": (capabilities.pause_keeps_processes if capabilities else True),

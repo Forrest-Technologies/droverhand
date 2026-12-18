@@ -99,7 +99,7 @@ class RunLimitsBody(WireModel):
     maxSteps: int | None = None
     maxTokens: int | None = None
     maxDelegations: int | None = None
-    maxJudgedChecks: int | None = None
+    maxJudgedChecks: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class VoiceChoiceBody(WireModel):
@@ -130,7 +130,7 @@ class BotSummary(BotFields):
 
 
 class BotDetail(BotFields):
-    simliFaceId: WireUuid | None = None
+    simliFaceId: WireUuid | None = Field(default=None, exclude_if=lambda value: value is None)
     talkingAvatarId: str | None = None
     descriptionForBots: str
     modelSettings: ModelSettingsBody

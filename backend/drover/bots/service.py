@@ -1207,6 +1207,7 @@ class Bots:
               LEFT JOIN tool_grants g ON g.tool_id=t.id AND g.bot_id=$1
               LEFT JOIN tool_connections c ON c.id=t.tool_connection_id
              WHERE ($2::uuid[] IS NULL OR t.id=ANY($2::uuid[]))
+               AND NOT (t.source_kind='builtin' AND t.name='local.pilot')
              ORDER BY t.source_kind, t.name, t.id
             """,
             bot_id,

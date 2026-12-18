@@ -64,9 +64,7 @@ def verify(response: httpx.Response) -> None:
         if method != req.method or not pattern.fullmatch(req.url.path.rstrip("/")):
             continue
         OBSERVED.setdefault((method, contract["path"]), set()).add(response.status_code)
-        if not response.is_success or not response.headers.get("content-type", "").startswith(
-            "application/json"
-        ):
+        if not response.is_success:
             return
         if (
             contract["request"]
@@ -83,6 +81,8 @@ def verify(response: httpx.Response) -> None:
         assert not codes or response.status_code in codes, (
             f"{contract['name']} expected {codes} got {response.status_code}"
         )
+        if not response.headers.get("content-type", "").startswith("application/json"):
+            return
         for result in contract["responses"]:
             if result["statusCode"] == response.status_code and result["schema"]:
                 schema = SCHEMAS[result["schema"]]

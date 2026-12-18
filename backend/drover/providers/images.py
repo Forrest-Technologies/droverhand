@@ -9,10 +9,10 @@ from drover.providers import ProviderConfig, ProviderError
 from drover.providers.transport import SecureTransport
 
 PROVIDERS = {
-    "openai": "OpenAI",
-    "openai_compatible": "OpenAI compatible",
-    "gemini": "Google Gemini",
     "venice": "Venice",
+    "openai": "OpenAI",
+    "gemini": "Google Gemini",
+    "openai_compatible": "Compatible endpoint",
 }
 _FIXED = {
     "openai": "https://api.openai.com/v1",

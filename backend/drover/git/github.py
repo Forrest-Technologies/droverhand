@@ -62,7 +62,8 @@ class GitHubHost:
         self.setup_problem = (
             None
             if self._settings.client_id and self._settings.private_key and self._settings.app_slug
-            else "This server has no GitHub app yet. Its operator configures the app before device sign-in."
+            else "This server has no GitHub app yet. Its operator registers one "
+            "and sets its client id and private key, as the self-hosting guide describes."
         )
         self.install_address = (
             urljoin(

@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
 
 from drover.memory.contracts import PlanEntryBody
 
@@ -18,6 +18,7 @@ def _datetime(value: object) -> object:
     return datetime.fromisoformat(value) if isinstance(value, str) else value
 
 
+WireCost = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 WireUuid = Annotated[UUID, BeforeValidator(_uuid)]
 WireDatetime = Annotated[datetime, BeforeValidator(_datetime)]
 
@@ -190,7 +191,7 @@ class QuietHoursBody(WireModel):
 
 
 class DailyBudgetBody(WireModel):
-    cost: Decimal | None = None
+    cost: WireCost | None = None
     tokens: int | None = None
 
 
@@ -201,7 +202,7 @@ class InitiativeKindsBody(WireModel):
 
 
 class InitiativeSpendBody(WireModel):
-    cost: Decimal | None
+    cost: WireCost | None
     currency: str
     inputTokens: int
     outputTokens: int

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -17,12 +19,16 @@ from drover.accounts.credentials import Identity
 from drover.accounts.routes import Authentication
 from drover.bots import bot_routes
 from drover.bots.contracts import CreateBotRequest, ToolGrantChange
+from drover.bots.looks import look_routes
 from drover.bots.service import Access, BotProblem, Bots
 from drover.catalog import builtins
 from drover.data import DatabasePool
+from drover.files.settings import FileSettings
 from drover.http import Boundary, Problem, problem_reply
-from drover.policy import Policy
+from drover.policy import DEFAULT, Policy
+from drover.sandboxes.routes import sandbox_routes
 from drover.schedules import schedule_routes
+from drover.vault import Vault
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,13 +331,19 @@ async def test_duplicate_move_and_remove_preserve_tree_invariants(
 
 
 async def test_production_http_bot_editor_routes_match_contracts(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, tmp_path: Path
 ) -> None:
     seed = await _seed(database)
     owner = Identity(seed.owner_id, uuid4(), "owner-stamp")
     member = Identity(seed.member_id, uuid4(), "member-stamp")
     root = f"/api/spaces/{seed.space_id}/bots"
-    owner_transport = httpx.ASGITransport(app=_app(app_pool, owner))
+    app = _app(app_pool, owner)
+    auth = FixedAuthentication(owner)
+    app.include_router(
+        sandbox_routes(auth, app_pool, Vault([secrets.token_bytes(32)]), None, DEFAULT)
+    )
+    app.include_router(look_routes(auth, app_pool, FileSettings(tmp_path), DEFAULT, None))
+    owner_transport = httpx.ASGITransport(app=app)
     member_transport = httpx.ASGITransport(app=_app(app_pool, member))
     async with (
         httpx.AsyncClient(transport=owner_transport, base_url="https://test") as owner_client,
@@ -366,6 +378,19 @@ async def test_production_http_bot_editor_routes_match_contracts(
         assert visible.status_code == 200
         assert definition_for_member.status_code == 403
         assert definition.status_code == 200
+        assert "simliFaceId" not in definition.json()
+        assert "maxJudgedChecks" not in definition.json()["runLimits"]
+        options = await owner_client.get(f"{root}/{bot_id}/sandbox/options")
+        assert options.json()["networks"] == ["off", "allowlist", "open"]
+        assert options.json()["desktop"] and not options.json()["available"]
+        looks = await owner_client.get(f"{root}/{bot_id}/look/options")
+        assert [item["displayName"] for item in looks.json()["providers"]] == [
+            "Venice",
+            "OpenAI",
+            "Google Gemini",
+            "Compatible endpoint",
+            "xAI",
+        ]
         assert changed.status_code == 200
         assert changed.json()["name"] == "Editor renamed"
         assert changed.json()["descriptionForBots"] == "Coordinates work."
@@ -432,6 +457,7 @@ async def test_production_http_bot_editor_routes_match_contracts(
             f"{root}/{bot_id}/initiative", json={**initiative_body, "level": "invalid"}
         )
         assert initiative.status_code == 200
+        assert initiative.json()["spend"]["cost"] == 0
         assert initiative_set.status_code == 200
         assert initiative_set.json()["level"] == "draft"
         assert initiative_paused.status_code == 200
