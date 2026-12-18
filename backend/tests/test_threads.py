@@ -571,3 +571,56 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
             assert not await database.fetchval(
                 "SELECT true FROM messages WHERE parts::text LIKE '%content after revocation%'"
             )
+
+
+async def test_attention_tracks_open_approvals_and_preserves_seen_failure(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from test_connectors_postgres import _seed
+
+    from drover.threads.service import Threads
+
+    seed = await _seed(database)
+    threads = Threads(app_pool, seed.space, seed.owner)
+    await database.execute(
+        "UPDATE runs SET status_reason='awaiting_approval' WHERE id=$1", seed.run
+    )
+    assert (await threads.list_threads(seed.thread))[0]["attention"] == {
+        "waitingForYou": True,
+        "failed": False,
+        "hasNew": False,
+        "lastFailure": None,
+    }
+    await database.execute(
+        "UPDATE tool_calls SET status='completed',finished_at=now() WHERE id=$1", seed.call
+    )
+    assert (await threads.list_threads(seed.thread))[0]["attention"] == {
+        "waitingForYou": False,
+        "failed": False,
+        "hasNew": False,
+        "lastFailure": None,
+    }
+    await database.execute(
+        """UPDATE runs SET status='failed',status_reason='token_limit',finished_at=now(),
+        error='{"code":"token_limit","message":"Budget","limit":{"kind":"tokens","used":120,"cap":100}}'
+        WHERE id=$1""",
+        seed.run,
+    )
+    failure = {
+        "runId": seed.run,
+        "reported": "token_limit: Budget",
+        "cause": "budget_reached",
+        "limit": {"kind": "tokens", "used": 120, "cap": 100},
+    }
+    for seen in (False, True):
+        if seen:
+            await threads.seen(seed.thread)
+        item = (await threads.list_threads(seed.thread))[0]
+        assert item["attention"] == {
+            "waitingForYou": False,
+            "failed": not seen,
+            "hasNew": False,
+            "lastFailure": failure,
+        }
+        assert item["lastRunTiming"] is not None
+        assert (await threads.list_threads())[0]["lastRunTiming"] is None

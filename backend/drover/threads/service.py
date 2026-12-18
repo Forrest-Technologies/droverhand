@@ -22,18 +22,23 @@ from drover.timestamps import format_offset
 _FIELDS = """
 SELECT t.*, active.id active_id, recent.id finished_id, recent.status finished_status,
        recent.started_at, recent.finished_at, mine.status mine_status, mine.finished_at mine_finished,
-       mine.error mine_error, seen.seen_at,
-       EXISTS(SELECT 1 FROM messages m JOIN runs r ON m.run_id=r.id
+       mine.id mine_id, mine.error mine_error, seen.seen_at,
+       mine.status='waiting' AND (mine.status_reason IS DISTINCT FROM 'awaiting_approval'
+         OR EXISTS(SELECT 1 FROM runs child JOIN tool_calls c ON c.run_id=child.id
+            WHERE child.root_run_id=mine.id AND c.status='pending_approval')) awaiting,
+       EXISTS(SELECT 1 FROM messages m LEFT JOIN runs r ON m.run_id=r.id
               WHERE m.thread_id=t.id AND m.shelved_at IS NULL AND m.role='assistant'
               AND m.position>coalesce(seen.seen_through_position,0)
-              AND r.principal_user_id=sys.current_user_id()) has_new
+              AND ((r.principal_user_id=sys.current_user_id() AND r.parent_run_id IS NULL)
+                   OR (m.run_id IS NULL AND m.author_bot_id<>t.bot_id)
+                   OR m.mark='initiative')) has_new
 FROM threads t
 LEFT JOIN thread_reads seen ON seen.thread_id=t.id AND seen.audience_user_id=sys.current_user_id()
-LEFT JOIN LATERAL (SELECT id FROM runs WHERE thread_id=t.id AND status IN
-                    ('queued','running','waiting') LIMIT 1) active ON true
-LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND id=root_run_id
-                    AND finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 1) recent ON true
-LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND id=root_run_id
+LEFT JOIN LATERAL (SELECT id FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL AND status IN
+                    ('queued','running','waiting') ORDER BY id LIMIT 1) active ON true
+LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
+                    AND bot_id=t.bot_id AND active.id IS NULL AND $1::uuid IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 1) recent ON true
+LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
                     AND principal_user_id=sys.current_user_id() ORDER BY id DESC LIMIT 1) mine ON true
 WHERE ($1::uuid IS NULL OR t.id=$1) AND ($2::uuid IS NULL OR t.bot_id=$2)
   AND ($1 IS NOT NULL OR t.archived_at IS NULL)
@@ -43,9 +48,40 @@ ORDER BY t.last_activity_at DESC,t.id DESC LIMIT 200
 """
 
 
-def summary(row: asyncpg.Record, *, created: bool = False) -> dict[str, object]:
+_CAUSES = {
+    "unreachable": "model_unreachable",
+    "invalid_key": "model_unreachable",
+    "model_unavailable": "model_unreachable",
+    "rejected": "model_refused",
+    "retry_later": "model_busy",
+    "out_of_credit": "model_out_of_credit",
+    "step_limit": "budget_reached",
+    "token_limit": "budget_reached",
+    "unmetered_call_limit": "budget_reached",
+    "unmetered_limit": "budget_reached",
+    "stopped_by_rule": "stopped_by_rule",
+    "blocked_by_rule": "stopped_by_rule",
+    "lease_lost": "server_restarted",
+}
+
+
+def _failure(row: asyncpg.Record) -> dict[str, object]:
+    error = json.loads(row["mine_error"] or "null") or {}
+    code = error.get("code", "")
+    limit = error.get("limit")
+    return {
+        "runId": row["mine_id"],
+        "cause": _CAUSES.get(code, "unknown"),
+        "reported": f"{code}: {error.get('message', '')}" if error else "",
+        "limit": {key: limit[key] for key in ("kind", "used", "cap")} if limit else None,
+    }
+
+
+def summary(
+    row: asyncpg.Record, *, created: bool = False, detail: bool = False
+) -> dict[str, object]:
     timing = None
-    if row["finished_id"]:
+    if detail and row["finished_id"]:
         timing = {
             "runId": row["finished_id"],
             "status": row["finished_status"],
@@ -67,10 +103,10 @@ def summary(row: asyncpg.Record, *, created: bool = False) -> dict[str, object]:
         "attention": None
         if created
         else {
-            "waitingForYou": row["mine_status"] == "waiting",
+            "waitingForYou": bool(row["awaiting"]),
             "failed": failed and (not row["seen_at"] or row["seen_at"] < row["mine_finished"]),
             "hasNew": row["has_new"],
-            "lastFailure": None,
+            "lastFailure": _failure(row) if failed else None,
         },
     }
 
@@ -319,7 +355,7 @@ class Threads:
             ):
                 raise Problem(404)
             rows = await work.connection.fetch(_FIELDS, thread, bot, project)
-            return [summary(row) for row in rows]
+            return [summary(row, detail=thread is not None) for row in rows]
 
     async def create(
         self, bot: UUID, *, main: bool, title: str | None = None, project: UUID | None = None
@@ -360,7 +396,7 @@ class Threads:
             if not row:
                 raise Problem(404)
             await work.commit()
-            return summary(row, created=not main)
+            return summary(row, created=not main, detail=main)
 
     async def messages(self, thread: UUID) -> list[dict[str, object]]:
         messages, _ = await self._window(thread)

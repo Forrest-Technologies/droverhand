@@ -48,6 +48,13 @@ checks missing-resource responses on both servers. Generated identities and
 creation times differ across creations. The fixture compares stored timestamps
 on the same row and checks the remaining fields across creations.
 
+The thread fixture reopens a main thread on the other server and verifies
+side chats before, during and after project assignment. It compares account,
+bot and project lists, individual conversations, empty message history,
+tool events and summary responses. A synthetic failed run verifies that marking
+a thread seen clears the failure indicator while retaining the cause and limit.
+A wait without a pending approval must not prompt the person to act.
+
 This fixture covers one owner and one bot. It excludes streaming, provider
 calls, and latency. The default suite separately checks successful HTTP
 exchanges against the exported contracts. Its coverage report counts route

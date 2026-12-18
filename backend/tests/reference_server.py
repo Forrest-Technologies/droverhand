@@ -291,6 +291,7 @@ async def test_reference_contracts(
             dotnet.headers.update(cookies(dotnet))
             await compare_writes(dotnet, py, f"/api/spaces/{space}", str(bot))
             await compare_projects(dotnet, py, f"/api/spaces/{space}/projects", str(bot))
+            await compare_attention(database, dotnet, py, f"/api/spaces/{space}", str(bot))
 
 
 def same_response(first: httpx.Response, second: httpx.Response, status: int) -> bool:
@@ -476,3 +477,38 @@ async def compare_thread(
     assert (await reader.put(thread + "/seen")).status_code == 204
     assert (await reader.delete(thread)).status_code == 204
     assert (await writer.get(thread)).status_code == 404
+
+
+async def compare_attention(
+    database: asyncpg.Connection[asyncpg.Record],
+    dotnet: httpx.AsyncClient,
+    py: httpx.AsyncClient,
+    space: str,
+    bot: str,
+) -> None:
+    thread = await database.fetchval("SELECT id FROM threads WHERE is_main")
+    target = f"{space}/threads/{thread}"
+    run = uuid4()
+    await database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,
+            root_run_id,depth,status,status_reason,tainted,attempt,last_event_seq,started_at,finished_at,error)
+            SELECT $1,space_id,id,bot_id,owner_user_id,'message',$1,0,'failed','token_limit',false,1,0,
+                now()-interval '2 seconds',now(),
+                '{"code":"token_limit","message":"Test budget","limit":{"kind":"tokens","used":101,"cap":100}}'
+            FROM threads WHERE id=$2""",
+        run,
+        thread,
+    )
+    for seen in (False, True):
+        if seen:
+            assert (await py.put(target + "/seen")).status_code == 204
+        for path in (target, space + "/threads", space + "/bots/" + bot + "/threads"):
+            a, b = await dotnet.get(path), await py.get(path)
+            assert same_response(a, b, 200), ("attention", seen, path == target)
+        assert (await dotnet.get(target)).json()["attention"]["failed"] is not seen
+    await database.execute(
+        """UPDATE runs SET status='waiting',status_reason='awaiting_approval',
+        error=NULL,finished_at=NULL WHERE id=$1""",
+        run,
+    )
+    assert same_response(await dotnet.get(target), await py.get(target), 200)
