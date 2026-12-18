@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -12,7 +13,16 @@ from drover.accounts.credentials import Tickets
 from drover.app import create_app
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import DEFAULT
-from drover.rules import RuleBody, RuleCondition, RuleRuntime, RuleStore, RuleToolHandlers
+from drover.rules import (
+    RuleBody,
+    RuleCondition,
+    RuleRuntime,
+    RuleStore,
+    RuleSuggestions,
+    RuleToolHandlers,
+    SuggestionAssessment,
+    SuggestionPrompt,
+)
 
 
 async def _seed(database: asyncpg.Connection[Any]) -> tuple[UUID, UUID, UUID, UUID]:
@@ -164,3 +174,108 @@ async def test_space_and_bot_rules_through_production_boundary(
         assert (
             await admin.post(f"{base}/rule-suggestions/{uuid4()}/answer", json={"answer": "yes"})
         ).status_code == 404
+
+
+async def test_suggestion_generation_projection_and_answers_stay_private(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, member, space, bot = await seed_space(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets)
+    captured: list[SuggestionPrompt] = []
+
+    async def judge(prompt: SuggestionPrompt) -> SuggestionAssessment:
+        captured.append(prompt)
+        return SuggestionAssessment(
+            standing=0.89 if len(captured) == 1 else 0.99,
+            sentence="s2",
+            sentence_probability=0.95,
+            self_contained=0.95,
+            covered=0.01,
+            checkpoint="before_tool",
+            checkpoint_probability=0.99,
+            effect="ask",
+            effect_probability=0.99,
+            tool_scope="changes",
+            tool_scope_probability=0.99,
+        )
+
+    base = f"/api/spaces/{space}"
+    async with (
+        await _client(app, tickets, owner) as admin,
+        await _client(app, tickets, member) as other,
+    ):
+        thread = (await admin.put(f"{base}/bots/{bot}/main-thread")).json()["id"]
+        secret = "sk-" + "A" * 24
+        sent = await admin.post(
+            f"{base}/threads/{thread}/messages",
+            json={"text": f"Token {secret} must stay private. Always ask me before sending email."},
+        )
+        message = UUID(sent.json()["message"]["id"])
+        run = UUID(sent.json()["run"]["id"])
+        parts = [
+            {
+                "type": "text",
+                "text": f"Token {secret} must stay private. Always ask me before sending email.",
+            },
+            {
+                "type": "tool_result",
+                "tool_call_id": str(uuid4()),
+                "tool_name": "private.lookup",
+                "result": {"value": "private-tool-value"},
+            },
+        ]
+        await database.execute(
+            "UPDATE messages SET parts=$2::jsonb WHERE id=$1", message, json.dumps(parts)
+        )
+        await database.execute(
+            "UPDATE threads SET audience_user_id=$2 WHERE id=$1", UUID(thread), UUID(int=0)
+        )
+
+        suggestions = RuleSuggestions(app_pool, DEFAULT, None, judge)
+        assert await suggestions.screen_run(space, owner.user_id, run) is None
+        assert not await database.fetchval("SELECT EXISTS(SELECT 1 FROM rule_suggestions)")
+        suggestion = await suggestions.screen_run(space, owner.user_id, run)
+        assert suggestion is not None
+        assert len(captured) == 2
+        assert secret not in captured[0].message
+        assert "[redacted]" in captured[0].message
+        assert "private-tool-value" not in captured[0].message
+        assert captured[0].sentences[1] == "Always ask me before sending email."
+        event = await database.fetchrow(
+            "SELECT type,data FROM run_events WHERE root_run_id=$1 AND type='rule.suggested'",
+            run,
+        )
+        assert event is not None and event["type"] == "rule.suggested"
+        assert str(suggestion) in str(event["data"])
+
+        owner_messages = await admin.get(f"{base}/threads/{thread}/messages")
+        member_messages = await other.get(f"{base}/threads/{thread}/messages")
+        assert owner_messages.status_code == member_messages.status_code == 200
+        assert owner_messages.json()[0]["suggestion"]["id"] == str(suggestion)
+        assert member_messages.json()[0]["suggestion"] is None
+
+        answer = f"{base}/rule-suggestions/{suggestion}/answer"
+        assert (await other.post(answer, json={"answer": "yes"})).status_code == 404
+        declined = await admin.post(answer, json={"answer": "no"})
+        assert declined.status_code == 200
+        assert declined.json()["status"] == "declined"
+        repeated = await admin.post(answer, json={"answer": "no"})
+        assert repeated.status_code == 409
+        added = await admin.post(answer, json={"answer": "yes", "allBots": True})
+        assert added.status_code == 200
+        assert added.json()["status"] == "added"
+        assert added.json()["allBots"] is True
+        rule = await database.fetchrow(
+            "SELECT bot_id,conditions FROM bot_rules WHERE id=$1", UUID(added.json()["ruleId"])
+        )
+        assert rule is not None and rule["bot_id"] is None
+        assert "Always ask me before sending email." in str(rule["conditions"])
+        audit = await database.fetchrow(
+            """SELECT action,target_kind,target_id,data FROM audit_log
+                 WHERE target_id=$1 AND action='space_rule.added'""",
+            space,
+        )
+        assert audit is not None and audit["action"] == "space_rule.added"
+        assert audit["target_kind"] == "space"
+        assert str(suggestion) in str(audit["data"])

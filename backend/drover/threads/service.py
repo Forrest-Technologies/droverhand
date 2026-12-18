@@ -11,6 +11,7 @@ from drover.files import FileSettings, attach_message_files
 from drover.files.service import FileAttachmentError
 from drover.http import Problem
 from drover.ids import uuid7
+from drover.rules.suggestions import briefs as suggestion_briefs
 from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import publish_user_signal
@@ -449,11 +450,13 @@ class Threads:
             versions = {s["parent_id"]: s["versions"] for s in siblings}
             from drover.threads.outreach import attach
 
+            suggestions = await suggestion_briefs(work, [row["id"] for row in rows], self.user)
             rendered = [
                 message_view(r)
                 | {
                     "reactions": counts.get(r["id"]),
                     "versions": versions.get(r["parent_id"]) if r["position"] is not None else None,
+                    "suggestion": suggestions.get(r["id"]),
                 }
                 for r in rows
             ]

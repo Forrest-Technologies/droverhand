@@ -18,9 +18,11 @@ from drover.decisions.judge import judgments
 from drover.decisions.judge import read_sentence as translate
 from drover.decisions.service import Decisions
 from drover.http import Problem
+from drover.ids import uuid7
 from drover.policy import Policy
 from drover.rules.runtime import RuleSet
 from drover.rules.store import RuleProblem, RuleStore, validate
+from drover.rules.suggestions import suggestion_view
 from drover.rules.types import (
     Checkpoint,
     Effect,
@@ -331,7 +333,10 @@ def rule_routes(
         )
         if draft is None:
             draft = default_draft(sentence)
-            return {"draft": draft.model_dump(by_alias=True), "note": "The reading could not be made."}
+            return {
+                "draft": draft.model_dump(by_alias=True),
+                "note": "The reading could not be made.",
+            }
         return {"draft": draft.model_dump(by_alias=True), "note": None}
 
     @router.post("/rule-suggestions/{suggestion_id}/answer")
@@ -360,12 +365,12 @@ def rule_routes(
             status = cast(str, row["status"])
             if status == "added":
                 if answer == "yes":
-                    return _suggestion_view(row)
+                    return suggestion_view(row)
                 raise Problem(409, "This suggestion was already added.")
             if status == "declined" and answer == "no":
                 raise Problem(409, "This suggestion was already declined.")
             if status == "closed":
-                raise Problem(409, "This suggestion can no longer be added.")
+                raise Problem(409, _closed_suggestion_problem(row["closed_reason"]))
             bot_active = await work.connection.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1 AND status<>'removed')",
                 row["bot_id"],
@@ -387,7 +392,7 @@ def rule_routes(
                     closed_reason,
                 )
                 await work.commit()
-                raise Problem(409, "This suggestion can no longer be added.")
+                raise Problem(409, _closed_suggestion_problem(closed_reason))
             if answer == "no":
                 updated = await work.connection.fetchrow(
                     """UPDATE rule_suggestions SET status='declined',decided_at=now()
@@ -397,22 +402,37 @@ def rule_routes(
                 await work.commit()
                 if updated is None:
                     raise RuntimeError("The answered rule suggestion disappeared.")
-                return _suggestion_view(updated)
+                return suggestion_view(updated)
             conditions = []
             if row["checkpoint"] == "before_tool" and row["tool_scope"] == "changes":
                 conditions.append(RuleCondition(kind="tool_kind", toolKinds=["write", "critical"]))
             conditions.append(RuleCondition(kind="judged", statement=cast(str, row["statement"])))
-            rule_id = await store.save(
-                work,
-                bot_id=None if body.allBots else cast(UUID, row["bot_id"]),
-                body=RuleBody(
-                    name=_rule_name(cast(str, row["statement"])),
-                    enabled=True,
-                    checkpoint=cast(Checkpoint, row["checkpoint"]),
-                    effect=cast(Effect, row["effect"]),
-                    conditions=conditions,
-                ),
-                actor_user_id=identity.user_id,
+            try:
+                rule_id = await store.save(
+                    work,
+                    bot_id=None if body.allBots else cast(UUID, row["bot_id"]),
+                    body=RuleBody(
+                        name=_rule_name(cast(str, row["statement"])),
+                        enabled=True,
+                        checkpoint=cast(Checkpoint, row["checkpoint"]),
+                        effect=cast(Effect, row["effect"]),
+                        conditions=conditions,
+                    ),
+                    actor_user_id=identity.user_id,
+                )
+            except RuleProblem as failure:
+                raise Problem(409, str(failure)) from failure
+            await work.connection.execute(
+                """INSERT INTO audit_log
+                   (id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+                   VALUES($1,$2,'user',$3,$4,$5,$6,$7::jsonb)""",
+                uuid7(),
+                space_id,
+                identity.user_id,
+                "space_rule.added" if body.allBots else "rule.added",
+                "space" if body.allBots else "bot",
+                space_id if body.allBots else row["bot_id"],
+                json.dumps({"rule_id": str(rule_id), "suggestion_id": str(suggestion_id)}),
             )
             updated = await work.connection.fetchrow(
                 """UPDATE rule_suggestions
@@ -425,7 +445,7 @@ def rule_routes(
             await work.commit()
             if updated is None:
                 raise RuntimeError("The answered rule suggestion disappeared.")
-            return _suggestion_view(updated)
+            return suggestion_view(updated)
 
     return router
 
@@ -507,32 +527,15 @@ def _rule_name(statement: str) -> str:
     return f"{statement[:97].rstrip()}..."
 
 
-def _suggestion_view(row: asyncpg.Record) -> dict[str, object]:
-    checkpoint = cast(str, row["checkpoint"])
-    effect = cast(str, row["effect"])
-    scope = cast(str | None, row["tool_scope"])
-    when = (
-        "Before every tool."
-        if checkpoint == "before_tool" and scope == "all"
-        else "Before a tool that changes something."
-        if checkpoint == "before_tool"
-        else "Before the bot replies."
-    )
-    then = (
-        "Asks you."
-        if effect == "ask"
-        else "Holds the bot to it."
-        if effect == "block"
-        else "Stops the run."
-    )
+def _closed_suggestion_problem(reason: object) -> str:
+    key = reason if isinstance(reason, str) else ""
     return {
-        "id": row["id"],
-        "messageId": row["message_id"],
-        "botId": row["bot_id"],
-        "sentence": row["statement"],
-        "whatItDoes": f"{when} {then}",
-        "status": row["status"],
-        "ruleId": row["rule_id"],
-        "closedReason": row["closed_reason"],
-        "allBots": row["for_all_bots"],
-    }
+        "bot_removed": "The bot is gone, so the rule was not added.",
+        "no_longer_editor": (
+            "Only an owner or an admin of the space can change what this bot may do."
+        ),
+        "judged_rules_off": (
+            "Rules written as a sentence are turned off on this server "
+            "(deployment rule AllowJudgedRules)."
+        ),
+    }.get(key, "This suggestion can no longer be added.")

@@ -8,6 +8,7 @@ from drover.policy import DEFAULT, Policy
 from drover.rules import Rule, RuleBody, RuleCondition, RuleSubject
 from drover.rules.evaluator import evaluate
 from drover.rules.store import RuleProblem, validate
+from drover.rules.suggestions import split_sentences
 
 
 def _rule(*, effect: str = "block", conditions: tuple[RuleCondition, ...]) -> Rule:
@@ -91,3 +92,11 @@ def test_validation_rejects_unsafe_and_unscoped_rules() -> None:
             ),
             DEFAULT,
         )
+
+
+def test_suggestion_sentences_are_bounded_deduplicated_and_strip_list_markers() -> None:
+    sentences = split_sentences(
+        "1. Always ask first.\n- Never publish secrets.\nAlways ask first.\n" + "x" * 201
+    )
+    assert sentences == ["Always ask first.", "Never publish secrets."]
+    assert len(split_sentences("\n".join(f"{index}. Rule {index}" for index in range(30)))) == 20

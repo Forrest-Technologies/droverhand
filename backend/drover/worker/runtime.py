@@ -28,6 +28,7 @@ from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
 from drover.push.jobs import PushQueue
 from drover.rules.runtime import RuleRuntime
+from drover.rules.suggestions import RuleSuggestions
 from drover.sandboxes import SandboxBroker
 from drover.signins import load_signed_in_provider
 from drover.vault import Vault
@@ -47,11 +48,13 @@ class Runtime:
         self.policy = policy
         self.sandbox: SandboxBroker | None = None
         self.memory: MemoryFeed | None = None
+        self.suggestions = RuleSuggestions(pool, policy, vault)
 
     async def _run_child(self, claim: Claim) -> None:
         await Runner(self.pool, self.execute, self.policy, sandbox=self.sandbox).run(claim)
 
     async def execute(self, claim: Claim) -> AsyncIterator[AgentEvent]:
+        self.suggestions.screen_later(claim.space, claim.user, claim.run)
         service = Decisions(self.pool, self.policy, self.vault, claim.space, claim.user)
         governor = Governor(
             self.pool, claim, self.policy, service, self._run_child, sandbox=self.sandbox
