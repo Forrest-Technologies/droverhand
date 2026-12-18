@@ -30,13 +30,68 @@ from drover.voice.protocols import (
     CellularOffer,
     LiveCallInput,
     LiveCallOutput,
+    VoiceOption,
 )
+from drover.voice.providers import VoiceProviderError
 
 _MAX_PROVIDER_EVENT = 4 * 1024 * 1024
 _MAX_AUDIO_FRAME = 256 * 1024
 _CELLULAR_FRAME_BYTES = 960
 _MAX_TRANSCRIPT = 200_000
 _DEFAULT_VOICE = "alloy"
+_GEMINI_VOICES = ("Kore", "Aoede", "Charon", "Fenrir", "Puck")
+_OPENAI_REALTIME_VOICES = (
+    "marin",
+    "cedar",
+    "alloy",
+    "ash",
+    "ballad",
+    "coral",
+    "echo",
+    "sage",
+    "shimmer",
+    "verse",
+)
+_OPENAI_LIVE_VOICES = (
+    "marin",
+    "cedar",
+    "alloy",
+    "ash",
+    "ballad",
+    "beacon",
+    "bossa",
+    "brise",
+    "calandria",
+    "cinder",
+    "compas",
+    "coral",
+    "delta",
+    "destello",
+    "echo",
+    "flitz",
+    "gleam",
+    "halo",
+    "harema",
+    "hornero",
+    "juni",
+    "luciernaga",
+    "meridian",
+    "nira",
+    "noeul",
+    "nuri",
+    "pearl",
+    "quartz",
+    "ripple",
+    "sage",
+    "shida",
+    "shimmer",
+    "sillage",
+    "stone",
+    "tempo",
+    "verse",
+    "vesper",
+    "willow",
+)
 _CALL_INSTRUCTIONS = (
     "You are speaking for the configured bot in a live voice conversation. "
     "Answer in short plain sentences. Do not use lists, tables, code, or links unless asked."
@@ -182,6 +237,48 @@ class RealtimeResolver:
             max_seconds=seconds,
         )
 
+    async def sample(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        model: str,
+        voice: str | None,
+    ) -> RealtimePlan:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            selected = next(
+                (
+                    candidate
+                    for candidate in await _candidates(work.connection)
+                    if candidate[0]["id"] == connection_id and candidate[1] == model
+                ),
+                None,
+            )
+            if selected is None:
+                raise RealtimeUnavailable(
+                    "That model is no longer marked for live voice in this space."
+                )
+            connection, _ = selected
+            config = await provider_config(
+                work,
+                space,
+                connection,
+                self._vault,
+                model,
+                self._policy,
+            )
+        choices = _live_voices(config.kind, model)
+        chosen = voice or (choices[0].id if choices else None)
+        if chosen is None:
+            raise RealtimeUnavailable("This live model lists no voices. Choose a voice first.")
+        return RealtimePlan(
+            config,
+            model,
+            chosen,
+            "Read the requested voice sample once in English.",
+            max_seconds=20,
+        )
+
 
 class RealtimeCallProvider:
     def __init__(
@@ -191,6 +288,35 @@ class RealtimeCallProvider:
     ) -> None:
         self._resolver = resolver
         self._wire = wire or open_realtime_wire
+
+    def voices(self, kind: str, model: str) -> tuple[VoiceOption, ...]:
+        return _live_voices(kind, model)
+
+    async def sample(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+        model: str,
+        voice: str | None,
+    ) -> bytes:
+        try:
+            plan = await self._resolver.sample(space_id, user_id, connection_id, model, voice)
+            return await _sample(plan, self._wire)
+        except TimeoutError as error:
+            raise VoiceProviderError(
+                "The live voice took too long to play a sample. Try again."
+            ) from error
+        except VoiceProviderError:
+            raise
+        except (
+            RealtimeUnavailable,
+            ProviderError,
+            ValueError,
+            OSError,
+            aiohttp.ClientError,
+        ) as error:
+            raise VoiceProviderError(_safe_failure(error)) from error
 
     async def connect(
         self,
@@ -508,7 +634,7 @@ class GeminiRealtimeWire:
                             "turns": [
                                 {"role": "model" if role == "assistant" else role, "parts": parts}
                             ],
-                            "turnComplete": False,
+                            "turnComplete": True,
                         }
                     }
         elif kind == "response.cancel":
@@ -781,6 +907,44 @@ def _translate(event: Mapping[str, object], spoken: list[str]) -> tuple[LiveCall
     return ()
 
 
+async def _sample(plan: RealtimePlan, factory: RealtimeWireFactory) -> bytes:
+    maximum = 24_000 * 2 * 8
+    clip = bytearray()
+    wire = await factory(plan)
+    try:
+        await wire.send(
+            {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "This is a sample of this voice."}],
+                },
+            }
+        )
+        await wire.send({"type": "response.create"})
+        async with asyncio.timeout(plan.max_seconds):
+            while len(clip) < maximum:
+                event = await wire.receive()
+                if event is None:
+                    break
+                for output in _translate(event, []):
+                    if isinstance(output, bytes):
+                        if len(output) % 2:
+                            raise VoiceProviderError(
+                                "The live voice returned invalid sample audio."
+                            )
+                        available = maximum - len(clip)
+                        clip.extend(output[:available])
+                if event.get("type") == "response.done" and clip:
+                    break
+    finally:
+        await wire.close()
+    if not clip:
+        raise VoiceProviderError("The live voice returned no sample audio. Try again.")
+    return bytes(clip)
+
+
 async def _candidates(connection: QueryConnection) -> list[tuple[asyncpg.Record, str]]:
     rows = await connection.fetch(
         """SELECT c.*,m.model,m.capabilities::text capabilities,
@@ -927,6 +1091,21 @@ def _safe_failure(error: BaseException) -> str:
     if isinstance(error, RealtimeUnavailable):
         return str(error)
     return "The live voice provider could not be reached."
+
+
+def _live_voices(kind: str, model: str) -> tuple[VoiceOption, ...]:
+    values: tuple[str, ...]
+    if kind == "gemini":
+        values = _GEMINI_VOICES
+    elif kind in {"openai", "openai_compatible"}:
+        values = (
+            _OPENAI_LIVE_VOICES
+            if model.casefold().startswith("gpt-live")
+            else _OPENAI_REALTIME_VOICES
+        )
+    else:
+        values = ()
+    return tuple(VoiceOption(value, value) for value in values)
 
 
 def _limit(value: str) -> int:

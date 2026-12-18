@@ -123,6 +123,17 @@ type LiveCallOutput = bytes | dict[str, object]
 
 
 class LiveCallProvider(Protocol):
+    def voices(self, kind: str, model: str) -> tuple[VoiceOption, ...]: ...
+
+    async def sample(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+        model: str,
+        voice: str | None,
+    ) -> bytes: ...
+
     def connect(
         self,
         space_id: UUID,

@@ -87,10 +87,23 @@ def test_voice_and_cellular_route_inventory_has_wire_compatible_paths() -> None:
     voice_app = FastAPI()
     voice_app.include_router(voice)
     voice_paths = set(voice_app.openapi()["paths"])
-    assert "/api/spaces/{space_id}/voice/transcribe" in voice_paths
-    assert "/api/spaces/{space_id}/voice/speak" in voice_paths
-    assert "/api/spaces/{space_id}/voice/simli/faces" in voice_paths
-    assert "/api/spaces/{space_id}/threads/{thread_id}/call" in voice_paths
+    assert voice_paths.issuperset(
+        {
+            "/api/spaces/{space_id}/voice/options",
+            "/api/spaces/{space_id}/voice/settings",
+            "/api/spaces/{space_id}/voice/cellular",
+            "/api/spaces/{space_id}/voice/voices",
+            "/api/spaces/{space_id}/voice/transcribe",
+            "/api/spaces/{space_id}/voice/speak",
+            "/api/spaces/{space_id}/voice/live-sample",
+            "/api/spaces/{space_id}/voice/simli/",
+            "/api/spaces/{space_id}/voice/simli/key",
+            "/api/spaces/{space_id}/voice/simli/faces",
+            "/api/spaces/{space_id}/voice/talking-avatar/",
+            "/api/spaces/{space_id}/voice/talking-avatar/key",
+            "/api/spaces/{space_id}/threads/{thread_id}/call",
+        }
+    )
 
     cellular = cellular_routes(connector_auth, CellularQueue(DEFAULT), None, DEFAULT)
     cellular_app = FastAPI()
@@ -122,6 +135,17 @@ class _Resolver:
 
     async def cellular(self, identity: ConnectorIdentity, offer: CellularOffer) -> RealtimePlan:
         del identity, offer
+        return self.plan
+
+    async def sample(
+        self,
+        space: UUID,
+        user: UUID,
+        connection: UUID,
+        model: str,
+        voice: str | None,
+    ) -> RealtimePlan:
+        del space, user, connection, model, voice
         return self.plan
 
 
@@ -205,6 +229,35 @@ async def test_realtime_call_translates_provider_audio_and_transcripts() -> None
     ]
     assert wire.sent[0]["type"] == "input_audio_buffer.append"
     assert wire.closed
+
+
+async def test_realtime_sample_is_bounded_and_closes_synthetic_transport() -> None:
+    wire = _Wire(
+        [
+            {
+                "type": "response.output_audio.delta",
+                "delta": base64.b64encode(b"sample").decode("ascii"),
+            },
+            {"type": "response.done"},
+        ]
+    )
+
+    async def open_wire(plan: RealtimePlan) -> _Wire:
+        assert plan.model == "gpt-realtime"
+        return wire
+
+    provider = RealtimeCallProvider(
+        cast(RealtimeResolver, _Resolver(_plan(minutes=None))), open_wire
+    )
+    sample = await provider.sample(uuid4(), uuid4(), uuid4(), "gpt-realtime", "alloy")
+
+    assert sample == b"sample"
+    assert [message["type"] for message in wire.sent] == [
+        "conversation.item.create",
+        "response.create",
+    ]
+    assert wire.closed
+    assert provider.voices("gemini", "gemini-live")[0].id == "Kore"
 
 
 async def test_cellular_session_dials_then_emits_exact_pcm_frames() -> None:

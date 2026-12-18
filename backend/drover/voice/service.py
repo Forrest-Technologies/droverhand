@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import unicodedata
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -13,7 +14,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.policy import Policy
 from drover.voice.contracts import LiveSampleRequest, VoiceChoice, VoiceSettingsRequest
-from drover.voice.protocols import SpeechRequest
+from drover.voice.protocols import LiveCallProvider, SpeechRequest
 from drover.voice.providers import OperatorSpeechProvider, VoiceProviderError
 
 _AUDIO_TYPES = frozenset(
@@ -42,9 +43,12 @@ _FORMATS = {
 class Candidate:
     connection_id: UUID | None
     connection_name: str
+    kind: str
     model: str
     address: str | None
     server: bool
+    status: str
+    default_voice: str | None = None
 
 
 class VoiceService:
@@ -53,10 +57,12 @@ class VoiceService:
         pool: DatabasePool,
         policy: Policy,
         speech: OperatorSpeechProvider | None,
+        realtime: LiveCallProvider | None,
     ) -> None:
         self._pool = pool
         self._policy = policy
         self._speech = speech
+        self._realtime = realtime
 
     def _scope(self, space: UUID, user: UUID) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(space, user))
@@ -85,8 +91,25 @@ class VoiceService:
     ) -> dict[str, object]:
         candidates, settings = await self._load(space, user)
         selected = _choice(choice)
-        if selected is not None and not _find(candidates["live"], selected):
-            raise Problem(400, "That model is not available for cellular calls in this space.")
+        if selected is not None:
+            candidate = _find(candidates["live"], selected)
+            realtime = self._realtime
+            if (
+                candidate is None
+                or realtime is None
+                or candidate not in self._cellular(candidates["live"])
+            ):
+                raise Problem(400, "Choose a connected Live model and a voice it supports.")
+            voice = selected.get("voice")
+            if (
+                isinstance(voice, str)
+                and candidate.kind != "openai_compatible"
+                and all(
+                    option.id != voice
+                    for option in realtime.voices(candidate.kind, candidate.model)
+                )
+            ):
+                raise Problem(400, "Choose a connected Live model and a voice it supports.")
         settings["cellular"] = selected
         await self._store(space, user, settings)
         return self._view(candidates, settings)
@@ -96,10 +119,27 @@ class VoiceService:
     ) -> list[dict[str, str]]:
         name = _model(model)
         candidates, _ = await self._load(space, user)
+        live = next(
+            (
+                item
+                for item in candidates["live"]
+                if item.connection_id == connection and item.model == name
+            ),
+            None,
+        )
+        if live is not None:
+            if not self._policy.offers(live.kind):
+                raise Problem(409, "This model provider is disabled on this server.")
+            if self._realtime is None:
+                return []
+            return [
+                {"id": item.id, "name": item.name}
+                for item in self._realtime.voices(live.kind, name)
+            ]
         candidate = next(
             (
                 item
-                for item in (*candidates["live"], *candidates["speak"])
+                for item in candidates["speak"]
                 if item.connection_id == connection and item.model == name
             ),
             None,
@@ -160,7 +200,7 @@ class VoiceService:
                 (
                     item
                     for item in candidates["speak"]
-                    if item.connection_id == connection_id and item.model == model.strip()
+                    if item.connection_id == connection_id and item.model == _model(model)
                 ),
                 None,
             )
@@ -206,9 +246,16 @@ class VoiceService:
             if found is None:
                 raise Problem(404, "That model is not marked for live voice in this space.")
             chosen = found
-        provider = self._server_provider(chosen, "live voice")
+        if chosen.connection_id is None or self._realtime is None:
+            raise Problem(409, "This model's live voice adapter is not available on this server.")
         try:
-            return await provider.live_sample(chosen.model, _voice(voice))
+            return await self._realtime.sample(
+                space,
+                user,
+                chosen.connection_id,
+                chosen.model,
+                _voice(voice),
+            )
         except VoiceProviderError as error:
             raise Problem(error.status, str(error)) from error
 
@@ -221,7 +268,7 @@ class VoiceService:
         if selected is None:
             raise Problem(409, f"No model is available for {slot} in this space.")
         voice = choice.get("voice") if isinstance(choice, dict) and selected else None
-        return selected, voice if isinstance(voice, str) else None
+        return selected, voice if isinstance(voice, str) else selected.default_voice
 
     def _server_provider(self, candidate: Candidate, label: str) -> OperatorSpeechProvider:
         if not candidate.server or self._speech is None:
@@ -236,10 +283,11 @@ class VoiceService:
                 "SELECT settings::text FROM spaces WHERE id=$1", space
             )
             rows = await work.connection.fetch(
-                """SELECT c.id,c.name,c.base_url,m.model,m.capabilities::text capabilities,
+                """SELECT c.id,c.name,c.kind,c.base_url,c.status,m.model,
+                m.capabilities::text capabilities,
                 m.operator_capabilities::text operator_capabilities
                 FROM model_connections c JOIN model_catalog m ON m.model_connection_id=c.id
-                WHERE c.status='ready' AND m.state<>'unavailable' ORDER BY c.name,m.model"""
+                WHERE m.state='available' ORDER BY lower(c.name),c.id,m.model"""
             )
         settings = json.loads(raw or "{}")
         voice = settings.get("voice") if isinstance(settings, dict) else None
@@ -249,7 +297,15 @@ class VoiceService:
             actual = json.loads(row["capabilities"] or "{}") | json.loads(
                 row["operator_capabilities"] or "{}"
             )
-            item = Candidate(row["id"], row["name"], row["model"], row["base_url"], False)
+            item = Candidate(
+                row["id"],
+                row["name"],
+                row["kind"],
+                row["model"],
+                row["base_url"],
+                False,
+                row["status"],
+            )
             if actual.get("speech_to_text") is True:
                 candidates["listen"].append(item)
             if actual.get("text_to_speech") is True:
@@ -259,13 +315,44 @@ class VoiceService:
         if self._speech is not None:
             if self._speech.can_transcribe and self._speech.transcription_model:
                 candidates["listen"].append(
-                    Candidate(None, "Server", self._speech.transcription_model, None, True)
+                    Candidate(
+                        None,
+                        "This server",
+                        "server_speech",
+                        self._speech.transcription_model,
+                        getattr(self._speech, "transcription_address", None),
+                        True,
+                        "ready",
+                    )
                 )
             if self._speech.can_speak:
                 candidates["speak"].append(
-                    Candidate(None, "Server", self._speech.speech_model, None, True)
+                    Candidate(
+                        None,
+                        "This server",
+                        "server_speech",
+                        self._speech.speech_model,
+                        getattr(self._speech, "speech_address", None),
+                        True,
+                        "ready",
+                        self._speech.speech_voice,
+                    )
                 )
         return candidates, choices
+
+    def _cellular(self, candidates: list[Candidate]) -> list[Candidate]:
+        if self._realtime is None:
+            return []
+        return [
+            candidate
+            for candidate in candidates
+            if candidate.status not in {"failed", "disabled"}
+            and self._policy.offers(candidate.kind)
+            and (
+                candidate.kind == "openai_compatible"
+                or bool(self._realtime.voices(candidate.kind, candidate.model))
+            )
+        ]
 
     async def _store(self, space: UUID, user: UUID, settings: Mapping[str, object]) -> None:
         kept = {key: value for key, value in settings.items() if value is not None}
@@ -293,7 +380,7 @@ class VoiceService:
         if raw is None:
             raise Problem(404, "That message is not here.")
         parts = json.loads(raw)
-        return "\n".join(
+        return "\n\n".join(
             str(part.get("text", ""))
             for part in parts
             if isinstance(part, dict) and part.get("type") == "text"
@@ -311,7 +398,11 @@ class VoiceService:
                 "maxReadAloudCharacters": _nullable(self._policy.values["MaxReadAloudCharacters"]),
                 "maxCallMinutes": _nullable(self._policy.values["MaxCallMinutes"]),
             },
-            "cellular": _slot(candidates["live"], settings.get("cellular"), cellular=True),
+            "cellular": _slot(
+                self._cellular(candidates["live"]),
+                settings.get("cellular"),
+                cellular=True,
+            ),
         }
 
 
@@ -320,8 +411,32 @@ def _slot(
 ) -> dict[str, object]:
     raw = choice if isinstance(choice, dict) else None
     selected = _find(candidates, raw) if raw else None
-    automatic = selected is None and bool(candidates)
-    selected = selected or (candidates[0] if candidates else None)
+    automatic = not cellular and selected is None and bool(candidates)
+    if cellular and raw is not None and selected is None:
+        try:
+            connection = UUID(str(raw.get("connection_id")))
+        except ValueError:
+            connection = None
+        model = raw.get("model")
+        if connection is not None and isinstance(model, str):
+            selected = Candidate(
+                connection,
+                "Unavailable connection",
+                "",
+                model,
+                None,
+                False,
+                "disabled",
+            )
+    elif not cellular:
+        selected = selected or next(
+            (
+                candidate
+                for candidate in candidates
+                if candidate.status not in {"failed", "disabled"}
+            ),
+            None,
+        )
     return {
         "sources": [
             {
@@ -330,7 +445,7 @@ def _slot(
                 "model": item.model,
                 "isServer": item.server,
                 "isPrivateAddress": _private(item.address),
-                "allowCustomVoice": cellular and not item.server,
+                "allowCustomVoice": cellular and item.kind == "openai_compatible",
             }
             for item in candidates
         ],
@@ -340,7 +455,11 @@ def _slot(
             "connectionId": selected.connection_id,
             "connectionName": selected.connection_name,
             "model": selected.model,
-            "voice": raw.get("voice") if raw and selected is _find(candidates, raw) else None,
+            "voice": (
+                raw.get("voice")
+                if raw and selected is _find(candidates, raw)
+                else selected.default_voice
+            ),
             "isServer": selected.server,
             "isPrivateAddress": _private(selected.address),
             "automatic": automatic,
@@ -377,19 +496,17 @@ def _choice(choice: VoiceChoice | None) -> dict[str, object] | None:
 
 
 def _model(value: str) -> str:
-    model = value.strip()
-    if not model or len(model) > 200 or any(character.isspace() for character in model):
+    if not value or _utf16(value) > 200:
         raise Problem(400, "Name the model.")
-    return model
+    return value
 
 
 def _voice(value: str | None) -> str | None:
     if value is None:
         return None
-    voice = value.strip()
-    if not voice or len(voice) > 200 or any(character.isspace() for character in voice):
+    if _utf16(value) > 200 or any(unicodedata.category(character) == "Cc" for character in value):
         raise Problem(400, "Name a valid voice.")
-    return voice
+    return value.strip() or None
 
 
 def _private(address: str | None) -> bool:
@@ -399,7 +516,11 @@ def _private(address: str | None) -> bool:
         host = urlsplit(address).hostname
         parsed = ipaddress.ip_address(host or "")
     except ValueError:
-        return False
+        normalized = (host or "").casefold().rstrip(".")
+        return bool(normalized) and (
+            "." not in normalized
+            or normalized.endswith((".local", ".internal", ".lan", ".home.arpa", ".localhost"))
+        )
     return not parsed.is_global
 
 

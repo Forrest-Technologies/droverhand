@@ -191,7 +191,7 @@ class AvatarConnections:
 
 def _key(value: str, provider: str) -> str:
     key = value.strip()
-    if not key or len(key) > 512 or any(not "!" <= character <= "~" for character in key):
+    if not key or len(key) > 1_024 or any(not "!" <= character <= "~" for character in key):
         raise Problem(400, f"Paste a {provider} API key.")
     return key
 

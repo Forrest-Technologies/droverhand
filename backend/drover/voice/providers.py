@@ -113,9 +113,11 @@ class OperatorSpeechProvider:
     ) -> None:
         self.speech_model = _name(speech_model, "speech model")
         self.speech_voice = _name(speech_voice, "speech voice")
+        self.speech_address = speech_address
         self.transcription_model = (
             _name(transcription_model, "transcription model") if transcription_model else None
         )
+        self.transcription_address = transcription_address
         if transcription_address and not self.transcription_model:
             raise ValueError("A transcription model is required with its address.")
         self._speech = _Http(speech_address, allow_private=True) if speech_address else None
