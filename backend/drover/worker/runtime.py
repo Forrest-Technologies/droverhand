@@ -16,8 +16,10 @@ from drover.agents import (
     TextPart,
 )
 from drover.agents.events import ReasoningDelta, RunFinished, TextDelta, UsageRecorded
+from drover.agents.images import ImagePermissionCheck, hydrate_user_images
 from drover.data import DatabasePool
 from drover.decisions.service import Decisions
+from drover.files.settings import FileSettings
 from drover.limits import Selection
 from drover.models.catalog import project
 from drover.models.discovery import provider_config
@@ -92,9 +94,14 @@ class Runtime:
                 row["id"],
                 row["chosen_model"],
             )
-            price = project(catalog)["price"] if catalog else {}
+            catalog_view = project(catalog) if catalog else {}
+            price = catalog_view.get("price", {})
             if not isinstance(price, dict):
                 raise TypeError("Invalid model price")
+            capabilities = catalog_view.get("capabilities", {})
+            model_reads_images = (
+                isinstance(capabilities, dict) and capabilities.get("vision") is True
+            )
             selected = Selection.create(row["id"], row["chosen_model"], price)
             rules = await RuleRuntime(self.policy).load(work, claim.bot)
             counts = await counters(work, claim) if enabled(rules, "message_arrives") else {}
@@ -118,7 +125,28 @@ class Runtime:
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
-        messages.extend(await guarded_history(rules, list(history), counts, service))
+        guarded_messages = await guarded_history(rules, list(history), counts, service)
+        hydrated = await hydrate_user_images(
+            self.pool,
+            FileSettings.from_environment(),
+            self.policy,
+            guarded_messages,
+            space_id=claim.space,
+            user_id=claim.user,
+            thread_id=claim.thread,
+            model_reads_images=model_reads_images,
+        )
+        messages.extend(hydrated)
+        image_check = ImagePermissionCheck.for_messages(
+            self.pool,
+            space_id=claim.space,
+            user_id=claim.user,
+            thread_id=claim.thread,
+            bot_id=claim.bot,
+            connection_id=row["id"],
+            model=row["chosen_model"],
+            messages=hydrated,
+        )
         tools, approvals = await governor.prepare()
         request = RunRequest(
             str(claim.run),
@@ -126,7 +154,10 @@ class Runtime:
             messages,
             tools,
             approvals,
-            [Meter(self.pool, claim, self.policy, selected)],
+            [
+                *(check for check in [image_check] if check is not None),
+                Meter(self.pool, claim, self.policy, selected),
+            ],
         )
         provider = (
             ProviderClientFactory.create(config)

@@ -3,7 +3,7 @@
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol, cast
 from uuid import UUID, uuid4
@@ -26,6 +26,19 @@ class ReasoningPart:
 
 
 @dataclass(frozen=True, slots=True)
+class ImagePart:
+    """A user attachment reference, optionally hydrated for one model call."""
+
+    file_id: UUID
+    name: str
+    media_type: str | None = None
+    size: int | None = None
+    width: int | None = None
+    height: int | None = None
+    data: bytes | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ToolCallPart:
     call_id: str
     tool_name: str
@@ -39,7 +52,7 @@ class ToolResultPart:
     is_error: bool
 
 
-type CanonicalPart = TextPart | ReasoningPart | ToolCallPart | ToolResultPart
+type CanonicalPart = ImagePart | TextPart | ReasoningPart | ToolCallPart | ToolResultPart
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,7 +126,7 @@ class PostgresCanonicalHistory:
         return [
             CanonicalMessage(
                 role=cast("Literal['system', 'user', 'assistant', 'tool']", row["role"]),
-                parts=_parts(parts, visible),
+                parts=_parts(parts, visible, include_images=row["role"] != "assistant"),
                 message_id=str(row["id"]),
                 created_at=row["created_at"],
             )
@@ -215,6 +228,17 @@ def _to_framework(message: CanonicalMessage) -> Message:
     for part in message.parts:
         if isinstance(part, TextPart):
             contents.append(Content.from_text(part.text))
+        elif isinstance(part, ImagePart):
+            contents.append(Content.from_text(_image_caption(part)))
+            if part.data is not None and part.media_type is not None:
+                contents.append(
+                    Content.from_data(
+                        part.data,
+                        part.media_type,
+                        name=part.name,
+                        file_id=str(part.file_id),
+                    )
+                )
         elif isinstance(part, ReasoningPart):
             contents.append(Content(type="text_reasoning", text=part.text))
         elif isinstance(part, ToolCallPart):
@@ -271,7 +295,12 @@ def _from_framework(message: Message) -> CanonicalMessage | None:
     )
 
 
-def _parts(raw: object, visible: set[str]) -> list[CanonicalPart]:
+def _parts(
+    raw: object,
+    visible: set[str],
+    *,
+    include_images: bool,
+) -> list[CanonicalPart]:
     if not isinstance(raw, list):
         return []
     parts: list[CanonicalPart] = []
@@ -312,6 +341,17 @@ def _parts(raw: object, visible: set[str]) -> list[CanonicalPart]:
                 if value.get("cut"):
                     note += "\n[The excerpt was cut at the character limit. Earlier messages are not shown.]"
             parts.append(TextPart(f"[Reference to a conversation: {title}]\n{note}"))
+        elif kind == "image" and include_images and (file_id := _uuid(value.get("file_id"))):
+            parts.append(
+                ImagePart(
+                    file_id,
+                    str(value.get("name") or "a picture"),
+                    _optional_string(value.get("media_type")),
+                    _optional_integer(value.get("size")),
+                    _optional_integer(value.get("width")),
+                    _optional_integer(value.get("height")),
+                )
+            )
         elif kind in {"file", "image"}:
             meta = {
                 k: value.get(k)
@@ -347,6 +387,32 @@ def _parts(raw: object, visible: set[str]) -> list[CanonicalPart]:
                 )
             )
     return parts
+
+
+def _image_caption(part: ImagePart) -> str:
+    size = (
+        f", {part.width} by {part.height} pixels"
+        if part.width is not None and part.height is not None
+        else ""
+    )
+    if part.data is None:
+        return f"[The person attached {part.name} here. It could not be opened.]"
+    return f"[The person attached a picture, {part.name}{size}:]"
+
+
+def _uuid(value: object) -> UUID | None:
+    try:
+        return UUID(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _optional_string(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _optional_integer(value: object) -> int | None:
+    return value if isinstance(value, int) and value >= 0 else None
 
 
 def _parts_json(parts: Sequence[CanonicalPart], run_id: UUID) -> list[dict[str, object]]:

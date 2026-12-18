@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from io import BytesIO
 from typing import Any, cast
 
+import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
+from PIL import Image
 
 from drover.providers import (
     AnthropicClient,
@@ -16,6 +19,7 @@ from drover.providers import (
     OpenAIResponsesClient,
     ProviderClientFactory,
     ProviderConfig,
+    ProviderError,
 )
 from drover.providers.transport import SecureTransport
 
@@ -186,6 +190,59 @@ async def test_fixed_provider_streams_finish_and_usage() -> None:
                 )
 
 
+async def test_fixed_providers_send_native_inline_image_blocks() -> None:
+    async with _fixed_server() as (origin, received):
+        clients = [
+            OpenAIResponsesClient(
+                SecureTransport(origin, allow_private_network=True), "model-test", "key"
+            ),
+            AnthropicClient(
+                SecureTransport(origin, allow_private_network=True), "model-test", "key"
+            ),
+            GeminiClient(SecureTransport(origin, allow_private_network=True), "gemini-test", "key"),
+        ]
+        message = Message(
+            role="user",
+            contents=[Content.from_text("Describe."), Content.from_data(_picture(), "image/png")],
+        )
+        for client in clients:
+            async with client:
+                await client.get_response([message])
+
+        openai = received[0]["body"]["input"][0]["content"]
+        assert openai[0] == {"type": "input_text", "text": "Describe."}
+        assert openai[1]["type"] == "input_image"
+        assert openai[1]["image_url"].startswith("data:image/png;base64,")
+        anthropic = received[1]["body"]["messages"][0]["content"]
+        assert anthropic[1]["type"] == "image"
+        assert anthropic[1]["source"]["media_type"] == "image/png"
+        gemini = received[2]["body"]["contents"][0]["parts"]
+        assert gemini[1]["inlineData"]["mimeType"] == "image/png"
+
+
+async def test_fixed_providers_refuse_images_outside_user_messages() -> None:
+    async with _fixed_server() as (origin, received):
+        clients = [
+            OpenAIResponsesClient(
+                SecureTransport(origin, allow_private_network=True), "model-test", "key"
+            ),
+            AnthropicClient(
+                SecureTransport(origin, allow_private_network=True), "model-test", "key"
+            ),
+            GeminiClient(SecureTransport(origin, allow_private_network=True), "gemini-test", "key"),
+        ]
+        message = Message(
+            role="system",
+            contents=[Content.from_data(_picture(), "image/png")],
+        )
+        for client in clients:
+            async with client:
+                with pytest.raises(ProviderError, match="user messages only"):
+                    await client.get_response([message])
+
+        assert received == []
+
+
 async def test_factory_uses_fixed_origins_and_optional_compatible_origin() -> None:
     openai = ProviderClientFactory.create(
         ProviderConfig("openai", "gpt-test", base_url="http://127.0.0.1", api_key="key")
@@ -204,3 +261,9 @@ async def test_factory_uses_fixed_origins_and_optional_compatible_origin() -> No
     finally:
         await openai.aclose()
         await compatible.aclose()
+
+
+def _picture() -> bytes:
+    output = BytesIO()
+    Image.new("RGB", (2, 3), "blue").save(output, "PNG")
+    return output.getvalue()

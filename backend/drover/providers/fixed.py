@@ -21,6 +21,7 @@ from agent_framework import (
 )
 from agent_framework.observability import ChatTelemetryLayer
 
+from drover.providers.multimodal import InlineImage, ModelInputError, inline_image
 from drover.providers.openai_compatible import (
     ConnectionTest,
     ModelInfo,
@@ -470,10 +471,10 @@ def _responses_body(
 
 
 def _responses_input(message: Message) -> list[dict[str, object]]:
-    text = "".join(content.text or "" for content in message.contents if content.type == "text")
     values: list[dict[str, object]] = []
-    if text:
-        values.append({"role": message.role, "content": text})
+    message_content = _responses_message_content(message)
+    if message_content:
+        values.append({"role": message.role, "content": message_content})
     for content in message.contents:
         if content.type == "function_call":
             values.append(
@@ -493,6 +494,24 @@ def _responses_input(message: Message) -> list[dict[str, object]]:
                 }
             )
     return values
+
+
+def _responses_message_content(message: Message) -> str | list[dict[str, str]] | None:
+    text = "".join(content.text or "" for content in message.contents if content.type == "text")
+    blocks: list[dict[str, str]] = []
+    has_image = False
+    for content in message.contents:
+        if content.type == "text" and content.text:
+            blocks.append({"type": "input_text", "text": content.text})
+            continue
+        image = _provider_image(content)
+        if image is None:
+            continue
+        if message.role != "user":
+            raise ProviderError("Inline images are accepted in user messages only.")
+        has_image = True
+        blocks.append({"type": "input_image", "image_url": image.data_uri})
+    return blocks if has_image else text or None
 
 
 def _responses_update(body: dict[str, Any]) -> ChatResponseUpdate:
@@ -535,7 +554,7 @@ def _anthropic_body(
     *,
     stream: bool,
 ) -> dict[str, object]:
-    system = "\n".join(message.text for message in messages if message.role == "system")
+    system = _system_text(messages)
     body: dict[str, object] = {
         "model": options.get("model") or model,
         "max_tokens": options.get("max_tokens") or 4096,
@@ -568,6 +587,19 @@ def _anthropic_message(message: Message) -> list[dict[str, object]]:
     for content in message.contents:
         if content.type == "text" and content.text:
             blocks.append({"type": "text", "text": content.text})
+        elif (image := _provider_image(content)) is not None:
+            if message.role != "user":
+                raise ProviderError("Inline images are accepted in user messages only.")
+            blocks.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": image.media_type,
+                        "data": image.encoded,
+                    },
+                }
+            )
         elif content.type == "function_call":
             blocks.append(
                 {
@@ -627,7 +659,7 @@ def _gemini_body(messages: Sequence[Message], options: Mapping[str, Any]) -> dic
             for value in _gemini_message(message)
         ]
     }
-    system = "\n".join(message.text for message in messages if message.role == "system")
+    system = _system_text(messages)
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
     generation: dict[str, object] = {}
@@ -659,6 +691,17 @@ def _gemini_message(message: Message) -> list[dict[str, object]]:
     for content in message.contents:
         if content.type == "text" and content.text:
             parts.append({"text": content.text})
+        elif (image := _provider_image(content)) is not None:
+            if message.role != "user":
+                raise ProviderError("Inline images are accepted in user messages only.")
+            parts.append(
+                {
+                    "inlineData": {
+                        "mimeType": image.media_type,
+                        "data": image.encoded,
+                    }
+                }
+            )
         elif content.type == "function_call":
             parts.append({"functionCall": {"name": content.name, "args": content.arguments}})
         elif content.type == "function_result":
@@ -721,6 +764,25 @@ def _function_tools(options: Mapping[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return values
+
+
+def _provider_image(content: Content) -> InlineImage | None:
+    try:
+        return inline_image(content)
+    except ModelInputError as failure:
+        raise ProviderError(str(failure)) from None
+
+
+def _system_text(messages: Sequence[Message]) -> str:
+    text: list[str] = []
+    for message in messages:
+        if message.role != "system":
+            continue
+        for content in message.contents:
+            if _provider_image(content) is not None:
+                raise ProviderError("Inline images are accepted in user messages only.")
+        text.append(message.text)
+    return "\n".join(text)
 
 
 def _model_list(body: object) -> Sequence[ModelInfo]:

@@ -21,6 +21,7 @@ from agent_framework import (
 )
 from agent_framework.observability import ChatTelemetryLayer
 
+from drover.providers.multimodal import ModelInputError, inline_image
 from drover.providers.transport import JsonResponse, SecureTransport
 
 
@@ -285,12 +286,12 @@ def _close_objects(value: object) -> object:
 
 
 def _message_json(message: Message) -> list[dict[str, object]]:
-    text = "".join(content.text or "" for content in message.contents if content.type == "text")
+    content_value = _message_content(message)
     calls = [content for content in message.contents if content.type == "function_call"]
     results = [content for content in message.contents if content.type == "function_result"]
     values: list[dict[str, object]] = []
     if calls or message.role != "tool":
-        value: dict[str, object] = {"role": message.role, "content": text or None}
+        value: dict[str, object] = {"role": message.role, "content": content_value}
         if calls:
             value["tool_calls"] = [
                 {
@@ -315,6 +316,32 @@ def _message_json(message: Message) -> list[dict[str, object]]:
         for result in results
     )
     return values
+
+
+def _message_content(message: Message) -> str | list[dict[str, object]] | None:
+    text = "".join(content.text or "" for content in message.contents if content.type == "text")
+    blocks: list[dict[str, object]] = []
+    has_image = False
+    for content in message.contents:
+        if content.type == "text" and content.text:
+            blocks.append({"type": "text", "text": content.text})
+            continue
+        try:
+            image = inline_image(content)
+        except ModelInputError as failure:
+            raise ProviderError(str(failure)) from None
+        if image is None:
+            continue
+        if message.role != "user":
+            raise ProviderError("Inline images are accepted in user messages only.")
+        has_image = True
+        blocks.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": image.data_uri, "detail": "auto"},
+            }
+        )
+    return blocks if has_image else text or None
 
 
 def _response_update(body: dict[str, Any]) -> ChatResponseUpdate:

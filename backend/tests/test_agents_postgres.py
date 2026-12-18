@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+import pytest
 from agent_framework import (
     BaseChatClient,
     ChatMiddlewareLayer,
@@ -28,6 +29,7 @@ from drover.agents import (
     ApprovalRequested,
     ApprovalResponse,
     CanonicalMessage,
+    ImagePart,
     PostgresCanonicalHistory,
     PostgresSessionStore,
     RunFinished,
@@ -41,6 +43,7 @@ from drover.agents import (
     ToolOutcome,
     ToolResultPart,
 )
+from drover.agents.images import ImagePermissionCheck
 from drover.data import DatabasePool
 
 
@@ -287,6 +290,120 @@ async def test_postgres_canonical_history_uses_existing_message_schema(
 
     context = await history.load()
     assert [message.role for message in context] == ["tool", "assistant"]
+
+
+async def test_postgres_history_keeps_user_image_references_but_not_assistant_files(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+) -> None:
+    world = await _seed(database)
+    user_file, assistant_file = uuid4(), uuid4()
+    message = await database.fetchval(
+        "SELECT id FROM messages WHERE thread_id=$1 AND role='user'",
+        world.thread,
+    )
+    await database.execute(
+        "UPDATE messages SET parts=$2::jsonb WHERE id=$1",
+        message,
+        json.dumps(
+            [
+                {
+                    "type": "image",
+                    "file_id": str(user_file),
+                    "name": "user.png",
+                    "media_type": "image/png",
+                    "size": 100,
+                    "width": 2,
+                    "height": 3,
+                }
+            ]
+        ),
+    )
+    await database.execute(
+        """INSERT INTO messages
+           (id,space_id,audience_user_id,thread_id,position,role,author_bot_id,parts)
+           VALUES($1,$2,$3,$4,2,'assistant',$5,$6::jsonb)""",
+        uuid4(),
+        world.space,
+        world.user,
+        world.thread,
+        world.bot,
+        json.dumps([{"type": "image", "file_id": str(assistant_file), "name": "bot.png"}]),
+    )
+
+    history = await PostgresCanonicalHistory(app_pool, world.key, str(world.run)).load()
+
+    assert history[0].parts == [ImagePart(user_file, "user.png", "image/png", 100, 2, 3)]
+    assert all(not isinstance(part, ImagePart) for part in history[1].parts)
+
+
+async def test_image_permission_rechecks_model_and_attachment_before_inference(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+) -> None:
+    world = await _seed(database)
+    connection = await database.fetchval(
+        "SELECT model_connection_id FROM bots WHERE id=$1",
+        world.bot,
+    )
+    message = await database.fetchval(
+        "SELECT id FROM messages WHERE thread_id=$1 AND role='user'",
+        world.thread,
+    )
+    file = uuid4()
+    await database.execute(
+        """INSERT INTO model_catalog
+           (space_id,model_connection_id,model,display_name,state,capabilities,last_seen_at)
+           VALUES($1,$2,'scripted','Scripted','available','{"vision":true}'::jsonb,now())""",
+        world.space,
+        connection,
+    )
+    await database.execute(
+        """INSERT INTO files
+           (id,space_id,audience_user_id,storage_key,name,content_type,size,sha256,
+            created_by_user_id,thread_id,message_id)
+           VALUES($1,$2,$3,'key','picture.png','image/png',10,$4,$3,$5,$6)""",
+        file,
+        world.space,
+        world.user,
+        "0" * 64,
+        world.thread,
+        message,
+    )
+    hydrated = [
+        CanonicalMessage(
+            "user",
+            [ImagePart(file, "picture.png", "image/png", 10, 2, 3, b"image")],
+            str(message),
+        )
+    ]
+    check = ImagePermissionCheck.for_messages(
+        app_pool,
+        space_id=world.space,
+        user_id=world.user,
+        thread_id=world.thread,
+        bot_id=world.bot,
+        connection_id=connection,
+        model="scripted",
+        messages=hydrated,
+    )
+    assert check is not None
+
+    await check.before_inference()
+    await database.execute(
+        "UPDATE model_catalog SET operator_capabilities=$2::jsonb WHERE model_connection_id=$1",
+        connection,
+        json.dumps({"vision": False}),
+    )
+    with pytest.raises(PermissionError, match="no longer authorized"):
+        await check.before_inference()
+    await database.execute(
+        "UPDATE model_catalog SET operator_capabilities='{}'::jsonb WHERE model_connection_id=$1",
+        connection,
+    )
+    await database.execute("UPDATE files SET message_id=NULL WHERE id=$1", file)
+    with pytest.raises(PermissionError, match="no longer authorized"):
+        await check.before_inference()
 
 
 async def test_postgres_state_resumes_real_framework_approval_after_restart(

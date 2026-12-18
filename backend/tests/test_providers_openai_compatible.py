@@ -6,11 +6,13 @@ import json
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from io import BytesIO
 from typing import Any, cast
 
 import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
+from PIL import Image
 
 from drover.providers import (
     OutboundBlockedError,
@@ -165,6 +167,87 @@ async def test_streaming_maps_text_and_usage_to_real_maf_updates() -> None:
         assert any(content.type == "usage" for update in updates for content in update.contents)
 
 
+async def test_openai_compatible_sends_bounded_inline_user_images() -> None:
+    async with _provider_server() as (origin, received):
+        client = ProviderClientFactory.create(
+            ProviderConfig(
+                "openai_compatible",
+                "model-1",
+                f"{origin}/v1",
+                allow_private_network=True,
+            )
+        )
+        async with client:
+            await client.get_response(
+                [
+                    Message(
+                        role="user",
+                        contents=[
+                            Content.from_text("Describe this."),
+                            Content.from_data(_picture(), "image/png"),
+                        ],
+                    )
+                ]
+            )
+
+        blocks = received[-1]["body"]["messages"][0]["content"]
+        assert blocks[0] == {"type": "text", "text": "Describe this."}
+        assert blocks[1]["type"] == "image_url"
+        assert blocks[1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+async def test_openai_compatible_refuses_remote_or_non_image_media() -> None:
+    async with _provider_server() as (origin, received):
+        client = ProviderClientFactory.create(
+            ProviderConfig(
+                "openai_compatible",
+                "model-1",
+                f"{origin}/v1",
+                allow_private_network=True,
+            )
+        )
+        async with client:
+            with pytest.raises(ProviderError):
+                await client.get_response(
+                    [
+                        Message(
+                            role="user",
+                            contents=[
+                                Content.from_uri(
+                                    "https://untrusted.example/picture.png",
+                                    media_type="image/png",
+                                )
+                            ],
+                        )
+                    ]
+                )
+            with pytest.raises(ProviderError):
+                await client.get_response(
+                    [
+                        Message(
+                            role="user",
+                            contents=[Content.from_data(b"secret", "application/pdf")],
+                        )
+                    ]
+                )
+            with pytest.raises(ProviderError, match="size limit"):
+                await client.get_response(
+                    [
+                        Message(
+                            role="user",
+                            contents=[
+                                Content.from_data(
+                                    _picture() + b"\0" * 3_750_000,
+                                    "image/png",
+                                )
+                            ],
+                        )
+                    ]
+                )
+
+        assert received == []
+
+
 async def test_redirect_is_not_followed() -> None:
     async with _provider_server() as (origin, received):
         client = ProviderClientFactory.create(
@@ -237,3 +320,9 @@ def test_provider_config_repr_never_contains_key() -> None:
     )
 
     assert "do-not-disclose" not in repr(config)
+
+
+def _picture() -> bytes:
+    output = BytesIO()
+    Image.new("RGB", (2, 3), "blue").save(output, "PNG")
+    return output.getvalue()
