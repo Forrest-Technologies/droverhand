@@ -3,6 +3,7 @@
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -16,24 +17,33 @@ from drover.agents import (
     ToolDefinition,
     ToolOutcome,
 )
+from drover.agents.governance import JsonValue
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
 from drover.data import DatabasePool, TenantWork
 from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
+from drover.rules.runtime import RuleRuntime
+from drover.rules.store import RuleStore
+from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
 from drover.worker.conversations import conversation
+from drover.worker.guardrails import enabled, tool_rule
 from drover.worker.ledger import Claim, append
 from drover.worker.notes import NAMES, notes
 from drover.worker.plans import crew, plan
 
-ENABLED = NAMES | {
-    "conversation.search",
-    "conversation.read",
-    "time.now",
-    "crew.list",
-    "plan.read",
-    "plan.update",
-}
+ENABLED = (
+    NAMES
+    | set(RULE_TOOL_NAMES)
+    | {
+        "conversation.search",
+        "conversation.read",
+        "time.now",
+        "crew.list",
+        "plan.read",
+        "plan.update",
+    }
+)
 _CATALOG = {t.name: t for t in builtins() if t.name in ENABLED}
 
 
@@ -102,6 +112,8 @@ class Governor:
             c.thread,
             list(ENABLED),
         )
+        rules = await RuleRuntime(self.policy).load(work, c.bot)
+        ask = enabled(rules, "before_tool", ask=True)
         grants = {}
         for row in rows:
             tool = _CATALOG[row["name"]]
@@ -124,7 +136,7 @@ class Governor:
                 or run["tainted"]
                 or run["trigger"] == "initiative",
             )
-            grant = Grant(row["id"], tool, current)
+            grant = Grant(row["id"], tool, "ask" if ask else current)
             grants[grant.model_name] = grant
         return grants
 
@@ -157,7 +169,15 @@ class Governor:
             async with self.claim.begin(self.pool) as work:
                 grant = (await self.grants(work)).get(request.tool_name)
                 if grant and str(grant.id) == request.tool_id:
-                    return ToolCallDecision("run")
+                    rules = await RuleRuntime(self.policy).load(work, self.claim.bot)
+                    decision = await tool_rule(
+                        work, self.claim, rules, grant.tool, dict(request.arguments)
+                    )
+                    if not decision or decision.effect == "ask":
+                        return ToolCallDecision("run")
+                    if decision.effect == "redact" and isinstance(decision.redacted_json, dict):
+                        return ToolCallDecision("run", arguments=decision.redacted_json)
+                    return ToolCallDecision("refuse", "Stopped by a rule.", {})
         return ToolCallDecision("refuse", "This tool is no longer available.")
 
     async def _record(
@@ -247,6 +267,16 @@ class Governor:
             if not grant or str(grant.id) != request.tool_id:
                 return refused
             db = work.connection
+            rules = await RuleRuntime(self.policy).load(work, c.bot)
+            decision = await tool_rule(work, c, rules, grant.tool, dict(request.arguments))
+            if decision and not (
+                (decision.effect == "ask" and request.approved)
+                or (
+                    decision.effect == "redact"
+                    and decision.redacted_json == dict(request.arguments)
+                )
+            ):
+                return refused
             args = json.dumps(dict(request.arguments), allow_nan=False)
             row = await db.fetchrow(
                 """SELECT *,arguments=$3::jsonb AS same_args FROM tool_calls
@@ -291,10 +321,20 @@ class Governor:
                 result = await crew(work, c)
             elif grant.tool.name.startswith("plan."):
                 result = await plan(work, c, self.policy, request, source)
+            elif grant.tool.name in RULE_TOOL_NAMES:
+                handler = RuleToolHandlers(work, RuleStore(self.policy), c.bot, c.user)
+                data = await handler.call(grant.tool.name, dict(request.arguments))
+                result = ToolOutcome(cast("JsonValue", data))
             elif grant.tool.name in NAMES:
                 result = await notes(work, c, self.policy, request, source)
             else:
                 raise ValueError("Unsupported tool")
+            outcome = await tool_rule(work, c, rules, grant.tool, result.result, after=True)
+            if outcome:
+                if outcome.effect == "redact":
+                    result = ToolOutcome(cast("JsonValue", outcome.redacted_json), result.is_error)
+                else:
+                    return refused
             await self._message(
                 work,
                 "tool",

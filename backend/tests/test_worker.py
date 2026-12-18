@@ -97,6 +97,11 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         )
         assert created.status_code == 201, created.text
         bot = created.json()["id"]
+        status = await client.get(prefix + "/status")
+        assert status.status_code == 200
+        assert status.json()["serverRowsShown"]
+        assert {row["area"] for row in status.json()["rows"]} == {"server", "space"}
+        assert secret not in status.text
         thread = (await client.put(f"{prefix}/bots/{bot}/main-thread")).json()["id"]
         options = await client.get(prefix + f"/bots/{bot}/limits/options")
         assert options.status_code == 200 and options.json()["maxSteps"] is None
@@ -169,6 +174,17 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         await database.execute("""UPDATE model_catalog SET pricing='{"input_per_million":2,"output_per_million":5,"currency":"USD"}'
             WHERE model='spare'""")
         assert (await client.put(picker, json={"model": "spare"})).status_code == 200
+        await database.execute(
+            """INSERT INTO bot_rules(id,space_id,bot_id,name,enabled,position,checkpoint,effect,conditions)
+            VALUES ($1,$2,$3,'Mask split reply',true,0,'before_reply','redact',
+                '[{"kind":"text_contains","entries":["Hello world"]}]'),
+                ($4,$2,$3,'Mask prompt',true,1,'message_arrives','redact',
+                '[{"kind":"text_contains","entries":["Priced"]}]')""",
+            uuid4(),
+            space,
+            UUID(bot),
+            uuid4(),
+        )
         priced = await client.post(messages, json={"text": "Priced"})
         assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
         totals = (await client.get(priced.headers["location"])).json()["usage"]
@@ -178,6 +194,9 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
             == "spare"
         )
         assert (await client.get(messages)).json()[-1]["model"] == "spare"
+        assert (await client.get(messages)).json()[-1]["parts"][0]["text"] == "[redacted]"
+        assert "Priced" not in json.dumps(called[-1])
+        assert "[redacted]" in json.dumps(called[-1])
         # Cancel after the framework has yielded its terminal event but before publication.
         previous = await database.fetchval("SELECT xmin::text FROM agent_sessions")
         assert previous

@@ -11,6 +11,7 @@ from drover.files.cleanup import UploadCleanup
 from drover.files.settings import FileSettings
 from drover.sandboxes import SandboxSweeper, docker_provider_from_environment
 from drover.schedules import InitiativeDispatcher, ScheduleDispatcher
+from drover.status import CHANNEL
 from drover.worker.runtime import Runtime
 
 _LOG = logging.getLogger(__name__)
@@ -38,7 +39,14 @@ async def serve(runtime: Runtime) -> None:
             sweeper = SandboxSweeper(runtime.pool, runtime.pool, runtime.vault, provider)
             tasks.create_task(periodic(sweeper.sweep, 30), name="sandbox-cleanup")
         schedules = ScheduleDispatcher(runtime.pool, runtime.policy)
-        tasks.create_task(periodic(schedules.run_due, 30), name="schedules")
+
+        async def dispatch() -> None:
+            await schedules.run_due()
+            if runtime.policy.enabled("SpaceAdminsSeeServerStatus"):
+                async with runtime.pool.acquire() as db:
+                    await db.execute("SELECT pg_notify($1,'ok')", CHANNEL)
+
+        tasks.create_task(periodic(dispatch, 30), name="schedules")
         if runtime.policy.enabled("AllowInitiative"):
             initiative = InitiativeDispatcher(runtime.pool, runtime.policy)
             tasks.create_task(periodic(initiative.run_due, 30), name="initiative")

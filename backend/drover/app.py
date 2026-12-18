@@ -32,6 +32,7 @@ from drover.models.fallbacks import fallback_routes
 from drover.models.picker import picker_routes
 from drover.policy import DEFAULT, Policy
 from drover.projects import project_routes
+from drover.rules.routes import rule_routes
 from drover.runs.routes import run_routes
 from drover.runs.usage import usage_routes
 from drover.sandbox_secrets import sandbox_secret_routes
@@ -40,6 +41,7 @@ from drover.schedules import schedule_routes
 from drover.schema import MIGRATION_IDS
 from drover.signins import signin_routes
 from drover.spaces import space_routes
+from drover.status import CHANNEL, SchedulerStatus, status_routes
 from drover.threads.activity import activity_routes
 from drover.threads.exports import export_routes
 from drover.threads.routes import thread_routes
@@ -58,10 +60,20 @@ def create_app(
     setup_code: str | None = None,
     sandbox_provider: SandboxProvider | None = None,
 ) -> FastAPI:
+    scheduler = SchedulerStatus()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
+            if policy.enabled("SpaceAdminsSeeServerStatus") and pool.raw_pool.get_max_size() > 1:
+                await connection.add_listener(CHANNEL, scheduler.receive)
+                try:
+                    yield
+                finally:
+                    if not connection.is_closed():
+                        await connection.remove_listener(CHANNEL, scheduler.receive)
+                return
         yield
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, redirect_slashes=False)
@@ -93,6 +105,16 @@ def create_app(
 
     auth = Authentication(Accounts(pool), tickets)
     app.include_router(account_routes(auth, setup_code, policy))
+    app.include_router(
+        status_routes(
+            auth,
+            pool,
+            policy,
+            scheduler,
+            sandbox=sandbox_provider is not None,
+            keys=vault is not None,
+        )
+    )
     app.include_router(space_routes(auth, pool))
     app.include_router(thread_routes(auth, pool, files, policy))
     app.include_router(version_routes(auth, pool))
@@ -104,6 +126,7 @@ def create_app(
     app.include_router(catalog_routes(auth, pool))
     app.include_router(preference_routes(auth, pool))
     app.include_router(discovery_routes(auth, pool, vault, policy))
+    app.include_router(rule_routes(auth, pool, policy))
     app.include_router(approval_routes(auth, pool, policy))
     app.include_router(bot_routes(auth, pool, policy))
     app.include_router(project_routes(auth, pool, files))

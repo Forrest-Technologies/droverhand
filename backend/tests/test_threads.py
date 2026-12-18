@@ -443,6 +443,18 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
         assert (
             await client.put(approvals, json={"level": "risky", "locked": True})
         ).status_code == 200
+        rule_id = uuid4()
+        await database.execute(
+            """INSERT INTO bot_rules(id,space_id,bot_id,name,enabled,position,checkpoint,effect,conditions)
+            VALUES ($1,$2,$3,'Stop write',true,0,'before_tool','block',
+                '[{"kind":"tool_kind","tool_kinds":["write"]}]')""",
+            rule_id,
+            space,
+            bot,
+        )
+        assert (await guard.invoke(request)).is_error
+        assert await database.fetchval("SELECT count(*) FROM memories") == 0
+        await database.execute("DELETE FROM bot_rules WHERE id=$1", rule_id)
         assert not (await guard.invoke(request)).is_error
         assert (await guard.invoke(request)).is_error
         note = await database.fetchrow("SELECT * FROM memories")

@@ -1,0 +1,163 @@
+"""Admin-only status from local state and stored observations, without provider requests."""
+
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import asyncpg
+from fastapi import APIRouter, Request
+
+from drover.accounts.routes import Authentication
+from drover.data import (
+    DatabasePool,
+    MigrationVerdict,
+    TenantContext,
+    TenantScope,
+    inspect_database_role,
+    read_migration_state,
+)
+from drover.http import Problem
+from drover.policy import Policy
+from drover.schema import MIGRATION_IDS
+from drover.spaces import require_space
+
+CHANNEL = "drover_scheduler_pass"
+
+
+class SchedulerStatus:
+    last: datetime | None = None
+
+    def receive(
+        self,
+        connection: asyncpg.Connection[asyncpg.Record]
+        | asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        pid: int,
+        channel: str,
+        payload: object,
+    ) -> None:
+        if channel == CHANNEL and payload == "ok":
+            self.last = datetime.now(UTC)
+
+
+def _row(
+    name: str, state: str, summary: str, checked: datetime | None = None, *, area: str = "server"
+) -> dict[str, object]:
+    return {"name": name, "area": area, "state": state, "summary": summary, "checkedAt": checked}
+
+
+def _connection(row: asyncpg.Record, *, tool: bool) -> dict[str, object]:
+    state, summary = {
+        "ready": (
+            "ok",
+            "Listed its tools when last asked." if tool else "Answered when last checked.",
+        ),
+        "failed": (
+            "problem",
+            "Did not list its tools when last asked. See Tools for what it said."
+            if tool
+            else "Did not answer when last checked. Test it again, or replace its key.",
+        ),
+        "disabled": ("off", "Turned off."),
+    }.get(
+        row["status"], ("warning", "Has not listed its tools yet." if tool else "Not checked yet.")
+    )
+    return _row(row["name"], state, summary, row["checked"], area="space")
+
+
+def status_routes(
+    auth: Authentication,
+    pool: DatabasePool,
+    policy: Policy,
+    scheduler: SchedulerStatus,
+    *,
+    sandbox: bool,
+    keys: bool,
+) -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/api/spaces/{space_id:uuid}/status")
+    async def status(request: Request, space_id: UUID) -> dict[str, object]:
+        identity = await auth.require(request)
+        if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
+            raise Problem(403)
+        server = policy.enabled("SpaceAdminsSeeServerStatus")
+        rows = []
+        scope = TenantScope(pool.raw_pool, TenantContext(space_id, identity.user_id))
+        async with scope.begin() as work:
+            db = work.connection
+            if server:
+                role = await inspect_database_role(db)
+                state = await read_migration_state(db, MIGRATION_IDS[-1])
+                health = await db.fetchrow("SELECT * FROM sys.health()")
+                if not health:
+                    raise Problem(503)
+                public = os.getenv("DROVER_PUBLIC_URL", "").startswith("https://")
+                current = state.verdict == MigrationVerdict.UP_TO_DATE
+                last = scheduler.last
+                recent = last and datetime.now(UTC) - last <= timedelta(seconds=90)
+                expired = health["expired_leases"]
+                rows.extend(
+                    [
+                        _row(
+                            "Database",
+                            "ok" if role.is_application_role else "problem",
+                            "Row isolation enforced."
+                            if role.is_application_role
+                            else "Check the application role.",
+                        ),
+                        _row(
+                            "Migrations",
+                            "ok" if current else "problem",
+                            f"Up to date at {state.applied}."
+                            if current
+                            else "Check the database migration version.",
+                        ),
+                        _row(
+                            "Key ring",
+                            "ok" if keys else "problem",
+                            "Ticket and vault keys loaded." if keys else "Vault unavailable.",
+                        ),
+                        _row(
+                            "Public address",
+                            "ok" if public else "warning",
+                            "HTTPS address configured."
+                            if public
+                            else "Check the public HTTPS address.",
+                        ),
+                        _row(
+                            "Background work",
+                            "warning" if expired else "ok",
+                            f"{expired} expired worker leases."
+                            if expired
+                            else f"{health['queued_runs']} queued, {health['running_runs']} running, {health['waiting_runs']} waiting for an answer.",
+                        ),
+                        _row(
+                            "Scheduler",
+                            "ok" if recent else ("problem" if last else "warning"),
+                            "Working."
+                            if recent
+                            else "No recent scheduler pass observed. Check the worker.",
+                            last,
+                        ),
+                        _row(
+                            "Sandboxes",
+                            "ok" if sandbox else "off",
+                            "Configured." if sandbox else "Turned off.",
+                        ),
+                        _row("Notifications", "off", "Push delivery is not configured."),
+                    ]
+                )
+            models = await db.fetch(
+                "SELECT name,status,last_checked_at AS checked FROM model_connections ORDER BY name,id"
+            )
+            rows.extend(_connection(item, tool=False) for item in models)
+            if policy.enabled("AllowToolConnections"):
+                tools = await db.fetch(
+                    "SELECT name,status,last_listed_at AS checked FROM tool_connections ORDER BY name,id"
+                )
+                rows.extend(_connection(item, tool=True) for item in tools)
+        return {"serverRowsShown": server, "rows": rows}
+
+    return router

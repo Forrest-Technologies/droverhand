@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+
+from drover.policy import DEFAULT, Policy
+from drover.rules import Rule, RuleBody, RuleCondition, RuleSubject
+from drover.rules.evaluator import evaluate
+from drover.rules.store import RuleProblem, validate
+
+
+def _rule(*, effect: str = "block", conditions: tuple[RuleCondition, ...]) -> Rule:
+    return Rule(
+        id=uuid4(),
+        space_id=uuid4(),
+        bot_id=uuid4(),
+        bot_name="Guard",
+        inherited=False,
+        name="Guard action",
+        enabled=True,
+        position=0,
+        checkpoint="before_tool",
+        effect=effect,  # type: ignore[arg-type]
+        conditions=conditions,
+    )
+
+
+async def test_exact_rule_and_redaction_are_deterministic() -> None:
+    rule = _rule(
+        effect="redact",
+        conditions=(RuleCondition(kind="text_holds", builtin="email_address"),),
+    )
+    found = await evaluate(
+        [rule],
+        RuleSubject("before_tool", "mail.send", "write", {"to": "person@example.test"}),
+        written_patterns=False,
+        judged_rules=True,
+        judge=None,
+    )
+    assert found is not None
+    assert found.effect == "redact"
+    assert found.redacted_json == {"to": "[redacted]"}
+
+
+async def test_unavailable_or_uncertain_judgment_fails_closed() -> None:
+    rule = _rule(
+        effect="stop",
+        conditions=(
+            RuleCondition(kind="tool_kind", toolKinds=["write"]),
+            RuleCondition(kind="judged", statement="Ask before publishing."),
+        ),
+    )
+    subject = RuleSubject("before_tool", "publish", "write", {})
+    missing = await evaluate([rule], subject, written_patterns=False, judged_rules=True, judge=None)
+
+    async def uncertain(statement: str, checked: RuleSubject) -> float:
+        del statement, checked
+        return 0.5
+
+    unsure = await evaluate(
+        [rule], subject, written_patterns=False, judged_rules=True, judge=uncertain
+    )
+    assert missing is not None and missing.effect == "ask" and missing.judgment == "unsure"
+    assert unsure is not None and unsure.effect == "ask" and unsure.judgment == "unsure"
+
+
+def test_validation_rejects_unsafe_and_unscoped_rules() -> None:
+    pattern_policy = Policy.resolve(overrides={"AllowWrittenRulePatterns": "true"})
+    with pytest.raises(RuleProblem, match="bounded pattern"):
+        validate(
+            RuleBody(
+                name="Unsafe",
+                enabled=True,
+                checkpoint="before_tool",
+                effect="block",
+                conditions=[RuleCondition(kind="text_matches", pattern="(a+)+")],
+            ),
+            pattern_policy,
+        )
+    with pytest.raises(RuleProblem, match="name the tools"):
+        validate(
+            RuleBody(
+                name="Recipient",
+                enabled=True,
+                checkpoint="before_tool",
+                effect="block",
+                conditions=[
+                    RuleCondition(kind="not_in_list", argument="to", entries=["safe.test"])
+                ],
+            ),
+            DEFAULT,
+        )

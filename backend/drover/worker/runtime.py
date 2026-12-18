@@ -15,16 +15,18 @@ from drover.agents import (
     SessionKey,
     TextPart,
 )
-from drover.agents.events import RunFinished, UsageRecorded
+from drover.agents.events import ReasoningDelta, RunFinished, TextDelta, UsageRecorded
 from drover.data import DatabasePool
 from drover.limits import Selection
 from drover.models.catalog import project
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
+from drover.rules.runtime import RuleRuntime
 from drover.signins import load_signed_in_provider
 from drover.vault import Vault
 from drover.worker.execute import Runner, StagedSession, Terminal
+from drover.worker.guardrails import counters, enabled, guarded_history, safe_text
 from drover.worker.ledger import Claim, LeaseLost
 from drover.worker.meter import Meter, MeteredUsage
 from drover.worker.notes import recall
@@ -54,8 +56,7 @@ class Runtime:
                 FROM threads t JOIN bots b ON b.id=t.bot_id AND b.status='active'
                 JOIN model_connections c ON c.id=coalesce(t.model_connection_id,b.model_connection_id)
                 JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$3
-                WHERE t.id=$1 AND b.id=$2 AND NOT EXISTS
-                (SELECT 1 FROM bot_rules WHERE enabled AND (bot_id=b.id OR bot_id IS NULL))""",
+                WHERE t.id=$1 AND b.id=$2""",
                 claim.thread,
                 claim.bot,
                 claim.user,
@@ -81,6 +82,8 @@ class Runtime:
             if not isinstance(price, dict):
                 raise TypeError("Invalid model price")
             selected = Selection.create(row["id"], row["chosen_model"], price)
+            rules = await RuleRuntime(self.policy).load(work, claim.bot)
+            counts = await counters(work, claim) if enabled(rules, "message_arrives") else {}
             memory = await recall(work, claim)
             await work.commit()
         prompt = [
@@ -99,7 +102,7 @@ class Runtime:
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
         history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
-        messages.extend(history)
+        messages.extend(await guarded_history(rules, list(history), counts))
         governor = Governor(self.pool, claim, self.policy)
         tools, approvals = await governor.prepare()
         request = RunRequest(
@@ -124,8 +127,23 @@ class Runtime:
             )
         )
         sessions = StagedSession(self.pool, fence=claim.lock)
+        guarded = enabled(rules, "before_reply")
+        buffered: list[str] = []
+        size = 0
         async with provider as client:
             async for event in AgentRuntime().execute(request, client, governor, sessions):
+                if guarded and isinstance(event, (ReasoningDelta, TextDelta)):
+                    if isinstance(event, TextDelta):
+                        size += len(event.text)
+                        if size > 4_000_000:
+                            raise ValueError("Output limit exceeded")
+                        buffered.append(event.text)
+                    continue
+                if buffered and isinstance(event, RunFinished):
+                    async with claim.begin(self.pool) as work:
+                        await claim.lock(work)
+                        counts = await counters(work, claim)
+                    yield TextDelta(await safe_text(rules, "".join(buffered), counts), None)
                 if isinstance(event, UsageRecorded):
                     yield MeteredUsage(
                         event.input_tokens,
