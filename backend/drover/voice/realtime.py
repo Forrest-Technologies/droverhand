@@ -7,7 +7,7 @@ import base64
 import ipaddress
 import json
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,7 +20,7 @@ import aiohttp
 import asyncpg
 
 from drover.connectors.auth import ConnectorIdentity
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.models.discovery import provider_config
 from drover.policy import Policy
 from drover.providers import ProviderConfig, ProviderError
@@ -113,6 +113,18 @@ class RealtimePlan:
     max_minutes: int | None = None
     max_seconds: float | None = None
     transcription_model: str | None = None
+    authorization: RealtimeAuthorization | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RealtimeAuthorization:
+    space_id: UUID
+    user_id: UUID
+    thread_id: UUID
+    bot_id: UUID
+    connection_id: UUID
+    model: str
+    config: ProviderConfig
 
 
 class RealtimeWire(Protocol):
@@ -149,7 +161,7 @@ class RealtimeResolver:
     async def call(self, space: UUID, user: UUID, thread: UUID) -> RealtimePlan:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             row = await work.connection.fetchrow(
-                """SELECT t.origin,b.status,b.instructions,b.voice::text bot_voice,
+                """SELECT t.origin,t.bot_id,b.status,b.instructions,b.voice::text bot_voice,
                           EXISTS(SELECT 1 FROM runs r WHERE r.thread_id=t.id
                                  AND r.status IN ('queued','running','waiting')) active_run,
                           s.settings::text space_settings
@@ -197,7 +209,88 @@ class RealtimeResolver:
             max_minutes,
             None if max_minutes is None else max_minutes * 60,
             transcription,
+            RealtimeAuthorization(
+                space,
+                user,
+                thread,
+                row["bot_id"],
+                connection["id"],
+                model,
+                config,
+            ),
         )
+
+    async def revalidate(
+        self,
+        authorization: RealtimeAuthorization,
+        work: TenantWork | None = None,
+    ) -> None:
+        if work is not None:
+            await self._revalidate(work, authorization, lock=True)
+            return
+        async with TenantScope(
+            self._pool.raw_pool,
+            TenantContext(authorization.space_id, authorization.user_id),
+        ).begin() as current:
+            await self._revalidate(current, authorization, lock=False)
+
+    async def _revalidate(
+        self,
+        work: TenantWork,
+        authorization: RealtimeAuthorization,
+        *,
+        lock: bool,
+    ) -> None:
+        query = (
+            """SELECT t.origin,t.bot_id,b.status,b.voice::text bot_voice,
+                      EXISTS(SELECT 1 FROM runs r WHERE r.thread_id=t.id
+                             AND r.status IN ('queued','running','waiting')) active_run,
+                      s.settings::text space_settings
+                 FROM threads t
+                 JOIN bots b ON b.id=t.bot_id
+                 JOIN spaces s ON s.id=t.space_id
+                WHERE t.id=$1 AND t.archived_at IS NULL
+                FOR SHARE OF b,s"""
+            if lock
+            else """SELECT t.origin,t.bot_id,b.status,b.instructions,
+                            b.voice::text bot_voice,
+                            EXISTS(SELECT 1 FROM runs r WHERE r.thread_id=t.id
+                                   AND r.status IN ('queued','running','waiting')) active_run,
+                            s.settings::text space_settings
+                       FROM threads t
+                       JOIN bots b ON b.id=t.bot_id
+                       JOIN spaces s ON s.id=t.space_id
+                      WHERE t.id=$1 AND t.archived_at IS NULL"""
+        )
+        row = await work.connection.fetchrow(query, authorization.thread_id)
+        if (
+            row is None
+            or row["origin"] == "delegation"
+            or row["bot_id"] != authorization.bot_id
+            or row["status"] != "active"
+            or row["active_run"]
+        ):
+            raise RealtimeUnavailable("This live call is no longer authorized.")
+        choice = _choice(row["bot_voice"], "live") or _choice(
+            row["space_settings"], "voice", "live"
+        )
+        selected = _select(await _candidates(work.connection, lock=lock), choice)
+        if (
+            selected is None
+            or selected[0]["id"] != authorization.connection_id
+            or selected[1] != authorization.model
+        ):
+            raise RealtimeUnavailable("This live call is no longer authorized.")
+        config = await provider_config(
+            work,
+            authorization.space_id,
+            selected[0],
+            self._vault,
+            authorization.model,
+            self._policy,
+        )
+        if config != authorization.config:
+            raise RealtimeUnavailable("This live call is no longer authorized.")
 
     async def cellular(self, identity: ConnectorIdentity, offer: CellularOffer) -> RealtimePlan:
         if identity.connector_id != offer.connector_id or identity.space_id != offer.space_id:
@@ -288,6 +381,7 @@ class RealtimeCallProvider:
     ) -> None:
         self._resolver = resolver
         self._wire = wire or open_realtime_wire
+        self._active: dict[tuple[UUID, UUID, UUID], dict[object, RealtimePlan]] = {}
 
     async def check_call(self, space: UUID, user: UUID, thread: UUID) -> None:
         try:
@@ -297,6 +391,25 @@ class RealtimeCallProvider:
 
     def voices(self, kind: str, model: str) -> tuple[VoiceOption, ...]:
         return _live_voices(kind, model)
+
+    async def authorize_call(
+        self,
+        space_id: UUID,
+        user_id: UUID,
+        thread_id: UUID,
+        work: TenantWork | None = None,
+    ) -> bool:
+        plans = tuple(self._active.get((space_id, user_id, thread_id), {}).values())
+        if not plans:
+            return False
+        try:
+            for plan in plans:
+                if plan.authorization is None:
+                    return False
+                await self._resolver.revalidate(plan.authorization, work)
+        except (RealtimeUnavailable, ProviderError, ValueError):
+            return False
+        return True
 
     async def sample(
         self,
@@ -331,10 +444,22 @@ class RealtimeCallProvider:
         thread_id: UUID,
         incoming: AsyncIterator[LiveCallInput],
     ) -> AsyncIterator[LiveCallOutput]:
+        token = object()
+        key = (space_id, user_id, thread_id)
         try:
             plan = await self._resolver.call(space_id, user_id, thread_id)
-            async for output in _conversation(plan, incoming, self._wire):
-                yield output
+            self._active.setdefault(key, {})[token] = plan
+            conversation = _conversation(plan, incoming, self._wire)
+            try:
+                async for output in conversation:
+                    yield output
+            finally:
+                await conversation.aclose()
+                active = self._active.get(key)
+                if active is not None:
+                    active.pop(token, None)
+                    if not active:
+                        self._active.pop(key, None)
         except (
             RealtimeUnavailable,
             ProviderError,
@@ -771,7 +896,7 @@ async def _conversation(
     factory: RealtimeWireFactory,
     *,
     cellular: bool = False,
-) -> AsyncIterator[LiveCallOutput]:
+) -> AsyncGenerator[LiveCallOutput]:
     wire = await factory(plan)
     stop = asyncio.Event()
     sender = asyncio.create_task(_send_inputs(wire, incoming, stop, cellular=cellular))
@@ -953,15 +1078,26 @@ async def _sample(plan: RealtimePlan, factory: RealtimeWireFactory) -> bytes:
     return bytes(clip)
 
 
-async def _candidates(connection: QueryConnection) -> list[tuple[asyncpg.Record, str]]:
-    rows = await connection.fetch(
+async def _candidates(
+    connection: QueryConnection, *, lock: bool = False
+) -> list[tuple[asyncpg.Record, str]]:
+    query = (
         """SELECT c.*,m.model,m.capabilities::text capabilities,
                   m.operator_capabilities::text operator_capabilities
              FROM model_connections c
              JOIN model_catalog m ON m.model_connection_id=c.id
             WHERE c.status='ready' AND m.state='available'
-            ORDER BY lower(c.name),c.id,m.model"""
+            ORDER BY lower(c.name),c.id,m.model
+            FOR SHARE OF c,m"""
+        if lock
+        else """SELECT c.*,m.model,m.capabilities::text capabilities,
+                       m.operator_capabilities::text operator_capabilities
+                  FROM model_connections c
+                  JOIN model_catalog m ON m.model_connection_id=c.id
+                 WHERE c.status='ready' AND m.state='available'
+                 ORDER BY lower(c.name),c.id,m.model"""
     )
+    rows = await connection.fetch(query)
     candidates: list[tuple[asyncpg.Record, str]] = []
     for row in rows:
         capabilities = json.loads(row["capabilities"] or "{}") | json.loads(

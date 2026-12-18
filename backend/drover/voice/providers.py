@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import unicodedata
@@ -85,7 +86,7 @@ class VoiceProviderError(RuntimeError):
 
 class _Http:
     def __init__(self, base_url: str, *, timeout: float = 120, allow_private: bool = False) -> None:
-        self._base = _address(base_url)
+        self._base = _address(base_url, allow_private=allow_private)
         self._timeout = timeout
         self._allow_private = allow_private
         self._session: aiohttp.ClientSession | None = None
@@ -528,7 +529,7 @@ async def _bounded(response: aiohttp.ClientResponse, limit: int) -> bytes:
     return bytes(body)
 
 
-def _address(value: str) -> str:
+def _address(value: str, *, allow_private: bool = False) -> str:
     parsed = urlsplit(value.strip())
     if (
         parsed.scheme not in {"http", "https"}
@@ -539,8 +540,27 @@ def _address(value: str) -> str:
         or parsed.fragment
     ):
         raise ValueError("Voice provider addresses must be HTTP origins without credentials.")
+    try:
+        literal = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        literal = None
+    if literal is not None and not allow_private and _refused_literal(literal):
+        raise ValueError("This server does not allow voice requests to private addresses.")
     path = parsed.path.rstrip("/") + "/"
     return parsed._replace(path=path).geturl()
+
+
+def _refused_literal(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return True
+        if address.sixtofour is not None:
+            return not address.sixtofour.is_global
+        if address in ipaddress.IPv6Network("64:ff9b:1::/48"):
+            return True
+        if address in ipaddress.IPv6Network("64:ff9b::/96"):
+            return not ipaddress.IPv4Address(address.packed[-4:]).is_global
+    return not address.is_global
 
 
 def _name(value: str | None, label: str) -> str:

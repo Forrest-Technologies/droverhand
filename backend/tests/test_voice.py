@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi import FastAPI
 
 from drover.accounts.routes import Authentication
@@ -81,6 +82,36 @@ async def test_cellular_queue_binds_offer_to_current_handset() -> None:
     assert await queue.poll(identity, poll) == placed
     assert await queue.claim(identity, placed) == placed
     assert await queue.pending(identity) is None
+
+
+@pytest.mark.parametrize(
+    "address",
+    (
+        "http://127.0.0.1/v1",
+        "http://10.0.0.1/v1",
+        "http://169.254.169.254/v1",
+        "http://[::1]/v1",
+        "http://[fc00::1]/v1",
+        "http://[::ffff:127.0.0.1]/v1",
+        "http://[::ffff:8.8.8.8]/v1",
+    ),
+)
+def test_connection_speech_refuses_non_public_literal_origins(address: str) -> None:
+    with pytest.raises(ValueError, match="private addresses"):
+        ConnectionSpeechProvider(ProviderConfig("openai_compatible", "speech", address))
+
+
+def test_connection_speech_private_literal_requires_explicit_policy() -> None:
+    provider = ConnectionSpeechProvider(
+        ProviderConfig(
+            "openai_compatible",
+            "speech",
+            "http://127.0.0.1/v1",
+            allow_private_network=True,
+        )
+    )
+
+    assert provider._address == "http://127.0.0.1/v1"
 
 
 def test_voice_and_cellular_route_inventory_has_wire_compatible_paths() -> None:

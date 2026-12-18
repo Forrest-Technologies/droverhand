@@ -137,7 +137,15 @@ def call_routes(
                         model = model_value
                     exchange = transcript.add(frame)
                     if exchange is not None:
-                        await _persist_exchange(pool, space_id, thread_id, access, model, *exchange)
+                        await _persist_exchange(
+                            pool,
+                            source,
+                            space_id,
+                            thread_id,
+                            access,
+                            model,
+                            *exchange,
+                        )
                     encoded = json.dumps(frame, separators=(",", ":"), ensure_ascii=True)
                     if len(encoded) > _MAX_COMMAND:
                         raise ValueError("provider command frame")
@@ -156,6 +164,12 @@ def call_routes(
                         if not await auth.accounts.current(access.identity):
                             raise Problem(401)
                         current = await _visible(pool, access.identity, space_id, thread_id)
+                        if isinstance(
+                            provider, RealtimeCallProvider
+                        ) and not await provider.authorize_call(
+                            space_id, access.identity.user_id, thread_id
+                        ):
+                            raise Problem(403)
                     if current != access:
                         raise Problem(403)
             await task
@@ -200,6 +214,7 @@ async def _visible(
 
 async def _persist_exchange(
     pool: DatabasePool,
+    provider: LiveCallProvider,
     space: UUID,
     thread: UUID,
     access: _CallAccess,
@@ -225,6 +240,10 @@ async def _persist_exchange(
         )
         if locked is None:
             return
+        if isinstance(provider, RealtimeCallProvider) and not await provider.authorize_call(
+            space, access.identity.user_id, thread, work
+        ):
+            raise Problem(403)
         last = await work.connection.fetchrow(
             """SELECT id,position FROM messages WHERE thread_id=$1 AND position IS NOT NULL
                  AND shelved_at IS NULL ORDER BY position DESC LIMIT 1""",
