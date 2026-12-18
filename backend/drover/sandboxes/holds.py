@@ -5,6 +5,12 @@ it. Every method marked "gate held" is called inside ``sandbox_operation`` for t
 so presses, moves, releases and power controls never interleave. The registry lives in this
 API process, as the reference server's does. The provider's own timer covers a process that
 dies with a button down.
+
+Bots run in the worker process, which notes nothing. A bot's call lets go of a person's
+button inside the sandbox itself, so a press noted here can be out of date until its own
+deadline lets go of it again, which does nothing. Meanwhile its session's moves and its lift
+are answered as they would be had the record gone, and another session's press of that
+button asks the sandbox before it is refused.
 """
 
 from __future__ import annotations
@@ -114,6 +120,11 @@ class PointerHolds:
             for press in self._presses((space_id, sandbox_id))
             if press.owner == owner and not press.stuck
         )
+
+    def is_taken(self, space_id: UUID, sandbox_id: UUID, button: str, owner: PointerOwner) -> bool:
+        """Whether this process notes another session's press of the button. Gate held."""
+        held = self._screens.get((space_id, sandbox_id), {}).get(button)
+        return held is not None and held.owner != owner and not held.stuck
 
     def refuse_stuck(self, space_id: UUID, sandbox_id: UUID) -> None:
         if any(press.stuck for press in self._presses((space_id, sandbox_id))):

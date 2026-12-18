@@ -27,6 +27,11 @@ class Handle:
     group_id: UUID
     access_token: str = field(repr=False)
     was_paused: bool = False
+    # The call is a bot's own work. Before it does anything, the provider lets go of every
+    # mouse button the sandbox itself records as held, inside the same call, and raises
+    # ``HeldButtonsError`` without doing the work when one cannot be let go of. Bots run in
+    # another process than the one that noted the press, so only the sandbox knows.
+    for_bot: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +80,17 @@ class SecretPayload:
     x: int = 0
     y: int = 0
     submit: bool = False
+
+
+class HeldButtonsError(RuntimeError):
+    """A call made for a bot did nothing: a held mouse button could not be let go of first."""
+
+    def __init__(self) -> None:
+        super().__init__("A held mouse button could not be let go of.")
+
+
+class SandboxGoneError(RuntimeError):
+    """The provider no longer has the sandbox the handle names, so its display is gone too."""
 
 
 class SandboxProvider(Protocol):

@@ -15,7 +15,12 @@ from drover.sandboxes.broker import SandboxBroker
 from drover.sandboxes.contracts import SandboxInput
 from drover.sandboxes.limits import sandbox_file_bytes
 from drover.sandboxes.protocol import Command, Picture
-from drover.sandboxes.runtime import RawSandboxResult, SandboxRefusal, SandboxRuntime
+from drover.sandboxes.runtime import (
+    HeldForBot,
+    RawSandboxResult,
+    SandboxRefusal,
+    SandboxRuntime,
+)
 from drover.sandboxes.tools import COMPUTER_NAMES, sandbox_tools
 
 _MAX_ARGUMENT_BYTES = 64 * 1024
@@ -281,7 +286,7 @@ class GovernedSandbox:
         )
 
     async def invoke(self, prepared: PreparedSandboxInvocation) -> SandboxInvocationResult:
-        runtime = self._broker.for_user(prepared.context.space_id, prepared.context.user_id)
+        runtime = self._broker.for_run(prepared.context.space_id, prepared.context.user_id)
         name, arguments = prepared.tool.name, prepared.arguments
         max_file_bytes = sandbox_file_bytes(self._broker.policy)
         try:
@@ -398,6 +403,9 @@ class GovernedSandbox:
             action = _input(name, arguments)
             await runtime.input(prepared.context.bot_id, action)
             return SandboxInvocationResult({"done": True})
+        except HeldForBot as held:
+            # The one refusal the bot is told in full, as the reference server tells it.
+            return SandboxInvocationResult({"error": str(held)}, True)
         except (SandboxRefusal, ValueError, UnicodeError):
             return SandboxInvocationResult(
                 {"error": "The sandbox could not complete this call."}, True

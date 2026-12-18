@@ -27,11 +27,12 @@ from drover.sandboxes import (
     sandbox_tools,
     stage_sandbox_output,
 )
-from drover.sandboxes.execution import SandboxInvocationResult
+from drover.sandboxes.execution import PreparedSandboxInvocation, SandboxInvocationResult
 from drover.sandboxes.protocol import (
     Capabilities,
     Command,
     Handle,
+    HeldButtonsError,
     Output,
     Picture,
     SecretPayload,
@@ -476,3 +477,69 @@ def json_dumps(value: object) -> str:
     import json
 
     return json.dumps(value, separators=(",", ":"))
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("sandbox.run", {"command": "printf worked"}),
+        ("sandbox.write_file", {"path": "/home/user/a.txt", "content": "a"}),
+        ("computer.screenshot", {}),
+        ("computer.click", {"x": 3, "y": 4}),
+    ],
+)
+async def test_a_runs_sandbox_calls_are_the_bots_and_say_when_a_button_stays_down(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    tool: str,
+    arguments: dict[str, object],
+) -> None:
+    class HeldProvider(ScriptedProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.for_bot: list[bool] = []
+            self.stuck = False
+
+        def _enter(self, handle: Handle) -> None:
+            self.for_bot.append(handle.for_bot)
+            if self.stuck and handle.for_bot:
+                raise HeldButtonsError
+
+        async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+            self._enter(handle)
+            async for output in super().run(handle, command):
+                yield output
+
+        async def screen(self, handle: Handle) -> Picture:
+            self._enter(handle)
+            return await super().screen(handle)
+
+        async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+            self._enter(handle)
+            await super().input(handle, action)
+
+    provider = HeldProvider()
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), provider, DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    bridge = GovernedSandbox(broker)
+    prepared = PreparedSandboxInvocation(
+        seed.call,
+        next(item for item in sandbox_tools(provider, DEFAULT) if item.name == tool),
+        SandboxRunContext(seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1),
+        arguments,
+    )
+    # A person's own command starts the sandbox, and is not marked.
+    await broker.for_user(seed.space, seed.user).run(seed.bot, "true")
+    assert provider.for_bot == [False]
+    provider.for_bot.clear()
+    # Every call a run makes is marked as the bot's own, so the sandbox lets go first.
+    done = await bridge.invoke(prepared)
+    assert done.is_error is False and provider.for_bot == [True]
+    provider.stuck = True
+    refused = await bridge.invoke(prepared)
+    assert refused.is_error is True
+    assert refused.result == {
+        "error": "A mouse button a person pressed on this sandbox's screen could not be let "
+        "go of, so nothing was done. Try again in a moment; an owner or admin can let go of "
+        "it or rebuild the sandbox from the bot's sandbox page."
+    }

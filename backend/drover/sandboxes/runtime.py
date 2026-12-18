@@ -9,7 +9,7 @@ import struct
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
@@ -22,6 +22,7 @@ from drover.runs.screen import HANDOVERS
 from drover.sandboxes.contracts import SandboxInput
 from drover.sandboxes.holds import (
     HOLDS,
+    TAKEN,
     HoldRefusal,
     Outcome,
     PointerHolds,
@@ -32,7 +33,9 @@ from drover.sandboxes.limits import sandbox_file_bytes
 from drover.sandboxes.protocol import (
     Command,
     Handle,
+    HeldButtonsError,
     Picture,
+    SandboxGoneError,
     SandboxProvider,
     SecretPayload,
     Spec,
@@ -175,6 +178,13 @@ class SandboxRefusal(ValueError):
         self.status = status
 
 
+class HeldForBot(SandboxRefusal):
+    """A bot's call did nothing because a person's mouse button could not be let go of."""
+
+    def __init__(self) -> None:
+        super().__init__(409, _HELD_FOR_BOT)
+
+
 @dataclass(frozen=True, slots=True)
 class ControlState:
     sandbox: UUID | None
@@ -193,8 +203,12 @@ class SandboxRuntime:
         space_id: UUID,
         user_id: UUID,
         holds: PointerHolds | None = None,
+        *,
+        of_a_run: bool = False,
     ) -> None:
         self._holds = HOLDS if holds is None else holds
+        # A run's work is the bot itself: it never acts on a screen with a person's button down.
+        self._of_a_run = of_a_run
         self._pool = pool
         self._vault = vault
         self._provider = provider
@@ -339,6 +353,8 @@ class SandboxRuntime:
         if not self._provider_required().capabilities.desktop:
             raise SandboxRefusal(409, "This server's sandbox provider does not offer a screen.")
         async with sandbox_operation(self._pool, self._space, row["id"]):
+            if self._of_a_run:
+                await self._let_go_for_bot(row["id"])
             if row["state"] == "paused":
                 if not wake:
                     raise SandboxRefusal(409, "The sandbox is paused.")
@@ -346,6 +362,8 @@ class SandboxRuntime:
                     self._provider_required().resume(handle, await self._idle(bot_id))
                 )
                 await self._replace_handle(row, handle, "running", None)
+            if self._of_a_run:
+                handle = replace(handle, for_bot=True)
             picture = await self._call(self._provider_required().screen(handle))
             _validate_picture(picture, maximum=min(_MAX_PICTURE, sandbox_file_bytes(self._policy)))
             await self._used(row["id"])
@@ -472,16 +490,13 @@ class SandboxRuntime:
                     # A deadline that passed during this work is kept the moment it ends.
                     await self._holds.release_due(self._space, row["id"], refuse=False)
                 return
-            if self._holds.is_held_on(
-                self._space, row["id"]
-            ) and not await self._holds.release_each(self._space, row["id"]):
-                raise SandboxRefusal(409, _HELD_FOR_BOT)
+            await self._let_go_for_bot(row["id"])
             if row["state"] == "paused":
                 handle = await self._call(
                     self._provider_required().resume(handle, await self._idle(bot_id))
                 )
                 await self._replace_handle(row, handle, "running", None)
-            await self._call(self._provider_required().input(handle, action))
+            await self._call(self._provider_required().input(replace(handle, for_bot=True), action))
             await self._audit_action(row["id"], "sandbox.input", {"input": body.kind})
             await self._used(row["id"])
 
@@ -502,7 +517,17 @@ class SandboxRuntime:
         kind, button = body.kind, body.button or "left"
         lift, press = kind == "up", kind in {"down", "drag"}
         await holds.release_due(self._space, sandbox, refuse=False)
-        if press:
+        # Another session's press may be out of date: a bot's call from the worker process
+        # lets go of it in the sandbox, where this process cannot see. The sandbox is asked
+        # once the person's role is read again, and only for a press that would be refused.
+        contested = (
+            press
+            and row["state"] == "running"
+            and holds.is_taken(self._space, sandbox, button, owner)
+        )
+        if contested:
+            holds.refuse_stuck(self._space, sandbox)
+        elif press:
             holds.admit(self._space, sandbox, button, owner)
         elif not lift:
             # Letting go is never refused: it is how a stuck button is let go of by a person.
@@ -512,6 +537,11 @@ class SandboxRuntime:
         current = await self._still_allowed(bot_id, sandbox)
         if before.sandbox != sandbox or current != before:
             raise SandboxRefusal(409, _CHANGED)
+        if contested:
+            if not await self._is_free(handle, button):
+                raise HoldRefusal(TAKEN)
+            holds.lifted(self._space, sandbox, button)
+            holds.admit(self._space, sandbox, button, owner)
         woken = row["state"] == "paused"
         if woken:
             handle = await self._call(
@@ -588,6 +618,28 @@ class SandboxRuntime:
         ):
             raise SandboxRefusal(409, refusal)
 
+    async def _let_go_for_bot(self, sandbox: UUID) -> None:
+        """A bot never works on a display with a person's button down. What this process
+        noted is let go of here, with its failures counted, and the call is refused when one
+        cannot be. Bots run in the worker, which noted nothing: there the sandbox's own record
+        decides, inside the bot's call (``Handle.for_bot``), at no further round trip. Called
+        with the sandbox's gate held."""
+        if self._holds.is_held_on(self._space, sandbox) and not await self._holds.release_each(
+            self._space, sandbox
+        ):
+            raise HeldForBot
+
+    async def _is_free(self, handle: Handle, button: str) -> bool:
+        """Whether the sandbox itself records no press of the button. A provider that cannot
+        say, or does not answer, leaves the button with the session noted as holding it."""
+        try:
+            await self._call(
+                self._provider_required().input(handle, {"kind": "free", "button": button})
+            )
+        except SandboxRefusal:
+            return False
+        return True
+
     async def _let_go(self, handle: Handle, button: str) -> Outcome:
         await self._call(self._provider_required().input(handle, {"kind": "up", "button": button}))
         return "released"
@@ -655,14 +707,17 @@ class SandboxRuntime:
             request.environment,
         )
         async with sandbox_operation(self._pool, self._space, row["id"]):
+            if self._of_a_run:
+                await self._let_go_for_bot(row["id"])
             if row["state"] == "paused":
                 handle = await self._call(
                     self._provider_required().resume(handle, await self._idle(bot_id))
                 )
                 await self._replace_handle(row, handle, "running", None)
+            sent = replace(handle, for_bot=True) if self._of_a_run else handle
             try:
                 async with asyncio.timeout(timeout + 5):
-                    async for output in self._provider_required().run(handle, bounded):
+                    async for output in self._provider_required().run(sent, bounded):
                         if output.stream == "stdout":
                             truncated |= _append(stdout, output.data, output_limit)
                         elif output.stream == "stderr":
@@ -672,6 +727,8 @@ class SandboxRuntime:
                             timed_out = output.timed_out
             except TimeoutError:
                 timed_out = True
+            except HeldButtonsError as held:
+                raise HeldForBot from held
             except Exception as error:
                 raise SandboxRefusal(
                     409, "The sandbox provider could not complete the command."
@@ -1003,6 +1060,8 @@ class SandboxRuntime:
             raise SandboxRefusal(409, "The sandbox provider did not answer in time.") from error
         except SandboxRefusal:
             raise
+        except HeldButtonsError as held:
+            raise HeldForBot from held
         except Exception as error:
             raise SandboxRefusal(
                 409, "The sandbox provider could not complete the request."
@@ -1164,7 +1223,12 @@ async def _release_press(
             return "unreachable"
         token = await vault.reveal(work, press.space_id, row["access_secret_id"], _TOKEN_KIND)
     handle = Handle(row["provider_sandbox_id"], press.space_id, row["owner_bot_id"], token)
-    await provider.input(handle, {"kind": "up", "button": press.button})
+    try:
+        await provider.input(handle, {"kind": "up", "button": press.button})
+    except SandboxGoneError:
+        # The provider no longer has it (a retiring sandbox already destroyed, or one removed
+        # under the server): the display went with it, so there is nothing left to let go of.
+        return "gone"
     return "released"
 
 

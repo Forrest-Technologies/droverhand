@@ -27,6 +27,18 @@ class SandboxBroker:
             user_id,
         )
 
+    def for_run(self, space_id: UUID, user_id: UUID) -> SandboxRuntime:
+        """The runtime a run's own work uses: the bot itself, in the worker process."""
+        return SandboxRuntime(
+            self.pool,
+            self.vault,
+            self.provider,
+            self.policy,
+            space_id,
+            user_id,
+            of_a_run=True,
+        )
+
     async def run(
         self, space_id: UUID, user_id: UUID, bot_id: UUID, command: str
     ) -> dict[str, object]:

@@ -20,8 +20,16 @@ from drover.accounts.credentials import Identity, Tickets
 from drover.data import DatabasePool
 from drover.policy import DEFAULT
 from drover.sandboxes.contracts import SandboxInput
-from drover.sandboxes.protocol import Handle
-from drover.sandboxes.runtime import SandboxRefusal, SandboxRuntime
+from drover.sandboxes.holds import PointerHolds, PointerOwner
+from drover.sandboxes.protocol import (
+    Command,
+    Handle,
+    HeldButtonsError,
+    Output,
+    Picture,
+    SandboxGoneError,
+)
+from drover.sandboxes.runtime import HeldForBot, SandboxRefusal, SandboxRuntime
 from drover.vault import Vault
 
 _TAKEN = "Another person is holding that mouse button on this screen."
@@ -67,7 +75,8 @@ class RecordingProvider(SyntheticProvider):
         if (kind == "up" and self.fail_lift) or (kind == "down" and self.fail_down):
             self.log.append(kind + "!")
             raise OSError("Synthetic desktop failure")
-        self.log.append(kind)
+        if kind != "free":
+            self.log.append(kind)
         await super().input(handle, action)
 
 
@@ -530,3 +539,222 @@ async def test_a_press_under_way_as_the_server_stops_is_let_go_of_when_it_ends(
         await pending
     assert provider.log == ["down", "up"]
     assert not HOLDS.is_held_on(space, sandbox)
+
+
+_HELD_FOR_BOT = (
+    "A mouse button a person pressed on this sandbox's screen could not be let go of, "
+    "so nothing was done. Try again in a moment; an owner or admin can let go of it or "
+    "rebuild the sandbox from the bot's sandbox page."
+)
+
+
+class GuestProvider(RecordingProvider):
+    """A sandbox that keeps its own record of the buttons that are down (``down``), which
+    every process reaches. A call made for a bot lets go of them inside that same call, as
+    the Docker adapter's command wrapper does, so ``calls`` counts provider round trips."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+        self.acted_while_down: list[str] = []
+        self.let_go_for_bot = 0
+
+    def _enter(self, handle: Handle, what: str) -> None:
+        self.calls += 1
+        if handle.for_bot and self.down:
+            if self.fail_lift:
+                raise HeldButtonsError
+            self.down.clear()
+            self.let_go_for_bot += 1
+        if self.down and what not in {"down", "up", "move", "release_held", "free"}:
+            self.acted_while_down.append(what)
+
+    async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+        self._enter(handle, "run")
+        async for output in super().run(handle, command):
+            yield output
+
+    async def screen(self, handle: Handle) -> Picture:
+        self._enter(handle, "screen")
+        return await super().screen(handle)
+
+    async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+        self._enter(handle, str(action["kind"]))
+        await super().input(handle, action)
+
+
+async def _bot_call(worker: SandboxRuntime, bot: UUID, call: str) -> None:
+    if call == "input":
+        await worker.input(bot, SandboxInput(kind="click", x=2, y=4))
+    elif call == "screen":
+        await worker.screen(bot, wake=True)
+    else:
+        await worker.execute(bot, Command("/bin/true", (), 5))
+
+
+def _worker(
+    pool: DatabasePool, vault: Vault, provider: SyntheticProvider, space: UUID, user: UUID
+) -> SandboxRuntime:
+    """A run's runtime as the worker process has it: its own registry, which noted nothing."""
+    return SandboxRuntime(
+        pool, vault, provider, DEFAULT, space, user, PointerHolds(), of_a_run=True
+    )
+
+
+@pytest.mark.parametrize("call", ["input", "screen", "command"])
+async def test_a_bot_in_another_process_never_acts_with_a_persons_button_down(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, call: str
+) -> None:
+    from drover.sandboxes.holds import HOLDS
+
+    provider = GuestProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    person = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    worker = _worker(app_pool, vault, provider, space, owner.user_id)
+    await person.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    assert provider.down == {"left"} and HOLDS.is_held_on(space, sandbox)
+    before = provider.calls
+    await _bot_call(worker, bot, call)
+    assert provider.acted_while_down == [] and not provider.down
+    # Letting go rode on the bot's own call: one provider round trip, as with nothing held.
+    assert provider.calls - before == 1 and provider.let_go_for_bot == 1
+    await _bot_call(worker, bot, call)
+    assert provider.calls - before == 2 and provider.let_go_for_bot == 1
+    # No audit row is written for the forced release, as on the reference server.
+    actions = await database.fetch(
+        "SELECT action FROM audit_log WHERE space_id=$1 ORDER BY id", space
+    )
+    assert not any("release" in row["action"] for row in actions)
+
+
+@pytest.mark.parametrize("call", ["input", "screen", "command"])
+async def test_a_bot_is_refused_when_a_persons_button_cannot_be_let_go_of(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, call: str
+) -> None:
+    provider = GuestProvider()
+    owner, _, space, bot, vault, _ = await _started(database, app_pool, provider)
+    person = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    worker = _worker(app_pool, vault, provider, space, owner.user_id)
+    await person.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    audited = await database.fetchval("SELECT count(*) FROM audit_log WHERE space_id=$1", space)
+    provider.fail_lift = True
+    inputs, commands = len(provider.inputs), len(provider.commands)
+    with pytest.raises(HeldForBot) as refused:
+        await _bot_call(worker, bot, call)
+    assert (refused.value.status, str(refused.value)) == (409, _HELD_FOR_BOT)
+    # Nothing was done, and nothing was recorded as done.
+    assert provider.acted_while_down == [] and provider.down == {"left"}
+    assert (len(provider.inputs), len(provider.commands)) == (inputs, commands)
+    assert audited == await database.fetchval(
+        "SELECT count(*) FROM audit_log WHERE space_id=$1", space
+    )
+
+
+async def test_a_persons_own_use_is_not_held_up_by_their_button(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = GuestProvider()
+    owner, _, space, bot, vault, _ = await _started(database, app_pool, provider)
+    person = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id)
+    await person.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    # The terminal and the screen a person looks at are not a run's work: the button stays.
+    await person.run(bot, "true")
+    await person.screen(bot, wake=True)
+    assert provider.down == {"left"} and provider.let_go_for_bot == 0
+
+
+async def test_after_a_bot_took_the_screen_the_persons_inputs_answer_as_before(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from drover.sandboxes.holds import HOLDS
+
+    provider = GuestProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    other = await _second_session(database, owner)
+    worker = _worker(app_pool, vault, provider, space, owner.user_id)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox/input"
+    down = {"kind": "down", "x": 4, "y": 5}
+    async with _client(app, tickets, owner) as first, _client(app, tickets, other) as second:
+        assert (await first.post(path, json=down)).status_code == 204
+        # While the button is really down, another session is refused it, having asked.
+        taken = await second.post(path, json=down)
+        assert taken.status_code == 409 and taken.json()["title"] == _TAKEN
+        await worker.input(bot, SandboxInput(kind="click", x=2, y=4))
+        assert not provider.down and HOLDS.is_held_on(space, sandbox)
+        # The reference server forgot the press when the bot took the screen, so the pressing
+        # session's next move and lift are a plain 204 with no body. So are they here.
+        moved = await first.post(path, json={"kind": "move", "x": 6, "y": 7})
+        assert (moved.status_code, moved.content) == (204, b"")
+        # Another session is no longer told the button is taken: the sandbox is asked.
+        assert (await second.post(path, json=down)).status_code == 204
+        assert provider.down == {"left"}
+        assert HOLDS.held_by(space, sandbox, PointerOwner(other.user_id, other.session_id)) == (
+            "left",
+        )
+        lifted = await first.post(path, json={"kind": "up"})
+        assert (lifted.status_code, lifted.content) == (204, b"")
+    assert not HOLDS.is_held_on(space, sandbox) and not provider.down
+
+
+async def test_a_press_a_bot_let_go_of_leaves_this_process_at_its_own_deadline(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = GuestProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    now = [0.0]
+    timers: list[tuple[float, Any]] = []
+
+    class Timer:
+        def cancel(self) -> None:
+            return None
+
+    def schedule(delay: float, callback: Any) -> Timer:
+        timers.append((now[0] + delay, callback))
+        return Timer()
+
+    api = PointerHolds(lambda: now[0], schedule)
+    person = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id, api)
+    worker = _worker(app_pool, vault, provider, space, owner.user_id)
+    await person.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    await worker.execute(bot, Command("/bin/true", (), 5))
+    assert api.is_held_on(space, sandbox) and not provider.down
+    # Ten idle seconds after the press, the record's own timer lets go, which the sandbox
+    # answers as done, and the record is gone: it never outlives its ordinary deadline.
+    now[0] = 10.0
+    due, callback = timers[-1]
+    assert due == 10.0
+    callback()
+    await api.quiet()
+    assert not api.is_held_on(space, sandbox)
+    assert provider.inputs[-1] == _LIFT
+
+
+async def test_a_sandbox_gone_at_the_provider_holds_nothing_any_more(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from drover.sandboxes.holds import HOLDS
+
+    class VanishedProvider(RecordingProvider):
+        gone = False
+
+        async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+            if self.gone:
+                self.log.append("gone")
+                raise SandboxGoneError
+            await super().input(handle, action)
+
+    provider = VanishedProvider()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    tickets = Tickets([Fernet.generate_key()])
+    app = _app(app_pool, tickets, vault, provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox"
+    async with _client(app, tickets, owner) as client:
+        down = await client.post(path + "/input", json={"kind": "down", "x": 4, "y": 5})
+        assert down.status_code == 204
+        # The provider lost the sandbox while its row still reads as running. The reference
+        # server asks the provider and drops the hold; here the release itself is the asking.
+        provider.gone = True
+        assert await HOLDS.release_each(space, sandbox)
+    assert provider.log == ["down", "gone"] and not HOLDS.is_held_on(space, sandbox)

@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
+import subprocess
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -12,6 +17,7 @@ import pytest
 from drover.engine_gate import bodies
 from drover.engine_gate.server import GateServer
 from drover.engine_gate.settings import GateSettings
+from drover.sandboxes import docker_adapter
 from drover.sandboxes.docker_adapter import (
     DockerAdapterError,
     DockerSandboxProvider,
@@ -21,7 +27,7 @@ from drover.sandboxes.docker_adapter import (
     _desktop_command,
     docker_provider_from_environment,
 )
-from drover.sandboxes.protocol import Command, Spec
+from drover.sandboxes.protocol import Command, HeldButtonsError, SandboxGoneError, Spec
 
 
 class FakeEngineGate:
@@ -572,3 +578,181 @@ def test_a_move_keeps_only_the_named_buttons_from_the_safety_release() -> None:
     assert "-ge 75" in timer
     with pytest.raises(DockerAdapterError):
         _desktop_command({"kind": "move", "x": 3, "y": 4, "held": "left"})
+
+
+class HeldGate(FakeEngineGate):
+    """An engine whose command answers with the given stdout frames."""
+
+    def __init__(self, *frames: bytes) -> None:
+        super().__init__()
+        self.frames = frames
+
+    async def hijack(
+        self, path: str, body: Mapping[str, object], stdin: bytes | None
+    ) -> AsyncIterator[bytes]:
+        del path, body, stdin
+        for data in self.frames:
+            yield bytes([1, 0, 0, 0]) + len(data).to_bytes(4, "big") + data
+
+
+async def _bot_run(*frames: bytes) -> tuple[HeldGate, list[tuple[str, bytes, int | None]], int]:
+    gate = HeldGate(*frames)
+    provider = DockerSandboxProvider(gate, DockerSettings(desktop_image=""))
+    handle = await provider.create(
+        Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+    )
+    before = len(gate.requests)
+    output = [
+        (item.stream, item.data, item.exit_code)
+        async for item in provider.run(replace(handle, for_bot=True), Command("printf", ("ok",), 5))
+    ]
+    return gate, output, len(gate.requests) - before
+
+
+async def test_a_bots_command_lets_go_of_held_buttons_in_its_own_round_trip() -> None:
+    plain = FakeEngineGate()
+    provider = DockerSandboxProvider(plain, DockerSettings(desktop_image=""))
+    handle = await provider.create(
+        Spec(uuid4(), uuid4(), uuid4(), "off", (), None, False, 2, 512, 300)
+    )
+    before = len(plain.requests)
+    assert [item.data async for item in provider.run(handle, Command("printf", ("ok",), 5))]
+    person_requests = len(plain.requests) - before
+
+    # The header may arrive split across frames or joined to the command's first output.
+    for frames in (
+        (b"\x1edrover-held 0\n", b"out"),
+        (b"\x1edrover-held 1\nout",),
+        (b"\x1edrover-", b"held 0\no", b"ut"),
+    ):
+        gate, output, requests = await _bot_run(*frames)
+        assert b"".join(data for stream, data, _ in output if stream == "stdout") == b"out"
+        assert output[-1] == ("exit", b"", 0)
+        # Letting go costs a bot's call no engine request beyond a person's.
+        assert requests == person_requests
+        exec_body = next(body for _, path, body in gate.requests if path.endswith("/exec"))
+        assert exec_body is not None
+        script = cast(list[str], exec_body["Cmd"])[4]
+        assert script.index("flock -w 5 9") < script.index("xdotool mouseup")
+        assert (
+            script.index("xdotool mouseup") < script.index("drover-held %s") < script.index('"$@"')
+        )
+        assert bodies.exec_create(json.dumps(exec_body).encode(), GateSettings()) is None
+    person_body = next(body for _, path, body in plain.requests if path.endswith("/exec"))
+    assert person_body is not None and "drover-held" not in cast(list[str], person_body["Cmd"])[4]
+
+
+async def test_a_bots_command_is_refused_when_a_held_button_stays_down() -> None:
+    with pytest.raises(HeldButtonsError):
+        await _bot_run(b"\x1edrover-held 2\n")
+    # A command cannot pass for the wrapper: whatever comes first must be the wrapper's word.
+    for frames in ((), (b"out",), (b"\x1edrover-held 9\n",), (b"\x1edrover-held 0",)):
+        with pytest.raises(DockerAdapterError, match="what was held"):
+            await _bot_run(*frames)
+
+
+def _guest(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+    """A directory that stands for the sandbox's /run/drover, and an xdotool that only logs."""
+    run, tools, log = tmp_path / "run", tmp_path / "bin", tmp_path / "log"
+    run.mkdir()
+    tools.mkdir()
+    stub = tools / "xdotool"
+    stub.write_text(f'#!/bin/bash\n[ -e "{tmp_path}/fail" ] && exit 1\necho "$*" >> "{log}"\n')
+    stub.chmod(0o755)
+    return run, log, {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+
+
+def _wrapped(run: Path, environment: dict[str, str], *command: str) -> tuple[bytes, int]:
+    script = docker_adapter._WRAP_FOR_BOT.replace("/run/drover", str(run))
+    done = subprocess.run(  # noqa: S603 - the adapter's own script, on a stand-in directory
+        ["/bin/bash", "-c", script, "token", *command],
+        env=environment,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    return done.stdout, done.returncode
+
+
+@pytest.mark.skipif(
+    shutil.which("flock") is None or shutil.which("timeout") is None,
+    reason="The sandbox image's flock and timeout are not on this machine.",
+)
+def test_the_bot_wrapper_lets_go_under_the_watchdogs_lock_before_the_command(
+    tmp_path: Path,
+) -> None:
+    run, log, environment = _guest(tmp_path)
+    # Nothing held: the command runs, and no xdotool is started.
+    assert _wrapped(run, environment, "printf", "ran") == (b"\x1edrover-held 0\nran", 0)
+    assert not log.exists()
+    # Two buttons held: both are let go of and their markers removed, then the command runs
+    # with its own exit status, and cannot see the wrapper's variables.
+    (run / "pointer-1.pid").write_text("123")
+    (run / "pointer-3.pid").write_text("456")
+    out, code = _wrapped(run, environment, "bash", "-c", 'printf "%s" "ran${held}${file}"; exit 7')
+    assert (out, code) == (b"\x1edrover-held 1\nran", 7)
+    assert log.read_text().splitlines() == ["mouseup 1", "mouseup 3"]
+    assert sorted(item.name for item in run.iterdir()) == []
+    # A button that cannot be let go of: the command does not run, and the marker stays for
+    # the watchdog and the next try.
+    (run / "pointer-2.pid").write_text("789")
+    (tmp_path / "fail").touch()
+    ran = tmp_path / "ran"
+    assert _wrapped(run, environment, "touch", str(ran)) == (b"\x1edrover-held 2\n", 0)
+    assert not ran.exists() and (run / "pointer-2.pid").exists()
+    assert not (run / "token.pid").exists()
+    (tmp_path / "fail").unlink()
+    # The call can be killed from its first moment: its process id is written before anything.
+    pid, _ = _wrapped(run, environment, "cat", str(run / "token.pid"))
+    assert pid.removeprefix(b"\x1edrover-held 1\n").strip().isdigit()
+    assert not (run / "token.pid").exists()
+    (run / "pointer-2.pid").write_text("789")
+    # The command's standard input is its own: letting go reads none of it.
+    script = docker_adapter._WRAP_FOR_BOT.replace("/run/drover", str(run))
+    piped = subprocess.run(  # noqa: S603 - the adapter's own script, on a stand-in directory
+        ["/bin/bash", "-c", script, "token", "cat"],
+        env=environment,
+        input=b"typed",
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert piped.stdout == b"\x1edrover-held 1\ntyped"
+
+
+@pytest.mark.skipif(
+    shutil.which("flock") is None, reason="The sandbox image's flock is not on this machine."
+)
+def test_the_free_probe_answers_from_the_sandboxs_own_marker(tmp_path: Path) -> None:
+    run, _, environment = _guest(tmp_path)
+    probe = _desktop_command({"kind": "free", "button": "right"})
+    script = probe.arguments[1].replace("/run/drover", str(run))
+
+    def free() -> bool:
+        return (
+            subprocess.run(  # noqa: S603 - the adapter's own script, on a stand-in directory
+                ["/bin/bash", "-c", script, *probe.arguments[2:]],
+                env=environment,
+                timeout=30,
+                check=False,
+            ).returncode
+            == 0
+        )
+
+    assert free()
+    (run / "pointer-3.pid").write_text("1")
+    assert not free()
+    (run / "pointer-3.pid").unlink()
+    (run / "pointer-1.pid").write_text("1")
+    assert free()
+
+
+async def test_a_container_the_engine_no_longer_has_is_reported_as_gone() -> None:
+    gate = FakeEngineGate()
+    provider = DockerSandboxProvider(gate, DockerSettings())
+    handle = await provider.create(
+        Spec(uuid4(), uuid4(), uuid4(), "off", (), None, True, 2, 512, 300)
+    )
+    gate.container = None
+    with pytest.raises(SandboxGoneError):
+        await provider.input(handle, {"kind": "up", "button": "left"})

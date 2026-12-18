@@ -27,8 +27,10 @@ from drover.sandboxes.protocol import (
     Capabilities,
     Command,
     Handle,
+    HeldButtonsError,
     Output,
     Picture,
+    SandboxGoneError,
     SecretPayload,
     Spec,
 )
@@ -63,6 +65,44 @@ for button in 1 2 3; do
   timeout -k 1 2 xdotool mouseup "$button" || exit 1
   rm -f -- "$file" || exit 1
 done
+"""
+)
+# A bot's call lets go of what a person holds inside its own command, so it costs no second
+# round trip and needs no record in this process: bots run in the worker, presses are noted
+# in the API. The check without the lock is safe because every press is sent under the
+# sandbox's server gate, which the caller holds; only the watchdog runs beside it, and the
+# lock covers that. The first bytes of stdout say what happened, before the command can
+# write anything: 0 nothing was held, 1 it was let go of, 2 it could not be and nothing ran.
+# The process id is written first, as in _WRAP, so a cancelled call is killed while it
+# lets go and never goes on to run its command.
+_HELD_HEAD = b"\x1edrover-held "
+_WRAP_FOR_BOT = (
+    """
+mkdir -p /run/drover && echo $$ > "/run/drover/$0.pid" || exit 1
+held=0
+for file in /run/drover/pointer-[123].pid; do
+  [ -e "$file" ] || continue
+  held=2
+  if (
+    export DISPLAY=:0
+"""
+    + _RELEASE_HELD
+    + """
+  ) </dev/null >/dev/null 2>&1; then held=1; fi
+  break
+done
+printf '\\036drover-held %s\\n' "$held"
+if [ "$held" = 2 ]; then rm -f "/run/drover/$0.pid"; exit 0; fi
+unset held file
+"$@"; code=$?; rm -f "/run/drover/$0.pid"; exit $code
+"""
+)
+# Succeeds only when the sandbox records no press of the button: a record of one in this
+# process is then out of date, because a bot's call let go of it from another process.
+_POINTER_FREE = (
+    _POINTER_LOCK
+    + """
+[ ! -e "/run/drover/pointer-$1.pid" ]
 """
 )
 # Start the independent release before sending input. Keep the marker on a
@@ -162,6 +202,10 @@ _KEY_SYMBOLS = {
 
 class DockerAdapterError(RuntimeError):
     """Fixed adapter failure that never includes an engine body or a credential."""
+
+
+class DockerSandboxGoneError(DockerAdapterError, SandboxGoneError):
+    """The engine has no container of that name."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -627,13 +671,15 @@ class DockerSandboxProvider:
             "-w",
             "bash",
             "-c",
-            _WRAP,
+            _WRAP_FOR_BOT if handle.for_bot else _WRAP,
             run_token,
             command.program,
             *command.arguments,
         )
         exec_id = await self._create_exec(handle, wrapped, command)
         complete = False
+        head = bytearray() if handle.for_bot else None
+        refused = False
         try:
             async for frame in _frames(
                 self._engine.hijack(
@@ -642,7 +688,22 @@ class DockerSandboxProvider:
                     command.stdin,
                 )
             ):
-                yield frame
+                if head is None or frame.stream != "stdout":
+                    yield frame
+                    continue
+                head.extend(frame.data)
+                if len(head) < _HELD_HEAD_BYTES:
+                    continue
+                refused = _held_refused(bytes(head[:_HELD_HEAD_BYTES]))
+                rest = bytes(head[_HELD_HEAD_BYTES:])
+                head = None
+                if rest:
+                    yield Output("stdout", rest)
+            if head is not None:
+                raise DockerAdapterError("The sandbox command did not say what was held.")
+            if refused:
+                complete = True
+                raise HeldButtonsError
             inspected = (
                 await self._engine.request("GET", f"{_API}/exec/{_segment(exec_id)}/json")
             ).json()
@@ -703,7 +764,7 @@ class DockerSandboxProvider:
     async def _verified(self, handle: Handle, *, running: bool = False) -> dict[str, Any]:
         found = await self._inspect(handle.provider_id)
         if found is None:
-            raise DockerAdapterError("The sandbox no longer exists.")
+            raise DockerSandboxGoneError("The sandbox no longer exists.")
         if not _matches(found, handle.space_id, handle.group_id, handle.access_token):
             raise DockerAdapterError("The sandbox identity did not match its provider record.")
         if running and not _running(found):
@@ -923,6 +984,17 @@ class DockerSandboxProvider:
         }
 
 
+_HELD_HEAD_BYTES = len(_HELD_HEAD) + 2
+
+
+def _held_refused(head: bytes) -> bool:
+    """Whether a bot's command ran nothing because a held button stayed down."""
+    state = head[len(_HELD_HEAD) : len(_HELD_HEAD) + 1]
+    if not head.startswith(_HELD_HEAD) or not head.endswith(b"\n") or state not in b"012":
+        raise DockerAdapterError("The sandbox command did not say what was held.")
+    return state == b"2"
+
+
 async def _frames(source: AsyncIterator[bytes]) -> AsyncIterator[Output]:
     # RUST CANDIDATE: extract this byte parser only if profiling shows sustained output is CPU-bound.
     buffer = bytearray()
@@ -1030,6 +1102,13 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
     display = {"DISPLAY": ":0"}
     if kind == "release_held":
         return Command("/bin/bash", ("-c", _RELEASE_HELD), 10, environment=display)
+    if kind == "free":
+        return Command(
+            "/bin/bash",
+            ("-c", _POINTER_FREE, "bash", _button(action.get("button"))),
+            10,
+            environment=display,
+        )
     if kind == "click":
         repeat = ("--repeat", "2") if action.get("twice") else ()
         args = (
