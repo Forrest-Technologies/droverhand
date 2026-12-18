@@ -172,6 +172,10 @@ Direct Maven dependencies of `client/android`. Versions are pinned in `client/an
 | --- | --- | --- | --- | --- |
 | `com.squareup.okhttp3:okhttp` 4.9.2, with Okio 2.9.0 | Apache-2.0 | Square; this is the version `react-android` 0.88.2 already resolves | Streaming HTTP for the opt-in live Android entry: readable response body, cancellation, no cookie jar, redirects left to the caller | Direct. The platform's `HttpURLConnection` collapses duplicate `Set-Cookie` headers. OkHttp is already on this classpath through React Native. |
 
+## Apple host for the shared React client
+
+The opt-in host in `client/apple` links the same React Native 0.88.2 and Hermes 260318099.0.5 Apple frameworks already reviewed for the isolated pilot. Archive hashes are in `client/apple/frameworks.sha256`. Those binaries stay outside the repository. Native notices and the remaining Boost, LLVM, and Hermes terms stay under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). This development host grants no release exception.
+
 ## Considered and rejected
 
 | Dependency | Reason |

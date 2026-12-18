@@ -11,7 +11,7 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run check
 ```
 
-The check runs strict TypeScript, Node tests and Metro release bundling for iOS and Android. It compares the reachable JavaScript packages against the repository license list. Bundles in `dist/` are build checks. Installing an app requires a native host. Native dependencies and build tools require separate review under #1836.
+The check runs strict TypeScript, Node tests and Metro release bundling for iOS, Android, and the opt-in Apple host entry. It compares the reachable JavaScript packages against the repository license list. Bundles in `dist/` are build checks. Installing an app requires a native host. Native dependencies and build tools require separate review under #1836. The Apple host is documented in [apple/README.md](apple/README.md).
 
 ## Integration rules
 
@@ -33,6 +33,7 @@ The check runs strict TypeScript, Node tests and Metro release bundling for iOS 
 | #1848 | Shared live call session behind host ports | [Call lifecycle](src/call/README.md), on the #1842 contract. Not registered in the transport |
 | #1843 | Contract drift CI and SSE compatibility | Coordinate wire changes with #1839 |
 | #1844 | Apple and browser host replacement | Requires transport parity |
+| #1850 | Apple development host without a managed runtime | Shared client; live HTTP from #1851 |
 | #1845 | Editor design, navigation and shared tokens | Consult #1841 before finalizing controls |
 
 Keep server-side policy and the existing release path intact. See [ADR 0053](../docs/adr/0053-shared-react-client.md).

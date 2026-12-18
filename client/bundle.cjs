@@ -1,5 +1,5 @@
 const { dirname, resolve } = require('node:path')
-const { mkdirSync, writeFileSync } = require('node:fs')
+const { existsSync, mkdirSync, writeFileSync } = require('node:fs')
 const { getDefaultConfig } = require('@react-native/metro-config')
 const { runBuild } = require('metro')
 
@@ -7,23 +7,47 @@ function parseArgs(argv) {
     const platform = argv[0]
     let entry = 'index.js'
     let out
+    let appleHost = false
     for (let i = 1; i < argv.length; i++) {
         if (argv[i] === '--entry' && argv[i + 1]) {
             entry = argv[++i]
         } else if (argv[i] === '--out' && argv[i + 1]) {
             out = argv[++i]
+        } else if (argv[i] === '--apple-host') {
+            appleHost = true
         } else {
             throw new Error(`Unknown argument: ${argv[i]}`)
         }
     }
-    return { platform, entry, out }
+    return { platform, entry, out, appleHost }
 }
 
-async function bundle({ platform, entry, out }) {
+function applyAppleHost(config) {
+    const previous = config.resolver.resolveRequest
+    const appleFetch = resolve(__dirname, 'src/appleFetch.ts')
+    const appleFetchAbsent = resolve(__dirname, 'src/appleFetchAbsent.ts')
+    const bridge = resolve(__dirname, 'src/bridge.apple.ts')
+    config.resolver.resolveRequest = (context, moduleName, platform) => {
+        if (moduleName === './bridge' || moduleName.endsWith('/bridge')) {
+            return { type: 'sourceFile', filePath: bridge }
+        }
+        if (
+            (moduleName === './src/appleFetch' || moduleName === './appleFetch' || moduleName.endsWith('/appleFetch')) &&
+            !existsSync(appleFetch)
+        ) {
+            return { type: 'sourceFile', filePath: appleFetchAbsent }
+        }
+        if (previous) return previous(context, moduleName, platform)
+        return context.resolveRequest(context, moduleName, platform)
+    }
+}
+
+async function bundle({ platform, entry, out, appleHost }) {
     if (!['ios', 'android'].includes(platform)) throw new Error('Choose ios or android')
     const config = getDefaultConfig(__dirname)
     config.watchFolders = [__dirname]
     config.maxWorkers = 4
+    if (appleHost) applyAppleHost(config)
     const { code, map } = await runBuild(config, {
         entry,
         sourceMap: true,

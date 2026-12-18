@@ -1,0 +1,95 @@
+#import <React_RCTAppDelegate/RCTDefaultReactNativeFactoryDelegate.h>
+#import <React_RCTAppDelegate/RCTDependencyProvider.h>
+#import <React_RCTAppDelegate/RCTReactNativeFactory.h>
+#import <UIKit/UIKit.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+UITextView *DroverComposerField(UIView *root, BOOL focused);
+void DroverSendComposerReturn(NSString *text);
+#ifdef __cplusplus
+}
+#endif
+
+@interface DroverProviders : NSObject <RCTDependencyProvider>
+@end
+@implementation DroverProviders
+- (NSArray *)imageURLLoaderClassNames { return @[]; }
+- (NSArray *)imageDataDecoderClassNames { return @[]; }
+- (NSArray *)URLRequestHandlerClassNames { return @[]; }
+- (NSArray *)unstableModulesRequiringMainQueueSetup { return @[]; }
+- (NSDictionary *)thirdPartyFabricComponents { return @{}; }
+- (NSDictionary *)moduleProviders { return @{}; }
+@end
+
+@interface DroverDelegate : RCTDefaultReactNativeFactoryDelegate
+@end
+@implementation DroverDelegate
+- (void)setRootView:(UIView *)root toRootViewController:(UIViewController *)controller {
+  UIView *host = controller.view;
+  host.keyboardLayoutGuide.usesBottomSafeArea = NO;
+  root.translatesAutoresizingMaskIntoConstraints = NO;
+  [host addSubview:root];
+  [NSLayoutConstraint activateConstraints:@[
+    [root.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+    [root.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+    [root.topAnchor constraintEqualToAnchor:host.topAnchor],
+    [root.bottomAnchor constraintEqualToAnchor:host.keyboardLayoutGuide.topAnchor],
+  ]];
+}
+- (NSURL *)bundleURL {
+  return [NSBundle.mainBundle URLForResource:@"main" withExtension:@"jsbundle"];
+}
+@end
+
+@interface DroverWindow : UIWindow
+@end
+@implementation DroverWindow
+- (NSArray<UIKeyCommand *> *)keyCommands {
+  if (!DroverComposerField(self, YES)) return [super keyCommands];
+  NSMutableArray *keys = [NSMutableArray array];
+  for (NSNumber *modifier in @[ @(UIKeyModifierCommand), @(UIKeyModifierControl) ]) {
+    UIKeyCommand *key = [UIKeyCommand keyCommandWithInput:@"\r"
+                                            modifierFlags:modifier.unsignedIntegerValue
+                                                   action:@selector(sendDraft:)];
+    key.discoverabilityTitle = @"Send message";
+    key.wantsPriorityOverSystemBehavior = YES;
+    [keys addObject:key];
+  }
+  return [[keys copy] arrayByAddingObjectsFromArray:[super keyCommands] ?: @[]];
+}
+- (void)sendDraft:(UIKeyCommand *)key {
+  UITextView *field = DroverComposerField(self, YES);
+  if (!field || !field.editable || ![key.input isEqualToString:@"\r"] ||
+      (key.modifierFlags != UIKeyModifierCommand && key.modifierFlags != UIKeyModifierControl)) return;
+  DroverSendComposerReturn(field.text);
+}
+@end
+
+@interface DroverScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, strong) DroverDelegate *delegate;
+@property(nonatomic, strong) RCTReactNativeFactory *factory;
+@end
+@implementation DroverScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+  self.window = [[DroverWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+  self.delegate = [DroverDelegate new];
+  self.delegate.dependencyProvider = [DroverProviders new];
+  self.factory = [[RCTReactNativeFactory alloc] initWithDelegate:self.delegate];
+  [self.factory startReactNativeWithModuleName:@"Drover" inWindow:self.window connectionOptions:options];
+}
+@end
+
+@interface DroverAppDelegate : UIResponder <UIApplicationDelegate>
+@end
+@implementation DroverAppDelegate
+- (UISceneConfiguration *)application:(UIApplication *)application
+configurationForConnectingSceneSession:(UISceneSession *)session
+                              options:(UISceneConnectionOptions *)options {
+  UISceneConfiguration *configuration = [[UISceneConfiguration alloc] initWithName:@"Drover" sessionRole:session.role];
+  configuration.delegateClass = [DroverScene class];
+  return configuration;
+}
+@end

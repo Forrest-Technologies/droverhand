@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+apple_root=$(cd "$(dirname "$0")/.." && pwd)
+client_root=$(cd "$apple_root/.." && pwd)
+(cd "$client_root" && npm run typecheck && npm test && npm run bundle:apple)
+"$apple_root/tools/bundle.sh"
+for rid in iossimulator-arm64 ios-arm64 maccatalyst-arm64; do
+  "$apple_root/tools/build.sh" "$rid"
+done

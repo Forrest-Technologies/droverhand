@@ -1,0 +1,62 @@
+# DroverHand Apple host (shared React client)
+
+This directory owns the opt-in Apple development host for [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850). It hosts the shared React screens from `client/src/` with React Native 0.88.2 and Hermes. There is no .NET runtime.
+
+The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Builds are unsigned. There is no signing or distribution step.
+
+## Current mode
+
+`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, and `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851). If `client/src/appleFetch.ts` is missing, Metro resolves `client/src/appleFetchAbsent.ts` and startup throws. It does not fall back to a sample fixture or to React Native's default fetch.
+
+Keychain uses the development bundle identifier as the service name, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and fails closed to `sessionOnly` when the Keychain is unavailable. A session-only store refuses `set`, so a refresh token is not treated as saved.
+
+The root view is pinned to the keyboard layout guide. Hardware Command+Return and Control+Return send the focused `chat-composer` field. React Native `AppState` follows the scene lifecycle. Shared screens keep using `SafeAreaView`.
+
+## Sibling hookup
+
+| Issue | Files this host includes when present | What those files must do |
+| --- | --- | --- |
+| #1851 | `client/apple/Networking/*.mm`, `client/src/appleFetch.ts` | `appleFetch` implements `ClientOptions.fetch`. Each `.mm` file is a self-registering React Native module. This host compiles every `Networking/*.mm` into the same binary. |
+| #1853 | `client/apple/Media/*.mm` | Self-registering microphone, playback, and avatar modules. Compiled when present. |
+
+Do not add placeholder Networking or Media sources here. Live HTTP stays unavailable until #1851 lands those files.
+
+## Prerequisites
+
+- Node.js 26 and npm, with `npm ci --ignore-scripts --no-audit --no-fund` in `client/`.
+- Xcode 27.3 with the iOS, Simulator, and Mac Catalyst SDKs.
+- `DROVER_APPLE_SDK` pointing at an already extracted tree of the pinned archives:
+  - React Native artifacts 0.88.2 `core` and `dependencies`
+  - Hermes 260318099.0.5
+  - `local/hermesvm.xcframework` for iOS, built without Boost.Context
+- Archive SHA-256 values are in `frameworks.sha256`. The build reads the frameworks in place. It does not copy the SDK into the repository.
+
+## Build
+
+From `client/apple/`:
+
+```sh
+export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
+./tools/bundle.sh
+./tools/build.sh iossimulator-arm64
+./tools/build.sh ios-arm64
+./tools/build.sh maccatalyst-arm64
+```
+
+Or `./tools/check.sh` to typecheck, run client tests, bundle, and build all three targets.
+
+Outputs:
+
+- `client/apple/build/iossimulator-arm64/DroverHand Dev.app`
+- `client/apple/build/ios-arm64/DroverHand Dev.app` (unsigned)
+- `client/apple/build/maccatalyst-arm64/DroverHand Dev.app` (unsigned)
+
+`python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, and the absence of .NET assemblies or a provisioning profile.
+
+## Remaining work
+
+1. Land #1851 before a live HTTPS session. Until then the JS entry fails closed.
+2. Land #1853 for call audio and avatar frames.
+3. Device, simulator, and Catalyst launch checks are separate from this packaging host. This change does not install or start an app.
+4. Native framework licenses remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). This host grants no release exception.
+5. Production registration stays on the current client until #1844 parity checks.
