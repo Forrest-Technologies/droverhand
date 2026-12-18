@@ -24,19 +24,25 @@ from drover.data import DatabasePool, TenantWork
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.ids import uuid7
+from drover.mcp import McpAuthorizationError
 from drover.policy import DEFAULT, Policy
 from drover.rules.runtime import RuleRuntime
 from drover.rules.store import RuleStore
 from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
 from drover.rules.types import Rule, RuleDecision, RuleSubject, ToolKind
+from drover.voice.tools import PhoneToolError
 from drover.worker.conversations import conversation
 from drover.worker.guardrails import enabled, tool_rule
 from drover.worker.ledger import Claim, append
 from drover.worker.notes import NAMES, notes
 from drover.worker.plans import crew, plan
+from drover.worker.remote import EXTERNAL, LOCAL, SCREEN, Remote, connected
+from drover.worker.routines import ROUTINES, routine
 
 ENABLED = (
     NAMES
+    | EXTERNAL
+    | ROUTINES
     | set(RULE_TOOL_NAMES)
     | {
         "conversation.search",
@@ -55,10 +61,11 @@ class Grant:
     id: UUID
     tool: Builtin
     effect: str
+    remote_name: str | None = None
 
     @property
     def model_name(self) -> str:
-        return self.tool.name.replace(".", "_")
+        return self.remote_name or self.tool.name.replace(".", "_")
 
 
 def _iso(value: datetime) -> str:
@@ -106,7 +113,7 @@ class Governor:
             return {}
         level = await bot_limit(work, c.bot, self.policy)
         rows = await work.connection.fetch(
-            """SELECT t.id,t.name,t.definition_hash,g.effect,
+            """SELECT t.id,t.name,t.definition_hash,g.effect,m.role,
             (b.memory_settings->'enabled'='true'::jsonb AND h.audience_user_id=$2) AS memory,
             (b.initiative_allowed AND h.audience_user_id=$2 AND NOT EXISTS(SELECT 1 FROM bot_initiative i
                 WHERE i.bot_id=b.id AND i.audience_user_id=$2 AND i.level='off')) AS plans,
@@ -142,6 +149,19 @@ class Governor:
                 row["plans"] and self.policy.enabled("AllowInitiative")
             ):
                 continue
+            if (tool.name in ROUTINES or tool.name in RULE_TOOL_NAMES) and row["role"] not in {
+                "admin",
+                "owner",
+            }:
+                continue
+            if tool.name.startswith("phone.") and not self.policy.enabled("AllowPhoneCalls"):
+                continue
+            if tool.name in LOCAL and not self.policy.enabled("AllowLocalConnectors"):
+                continue
+            if tool.name in SCREEN and not self.policy.enabled("AllowLocalScreen"):
+                continue
+            if tool.name == "web.fetch" and not self.policy.enabled("AllowWebTools"):
+                continue
             if tool.name == "crew.list" and not self.policy.enabled("AllowBotsBuildingBots"):
                 continue
             current = effect(
@@ -155,6 +175,16 @@ class Governor:
             )
             grant = Grant(row["id"], tool, "ask" if ask else current)
             grants[grant.model_name] = grant
+        if self.policy.enabled("AllowToolConnections"):
+            for key, label, tool, granted in await connected(work, c):
+                force = (
+                    run["requires_call_approval"]
+                    or (run["tainted"] or run["trigger"] == "initiative")
+                    and tool.sensitivity != "Read"
+                )
+                if label in grants:
+                    raise ValueError("Duplicate model tool name")
+                grants[label] = Grant(key, tool, "ask" if force or ask else granted, label)
         return grants
 
     async def prepare(self) -> tuple[list[ToolDefinition], list[ApprovalResponse]]:
@@ -369,6 +399,33 @@ class Governor:
                     "arguments": dict(request.arguments),
                 },
             )
+            if grant.remote_name or grant.tool.name in EXTERNAL:
+                remote = Remote(
+                    self.pool, self.policy, self.service.vault if self.service else None
+                )
+
+                # The MCP bridge verifies the approval state before marking it dispatched.
+                async def running() -> None:
+                    await db.execute(
+                        "UPDATE tool_calls SET status='running',started_at=now() WHERE id=$1",
+                        row["id"],
+                    )
+
+                if not grant.remote_name:
+                    await running()
+                try:
+                    operation = await remote.prepare(
+                        work, c, grant.tool, request, row["id"], mcp=grant.remote_name is not None
+                    )
+                except (McpAuthorizationError, PhoneToolError):
+                    return await self._complete(work, row["id"], request, refused)
+                if grant.remote_name:
+                    await running()
+                # A replay can no longer dispatch the same external effect.
+                await work.commit()
+                await work.close()
+                answer = await operation()
+                return await self._external(grant, request, row["id"], answer, remote.taints)
             if grant.tool.name == "time.now":
                 result = read_time(request.arguments.get("time_zone"))
             elif grant.tool.name in {"conversation.read", "conversation.search"}:
@@ -377,6 +434,17 @@ class Governor:
                 result = await crew(work, c)
             elif grant.tool.name.startswith("plan."):
                 result = await plan(work, c, self.policy, request, source)
+            elif grant.tool.name in ROUTINES:
+                result = await routine(
+                    work,
+                    self.pool,
+                    self.policy,
+                    c.space,
+                    c.user,
+                    c.bot,
+                    grant.tool.name,
+                    dict(request.arguments),
+                )
             elif grant.tool.name in RULE_TOOL_NAMES:
                 handler = RuleToolHandlers(work, RuleStore(self.policy), c.bot, c.user)
                 data = await handler.call(grant.tool.name, dict(request.arguments))
@@ -387,43 +455,95 @@ class Governor:
                 raise ValueError("Unsupported tool")
             outcome = await tool_rule(work, c, rules, grant.tool, result.result, after=True)
             if outcome:
-                if outcome.effect == "redact":
-                    result = ToolOutcome(cast("JsonValue", outcome.redacted_json), result.is_error)
-                else:
+                if outcome.effect != "redact":
                     return refused
-            await self._message(
-                work,
-                "tool",
-                {
-                    "type": "tool_result",
-                    "tool_call_id": str(row["id"]),
-                    "call_id": request.call_id,
-                    "is_error": result.is_error,
-                    "result": result.result,
-                },
-            )
-            encoded = json.dumps(result.result)
-            await db.execute(
-                """UPDATE tool_calls SET status='completed',started_at=now(),
-                finished_at=clock_timestamp(),result=$2,is_error=$3 WHERE id=$1""",
-                row["id"],
-                encoded,
-                result.is_error,
-            )
-            await append(
-                work,
-                c,
-                "tool.completed",
-                {
-                    "toolCallId": row["id"],
-                    "outcome": "completed",
-                    "isError": result.is_error,
-                    "preview": encoded[:500],
-                    "durationMs": 0,
-                },
-            )
-            await work.commit()
-            return result
+                result = ToolOutcome(cast("JsonValue", outcome.redacted_json), result.is_error)
+            return await self._complete(work, row["id"], request, result)
+
+    async def _external(
+        self, grant: Grant, request: ToolCallRequest, call: UUID, result: ToolOutcome, taints: bool
+    ) -> ToolOutcome:
+        c = self.claim
+        async with c.begin(self.pool) as work:
+            if (await self.grants(work)).get(request.tool_name) != grant:
+                result = ToolOutcome({"error": "Authorization changed during the call."}, True)
+            rules = await RuleRuntime(self.policy).load(work, c.bot)
+        subject = RuleSubject(
+            "after_tool",
+            grant.tool.name,
+            cast("ToolKind", grant.tool.sensitivity.lower()),
+            result.result,
+        )
+        scores = None
+        if not result.is_error and self.service and rules.judgments_due(subject):
+            scores = await judgments(self.service, rules, subject)
+        async with c.begin(self.pool) as work:
+            db = work.connection
+            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread)
+            current = (await self.grants(work)).get(request.tool_name)
+            live = await RuleRuntime(self.policy).load(work, c.bot)
+            if not await db.fetchval(
+                """SELECT true FROM tool_calls WHERE id=$1 AND run_id=$2
+                    AND status='running' AND cleared_at IS NULL FOR UPDATE""",
+                call,
+                c.run,
+            ):
+                return ToolOutcome({"error": "The call is no longer active."}, True)
+            if current != grant or live.rules != rules.rules:
+                result = ToolOutcome({"error": "Authorization changed during the call."}, True)
+            else:
+                decision = await tool_rule(
+                    work, c, live, grant.tool, result.result, after=True, scores=scores
+                )
+                if decision:
+                    if decision.effect == "redact":
+                        result = ToolOutcome(
+                            cast("JsonValue", decision.redacted_json), result.is_error
+                        )
+                    else:
+                        result = ToolOutcome({"error": "Stopped by a rule."}, True)
+                if taints and not result.is_error:
+                    await db.execute("UPDATE runs SET tainted=true WHERE id=$1", c.run)
+            return await self._complete(work, call, request, result)
+
+    async def _complete(
+        self, work: TenantWork, call: UUID, request: ToolCallRequest, result: ToolOutcome
+    ) -> ToolOutcome:
+        c = self.claim
+        db = work.connection
+        await self._message(
+            work,
+            "tool",
+            {
+                "type": "tool_result",
+                "tool_call_id": str(call),
+                "call_id": request.call_id,
+                "is_error": result.is_error,
+                "result": result.result,
+            },
+        )
+        encoded = json.dumps(result.result)
+        await db.execute(
+            """UPDATE tool_calls SET status='completed',started_at=coalesce(started_at,now()),
+            finished_at=clock_timestamp(),result=$2,is_error=$3 WHERE id=$1""",
+            call,
+            encoded,
+            result.is_error,
+        )
+        await append(
+            work,
+            c,
+            "tool.completed",
+            {
+                "toolCallId": call,
+                "outcome": "completed",
+                "isError": result.is_error,
+                "preview": encoded[:500],
+                "durationMs": 0,
+            },
+        )
+        await work.commit()
+        return result
 
     async def _message(self, work: TenantWork, role: str, part: dict[str, object]) -> UUID:
         c = self.claim

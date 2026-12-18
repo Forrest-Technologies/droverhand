@@ -526,3 +526,45 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
         window = (await guard.invoke(read_history)).result
         assert isinstance(window, dict) and window["earliest_position"] == 1
         assert await database.fetchval("SELECT tainted FROM runs WHERE id=$1", claim.run)
+
+        await database.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,granted_by_user_id)
+            SELECT $1,$2,id,'allow','current',$3 FROM tools WHERE name='web.fetch' AND space_id=$1""",
+            space,
+            bot,
+            user.user_id,
+        )
+        web_id = next(t.tool_id for t in (await guard.prepare())[0] if t.name == "web_fetch")
+        web = ToolCallRequest(
+            str(claim.run), "web", web_id, "web_fetch", {"url": "https://example.test/"}, False
+        )
+        from unittest.mock import patch
+
+        from drover.agents import ToolOutcome
+        from drover.policy import Policy
+
+        async def scripted_fetch(url: object, policy: Policy) -> ToolOutcome:
+            assert (
+                await database.fetchval("SELECT status FROM tool_calls WHERE model_call_id='web'")
+                == "running"
+            )
+            assert await database.fetchval(
+                "SELECT true FROM runs WHERE id=$1 FOR UPDATE NOWAIT", claim.run
+            )
+            return ToolOutcome({"text": "page"})
+
+        with patch("drover.worker.remote.fetch", side_effect=scripted_fetch) as outbound:
+            assert (await guard.invoke(web)).result == {"text": "page"}
+            assert (await guard.invoke(web)).is_error
+            outbound.assert_awaited_once()
+
+        async def revoked(url: object, policy: Policy) -> ToolOutcome:
+            await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", UUID(web_id))
+            return ToolOutcome({"text": "content after revocation"})
+
+        with patch("drover.worker.remote.fetch", side_effect=revoked):
+            refused = await guard.invoke(replace(web, call_id="revoked"))
+            assert refused.is_error
+            assert not await database.fetchval(
+                "SELECT true FROM messages WHERE parts::text LIKE '%content after revocation%'"
+            )

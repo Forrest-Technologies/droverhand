@@ -216,7 +216,7 @@ def mcp_routes(
             config, audience = await service.oauth_configuration(space_id, user, connection_id)
             metadata = await discover_oauth(
                 str(config.get("issuer") or config["resource"]),
-                allow_private_network=policy.enabled("AllowPrivateAddresses"),
+                allow_private_network=await service.private_allowed(space_id, user),
             )
             redirect_uri = f"{public_base_url.rstrip('/')}/oauth/mcp/callback"
             client_id, client_secret = config.get("clientId"), None
@@ -224,7 +224,7 @@ def mcp_routes(
                 registered = await register_client(
                     metadata,
                     redirect_uri=redirect_uri,
-                    allow_private_network=policy.enabled("AllowPrivateAddresses"),
+                    allow_private_network=await service.private_allowed(space_id, user),
                 )
                 client_id, client_secret = registered.client_id, registered.client_secret
                 config.update({"clientId": client_id, "issuer": metadata.issuer})
@@ -328,7 +328,7 @@ def mcp_routes(
                 redirect_uri=f"{cast(str, public_base_url).rstrip('/')}/oauth/mcp/callback",
                 code=code,
                 verifier=flow.verifier,
-                allow_private_network=policy.enabled("AllowPrivateAddresses"),
+                allow_private_network=await service.private_allowed(flow.space, flow.user),
             )
             await service.store_oauth_tokens(
                 flow.space, flow.user, flow.connection, flow.audience, tokens

@@ -7,6 +7,7 @@ import itertools
 import json
 import secrets
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
@@ -511,7 +512,12 @@ class Schedules:
         return bool(changed)
 
     async def create(
-        self, access: Access, bot_id: UUID, body: BotScheduleBody
+        self,
+        access: Access,
+        bot_id: UUID,
+        body: BotScheduleBody,
+        *,
+        active: TenantWork | None = None,
     ) -> BotScheduleResponse | None:
         now = datetime.now(UTC)
         trigger, occurrences, auth = _validate_body(
@@ -520,7 +526,9 @@ class Schedules:
         secret = _new_call_secret(auth) if trigger == "call" else None
         call_key = secrets.token_urlsafe(18) if trigger == "call" else None
         schedule_id = uuid7()
-        async with self._scope(access).begin() as work:
+        async with (
+            nullcontext(active) if active is not None else self._scope(access).begin()
+        ) as work:
             db = work.connection
             if not await self._bot(db, bot_id):
                 return None
@@ -584,20 +592,29 @@ class Schedules:
                 body.maxCallsPerDay,
             )
             row = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
-            await work.commit()
+            if active is None:
+                await work.commit()
         if row is None:
             raise RuntimeError("The inserted schedule could not be read.")
         shown_secret = None if body.callAuth and body.callAuth.secret is not None else secret
         return _schedule(row, shown_secret, self._daily_cap(row))
 
     async def update(
-        self, access: Access, bot_id: UUID, schedule_id: UUID, body: BotScheduleBody
+        self,
+        access: Access,
+        bot_id: UUID,
+        schedule_id: UUID,
+        body: BotScheduleBody,
+        *,
+        active: TenantWork | None = None,
     ) -> BotScheduleResponse | None:
         now = datetime.now(UTC)
         trigger, occurrences, auth = _validate_body(
             body, self.policy, now, signed_calls=self.vault is not None
         )
-        async with self._scope(access).begin() as work:
+        async with (
+            nullcontext(active) if active is not None else self._scope(access).begin()
+        ) as work:
             db = work.connection
             row = await db.fetchrow(
                 "SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2 FOR UPDATE",
@@ -663,17 +680,23 @@ class Schedules:
                 maximum,
             )
             changed = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
-            await work.commit()
+            if active is None:
+                await work.commit()
         if changed is None:
             raise RuntimeError("The updated schedule could not be read.")
         return _schedule(changed, cap=self._daily_cap(changed))
 
-    async def delete(self, access: Access, bot_id: UUID, schedule_id: UUID) -> bool:
-        async with self._scope(access).begin() as work:
+    async def delete(
+        self, access: Access, bot_id: UUID, schedule_id: UUID, *, active: TenantWork | None = None
+    ) -> bool:
+        async with (
+            nullcontext(active) if active is not None else self._scope(access).begin()
+        ) as work:
             result = await work.connection.execute(
                 "DELETE FROM bot_schedules WHERE id=$1 AND bot_id=$2", schedule_id, bot_id
             )
-            await work.commit()
+            if active is None:
+                await work.commit()
         return result == "DELETE 1"
 
     async def turn_off(self, access: Access, schedule_id: UUID) -> BotScheduleResponse | None:

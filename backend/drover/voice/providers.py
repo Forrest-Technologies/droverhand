@@ -11,6 +11,7 @@ from uuid import UUID
 
 import aiohttp
 
+from drover.providers.transport import ValidatedResolver
 from drover.voice.protocols import (
     LiveCallProvider,
     PhoneCallDetails,
@@ -33,9 +34,10 @@ class VoiceProviderError(RuntimeError):
 
 
 class _Http:
-    def __init__(self, base_url: str, *, timeout: float = 120) -> None:
+    def __init__(self, base_url: str, *, timeout: float = 120, allow_private: bool = False) -> None:
         self._base = _address(base_url)
         self._timeout = timeout
+        self._allow_private = allow_private
         self._session: aiohttp.ClientSession | None = None
 
     def open(
@@ -88,7 +90,11 @@ class _Http:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
                 base_url=self._base,
-                connector=aiohttp.TCPConnector(limit=32, limit_per_host=16),
+                connector=aiohttp.TCPConnector(
+                    resolver=ValidatedResolver(self._allow_private),
+                    limit=32,
+                    limit_per_host=16,
+                ),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 timeout=aiohttp.ClientTimeout(total=self._timeout),
                 trust_env=False,
@@ -112,8 +118,10 @@ class OperatorSpeechProvider:
         )
         if transcription_address and not self.transcription_model:
             raise ValueError("A transcription model is required with its address.")
-        self._speech = _Http(speech_address) if speech_address else None
-        self._transcription = _Http(transcription_address) if transcription_address else None
+        self._speech = _Http(speech_address, allow_private=True) if speech_address else None
+        self._transcription = (
+            _Http(transcription_address, allow_private=True) if transcription_address else None
+        )
 
     @property
     def can_speak(self) -> bool:

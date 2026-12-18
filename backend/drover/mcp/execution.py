@@ -91,6 +91,8 @@ class GovernedMcp:
                           AND review.review_state<>'current') AS reviewed
                  FROM tool_calls tc
                  JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
+                 JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
+                  AND root.cancel_requested_at IS NULL AND root.status IN ('running','waiting')
                  JOIN threads h ON h.id=r.thread_id AND h.bot_id=r.bot_id
                  JOIN bots b ON b.id=r.bot_id AND b.space_id=r.space_id AND b.status='active'
                  JOIN memberships m ON m.space_id=r.space_id AND m.user_id=r.principal_user_id
@@ -105,7 +107,7 @@ class GovernedMcp:
                   AND r.bot_id=$2 AND r.space_id=$9 AND r.principal_user_id=$10
                   AND r.status='running' AND r.lease_owner=$11 AND r.attempt=$12
                   AND r.lease_expires_at>clock_timestamp() AND r.cancel_requested_at IS NULL
-                FOR UPDATE OF tc,r""",
+                FOR UPDATE OF tc,r,root""",
             stamp.tool_call_id,
             context.bot_id,
             context.run_id,

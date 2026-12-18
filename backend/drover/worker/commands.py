@@ -56,7 +56,14 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
                 or call["status"] != "pending_approval"
             ):
                 raise Problem(409, "This call is no longer waiting for an answer.")
-            if call["tool_name"] not in ENABLED or run["id"] != run["root_run_id"]:
+            source = await db.fetchval("SELECT source_kind FROM tools WHERE id=$1", call["tool_id"])
+            if (source == "mcp" or call["tool_name"].startswith("local.")) and run[
+                "principal_user_id"
+            ] != user:
+                raise Problem(403)
+            if (source != "mcp" and call["tool_name"] not in ENABLED) or run["id"] != run[
+                "root_run_id"
+            ]:
                 raise Problem(409, "This call needs its own decision handler.")
             reason = (body.reason or "").strip()[:1000]
             declined = "The person declined this call." + (

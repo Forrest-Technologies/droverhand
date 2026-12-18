@@ -1,6 +1,5 @@
 """Standing-rule storage, HTTP contracts, tools, and run enforcement."""
 
-from drover.rules.routes import SentenceReader, rule_routes
 from drover.rules.runtime import JudgmentRequest, RuleRuntime, RuleSet
 from drover.rules.store import RuleProblem, RuleStore
 from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
@@ -28,7 +27,5 @@ __all__ = [
     "RuleStore",
     "RuleSubject",
     "RuleToolHandlers",
-    "SentenceReader",
     "TryRules",
-    "rule_routes",
 ]

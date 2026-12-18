@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import asyncpg
 from pydantic import BaseModel, ConfigDict, Field
 
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError
 from drover.mcp.names import names as model_names
 from drover.policy import Policy
@@ -234,22 +234,25 @@ class McpConnections:
                 connection_id,
                 cast(str, row["url"]),
                 headers,
-                self._policy.enabled("AllowPrivateAddresses"),
+                await self._private(work, space, user),
                 _policy_int(self._policy, "MaxToolResponseBytes"),
                 _policy_int(self._policy, "MaxToolsPerConnection"),
             )
 
-    async def invoke(
-        self,
-        space: UUID,
-        user: UUID,
-        connection_id: UUID,
-        tool_name: str,
-        arguments: dict[str, object],
-    ) -> dict[str, object]:
-        endpoint = await self.resolve(space, user, connection_id)
-        async with McpClient(endpoint) as client:
-            return await client.call_tool(tool_name, arguments)
+    async def private_allowed(self, space: UUID, user: UUID) -> bool:
+        async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            return await self._private(work, space, user)
+
+    async def _private(self, work: TenantWork, space: UUID, user: UUID) -> bool:
+        allowed = await work.connection.fetchval(
+            """SELECT (settings->'allow_private_addresses') IS DISTINCT FROM 'false'::jsonb
+            FROM spaces s JOIN memberships m ON m.space_id=s.id WHERE s.id=$1 AND m.user_id=$2""",
+            space,
+            user,
+        )
+        if allowed is None:
+            raise McpError("This membership is no longer available.")
+        return self._policy.enabled("AllowPrivateAddresses") and bool(allowed)
 
     async def update(
         self,

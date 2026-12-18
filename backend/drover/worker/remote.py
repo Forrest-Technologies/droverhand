@@ -1,0 +1,180 @@
+"""Prepare externally executed calls under the durable run lease."""
+
+import json
+from collections.abc import Awaitable, Callable
+from typing import cast
+from uuid import UUID
+
+from drover.agents import ToolCallRequest, ToolOutcome
+from drover.agents.governance import JsonValue
+from drover.catalog import Builtin, builtins
+from drover.connectors.broker import ConnectorBroker
+from drover.connectors.execution import ConnectorCall, ConnectorExecution
+from drover.connectors.previews import ScreenPreviews
+from drover.data import DatabasePool, TenantWork
+from drover.http import Problem
+from drover.mcp import GovernedMcp, McpCallStamp, McpError, McpRunContext
+from drover.mcp.names import names
+from drover.policy import Policy
+from drover.vault import Vault
+from drover.voice.providers import BlandPhoneProvider
+from drover.voice.tools import PHONE_TOOL_NAMES, PhoneToolContext, PhoneToolError, PhoneToolHandlers
+from drover.worker.ledger import Claim
+from drover.worker.web import fetch
+
+LOCAL = {t.name for t in builtins() if t.name.startswith("local.") and t.name != "local.pilot"}
+SCREEN = LOCAL - {
+    "local.browser",
+    "local.run",
+    "local.agent",
+    "local.read_file",
+    "local.write_file",
+    "local.list_files",
+}
+EXTERNAL = LOCAL | {"web.fetch"} | set(PHONE_TOOL_NAMES)
+type Operation = Callable[[], Awaitable[ToolOutcome]]
+
+
+async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin, str]]:
+    rows = await work.connection.fetch(
+        """SELECT t.*,conn.slug,g.effect,
+            NOT EXISTS (SELECT FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id
+              WHERE a.descendant_bot_id=$1 AND x.tool_id=t.id AND x.review_state<>'current') AS reviewed
+            FROM tools t JOIN tool_connections conn ON conn.id=t.tool_connection_id
+            JOIN bots b ON b.id=$1 AND b.space_id=t.space_id AND b.status='active'
+            JOIN memberships m ON m.space_id=b.space_id AND m.user_id=$2
+            JOIN threads h ON h.id=$3 AND h.bot_id=b.id
+            LEFT JOIN effective_grants($1) g ON g.tool_id=t.id
+            WHERE t.source_kind='mcp' AND conn.status='ready'
+            ORDER BY conn.slug,t.first_seen_at,t.name COLLATE "C" """,
+        c.bot,
+        c.user,
+        c.thread,
+    )
+    labels = names((r["id"], r["slug"], r["name"]) for r in rows)
+    found = []
+    for r in rows:
+        if (
+            not r["reviewed"]
+            or r["reviewed_definition"]
+            or r["state"] != "available"
+            or r["effect"] not in {"ask", "allow"}
+        ):
+            continue
+        tool = Builtin(
+            name=r["name"],
+            title=r["title"] or r["name"],
+            description=r["description"] or "",
+            inputSchema=json.loads(r["input_schema"]),
+            definitionHash=r["definition_hash"],
+            alwaysAsks=False,
+            isIdempotent=False,
+            holdsForAPerson=False,
+            risk="External",
+            sensitivity=r["sensitivity"].title(),
+            defaultAllow=False,
+            topAsk=False,
+        )
+        found.append((r["id"], labels[r["id"]], tool, r["effect"]))
+    return found
+
+
+class Remote:
+    def __init__(self, pool: DatabasePool, policy: Policy, vault: Vault | None) -> None:
+        self.taints = True
+        self.pool = pool
+        self.policy = policy
+        self.vault = vault
+
+    async def prepare(
+        self,
+        work: TenantWork,
+        c: Claim,
+        tool: Builtin,
+        request: ToolCallRequest,
+        call: UUID,
+        *,
+        mcp: bool,
+    ) -> Operation:
+        if mcp:
+            if self.vault is None:
+                raise ValueError("Tool credentials unavailable")
+            bridge = GovernedMcp(self.vault, self.policy)
+            prepared = await bridge.prepare(
+                work,
+                McpRunContext(c.run, c.bot, c.thread, c.space, c.user, c.owner, c.attempt),
+                McpCallStamp(
+                    call,
+                    UUID(request.tool_id),
+                    tool.name,
+                    tool.definitionHash,
+                    dict(request.arguments),
+                    request.approved,
+                ),
+            )
+
+            async def invoke() -> ToolOutcome:
+                try:
+                    answer = await bridge.invoke(prepared)
+                    self.taints = answer.taints_run
+                    return ToolOutcome(cast("JsonValue", answer.result), answer.is_error)
+                except (McpError, ValueError, OSError):
+                    return ToolOutcome(
+                        {"error": "The tool server could not complete this call."}, True
+                    )
+
+            return invoke
+        if tool.name in PHONE_TOOL_NAMES:
+            if not self.vault:
+                raise PhoneToolError("Phone credentials unavailable.")
+            provider = BlandPhoneProvider()
+            handlers = PhoneToolHandlers(
+                self.pool, self.vault, self.policy, {provider.kind: provider}
+            )
+            phone = await handlers.prepare(
+                work,
+                PhoneToolContext(c.space, c.user, c.audience, c.bot, c.thread, c.run, call),
+                tool.name,
+                request.arguments,
+            )
+
+            async def dial() -> ToolOutcome:
+                try:
+                    reply = await handlers.invoke(phone)
+                    self.taints = reply.taints_run
+                    return ToolOutcome(cast("JsonValue", reply.value))
+                except (PhoneToolError, ValueError, OSError):
+                    return ToolOutcome({"error": "The phone request could not be completed."}, True)
+                finally:
+                    await provider.close()
+
+            return dial
+        if tool.name in LOCAL:
+            run = await c.lock(work)
+            local = ConnectorCall(
+                c.space,
+                c.user,
+                c.audience,
+                c.run,
+                c.thread,
+                c.bot,
+                call,
+                tool.name,
+                request.arguments,
+                unattended=run["trigger"] != "message",
+                shared=c.audience != c.user,
+            )
+
+            async def dispatch() -> ToolOutcome:
+                try:
+                    broker = ConnectorBroker(self.pool, ScreenPreviews())
+                    return await ConnectorExecution(self.pool, broker).execute(local)
+                except (Problem, ValueError, OSError):
+                    return ToolOutcome(
+                        {"error": "The computer could not complete this call."}, True
+                    )
+
+            return dispatch
+        if tool.name == "web.fetch":
+            return lambda: fetch(request.arguments.get("url"), self.policy)
+        raise ValueError("Unknown external tool")

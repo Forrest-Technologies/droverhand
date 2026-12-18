@@ -5,9 +5,12 @@ from drover.voice.phone import phone_routes
 from drover.voice.providers import VoiceProviders, voice_providers_from_environment
 from drover.voice.realtime import RealtimeProviders, realtime_providers
 from drover.voice.routes import voice_routes
+from drover.voice.tools import PhoneToolContext, PhoneToolHandlers
 
 __all__ = [
     "CellularQueue",
+    "PhoneToolContext",
+    "PhoneToolHandlers",
     "RealtimeProviders",
     "VoiceProviders",
     "cellular_routes",

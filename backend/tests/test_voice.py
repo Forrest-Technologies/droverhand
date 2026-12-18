@@ -8,19 +8,38 @@ from fastapi import FastAPI
 
 from drover.accounts.routes import Authentication
 from drover.connectors.auth import ConnectorAuthentication, ConnectorIdentity
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantWork
 from drover.policy import DEFAULT
 from drover.providers import ProviderConfig
 from drover.vault import Vault
 from drover.voice import CellularQueue, cellular_routes, voice_routes
 from drover.voice.contracts import CellularPoll
-from drover.voice.protocols import CellularOffer, LiveCallInput
-from drover.voice.providers import VoiceProviders, voice_providers_from_environment
+from drover.voice.protocols import (
+    CellularOffer,
+    LiveCallInput,
+    PhoneCallDetails,
+    PhoneCallRequest,
+    PhoneCallTurn,
+    PlacedPhoneCall,
+)
+from drover.voice.providers import (
+    BlandPhoneProvider,
+    VoiceProviders,
+    _Http,
+    voice_providers_from_environment,
+)
 from drover.voice.realtime import (
     RealtimeCallProvider,
     RealtimeCellularSession,
     RealtimePlan,
     RealtimeResolver,
+)
+from drover.voice.tools import (
+    PhoneToolContext,
+    PhoneToolError,
+    _callable,
+    _require_authority,
+    provider_loopback_result,
 )
 
 
@@ -211,3 +230,115 @@ async def test_cellular_session_dials_then_emits_exact_pcm_frames() -> None:
 
     assert outputs == [b"\x02", b"\x04", b"a" * 960]
     assert wire.closed
+
+
+def test_phone_number_rules_refuse_emergency_and_premium_destinations() -> None:
+    for number in ("+1911", "+19005551212", "+4491234567"):
+        try:
+            _callable(number)
+        except PhoneToolError:
+            pass
+        else:
+            raise AssertionError(f"{number} should be refused")
+
+    _callable("+14155550123")
+
+
+def test_provider_loopback_result_has_no_provider_secret_or_spoken_text() -> None:
+    request = PhoneCallRequest("+14155550123", "ask for hours", None, 2, None)
+    assert request.max_duration_minutes == 2
+    placed = PlacedPhoneCall("provider-call", "queued")
+    details = PhoneCallDetails(
+        "provider-call",
+        "completed",
+        True,
+        45,
+        "human",
+        "private spoken summary",
+        (PhoneCallTurn("user", "private spoken words"),),
+    )
+
+    assert provider_loopback_result(placed, details) == {
+        "call_id_matches": True,
+        "placed_status": "queued",
+        "read_status": "completed",
+        "completed": True,
+        "turns": 1,
+    }
+
+
+class _PhoneHttp:
+    def __init__(self, answers: list[tuple[int, object]]) -> None:
+        self.answers = answers
+        self.requests: list[tuple[str, str, dict[str, object]]] = []
+
+    async def json(self, method: str, path: str, **values: object) -> tuple[int, object]:
+        self.requests.append((method, path, values))
+        return self.answers.pop(0)
+
+    async def close(self) -> None:
+        return None
+
+
+async def test_bland_provider_place_and_read_loopback_contract() -> None:
+    http = _PhoneHttp(
+        [
+            (200, {"call_id": "call-1", "status": "queued"}),
+            (
+                200,
+                {
+                    "call_id": "call-1",
+                    "status": "completed",
+                    "completed": True,
+                    "call_length": 0.5,
+                    "summary": "Reached the office.",
+                    "transcripts": [
+                        {"user": "assistant", "text": "Hello", "created_at": "2026-12-18T12:00:00Z"}
+                    ],
+                },
+            ),
+        ]
+    )
+    provider = BlandPhoneProvider()
+    provider._http = cast(_Http, http)
+    request = PhoneCallRequest("+14155550123", "ask for hours", "June", 2, "Hello")
+
+    placed = await provider.place_call("private-key", request)
+    details = await provider.get_call("private-key", placed.call_id)
+
+    assert provider_loopback_result(placed, details) == {
+        "call_id_matches": True,
+        "placed_status": "queued",
+        "read_status": "completed",
+        "completed": True,
+        "turns": 1,
+    }
+    assert http.requests[0][0:2] == ("POST", "calls")
+    assert http.requests[1][0:2] == ("GET", "calls/call-1")
+
+
+class _AuthorityConnection:
+    def __init__(self, allowed: bool) -> None:
+        self.allowed = allowed
+
+    async def fetchval(self, query: str, *values: object) -> object:
+        assert "effective_grants" in query
+        assert len(values) == 7
+        return self.allowed
+
+
+class _AuthorityWork:
+    def __init__(self, allowed: bool) -> None:
+        self.connection = _AuthorityConnection(allowed)
+
+
+async def test_phone_tool_authority_fails_closed_after_grant_revocation() -> None:
+    context = PhoneToolContext(uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4())
+    await _require_authority(cast(TenantWork, _AuthorityWork(True)), context, "phone.status")
+
+    try:
+        await _require_authority(cast(TenantWork, _AuthorityWork(False)), context, "phone.status")
+    except PhoneToolError as error:
+        assert "no longer authorized" in str(error)
+    else:
+        raise AssertionError("revoked phone grant should stop invocation")
