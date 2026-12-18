@@ -99,6 +99,19 @@ test('session-only secure storage is not treated as a saved secret', async () =>
     assert.equal(await store.get('drover.native.refresh:https://example.test/'), null)
 })
 
+test('session-only Android hosts retain drafts until sign-out', async () => {
+    const { createLocalStore } = await import('../src/localScope.ts')
+    const storage = memoryStorage(true)
+    const store = androidDeviceStore(storage)
+    const scope = { origin: 'https://example.test', userId: 'u', spaceId: 's', threadId: 't' }
+    const local = createLocalStore(store)
+    await local.write(scope, 'draft', 'Sample draft')
+    assert.equal(await local.read(scope, 'draft'), 'Sample draft')
+    await local.forget(scope.origin, scope.userId)
+    assert.equal(await local.read(scope, 'draft'), null)
+    assert.equal(storage.values.size, 0)
+})
+
 test('persistent secure storage keeps the device secret', async () => {
     const storage = memoryStorage(false)
     const store = androidDeviceStore(storage)
