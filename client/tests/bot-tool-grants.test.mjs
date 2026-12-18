@@ -1,0 +1,334 @@
+import { implementedActions, createApiTransport } from '../src/actions.ts'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { ApiError } from '../src/http.ts'
+import { botLevels } from '../src/approvals.ts'
+import { botToolGrantActions } from '../src/botToolGrantHandlers.ts'
+import {
+    GrantProblem,
+    allowedGrants,
+    approvalChoiceOf,
+    grantOf,
+    grantProblem,
+    readBotTool,
+    readBotTools,
+    refuseGrant,
+    refuseSpaceLevel,
+    spaceLevelProblem,
+} from '../src/botToolGrants.ts'
+import { readApprovals } from '../src/botEditor.ts'
+
+const ids = {
+    bot: '11111111-1111-4111-8111-111111111111',
+    child: '12121212-1212-4121-8121-121212121212',
+    builtin: '22222222-2222-4222-8222-222222222222',
+    always: '33333333-3333-4333-8333-333333333333',
+    connected: '44444444-4444-4444-8444-444444444444',
+    missing: '55555555-5555-4555-8555-555555555555',
+    space: '99999999-9999-4999-8999-999999999999',
+    otherSpace: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+}
+
+function tool(overrides = {}) {
+    return {
+        toolId: ids.builtin,
+        name: 'web.search',
+        title: 'Search the web',
+        description: 'Looks up a public page.',
+        source: 'builtin',
+        connectionId: null,
+        connectionName: null,
+        sensitivity: 'read',
+        grant: 'ask',
+        ceiling: 'allow',
+        ceilingBotName: null,
+        state: 'available',
+        alwaysAsks: false,
+        needsReview: false,
+        definitionHash: 'hash-1',
+        reviewed: { title: 'Old', description: 'Old', inputSchema: { type: 'object' } },
+        setup: null,
+        ...overrides,
+    }
+}
+
+function childTools() {
+    return [
+        tool({
+            grant: 'ask',
+            ceiling: 'ask',
+            ceilingBotName: 'Scout',
+        }),
+        tool({
+            toolId: ids.always,
+            name: 'crew.add',
+            title: 'Add a bot',
+            description: 'Makes a bot beneath this one.',
+            sensitivity: 'write',
+            grant: 'ask',
+            ceiling: 'allow',
+            alwaysAsks: true,
+        }),
+        tool({
+            toolId: ids.connected,
+            name: 'notes.search',
+            title: 'Search notes',
+            description: 'Looks in the notes server.',
+            source: 'connection',
+            connectionId: '66666666-6666-4666-8666-666666666666',
+            connectionName: 'Notes',
+            sensitivity: 'read',
+            grant: 'off',
+            ceiling: 'allow',
+            ceilingBotName: null,
+            needsReview: true,
+            setup: 'sign_in',
+        }),
+    ]
+}
+
+function approvals(overrides = {}) {
+    return { level: 'writes', locked: false, available: ['writes', 'risky', 'never'], inForce: 'writes', ...overrides }
+}
+
+function ownerSession(role = 'owner') {
+    return {
+        userId: 'owner',
+        email: 'owner@example.com',
+        displayName: 'Owner',
+        spaces: [
+            { id: ids.space, name: 'Sample', slug: 'sample', kind: 'team', role },
+            { id: ids.otherSpace, name: 'Other', slug: 'other', kind: 'team', role: 'admin' },
+        ],
+    }
+}
+
+function problem(status, title) {
+    return Response.json({ title }, { status, headers: { 'content-type': 'application/problem+json' } })
+}
+
+async function signedIn(fetchImpl, extras = {}) {
+    const request = createApiTransport({
+        mode: 'browser',
+        readAntiforgery: () => 'token',
+        fetch: fetchImpl,
+        ...extras,
+    })
+    await request('login', { address: 'https://example.com', email: 'owner@example.com', password: 'secret-password' })
+    return request
+}
+
+test('tool projections keep the Crew shape and drop review snapshots', () => {
+    const listed = readBotTools(childTools())
+    assert.equal(listed[0].toolId, ids.builtin)
+    assert.equal(listed[0].ceiling, 'ask')
+    assert.equal(listed[0].ceilingBotName, 'Scout')
+    assert.equal('definitionHash' in listed[0], false)
+    assert.equal('reviewed' in listed[0], false)
+    assert.equal('connectionId' in listed[0], false)
+    assert.equal(listed[2].connectionName, 'Notes')
+    assert.equal(listed[2].needsReview, true)
+    assert.equal(listed[2].setup, 'sign_in')
+    assert.deepEqual(allowedGrants(listed[0]), ['off', 'ask'])
+    assert.deepEqual(allowedGrants(listed[1]), ['off', 'ask'])
+    assert.deepEqual(allowedGrants(listed[2]), ['off', 'ask', 'allow'])
+    assert.match(grantProblem(listed[0], 'allow'), /Scout has this tool set to ask/)
+    assert.equal(grantProblem(listed[1], 'allow'), 'This tool always needs approval.')
+    assert.throws(() => refuseGrant(listed[0], 'allow'), (error) => error instanceof GrantProblem)
+    assert.throws(() => grantOf({ grant: 'deny' }), /off, ask, or allow/)
+    assert.throws(() => readBotTool(tool({ grant: 'deny' })), /grant/)
+})
+
+test('approval narrowing keeps the server floor and refuses a looser space level', () => {
+    const policy = readApprovals(approvals({ available: ['writes', 'risky'], inForce: 'writes', locked: true }))
+    assert.deepEqual(
+        botLevels(policy).map((level) => level.value),
+        ['writes'],
+    )
+    assert.match(spaceLevelProblem(policy, 'never'), /Ask before risky actions/)
+    assert.equal(spaceLevelProblem(policy, 'risky'), null)
+    assert.throws(() => refuseSpaceLevel(policy, 'never'), (error) => error instanceof GrantProblem)
+    assert.deepEqual(approvalChoiceOf({ level: 'risky', locked: true }), { level: 'risky', locked: true })
+    assert.throws(() => approvalChoiceOf({ level: 'space', locked: false }), /never ask/)
+})
+
+test('tools, grant, and setApprovals use Crew request shapes on v1', async () => {
+    for (const action of botToolGrantActions) assert.ok(implementedActions.includes(action))
+    const scope = { account: 'owner@example.com', space: ids.space }
+    let tools = childTools()
+    let policy = approvals()
+    const writes = []
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots/${ids.child}/tools` && init.method === 'GET') {
+            return Response.json(tools)
+        }
+        if (path === `/api/spaces/${ids.space}/bots/${ids.child}/tools/${ids.connected}` && init.method === 'PUT') {
+            const body = JSON.parse(init.body)
+            writes.push({ path, body })
+            tools = tools.map((item) => (item.toolId === ids.connected ? { ...item, grant: body.grant } : item))
+            return Response.json(tools.find((item) => item.toolId === ids.connected))
+        }
+        if (path === `/api/spaces/${ids.space}/approvals` && init.method === 'GET') return Response.json(policy)
+        if (path === `/api/spaces/${ids.space}/approvals` && init.method === 'PUT') {
+            const body = JSON.parse(init.body)
+            writes.push({ path, body })
+            policy = { ...policy, level: body.level, locked: body.locked, inForce: body.level }
+            return Response.json(policy)
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+
+    const listed = await request('tools', { ...scope, bot: ids.child })
+    assert.equal(listed.length, 3)
+    assert.equal(listed[0].grant, 'ask')
+    assert.equal('reviewed' in listed[0], false)
+
+    const saved = await request('grant', { ...scope, bot: ids.child, tool: ids.connected, grant: 'allow' })
+    assert.equal(saved.toolId, ids.connected)
+    assert.equal(saved.grant, 'allow')
+    assert.equal(saved.connectionName, 'Notes')
+    assert.deepEqual(writes[0].body, { grant: 'allow' })
+
+    const next = await request('setApprovals', { ...scope, level: 'risky', locked: true })
+    assert.equal(next.level, 'risky')
+    assert.equal(next.locked, true)
+    assert.equal(next.inForce, 'risky')
+    assert.ok(next.levels.some((level) => level.value === 'risky' && level.allowed))
+    assert.deepEqual(writes[1].body, { level: 'risky', locked: true })
+})
+
+test('a grant above the parent ceiling or always-asks allow never reaches PUT', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.child }
+    const puts = []
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots/${ids.child}/tools` && init.method === 'GET') {
+            return Response.json(childTools())
+        }
+        if (init.method === 'PUT') {
+            puts.push(path)
+            return Response.json(tool())
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(
+        request('grant', { ...scope, tool: ids.builtin, grant: 'allow' }),
+        (error) => error instanceof GrantProblem && /Scout has this tool set to ask/.test(error.message),
+    )
+    await assert.rejects(
+        request('grant', { ...scope, tool: ids.always, grant: 'allow' }),
+        (error) => error instanceof GrantProblem && /always needs approval/.test(error.message),
+    )
+    await assert.rejects(request('grant', { ...scope, tool: ids.missing, grant: 'ask' }), (error) => {
+        assert.equal(error instanceof ApiError, true)
+        assert.equal(error.status, 404)
+        return true
+    })
+    assert.equal(puts.length, 0)
+})
+
+test('a member refusal stays a 403 and a ceiling conflict keeps the server title', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.child }
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession('member'))
+        if (path === `/api/spaces/${ids.space}/approvals` && init.method === 'GET') return Response.json(approvals())
+        if (path.endsWith('/tools') || path.includes('/tools/') || (path.endsWith('/approvals') && init.method === 'PUT')) {
+            return problem(403, 'Owners and admins of this space change its bots.')
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    const policy = await request('approvals', scope)
+    assert.equal(policy.level, 'writes')
+    await assert.rejects(request('tools', scope), (error) => error instanceof ApiError && error.status === 403)
+    await assert.rejects(
+        request('grant', { ...scope, tool: ids.builtin, grant: 'ask' }),
+        (error) => error instanceof ApiError && error.status === 403,
+    )
+    await assert.rejects(
+        request('setApprovals', { ...scope, level: 'risky', locked: false }),
+        (error) => error instanceof ApiError && error.status === 403,
+    )
+})
+
+test('the server still refuses a built-in grant that raced past the listed ceiling', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.child }
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots/${ids.child}/tools` && init.method === 'GET') {
+            return Response.json([tool({ grant: 'ask', ceiling: 'allow' })])
+        }
+        if (path === `/api/spaces/${ids.space}/bots/${ids.child}/tools/${ids.builtin}` && init.method === 'PUT') {
+            return problem(409, 'Scout has this tool set to ask. Raise it on Scout first.')
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(request('grant', { ...scope, tool: ids.builtin, grant: 'allow' }), (error) => {
+        assert.equal(error instanceof ApiError, true)
+        assert.equal(error.status, 409)
+        assert.match(error.message, /Raise it on Scout first/)
+        return true
+    })
+})
+
+test('setApprovals refuses a level the server floor no longer allows', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space }
+    const puts = []
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/approvals` && init.method === 'GET') {
+            return Response.json(approvals({ available: ['writes', 'risky'], inForce: 'writes' }))
+        }
+        if (path === `/api/spaces/${ids.space}/approvals` && init.method === 'PUT') {
+            puts.push(JSON.parse(init.body))
+            return Response.json(approvals())
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(
+        request('setApprovals', { ...scope, level: 'never', locked: false }),
+        (error) => error instanceof GrantProblem && /Ask before risky actions/.test(error.message),
+    )
+    assert.equal(puts.length, 0)
+})
+
+test('tenant switching keeps tool grants inside the chosen space', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space }
+    const other = { account: 'owner@example.com', space: ids.otherSpace }
+    let release
+    const held = new Promise((resolve) => {
+        release = resolve
+    })
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/tools`) {
+            await held
+            return Response.json([tool()])
+        }
+        if (path === `/api/spaces/${ids.otherSpace}/bots/${ids.bot}/tools`) {
+            return Response.json([tool({ grant: 'off', title: 'Other search' })])
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(request('tools', { ...scope, space: 'outside', bot: ids.bot }), /another space/)
+    await assert.rejects(request('tools', { ...scope, bot: 'not-a-bot' }), /Choose a bot first/)
+    const pending = request('tools', { ...scope, bot: ids.bot })
+    const switched = request('tools', { ...other, bot: ids.bot })
+    release()
+    await assert.rejects(pending, /session changed/)
+    const listed = await switched
+    assert.equal(listed[0].title, 'Other search')
+    assert.equal(listed[0].grant, 'off')
+})

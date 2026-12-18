@@ -13,6 +13,7 @@ import {
 } from './attachmentHost.ts'
 import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import { handleBotEditor } from './botEditorHandlers.ts'
+import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { builtinThemes } from './palette.ts'
@@ -79,6 +80,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botEditor(action: string, args: Record<string, unknown>) {
             return handleBotEditor(scopedHttp(), action, args)
+        },
+        async botToolGrant(action: string, args: Record<string, unknown>) {
+            return handleBotToolGrant(scopedHttp(), action, args)
         },
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
