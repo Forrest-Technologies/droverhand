@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -370,6 +372,99 @@ async def test_call_policy_authority_hmac_and_filter_precede_limits(
     )
 
 
+async def test_signed_delivery_replays_are_atomic_for_started_and_filtered(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    access, bot_id = await _seed(database)
+    vault = Vault([secrets.token_bytes(32)])
+    service = Schedules(app_pool, DEFAULT, vault)
+
+    async def create_call(*, filtered: bool) -> tuple[UUID, str, str]:
+        created = await service.create(
+            access,
+            bot_id,
+            BotScheduleBody(
+                prompt="Process the signed event.",
+                threadMode="new_thread",
+                enabled=True,
+                trigger="call",
+                callAuth=RoutineCallAuthRequest(
+                    preset="custom",
+                    signatureHeader="x-signature",
+                    signedContent="body",
+                    encoding="hex",
+                    keyEncoding="utf8",
+                    deliveryIdHeader="x-delivery-id",
+                    eventHeader="x-event-kind",
+                ),
+                eventFilter=RoutineEventFilter(contains=["never-match"]) if filtered else None,
+            ),
+        )
+        assert created is not None and created.callPath and created.callSecret
+        return created.id, created.callPath.rsplit("/", 1)[-1], created.callSecret
+
+    started_id, started_key, started_secret = await create_call(filtered=False)
+
+    async def started(body: bytes) -> bool:
+        return await service.receive_call(
+            started_key,
+            None,
+            body,
+            {
+                "x-signature": hmac.digest(started_secret.encode(), body, "sha256").hex(),
+                "x-delivery-id": "same-delivery",
+                "x-event-kind": "push",
+            },
+        )
+
+    started_bodies = [f'{{"sequence":{index}}}'.encode() for index in range(6)]
+    assert all(await asyncio.gather(*(started(body) for body in started_bodies)))
+    started_rows = await database.fetch(
+        "SELECT * FROM routine_deliveries WHERE schedule_id=$1", started_id
+    )
+    assert len(started_rows) == 1
+    assert started_rows[0]["outcome"] == "started"
+    assert started_rows[0]["delivery_id"] == "same-delivery"
+    assert started_rows[0]["event_kind"] == "push"
+    assert started_rows[0]["signed_body_hash"] in {
+        hashlib.sha256(body).hexdigest() for body in started_bodies
+    }
+    assert started_rows[0]["repeat_count"] == 5
+    assert started_rows[0]["last_repeated_at"] is not None
+
+    filtered_id, filtered_key, filtered_secret = await create_call(filtered=True)
+    filtered_body = b'{"action":"ignore"}'
+
+    async def filtered(index: int) -> bool:
+        return await service.receive_call(
+            filtered_key,
+            None,
+            filtered_body,
+            {
+                "x-signature": hmac.digest(filtered_secret.encode(), filtered_body, "sha256").hex(),
+                "x-delivery-id": f"filtered-{index}",
+                "x-event-kind": "ignored",
+            },
+        )
+
+    assert all(await asyncio.gather(*(filtered(index) for index in range(6))))
+    filtered_rows = await database.fetch(
+        "SELECT * FROM routine_deliveries WHERE schedule_id=$1", filtered_id
+    )
+    assert len(filtered_rows) == 1
+    assert filtered_rows[0]["outcome"] == "filtered"
+    assert filtered_rows[0]["signed_body_hash"] == hashlib.sha256(filtered_body).hexdigest()
+    assert filtered_rows[0]["event_kind"] == "ignored"
+    assert filtered_rows[0]["repeat_count"] == 5
+    counters = await database.fetchrow(
+        """SELECT calls_today,calls_started_today,calls_filtered_today,calls_repeated_today
+           FROM bot_schedules WHERE id=$1""",
+        filtered_id,
+    )
+    assert counters is not None
+    assert tuple(counters) == (6, 0, 1, 5)
+
+
 async def test_initiative_quiet_budget_and_brief_kind_gate_inference(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
@@ -572,7 +667,18 @@ async def test_schedule_http_wire_defaults_roles_and_complete_lifecycle(
         )
         assert stopped.status_code == 200
         assert stopped.json()["acceptingCalls"] is False
-        rotated = await admin_client.post(f"{bot}/schedules/{call_id}/call-secret")
+        denied_enable = await admin_client.put(
+            f"{bot}/schedules/{call_id}/accepting-calls", json={"acceptingCalls": True}
+        )
+        assert denied_enable.status_code == 404
+        enabled = await owner_client.put(
+            f"{bot}/schedules/{call_id}/accepting-calls", json={"acceptingCalls": True}
+        )
+        assert enabled.status_code == 200
+        assert enabled.json()["acceptingCalls"] is True
+        denied_rotation = await admin_client.post(f"{bot}/schedules/{call_id}/call-secret")
+        assert denied_rotation.status_code == 404
+        rotated = await owner_client.post(f"{bot}/schedules/{call_id}/call-secret")
         assert rotated.status_code == 200
         assert rotated.json()["callSecret"]
         deliveries = await admin_client.get(f"{bot}/schedules/{call_id}/deliveries")
@@ -584,7 +690,7 @@ async def test_schedule_http_wire_defaults_roles_and_complete_lifecycle(
         )
         assert bad_cursor.status_code == 400
         assert bad_cursor.json()["title"] == "The delivery cursor needs both a time and an id."
-        wrong_kind = await admin_client.post(f"{bot}/schedules/{time_id}/call-secret")
+        wrong_kind = await owner_client.post(f"{bot}/schedules/{time_id}/call-secret")
         assert wrong_kind.status_code == 409
         assert wrong_kind.json()["title"] == "Only a routine started by a call has a secret."
         changed_by_admin = await admin_client.put(

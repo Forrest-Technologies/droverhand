@@ -42,6 +42,10 @@ def schedule_routes(
     schedules = Schedules(pool, policy, vault)
     initiative = Initiative(pool, policy)
 
+    def shown_limit(name: str) -> int | None:
+        value = policy.limit(name)
+        return None if value == 2_147_483_647 else value
+
     async def access(
         request: Request, space_id: UUID, *, admin: bool = False, hidden: bool = False
     ) -> Access:
@@ -127,9 +131,9 @@ def schedule_routes(
         await access(request, space_id, admin=True, hidden=True)
         return RoutineOptionsResponse(
             allowCalls=policy.enabled("AllowCallRoutines"),
-            maxCallBodyBytes=int(policy.values["MaxCallBodyBytes"]),
-            maxCallsPerHour=int(policy.values["MaxCallsPerRoutinePerHour"]),
-            callsADayCap=int(policy.values["MaxCallDeliveriesPerRoutinePerDay"]),
+            maxCallBodyBytes=shown_limit("MaxCallBodyBytes"),
+            maxCallsPerHour=shown_limit("MaxCallsPerRoutinePerHour"),
+            callsADayCap=shown_limit("MaxCallDeliveriesPerRoutinePerDay"),
         )
 
     @router.get(

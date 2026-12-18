@@ -66,6 +66,7 @@ class Access:
 class VerifiedCall:
     delivery_id: str
     event_kind: str | None
+    signed_body_hash: str | None
 
 
 def _json(raw: str | None, default: object) -> object:
@@ -271,6 +272,7 @@ def _verify_hmac(
     body: bytes,
     headers: Mapping[str, str],
     now: datetime,
+    call_key: str,
 ) -> VerifiedCall | None:
     signature_text = _header(headers, auth.get("signatureHeader"))
     if signature_text is None:
@@ -335,10 +337,14 @@ def _verify_hmac(
         matched |= hmac.compare_digest(expected, candidate)
     if not matched:
         return None
-    return VerifiedCall(
-        delivery_id or hashlib.sha256(signed).hexdigest(),
-        _header(headers, auth.get("eventHeader")),
-    )
+    authenticated_hash = hashlib.sha256(signed).hexdigest()
+    delivery = delivery_id or authenticated_hash
+    if len(delivery) > 100 or call_key in delivery or secret in delivery:
+        delivery = hashlib.sha256(delivery.encode()).hexdigest()
+    event_kind = _header(headers, auth.get("eventHeader"))
+    if event_kind is not None:
+        event_kind = event_kind.replace(call_key, "[redacted]").replace(secret, "[redacted]")[:128]
+    return VerifiedCall(delivery, event_kind, authenticated_hash)
 
 
 def _at_pointer(value: object, pointer: str | None) -> object:
@@ -517,9 +523,12 @@ class Schedules:
 
     def _daily_cap(self, row: asyncpg.Record) -> int | None:
         own = cast(int | None, row["max_calls_per_day"])
-        deployment = int(self.policy.values["MaxCallDeliveriesPerRoutinePerDay"])
+        deployment = self.policy.limit("MaxCallDeliveriesPerRoutinePerDay")
         space = cast(int | None, row.get("space_call_cap"))
-        return min(value for value in (own, space, deployment) if value is not None)
+        limits = [value for value in (own, space) if value is not None]
+        if deployment < 2_147_483_647:
+            limits.append(deployment)
+        return min(limits) if limits else None
 
     async def set_space_call_limit(self, access: Access, limit: int | None) -> bool:
         if limit is not None and limit < 1:
@@ -787,10 +796,11 @@ class Schedules:
     ) -> BotScheduleResponse | None:
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
-                """UPDATE bot_schedules SET accepting_calls=$3 WHERE id=$1 AND bot_id=$2
-                   AND trigger='call' RETURNING id""",
+                """UPDATE bot_schedules SET accepting_calls=$4 WHERE id=$1 AND bot_id=$2
+                   AND trigger='call' AND (owner_user_id=$3 OR NOT $4) RETURNING id""",
                 schedule_id,
                 bot_id,
+                access.user_id,
                 accepting,
             )
             if not row:
@@ -807,9 +817,11 @@ class Schedules:
         async with self._scope(access).begin() as work:
             db = work.connection
             current = await db.fetchrow(
-                "SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2 FOR UPDATE",
+                """SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2
+                   AND owner_user_id=$3 FOR UPDATE""",
                 schedule_id,
                 bot_id,
+                access.user_id,
             )
             if not current:
                 return None
@@ -944,7 +956,7 @@ class Schedules:
         if (
             not self.policy.enabled("AllowCallRoutines")
             or not 0 < len(call_key) <= 64
-            or len(body) > min(int(self.policy.values["MaxCallBodyBytes"]), 16 * 1024 * 1024)
+            or len(body) > min(self.policy.limit("MaxCallBodyBytes"), 16 * 1024 * 1024)
         ):
             return False
         async with TenantScope(self.pool.raw_pool, TenantContext()).begin() as work:
@@ -997,6 +1009,11 @@ class Schedules:
             if verified is None:
                 return False
             today, now = datetime.now(UTC).date(), datetime.now(UTC)
+            await db.execute(
+                "DELETE FROM routine_deliveries WHERE schedule_id=$1 AND received_at<$2",
+                schedule_id,
+                now - timedelta(days=int(self.policy.values["RoutineDeliveryLogDays"])),
+            )
             calls_today = schedule["calls_today"] if schedule["calls_day"] == today else 0
             started_today = schedule["calls_started_today"] if schedule["calls_day"] == today else 0
             hour_count = (
@@ -1026,6 +1043,46 @@ class Schedules:
                     None,
                 ),
             )
+            signed_body_hash = (
+                verified.signed_body_hash
+                if auth is not None and auth.get("signedContent") == "body"
+                else None
+            )
+            repeated = None
+            if signed_body_hash is not None:
+                repeated = await db.fetchrow(
+                    """SELECT id FROM routine_deliveries WHERE schedule_id=$1
+                       AND signed_body_hash=$2 AND outcome IN ('started','filtered') LIMIT 1""",
+                    schedule_id,
+                    signed_body_hash,
+                )
+            if repeated is None:
+                repeated = await db.fetchrow(
+                    """SELECT id FROM routine_deliveries WHERE schedule_id=$1
+                       AND delivery_id=$2 AND outcome IN ('started','filtered') LIMIT 1""",
+                    schedule_id,
+                    verified.delivery_id,
+                )
+            if repeated is not None:
+                repeated_today = (
+                    schedule["calls_repeated_today"] if schedule["calls_day"] == today else 0
+                )
+                await db.execute(
+                    """UPDATE routine_deliveries SET repeat_count=repeat_count+1,last_repeated_at=$2
+                       WHERE id=$1""",
+                    repeated["id"],
+                    now,
+                )
+                await db.execute(
+                    """UPDATE bot_schedules SET calls_day=$2,calls_today=$3,
+                       calls_repeated_today=$4 WHERE id=$1""",
+                    schedule_id,
+                    today,
+                    calls_today + 1,
+                    repeated_today + 1,
+                )
+                await work.commit()
+                return True
             if event_filter is not None and not _event_matches(
                 event_filter,
                 verified.event_kind,
@@ -1044,17 +1101,19 @@ class Schedules:
                 )
                 await db.execute(
                     """INSERT INTO routine_deliveries(id,space_id,schedule_id,delivery_id,outcome,
-                       body_bytes,event_kind) VALUES($1,$2,$3,$4,'filtered',$5,$6)""",
+                       body_bytes,event_kind,signed_body_hash)
+                       VALUES($1,$2,$3,$4,'filtered',$5,$6,$7)""",
                     uuid7(),
                     space_id,
                     schedule_id,
                     verified.delivery_id,
                     len(body),
                     verified.event_kind,
+                    signed_body_hash,
                 )
                 await work.commit()
                 return True
-            if hour_count >= int(self.policy.values["MaxCallsPerRoutinePerHour"]):
+            if hour_count >= self.policy.limit("MaxCallsPerRoutinePerHour"):
                 await self._refusal(
                     db, schedule, len(body), "rate_limited", "Too many calls arrived this hour."
                 )
@@ -1083,14 +1142,17 @@ class Schedules:
                     "started" if run else "waiting_for_reply",
                 )
                 await db.execute(
-                    """INSERT INTO routine_deliveries(id,space_id,schedule_id,delivery_id,outcome,body_bytes,run_id)
-                       VALUES($1,$2,$3,$4,'started',$5,$6)""",
+                    """INSERT INTO routine_deliveries(id,space_id,schedule_id,delivery_id,outcome,
+                       body_bytes,run_id,event_kind,signed_body_hash)
+                       VALUES($1,$2,$3,$4,'started',$5,$6,$7,$8)""",
                     uuid7(),
                     space_id,
                     schedule_id,
                     verified.delivery_id,
                     len(body),
                     run,
+                    verified.event_kind,
+                    signed_body_hash,
                 )
                 accepted = True
             await work.commit()
@@ -1118,7 +1180,7 @@ class Schedules:
             expected = schedule["call_secret_hash"]
             actual = hashlib.sha256((supplied_secret or "").encode()).digest()
             return (
-                VerifiedCall(str(uuid7()), None)
+                VerifiedCall(str(uuid7()), None, None)
                 if expected is not None and hmac.compare_digest(expected, actual)
                 else None
             )
@@ -1133,7 +1195,14 @@ class Schedules:
             )
         except ValueError:
             return None
-        return _verify_hmac(auth, secret, body, headers, datetime.now(UTC))
+        return _verify_hmac(
+            auth,
+            secret,
+            body,
+            headers,
+            datetime.now(UTC),
+            cast(str, schedule["call_key"]),
+        )
 
     async def _refusal(
         self, db: DbConnection, schedule: asyncpg.Record, size: int, outcome: str, reason: str
