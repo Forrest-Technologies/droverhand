@@ -53,28 +53,16 @@ class RuleSet:
         subject: RuleSubject,
         judgments: dict[UUID, float | None] | None = None,
     ) -> RuleDecision | None:
-        async def settled(statement: str, checked: RuleSubject) -> float | None:
-            del statement, checked
-            return None
-
-        table = judgments or {}
-
-        async def lookup(statement: str, checked: RuleSubject) -> float | None:
+        async def lookup(rule: Rule, checked: RuleSubject) -> float | None:
             del checked
-            for rule in self.rules:
-                if any(
-                    condition.kind == "judged" and condition.statement == statement
-                    for condition in rule.conditions
-                ):
-                    return table.get(rule.id)
-            return None
+            return judgments.get(rule.id) if judgments is not None else None
 
         return await evaluate(
             self.rules,
             subject,
             written_patterns=self._written_patterns,
             judged_rules=self._judged_rules,
-            judge=lookup if judgments is not None else settled,
+            judge=lookup if judgments is not None else None,
         )
 
     async def before_tool(

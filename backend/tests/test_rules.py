@@ -55,7 +55,7 @@ async def test_unavailable_or_uncertain_judgment_fails_closed() -> None:
     subject = RuleSubject("before_tool", "publish", "write", {})
     missing = await evaluate([rule], subject, written_patterns=False, judged_rules=True, judge=None)
 
-    async def uncertain(statement: str, checked: RuleSubject) -> float:
+    async def uncertain(statement: Rule, checked: RuleSubject) -> float:
         del statement, checked
         return 0.5
 
@@ -100,3 +100,15 @@ def test_suggestion_sentences_are_bounded_deduplicated_and_strip_list_markers() 
     )
     assert sentences == ["Always ask first.", "Never publish secrets."]
     assert len(split_sentences("\n".join(f"{index}. Rule {index}" for index in range(30)))) == 20
+
+
+async def test_identical_statements_cannot_share_a_judgment() -> None:
+    from drover.rules.runtime import RuleSet
+
+    conditions = (RuleCondition(kind="judged", statement="Check the recipient."),)
+    first = _rule(effect="ask", conditions=conditions)
+    second = _rule(effect="stop", conditions=conditions)
+    outcome = await RuleSet((first, second), DEFAULT).check(
+        RuleSubject("before_tool", "publish", "write", {}), {first.id: 0.01, second.id: 0.99}
+    )
+    assert outcome is not None and outcome.effect == "stop"

@@ -19,7 +19,7 @@ from drover.rules.types import (
     RuleSubject,
 )
 
-Judge = Callable[[str, RuleSubject], Awaitable[float | None]]
+Judge = Callable[[Rule, RuleSubject], Awaitable[float | None]]
 _MAX_TEXT = 1_000_000
 _REDACTION = "[redacted]"
 _ORDER = {"redact": 0, "ask": 1, "block": 2, "stop": 3}
@@ -97,7 +97,7 @@ async def _matches(
                 judgment = "unsure"
                 effect = _unsure_effect(subject)
                 continue
-            probability = await judge(condition.statement or "", subject)
+            probability = await judge(rule, subject)
             threshold = condition.minConfidence or 0.8
             if probability is None:
                 why.append("the decision model could not settle the sentence")
