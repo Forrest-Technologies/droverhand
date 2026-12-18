@@ -11,7 +11,8 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
-from drover.files.preview import MAX_HTML_BYTES, PreviewGrants, native_preview, sanitize_html
+from drover.files.documents import Documents
+from drover.files.preview import MAX_HTML_BYTES, MAX_IMAGE_BYTES, PreviewGrants, sanitize_html
 from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.http import Problem
@@ -37,6 +38,7 @@ def file_routes(
     grants: PreviewGrants | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
+    documents = Documents()
     preview_grants = grants or PreviewGrants()
 
     async def service(
@@ -156,19 +158,9 @@ def file_routes(
         file = await files.find(file_id)
         if file is None:
             raise Problem(404)
-        limit = (
-            1024 * 1024
-            if file.content_type.startswith("image/") or file.content_type == "application/pdf"
-            else 16 * 1024
-            if file.content_type.startswith("text/")
-            or file.content_type in {"application/json", "application/xml", "application/yaml"}
-            else 0
-        )
-        content = await files.read_bounded(file, limit + 1)
-        if content is None:
-            content = b"x" * (limit + 1)
+        content = await files.read_bounded(file, MAX_IMAGE_BYTES)
         response.headers["Cache-Control"] = "no-store"
-        return native_preview(content, file.content_type)
+        return await documents.read(content, files.user)
 
     @router.post("/files/{file_id:uuid}/preview")
     async def mint_preview(

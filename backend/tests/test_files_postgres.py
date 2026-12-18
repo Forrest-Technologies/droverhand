@@ -147,6 +147,18 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
         assert uploaded.json()["name"] == "note.md"
         downloaded = await owner_client.get(f"{prefix}/files/{file_id}")
         assert downloaded.content == b"hello"
+        native = f"{prefix}/files/{file_id}/native-preview"
+        assert (await member_client.get(native)).status_code == 404
+        shown_native = await owner_client.get(native)
+        assert shown_native.headers["cache-control"] == "no-store"
+        assert shown_native.json() == {
+            "markdown": "hello",
+            "pages": None,
+            "image": None,
+            "diagram": None,
+            "refusal": None,
+        }
+        assert (await owner_client.get(f"{prefix}/files/rules")).status_code == 200
         assert downloaded.headers["x-content-type-options"] == "nosniff"
         assert "sandbox" in downloaded.headers["content-security-policy"]
         assert (await member_client.get(f"{prefix}/files/{file_id}")).status_code == 404
@@ -165,6 +177,15 @@ async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="https://preview.example.test"
         ) as preview:
+            extra = await owner_client.post(f"{prefix}/files/{html_id}/preview")
+            revoked = extra.json()["grant"]
+            revoke = await owner_client.post(
+                f"{prefix}/files/{html_id}/preview/revoke", json={"grant": revoked}
+            )
+            assert revoke.status_code == 204
+            assert (
+                await preview.get("/preview/file", params={"grant": revoked})
+            ).status_code == 404
             shown = await preview.get("/preview/file", params={"grant": grant})
             assert shown.status_code == 200
             assert "<p>safe</p>" in shown.text and "script" not in shown.text

@@ -394,7 +394,12 @@ class Files:
         path = self.path(file)
         if path is None or file.size > limit:
             return None
-        content = await asyncio.to_thread(path.read_bytes)
+
+        def read() -> bytes:
+            with path.open("rb") as source:
+                return source.read(limit + 1)
+
+        content = await asyncio.to_thread(read)
         return content if len(content) <= limit else None
 
     async def remove_pending(self, file: UUID) -> bool:

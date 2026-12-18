@@ -194,6 +194,7 @@ The backend pins resolved versions and artifact hashes in `backend/uv.lock`. The
 | aiohappyeyeballs 2.7.1 | PSF-2.0 | aio-libs | Address selection in the aiohttp transport |
 | regex 2026.12.10 | Apache-2.0 AND CNRI-Python | Matthew Barnett | Bounded rule matching and framework dependency |
 | Pillow 13.0.0 | MIT-CMU | Pillow maintainers | Decode a single PNG, JPEG or WebP frame in a separate process and emit a bounded metadata-free PNG |
+| pypdf 7.4.1 | BSD-3-Clause | py-pdf maintainers | Inspect bounded PDF pages in a disposable parser process with external decoding disabled |
 | agent-framework-core 1.29.0 | MIT | Microsoft | Wrapped by the agent runtime for model calls, governance and session state |
 | fastapi 0.168.3 | MIT | FastAPI maintainers | ASGI routes and request validation |
 | uvicorn 0.58.0 | BSD-3-Clause | Encode | ASGI process entry point |

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from uuid import UUID
 
+from drover.files.diagram import diagram
 from drover.files.filters import strip_png_metadata
 from drover.files.inspection import image_size
 
@@ -197,10 +198,14 @@ def native_preview(content: bytes, content_type: str) -> dict[str, object | None
         if b"\x00" in content:
             return {**empty, "refusal": "unsupported"}
         try:
-            text = content.decode("utf-8", "strict")
+            text = content.decode("utf-8-sig", "strict")
         except UnicodeDecodeError:
             return {**empty, "refusal": "malformed"}
-        return {**empty, "markdown": text}
+        if any(
+            (ord(char) < 32 or 127 <= ord(char) <= 159) and char not in "\r\n\t" for char in text
+        ):
+            return {**empty, "refusal": "unsupported"}
+        return {**empty, **(diagram(text) or {"markdown": text})}
     if content_type == "application/pdf" and len(content) > 1024 * 1024:
         return {**empty, "refusal": "tooLarge"}
     return {**empty, "refusal": "unsupported"}
