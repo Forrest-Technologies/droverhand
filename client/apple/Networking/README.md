@@ -16,6 +16,8 @@ bindAppleHttp(NativeModules.DroverHttp)
 
 The adapter streams the body, cancels a blocked read, refuses redirects, and does not keep a cookie jar. JSON bodies stay UTF-8 strings. Binary bodies arrive as Base64, decode to the exact bytes, and stop at `DroverHttpMaxBodyBytes`. Each `Set-Cookie` header is returned on its own, including values whose `Expires` date contains a comma. Cookie and authorization values are not written into errors.
 
+`DroverSocketModule.mm` self-registers as `DroverSocket` for the live-call WebSocket. It uses `URLSessionWebSocketTask`, refuses redirects, sends no `Origin`, keeps no cookie jar, and bounds each frame at 1 MB. `createAppleCallConnect` in `client/src/appleCallSocket.ts` adds the device bearer at connect time.
+
 ## Verify
 
 From `client/`:
@@ -25,6 +27,7 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run typecheck
 node --test tests/appleFetch.test.mjs tests/appleAttachmentFetch.test.mjs
 apple/Networking/check.sh
+node --test tests/apple-call.test.mjs
 ```
 
-`check.sh` runs a local controlled HTTP server against the native client, then compiles the module for iOS, the iOS simulator, and Mac Catalyst. It uses the React Native headers from `client/node_modules/react-native`. It does not launch a simulator or a device.
+`check.sh` runs a local controlled HTTP server and a local call WebSocket against the native clients, then compiles both modules for iOS, the iOS simulator, and Mac Catalyst. It uses the React Native headers from `client/node_modules/react-native`. It does not launch a simulator or a device.

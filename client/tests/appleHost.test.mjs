@@ -21,8 +21,10 @@ test('Apple build includes sibling Networking and Media modules when those files
     const entry = readFileSync(resolve(root, 'index.apple.js'), 'utf8')
     assert.match(entry, /createApiTransport|createAppleEntryTransport/)
     assert.match(entry, /bindAppleHttp.*NativeModules.DroverHttp/)
+    assert.match(entry, /bindAppleSocket.*NativeModules.DroverSocket/)
     assert.match(entry, /attachmentFetch: appleAttachmentFetch/)
     assert.doesNotMatch(entry, /pilotRequest/)
+    assert.doesNotMatch(entry, /createAppleCall/)
 })
 
 test('production Apple registration stays on the pilot entry', () => {

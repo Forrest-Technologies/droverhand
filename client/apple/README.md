@@ -6,7 +6,7 @@ The shipped client stays `com.forresttechnologies.drover.client`. This host uses
 
 ## Current mode
 
-`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), and `appleAttachmentFetch` for file bytes. The entry binds NativeModules.DroverHttp before the first request. It does not fall back to a sample fixture or to React Native's default fetch.
+`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), and `appleAttachmentFetch` for file bytes. The entry binds NativeModules.DroverHttp before the first request and NativeModules.DroverSocket before the first call. It does not fall back to a sample fixture or to React Native's default fetch. A live call is not a transport action: a later screen hook uses `createAppleCall`.
 
 Keychain uses the development bundle identifier as the service name, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and fails closed to `sessionOnly` when the Keychain is unavailable. Status probes the store before the first secret write. A session-only store refuses `set` of a refresh token, so a volatile session is not treated as saved. Local drafts stay in process memory until sign-out or quit.
 
@@ -17,7 +17,7 @@ The root view is pinned to the keyboard layout guide. Hardware Command+Return an
 | Issue | Files this host includes when present | What those files must do |
 | --- | --- | --- |
 | #1851 | `client/apple/Networking/*.mm`, `client/src/appleFetch.ts`, `client/src/appleAttachmentFetch.ts` | `appleFetch` implements `ClientOptions.fetch`. `appleAttachmentFetch` sends and reads attachment bytes. Each `.mm` file is a self-registering React Native module. This host compiles every `Networking/*.mm` into the same binary. |
-| #1853 | `client/apple/Media/*.mm` | Self-registering microphone, playback, and avatar modules. Compiled when present. |
+| #1853 | `client/apple/Media/*.mm`, `client/apple/Networking/DroverSocket*.mm` | Self-registering microphone, playback, avatar, and authenticated call-socket modules. Compiled when present. |
 
 Keep standalone test executables in subdirectories so the app links only one main function.
 
@@ -56,7 +56,7 @@ Outputs:
 ## Remaining work
 
 1. Verify the native HTTP module against a live HTTPS session.
-2. Land #1853 for call audio and avatar frames.
+2. Hook `createAppleCall` from the conversation screen. The controller, Apple media ports, and authenticated socket are in place; the screen still does not start a call.
 3. Device, simulator, and Catalyst launch checks are separate from this packaging host. This change does not install or start an app.
 4. Native framework licenses remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). This host grants no release exception.
 5. Production registration stays on the current client until #1844 parity checks.
