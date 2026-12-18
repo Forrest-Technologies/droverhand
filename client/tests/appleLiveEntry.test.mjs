@@ -1,0 +1,70 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createAppleEntryTransport, appleDeviceStore } from '../src/appleLiveEntry.ts'
+
+function memoryStorage(sessionOnly = false) {
+    const values = new Map()
+    return {
+        async status() {
+            return { available: !sessionOnly, sessionOnly }
+        },
+        async get(key) {
+            return values.get(key) ?? null
+        },
+        async set(key, value) {
+            values.set(key, value)
+        },
+        async remove(key) {
+            values.delete(key)
+        },
+        async clearPrefix(prefix) {
+            for (const key of Array.from(values.keys())) {
+                if (key.startsWith(prefix)) values.delete(key)
+            }
+        },
+        values,
+    }
+}
+
+test('Apple entry uses the shared client and does not invent a sample origin', async () => {
+    let fetched = 0
+    const transport = createAppleEntryTransport({
+        secureStorage: memoryStorage(),
+        fetch: async () => {
+            fetched += 1
+            throw new Error('themes does not use the network')
+        },
+    })
+    assert.equal(await transport('address'), null)
+    const themes = await transport('themes')
+    assert.equal(themes[0].id, 'daybreak')
+    await assert.rejects(() => transport('attach', { space: 's', account: 'a' }), /no HTTP mapping for 'attach'/)
+    assert.equal(fetched, 0)
+})
+
+test('Apple entry fails closed when appleFetch is missing', () => {
+    assert.throws(
+        () =>
+            createAppleEntryTransport({
+                secureStorage: memoryStorage(),
+            }),
+        /Apple streaming HTTP is unavailable/,
+    )
+})
+
+test('session-only Keychain storage is not treated as a saved secret', async () => {
+    const storage = memoryStorage(true)
+    const store = appleDeviceStore(storage)
+    await assert.rejects(() => store.set('drover.native.refresh:https://example.test/', 'refresh-token'), /unavailable/)
+    assert.equal(storage.values.size, 0)
+    assert.equal(await store.get('drover.native.refresh:https://example.test/'), null)
+})
+
+test('persistent Keychain storage keeps the device secret', async () => {
+    const storage = memoryStorage(false)
+    const store = appleDeviceStore(storage)
+    await store.set('drover.native.refresh:https://example.test/', 'refresh-token')
+    assert.equal(await store.get('drover.native.refresh:https://example.test/'), 'refresh-token')
+    await store.remove('drover.native.refresh:https://example.test/')
+    assert.equal(await store.get('drover.native.refresh:https://example.test/'), null)
+})
