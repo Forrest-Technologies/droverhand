@@ -327,7 +327,7 @@ def _message_content(message: Message) -> str | list[dict[str, object]] | None:
             blocks.append({"type": "text", "text": content.text})
             continue
         try:
-            image = inline_image(content)
+            image = inline_image(content.type, content.uri, content.media_type)
         except ModelInputError as failure:
             raise ProviderError(str(failure)) from None
         if image is None:

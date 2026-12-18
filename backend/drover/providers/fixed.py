@@ -768,7 +768,7 @@ def _function_tools(options: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _provider_image(content: Content) -> InlineImage | None:
     try:
-        return inline_image(content)
+        return inline_image(content.type, content.uri, content.media_type)
     except ModelInputError as failure:
         raise ProviderError(str(failure)) from None
 

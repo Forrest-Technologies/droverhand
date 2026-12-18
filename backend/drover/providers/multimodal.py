@@ -4,11 +4,9 @@ import base64
 import binascii
 from dataclasses import dataclass, field
 
-from agent_framework import Content
-
 from drover.files.inspection import image_size
+from drover.files.model_images import MAX_PROVIDER_IMAGE_BYTES
 
-_MAX_IMAGE_BYTES = 3_750_000
 _SUPPORTED = {"image/gif", "image/jpeg", "image/png", "image/webp"}
 
 
@@ -26,25 +24,29 @@ class InlineImage:
         return f"data:{self.media_type};base64,{self.encoded}"
 
 
-def inline_image(content: Content) -> InlineImage | None:
-    if content.type not in {"data", "uri"}:
+def inline_image(
+    content_type: str,
+    uri: str | None,
+    media_type_value: str | None,
+) -> InlineImage | None:
+    if content_type not in {"data", "uri"}:
         return None
-    if content.type != "data" or not isinstance(content.uri, str):
+    if content_type != "data" or not isinstance(uri, str):
         raise ModelInputError("Provider requests accept inline images only.")
-    media_type = content.media_type.lower() if isinstance(content.media_type, str) else ""
+    media_type = media_type_value.lower() if isinstance(media_type_value, str) else ""
     if media_type not in _SUPPORTED:
         raise ModelInputError("Provider requests accept supported image data only.")
     prefix = f"data:{media_type};base64,"
-    if not content.uri.lower().startswith(prefix):
+    if not uri.lower().startswith(prefix):
         raise ModelInputError("Inline image data is malformed.")
-    encoded = content.uri[len(prefix) :]
-    if len(encoded) > ((_MAX_IMAGE_BYTES + 2) // 3) * 4:
+    encoded = uri[len(prefix) :]
+    if len(encoded) > ((MAX_PROVIDER_IMAGE_BYTES + 2) // 3) * 4:
         raise ModelInputError("Inline image exceeds its size limit.")
     try:
         decoded = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
         raise ModelInputError("Inline image data is malformed.") from None
-    if not decoded or len(decoded) > _MAX_IMAGE_BYTES:
+    if not decoded or len(decoded) > MAX_PROVIDER_IMAGE_BYTES:
         raise ModelInputError("Inline image exceeds its size limit.")
     facts = image_size(decoded)
     if facts is None or facts[0] != media_type:

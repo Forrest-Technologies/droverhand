@@ -18,6 +18,7 @@ _MEDIA_TYPES = {
 }
 
 
+# Rust candidate: move bounded decode, orientation, resize, and encode here if profiling shows CPU pressure.
 def fit_for_model(content: bytes) -> tuple[bytes, str, int, int] | None:
     try:
         with warnings.catch_warnings():
