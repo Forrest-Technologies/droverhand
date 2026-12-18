@@ -84,6 +84,12 @@ def test_token_is_exactly_bound_tamper_safe_and_key_rotatable() -> None:
     assert tokens.verify(sandbox, earlier)
     assert tokens.verify(sandbox, issued)
     assert not tokens.verify(other, issued)
+    # The two unused bits in the final character must also be canonical.
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    alias = issued[:-1] + alphabet[alphabet.index(issued[-1]) ^ 1]
+    assert base64.urlsafe_b64decode(alias + "=") == base64.urlsafe_b64decode(issued + "=")
+    assert not tokens.verify(sandbox, alias)
+    assert not tokens.verify(sandbox, issued + "=")
     assert not tokens.verify(sandbox, issued[:-1] + ("A" if issued[-1] != "A" else "B"))
     assert not tokens.verify(sandbox, "x" * 1025)
     assert "EgressTokens" in repr(tokens)

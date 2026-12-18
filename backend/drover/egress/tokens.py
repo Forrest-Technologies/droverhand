@@ -36,6 +36,8 @@ class EgressTokens:
             )
         except (UnicodeEncodeError, ValueError):
             return False
+        if not hmac.compare_digest(encoded, base64.urlsafe_b64encode(raw).rstrip(b"=")):
+            return False
         payload_bytes = len(_VERSION) + 16 + _NONCE_BYTES
         if len(raw) != payload_bytes + _MAC_BYTES or not raw.startswith(_VERSION):
             return False
