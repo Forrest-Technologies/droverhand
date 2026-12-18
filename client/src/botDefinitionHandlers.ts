@@ -19,6 +19,7 @@ import {
     toCrewDefinition,
     validateDefinition,
 } from './botDefinition.ts'
+import { loadSpaceLocks } from './botEditorHandlers.ts'
 
 export const botDefinitionActions = ['definition', 'updateBot', 'makeBot'] as const
 
@@ -103,12 +104,13 @@ export async function createBot(
 
 export async function handleBotDefinition(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'definition') {
-        const draft = await loadBotDefinition(http, required(args, 'bot'), readLocks(args.locks))
+        const locks = await editorLocks(http, args)
+        const draft = await loadBotDefinition(http, required(args, 'bot'), locks)
         return toCrewDefinition(draft)
     }
     if (action === 'updateBot') {
         const botId = required(args, 'bot')
-        const locks = readLocks(args.locks)
+        const locks = await editorLocks(http, args)
         const edits = editsFromAction(args)
         if (args.saved) {
             const saved = readBotDetail(args.saved)
@@ -133,11 +135,15 @@ export async function handleBotDefinition(http: ScopedHttp, action: string, args
             parentBotId: parent ? parent : null,
             requestId,
             definition: isRecord(args.definition) ? (args.definition as DefinitionEdits) : undefined,
-            locks: readLocks(args.locks),
+            locks: await editorLocks(http, args),
         })
         return made
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+}
+
+async function editorLocks(http: ScopedHttp, args: Record<string, unknown>) {
+    return readLocks(args.locks) ?? (await loadSpaceLocks(http))
 }
 
 function previousConflict(current: BotDefinition, args: Record<string, unknown>, edits: DefinitionEdits) {
