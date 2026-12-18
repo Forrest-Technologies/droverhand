@@ -47,3 +47,55 @@ def test_registration_inventory() -> None:
         print("Missing", *key, required[key] or "")
     assert not extra, extra
     assert not missing
+
+
+def test_request_contracts() -> None:
+    db = create_autospec(DatabasePool, instance=True, spec_set=True)
+    app = create_app(db, Tickets([Fernet.generate_key()]), vault=Vault([secrets.token_bytes(32)]))
+    api = app.openapi()
+    operations = {
+        (m.upper(), shape(p)): op for p, verbs in api["paths"].items() for m, op in verbs.items()
+    }
+    source = Path(__file__).parents[1] / "reference"
+    schemas = json.loads((source / "schemas.json").read_bytes())
+    missing = []
+    checked = 0
+    queries = 0
+    for route in json.loads((source / "contracts.json").read_bytes()):
+        for method in route["methods"] or []:
+            op = operations[method, shape(route["path"])]
+            qs = {p["name"] for p in op.get("parameters", []) if p["in"] == "query"}
+            expected_qs = {p["name"] for p in route["parameters"]}
+            queries += bool(expected_qs)
+            assert qs == expected_qs, (method, route["path"], qs, expected_qs)
+        if not route["request"]:
+            continue
+        expected = schemas[route["request"]]
+        if not isinstance(expected, dict) or "properties" not in expected:
+            continue
+        for method in route["methods"]:
+            operation = operations[method, shape(route["path"])]
+            data = (
+                operation.get("requestBody", {})
+                .get("content", {})
+                .get("application/json", {})
+                .get("schema", {})
+            )
+            if "anyOf" in data:
+                data = data["anyOf"][0]
+            if "$ref" in data:
+                data = api["components"]["schemas"][data["$ref"].split("/")[-1]]
+            checked += 1
+            # The reference exporter also marks nullable constructor parameters
+            # required. ASP.NET accepts omissions unless explicitly configured.
+            assert set(data.get("required", [])) <= set(expected.get("required", [])), route["path"]
+            actual = set(data.get("properties", {}))
+            required = set(expected["properties"])
+            if actual != required:
+                missing.append(
+                    (route["path"], sorted(required - actual), sorted(actual - required))
+                )
+    assert (checked, queries) == (109, 25)
+    for item in missing:
+        print(item)
+    assert not missing

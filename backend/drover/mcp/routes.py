@@ -262,11 +262,16 @@ def mcp_routes(
             return _sign_in_failure("The sign-in could not be started safely.")
 
     @root.get("/oauth/mcp/callback")
-    async def oauth_callback(request: Request) -> Response:
-        state, code = request.query_params.get("state") or "", request.query_params.get("code")
+    async def oauth_callback(
+        request: Request,
+        state: str = "",
+        code: str | None = None,
+        iss: str | None = None,
+        error: str | None = None,
+    ) -> Response:
+        issuer = iss
         state_hash = hashlib.sha256(state.encode()).hexdigest()
         flow = pending.pop(state_hash, None)
-        issuer, error = request.query_params.get("iss"), request.query_params.get("error")
         if flow is not None and flow.app_return is not None and flow.expires >= time.monotonic():
             ticket = secrets.token_urlsafe(32)
             tickets[hashlib.sha256(ticket.encode()).hexdigest()] = (
