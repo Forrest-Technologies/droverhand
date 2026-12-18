@@ -405,6 +405,14 @@ async def test_image_permission_rechecks_model_and_attachment_before_inference(
         "UPDATE model_catalog SET operator_capabilities='{}'::jsonb WHERE model_connection_id=$1",
         connection,
     )
+    await database.execute("UPDATE messages SET shelved_at=now() WHERE id=$1", message)
+    with pytest.raises(PermissionError):
+        await check.before_inference()
+    await database.execute("UPDATE messages SET shelved_at=NULL,withheld=true WHERE id=$1", message)
+    with pytest.raises(PermissionError):
+        await check.before_inference()
+    await database.execute("UPDATE messages SET withheld=false WHERE id=$1", message)
+    await check.before_inference()
     await database.execute("UPDATE files SET message_id=NULL WHERE id=$1", file)
     with pytest.raises(PermissionError, match="no longer authorized"):
         await check.before_inference()
@@ -521,6 +529,14 @@ async def test_document_is_bound_to_the_visible_user_message_until_inference(
     part = opened[0].parts[0]
     assert isinstance(part, TextPart) and "private content" in part.text
     assert "private content" not in repr(history)
+    await check.before_inference()
+    await database.execute("UPDATE messages SET shelved_at=now() WHERE id=$1", message)
+    with pytest.raises(PermissionError):
+        await check.before_inference()
+    await database.execute("UPDATE messages SET shelved_at=NULL,withheld=true WHERE id=$1", message)
+    with pytest.raises(PermissionError):
+        await check.before_inference()
+    await database.execute("UPDATE messages SET withheld=false WHERE id=$1", message)
     await check.before_inference()
     await database.execute("UPDATE files SET message_id=NULL WHERE id=$1", file)
     with pytest.raises(PermissionError):
