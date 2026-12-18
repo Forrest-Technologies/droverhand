@@ -33,7 +33,7 @@ The shared-client smoke against a disposable server is separate: see [integratio
 | #1841 | Bot editor field and permission inventory | Start against the existing app |
 | #1842 | Voice and avatar lifecycle and protocol tests | [Voice contract](../contracts/voice/README.md), fixtures first |
 | #1848 | Shared live call session behind host ports | [Call lifecycle](src/call/README.md), on the #1842 contract. Not registered in the transport |
-| #1853 | Apple microphone, playback, and avatar host ports | [Apple media](apple/Media/README.md). Not registered in the production entry |
+| #1853 | Apple microphone, playback, avatar host ports, and the Apple call controller | [Apple media](apple/Media/README.md), `src/appleCall.ts`. Not registered in the production entry |
 | #1843 | Contract drift CI and SSE compatibility | Coordinate wire changes with #1839 |
 | #1844 | Apple and browser host replacement | Requires transport parity |
 | #1850 | Apple development host without a managed runtime | Shared client; live HTTP from #1851 |

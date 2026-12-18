@@ -47,28 +47,24 @@ Use Objective-C++ with ARC. Minimum OS is iOS 17, matching the React Native Appl
 
 ## JavaScript wiring
 
-Create the ports after the native modules exist, then pass them to `createLiveCall`. Do not register the call on `pilotRequest` or `createApiTransport`.
+Create the controller after the native modules exist. Do not register the call on `pilotRequest` or `createApiTransport`. The conversation screen still has to call this; the controller itself is ready.
 
 ```ts
 import { NativeEventEmitter, NativeModules } from 'react-native'
-import { createLiveCall } from '../../src/call/index.ts'
-import { bindAppleMediaNative, createAppleCallPorts } from '../../src/call/applePorts.ts'
+import { appleCallMedia, createAppleCall } from '../../src/appleCall.ts'
 
 const media = NativeModules.DroverMedia
-const native = bindAppleMediaNative(media, new NativeEventEmitter(media))
-const ports = await createAppleCallPorts(native, {
-    offersVideo: bot.liveFace === true,
-    policyAllowsAvatar: liveFacesAllowed,
-})
-
-const call = createLiveCall({
-    scope: { ...scope, mode: 'device', head: 'apple' },
-    connect,
-    microphone: ports.microphone,
-    speaker: ports.speaker,
-    avatar: ports.avatar,
+const call = await createAppleCall({
+    session,
+    threadId,
+    media: appleCallMedia(media, new NativeEventEmitter(media)),
+    capabilities: {
+        liveFace: bot.liveFace === true,
+        policyAllowsAvatar: liveFacesAllowed === true,
+    },
     askVideo: personWantsFace,
 })
+await call.start()
 ```
 
 Mount `DroverAvatarView` where the call surface shows the face. The view reads the latest decoded picture from the native store. `showStill` and `showStalled` hide that picture so the screen can keep the bot's usual look.

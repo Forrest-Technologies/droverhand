@@ -33,6 +33,17 @@ xcrun clang++ -std=c++20 -fobjc-arc -fmodules -framework Foundation \
   -I "$here" -o "$out/DroverHttpOnce"
 (cd "$root/client" && node "$here/tests/appleAttachmentLoopback.mjs" "$out/DroverHttpOnce")
 
+xcrun clang++ -std=c++20 -fobjc-arc -fmodules -framework Foundation \
+  "$here/DroverSocket.mm" "$here/tests/DroverSocketCheck.mm" \
+  -I "$here" -o "$out/DroverSocketCheck"
+"$out/DroverSocketCheck"
+(cd "$root/client" && node "$here/tests/run-socket-check.mjs" "$out/DroverSocketCheck")
+
+xcrun clang++ -std=c++20 -fobjc-arc -fmodules -framework Foundation \
+  "$here/DroverSocket.mm" "$here/tests/DroverSocketOnce.mm" \
+  -I "$here" -o "$out/DroverSocketOnce"
+(cd "$root/client" && node "$here/tests/appleSocketLoopback.mjs" "$out/DroverSocketOnce")
+
 compile() {
   local sdk=$1 target=$2
   shift 2
@@ -42,6 +53,10 @@ compile() {
     -std=c++20 -fobjc-arc -fmodules -c "$here/DroverHttp.mm" -I "$here" -o "$out/DroverHttp-$target.o"
   xcrun --sdk "$sdk" clang++ -target "$target" -isysroot "$sysroot" "$@" \
     -std=c++20 -fobjc-arc -fmodules -c "$here/DroverHttpModule.mm" -I "$here" -I "$out/inc" -o "$out/DroverHttpModule-$target.o"
+  xcrun --sdk "$sdk" clang++ -target "$target" -isysroot "$sysroot" "$@" \
+    -std=c++20 -fobjc-arc -fmodules -c "$here/DroverSocket.mm" -I "$here" -o "$out/DroverSocket-$target.o"
+  xcrun --sdk "$sdk" clang++ -target "$target" -isysroot "$sysroot" "$@" \
+    -std=c++20 -fobjc-arc -fmodules -c "$here/DroverSocketModule.mm" -I "$here" -I "$out/inc" -o "$out/DroverSocketModule-$target.o"
 }
 
 compile iphoneos arm64-apple-ios17.0
@@ -51,4 +66,4 @@ compile macosx arm64-apple-ios17.0-macabi \
   -iframework "$macos/System/iOSSupport/System/Library/Frameworks" \
   -isystem "$macos/System/iOSSupport/usr/include"
 
-echo "Apple HTTP compiled for iOS, iOS simulator, and Mac Catalyst"
+echo "Apple HTTP and call socket compiled for iOS, iOS simulator, and Mac Catalyst"
