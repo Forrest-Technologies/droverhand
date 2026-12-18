@@ -33,11 +33,6 @@ try {
     for (const line of evidence) console.log(`- ${line}`)
 } catch (error) {
     console.error(error instanceof Error ? error.stack ?? error.message : error)
-    if (owned.work) {
-        const log = await tail(path.join(owned.work, 'server.log'))
-        if (log) console.error(`Server log:\n${log}`)
-        if (owned.model?.hits?.length) console.error(`Sample model hits: ${JSON.stringify(owned.model.hits)}`)
-    }
     process.exitCode = 1
 } finally {
     await cleanup()
@@ -56,7 +51,6 @@ async function main() {
     const ownerPassword = secret()
     const appPassword = secret()
     const samplePassword = `Sample-1854-${secret()}`
-    owned.container = `drover-1854-pg-${process.pid}`
 
     await startPostgres(pgPort, pgPassword)
     owned.model = await startSampleModel()
@@ -72,7 +66,7 @@ async function main() {
         files,
         logFile: serverLog,
     })
-    await waitForReady(origin, owned.server, serverLog)
+    await waitForReady(origin, owned.server)
     const setupCode = await waitForSetupCode(serverLog)
     await seedSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
 
@@ -271,11 +265,11 @@ function storeCookies(jar, response) {
 }
 
 async function startPostgres(port, password) {
-    await run('docker', [
+    const container = await run('docker', [
         'run',
         '-d',
         '--name',
-        owned.container,
+        `drover-1854-pg-${process.pid}`,
         '--tmpfs',
         '/var/lib/postgresql/data:rw,size=256m',
         '-e',
@@ -284,6 +278,7 @@ async function startPostgres(port, password) {
         `127.0.0.1:${port}:5432`,
         postgresImage,
     ])
+    owned.container = container.stdout.trim()
     const deadline = Date.now() + 60_000
     while (Date.now() < deadline) {
         const ready = await run('docker', ['exec', owned.container, 'pg_isready', '-U', 'postgres'], { allowFail: true })
@@ -316,24 +311,20 @@ function startServer({ origin, pgPort, pgPassword, ownerPassword, appPassword, k
             stdio: ['ignore', 'pipe', 'pipe'],
         },
     )
-    const log = []
     const write = (chunk) => {
         const text = chunk.toString()
-        log.push(text)
         fs.appendFile(logFile, text).catch(() => {})
     }
     child.stdout.on('data', write)
     child.stderr.on('data', write)
-    child.log = log
-    child.logFile = logFile
     return child
 }
 
-async function waitForReady(origin, child, logFile) {
+async function waitForReady(origin, child) {
     const deadline = Date.now() + 180_000
     while (Date.now() < deadline) {
         if (child.exitCode !== null) {
-            throw new Error(`Drover.Server exited before it was ready.\n${await tail(logFile)}`)
+            throw new Error(`Drover.Server exited before it was ready.`)
         }
         try {
             const response = await fetch(`${origin}/health/ready`)
@@ -343,7 +334,7 @@ async function waitForReady(origin, child, logFile) {
         }
         await sleep(500)
     }
-    throw new Error(`Drover.Server did not become ready.\n${await tail(logFile)}`)
+    throw new Error(`Drover.Server did not become ready.`)
 }
 
 async function waitForSetupCode(logFile) {
@@ -354,7 +345,7 @@ async function waitForSetupCode(logFile) {
         if (match) return match[1]
         await sleep(250)
     }
-    throw new Error(`The server log did not print a setup code.\n${await tail(logFile)}`)
+    throw new Error(`The server log did not print a setup code.`)
 }
 
 async function cleanup() {
@@ -370,10 +361,11 @@ async function cleanup() {
     if (owned.work) await fs.rm(owned.work, { recursive: true, force: true }).catch(() => {})
 }
 
-function check(ok, step, expected, observed, detail) {
+function check(ok, step, expected, observed) {
     if (ok) return
-    const extra = detail === undefined ? '' : `\n${typeof detail === 'string' ? detail : JSON.stringify(detail)}`
-    throw new Error(`${step}: expected ${JSON.stringify(expected)}, observed ${JSON.stringify(observed)}${extra}`)
+    // Response bodies and string values can contain setup codes or session tokens.
+    const actual = typeof observed === 'number' || typeof observed === 'boolean' ? `, observed ${observed}` : ''
+    throw new Error(`${step}: expected ${JSON.stringify(expected)}${actual}`)
 }
 
 function secret() {
@@ -405,7 +397,7 @@ function run(command, args, { allowFail = false } = {}) {
         child.on('error', reject)
         child.on('close', (code) => {
             if (code !== 0 && !allowFail) {
-                reject(new Error(`${command} ${args.join(' ')} failed (${code}): ${stderr || stdout}`))
+                reject(new Error(`${command} ${args[0]} failed (${code})`))
                 return
             }
             resolve({ code, stdout, stderr })
@@ -422,11 +414,6 @@ function waitExit(child, ms) {
             resolve()
         })
     })
-}
-
-async function tail(file) {
-    const text = await fs.readFile(file, 'utf8').catch(() => '')
-    return text.split('\n').slice(-40).join('\n')
 }
 
 function sleep(ms) {

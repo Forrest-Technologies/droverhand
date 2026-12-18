@@ -42,7 +42,7 @@ Setup, the model connection, and the bot are created with the HTTP API, because 
 
 ## Failures and cleanup
 
-A failed assertion prints the step, the expected value, and the observed value, then exits non-zero. Server and model logs stay in the temporary directory until cleanup finishes; on failure the script prints the last lines of the server log.
+A failed assertion reports the step and expectation, then exits non-zero. The harness omits raw server logs, response bodies and observed strings because they can contain credentials. Cleanup uses the container ID returned by Docker.
 
 Cleanup always runs: the server process, the sample model, the named PostgreSQL container, and the temporary directory. It does not stop other containers, other PostgreSQL instances, or a server already listening on 8080.
 
