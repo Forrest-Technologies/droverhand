@@ -26,6 +26,93 @@ class CreateBotRequest(WireModel):
     requestId: WireUuid | None = None
 
 
+class SpriteFrameBody(WireModel):
+    frame: int
+    milliseconds: int
+    x: int | None = None
+    y: int | None = None
+    turn: bool = False
+    zoom: float | None = None
+
+
+class SpriteSheetBody(WireModel):
+    frameWidth: int
+    frameHeight: int
+    states: dict[str, list[SpriteFrameBody]]
+
+
+class BotAvatarBody(WireModel):
+    emoji: str | None = None
+    fileId: WireUuid | None = None
+    sheetFileId: WireUuid | None = None
+    sheet: SpriteSheetBody | None = None
+    liveFace: bool = False
+
+
+class ModelFallbackBody(WireModel):
+    connectionId: WireUuid
+    model: str
+
+
+class ModelSettingsBody(WireModel):
+    temperature: float | None = None
+    maxOutputTokens: int | None = None
+    reasoningEffort: str | None = None
+    webSearch: Literal["off", "automatic", "on"] = "off"
+    structuredOutput: bool = False
+    fallbacks: list[ModelFallbackBody] | None = None
+    useSpaceFallbacks: bool = True
+
+
+class MemorySettingsBody(WireModel):
+    enabled: bool = False
+    compaction: str = "summarization"
+    compactAtTokens: int | None = None
+    keepRecentMessages: int | None = None
+    maxNoteCharacters: int | None = None
+    maxNotesCharacters: int | None = None
+    compactAtPercent: int | None = None
+
+
+class ScreenReaderBody(WireModel):
+    modelConnectionId: WireUuid
+    model: str
+
+
+class SandboxSettingsBody(WireModel):
+    network: Literal["off", "allowlist", "open"] = "off"
+    allowedHosts: list[str] = Field(default_factory=list)
+    idleTimeoutMinutes: int | None = None
+    desktop: bool = False
+    screenReader: ScreenReaderBody | None = None
+    size: Literal["small", "standard", "large", "custom"] | None = None
+    cpu: int | None = None
+    memoryMb: int | None = None
+
+
+class BuildLimitsBody(WireModel):
+    maxChildren: int | None = None
+    maxDepthBelow: int | None = None
+
+
+class RunLimitsBody(WireModel):
+    maxSteps: int | None = None
+    maxTokens: int | None = None
+    maxDelegations: int | None = None
+    maxJudgedChecks: int | None = None
+
+
+class VoiceChoiceBody(WireModel):
+    connectionId: WireUuid
+    model: str
+    voice: str | None = None
+
+
+class BotVoiceBody(WireModel):
+    speak: VoiceChoiceBody | None = None
+    live: VoiceChoiceBody | None = None
+
+
 class BotSummary(WireModel):
     id: WireUuid
     name: str
@@ -36,26 +123,26 @@ class BotSummary(WireModel):
     status: str
     parentBotId: WireUuid | None = None
     madeByBotId: WireUuid | None = None
-    avatar: dict[str, object] = Field(default_factory=dict)
+    avatar: BotAvatarBody = Field(default_factory=BotAvatarBody)
 
 
 class BotDetail(BotSummary):
     descriptionForBots: str
-    modelSettings: dict[str, object]
-    memorySettings: dict[str, object]
+    modelSettings: ModelSettingsBody
+    memorySettings: MemorySettingsBody
     sandboxPolicy: str
-    sandboxSettings: dict[str, object]
+    sandboxSettings: SandboxSettingsBody
     sandboxSharedWith: list[WireUuid]
     depth: int
-    buildLimits: dict[str, object]
-    runLimits: dict[str, object]
+    buildLimits: BuildLimitsBody
+    runLimits: RunLimitsBody
     createdByUserId: WireUuid | None
     createdByBotId: WireUuid | None
     handleChosen: bool
     acceptsBotRequests: bool
     suggestRules: bool
     initiativeAllowed: bool
-    voice: dict[str, object] | None
+    voice: BotVoiceBody | None
     ignoresSpaceInstructions: bool
     approvalLevel: str
 
@@ -63,23 +150,23 @@ class BotDetail(BotSummary):
 class UpdateBotRequest(WireModel):
     name: str | None = None
     handle: str | None = None
-    avatar: dict[str, object] | None = None
+    avatar: BotAvatarBody | None = None
     descriptionForBots: str | None = None
     instructions: str | None = None
     modelConnectionId: WireUuid | None = None
     model: str | None = None
-    modelSettings: dict[str, object] | None = None
-    memorySettings: dict[str, object] | None = None
+    modelSettings: ModelSettingsBody | None = None
+    memorySettings: MemorySettingsBody | None = None
     sandboxPolicy: str | None = None
-    sandboxSettings: dict[str, object] | None = None
+    sandboxSettings: SandboxSettingsBody | None = None
     sandboxSharedWith: list[WireUuid] | None = None
-    buildLimits: dict[str, object] | None = None
-    runLimits: dict[str, object] | None = None
+    buildLimits: BuildLimitsBody | None = None
+    runLimits: RunLimitsBody | None = None
     handleFollowsName: bool | None = None
     acceptsBotRequests: bool | None = None
     suggestRules: bool | None = None
     initiativeAllowed: bool | None = None
-    voice: dict[str, object] | None = None
+    voice: BotVoiceBody | None = None
     ignoresSpaceInstructions: bool | None = None
     approvalLevel: str | None = None
 

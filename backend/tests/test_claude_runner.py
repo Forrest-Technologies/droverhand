@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -39,7 +40,14 @@ class _Input:
 
 
 class _Process:
-    def __init__(self, output: bytes, exit_code: int = 0, *, finish_output: bool = True) -> None:
+    def __init__(
+        self,
+        output: bytes,
+        exit_code: int = 0,
+        *,
+        finish_output: bool = True,
+        finish_wait: bool = True,
+    ) -> None:
         self.input = _Input()
         self.stdin: asyncio.StreamWriter | None = cast(asyncio.StreamWriter, self.input)
         reader = asyncio.StreamReader(limit=10 * 1024 * 1024)
@@ -49,12 +57,17 @@ class _Process:
         self.stdout: asyncio.StreamReader | None = reader
         self.exit_code = exit_code
         self.killed = False
+        self._wait_ready = asyncio.Event()
+        if finish_wait:
+            self._wait_ready.set()
 
     async def wait(self) -> int:
+        await self._wait_ready.wait()
         return self.exit_code
 
     def terminate_tree(self) -> None:
         self.killed = True
+        self._wait_ready.set()
         if self.stdout is not None:
             self.stdout.feed_eof()
 
@@ -219,6 +232,32 @@ async def test_bounded_lines_refuse_large_output() -> None:
     reader.feed_eof()
     with pytest.raises(OutputTooLargeError):
         await next_line(reader, most_line_bytes=10, most_bytes=100, consumed=[0])
+
+
+@pytest.mark.parametrize("operation", ["run", "version", "install"])
+async def test_command_deadline_includes_exit_and_reaps_hung_process(
+    tmp_path: Path, operation: str
+) -> None:
+    settings = replace(
+        options(tmp_path), command_timeout=0.01, version_timeout=0.01, install_timeout=0.01
+    )
+    profiles = Profiles(settings.profiles_path)
+    profile = Profiles.new_id()
+    profiles.create(profile)
+    process = _Process(b"complete\n", finish_wait=False)
+    cli = ClaudeCli(settings, profiles, _Launcher(process))
+
+    if operation == "version":
+        assert await cli.version() is None
+    else:
+        with pytest.raises(TimeoutError):
+            if operation == "run":
+                await cli.run(profile, ("auth", "status"))
+            else:
+                await cli.install()
+
+    assert process.killed
+    assert process._wait_ready.is_set()
 
 
 async def test_cancelling_a_stream_kills_process_and_releases_turn(tmp_path: Path) -> None:

@@ -87,25 +87,24 @@ class AgentRuntime:
         )
         waiting = False
         pending_calls: dict[str, Content] = {}
-        try:
-            while True:
-                automatic: list[ApprovalResponse] = []
-                async for update in agent.run(inputs, session=session, stream=True):
-                    for event in self._translate(update, gate, pending_calls):
-                        if isinstance(event, ApprovalRequested):
-                            decision = gate.prepared_decision(event.call_id)
-                            if decision is not None and decision.verdict == "refuse":
-                                automatic.append(ApprovalResponse(event.request_id, False))
-                                continue
-                            waiting = True
-                        yield event
-                if not automatic:
-                    break
-                inputs = [self._approval_message(session, automatic)]
-            for call in pending_calls.values():
-                yield _requested(call, None)
-        finally:
-            await sessions.save(request.session_key, cast("dict[str, object]", session.to_dict()))
+        while True:
+            automatic: list[ApprovalResponse] = []
+            async for update in agent.run(inputs, session=session, stream=True):
+                for event in self._translate(update, gate, pending_calls):
+                    if isinstance(event, ApprovalRequested):
+                        decision = gate.prepared_decision(event.call_id)
+                        if decision is not None and decision.verdict == "refuse":
+                            automatic.append(ApprovalResponse(event.request_id, False))
+                            continue
+                        waiting = True
+                    yield event
+            if not automatic:
+                break
+            inputs = [self._approval_message(session, automatic)]
+        for call in pending_calls.values():
+            yield _requested(call, None)
+        # A cancelled or failed turn must never replace a resumable checkpoint.
+        await sessions.save(request.session_key, cast("dict[str, object]", session.to_dict()))
 
         yield RunFinished("waiting" if waiting else "completed")
 

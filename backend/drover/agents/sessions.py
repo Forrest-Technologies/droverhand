@@ -1,13 +1,14 @@
 """Opaque framework session persistence boundary."""
 
 import json
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Protocol
 from uuid import UUID, uuid4
 
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +49,10 @@ class PostgresSessionStore:
 
     FRAMEWORK_VERSION = f"python:{version('agent-framework-core')}"
 
-    def __init__(self, pool: DatabasePool) -> None:
+    def __init__(
+        self, pool: DatabasePool, *, fence: Callable[[TenantWork], Awaitable[object]] | None = None
+    ) -> None:
+        self._fence = fence
         self._pool = pool
 
     async def load(self, key: SessionKey) -> dict[str, object] | None:
@@ -82,6 +86,8 @@ class PostgresSessionStore:
             )
             if thread is None:
                 raise PermissionError("The session's thread and bot are not visible.")
+            if self._fence:
+                await self._fence(work)
             existing = await work.connection.fetchval(
                 "SELECT id FROM agent_sessions WHERE thread_id=$1 AND bot_id=$2 FOR UPDATE",
                 UUID(key.thread_id),
@@ -114,6 +120,8 @@ class PostgresSessionStore:
 
     async def delete(self, key: SessionKey) -> None:
         async with self._scope(key).begin() as work:
+            if self._fence:
+                await self._fence(work)
             await work.connection.execute(
                 "DELETE FROM agent_sessions WHERE thread_id=$1 AND bot_id=$2",
                 UUID(key.thread_id),

@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
@@ -12,10 +13,17 @@ from uuid import UUID
 import asyncpg
 
 from drover.bots.contracts import (
+    BotAvatarBody,
     BotDetail,
     BotSummary,
     BotToolEntry,
+    BotVoiceBody,
+    BuildLimitsBody,
     CreateBotRequest,
+    MemorySettingsBody,
+    ModelSettingsBody,
+    RunLimitsBody,
+    SandboxSettingsBody,
     ToolDefinitionSnapshot,
     ToolGrantChange,
     UpdateBotRequest,
@@ -27,6 +35,10 @@ _TREE_LOCK_SEED = 0x44524F5645520005
 _HANDLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
 _EFFECT_RANK = {"deny": 0, "ask": 1, "allow": 2}
 _MAX_BOTS = 1000
+
+type DbConnection = asyncpg.Connection[asyncpg.Record] | asyncpg.pool.PoolConnectionProxy[
+    asyncpg.Record
+]
 
 
 class BotProblem(Exception):
@@ -79,7 +91,7 @@ def _snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
 
-def _keys(value: object, transform: Any) -> object:
+def _keys(value: object, transform: Callable[[str], str]) -> object:
     if isinstance(value, dict):
         return {transform(str(key)): _keys(item, transform) for key, item in value.items()}
     if isinstance(value, list):
@@ -120,7 +132,7 @@ def _summary(row: asyncpg.Record) -> BotSummary:
         status=row["status"],
         parentBotId=row["parent_bot_id"],
         madeByBotId=row["created_by_bot_id"],
-        avatar=_avatar(row["avatar_text"]),
+        avatar=BotAvatarBody.model_validate(_avatar(row["avatar_text"])),
     )
 
 
@@ -129,7 +141,7 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
     return BotDetail(
         **summary.model_dump(),
         descriptionForBots=row["description_for_bots"],
-        modelSettings=_api_json(
+        modelSettings=ModelSettingsBody.model_validate(_api_json(
             row["model_settings_text"],
             {
                 "temperature": None,
@@ -140,8 +152,8 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                 "fallbacks": [],
                 "useSpaceFallbacks": True,
             },
-        ),
-        memorySettings=_api_json(
+        )),
+        memorySettings=MemorySettingsBody.model_validate(_api_json(
             row["memory_settings_text"],
             {
                 "enabled": False,
@@ -152,9 +164,9 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                 "maxNotesCharacters": None,
                 "compactAtPercent": None,
             },
-        ),
+        )),
         sandboxPolicy=row["sandbox_policy"],
-        sandboxSettings=_api_json(
+        sandboxSettings=SandboxSettingsBody.model_validate(_api_json(
             row["sandbox_settings_text"],
             {
                 "network": "off",
@@ -166,13 +178,13 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                 "cpu": None,
                 "memoryMb": None,
             },
-        ),
+        )),
         sandboxSharedWith=shares,
         depth=row["depth"],
-        buildLimits=_api_json(
+        buildLimits=BuildLimitsBody.model_validate(_api_json(
             row["build_limits_text"], {"maxChildren": None, "maxDepthBelow": None}
-        ),
-        runLimits=_api_json(
+        )),
+        runLimits=RunLimitsBody.model_validate(_api_json(
             row["run_limits_text"],
             {
                 "maxSteps": None,
@@ -180,14 +192,18 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                 "maxDelegations": None,
                 "maxJudgedChecks": None,
             },
-        ),
+        )),
         createdByUserId=row["created_by_user_id"],
         createdByBotId=row["created_by_bot_id"],
         handleChosen=row["handle_chosen"],
         acceptsBotRequests=row["accepts_bot_requests"],
         suggestRules=row["suggest_rules"],
         initiativeAllowed=row["initiative_allowed"],
-        voice=_api_json(row["voice_text"], {}) if row["voice_text"] is not None else None,
+        voice=(
+            BotVoiceBody.model_validate(_api_json(row["voice_text"], {}))
+            if row["voice_text"] is not None
+            else None
+        ),
         ignoresSpaceInstructions=row["ignores_space_instructions"],
         approvalLevel=row["approval_level"] or "space",
     )
@@ -695,27 +711,35 @@ class Bots:
                     "risky": "ask_before_risky",
                     "never": "never_ask",
                 }.get(approval, approval)
-            avatar = request.avatar if request.avatar is not None else _json(row["avatar"])
+            avatar = (
+                request.avatar.model_dump(mode="json")
+                if request.avatar is not None
+                else _json(row["avatar"])
+            )
             model_settings = (
-                request.modelSettings
+                request.modelSettings.model_dump(mode="json")
                 if request.modelSettings is not None
                 else _json(row["model_settings"])
             )
             memory_settings = (
-                request.memorySettings
+                request.memorySettings.model_dump(mode="json")
                 if request.memorySettings is not None
                 else _json(row["memory_settings"])
             )
             sandbox_settings = (
-                request.sandboxSettings
+                request.sandboxSettings.model_dump(mode="json")
                 if request.sandboxSettings is not None
                 else _json(row["sandbox_settings"])
             )
             build_limits = (
-                request.buildLimits if request.buildLimits is not None else _json(row["build_limits"])
+                request.buildLimits.model_dump(mode="json")
+                if request.buildLimits is not None
+                else _json(row["build_limits"])
             )
             run_limits = (
-                request.runLimits if request.runLimits is not None else _json(row["run_limits"])
+                request.runLimits.model_dump(mode="json")
+                if request.runLimits is not None
+                else _json(row["run_limits"])
             )
             await work.connection.execute(
                 """
@@ -863,7 +887,7 @@ class Bots:
         return [indexed[identifier] for identifier in identifiers]
 
     @staticmethod
-    async def _lock_tree(connection: Any, space_id: UUID) -> None:
+    async def _lock_tree(connection: DbConnection, space_id: UUID) -> None:
         await connection.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))",
             str(space_id),
@@ -871,7 +895,7 @@ class Bots:
         )
 
     @staticmethod
-    async def _require_bot_room(connection: Any, space_id: UUID) -> None:
+    async def _require_bot_room(connection: DbConnection, space_id: UUID) -> None:
         settings = _json(
             await connection.fetchval("SELECT settings::text FROM spaces WHERE id=$1", space_id)
         )
@@ -886,7 +910,7 @@ class Bots:
 
     @staticmethod
     async def _constrain_grants(
-        connection: Any, bot_id: UUID, ceilings: dict[UUID, str]
+        connection: DbConnection, bot_id: UUID, ceilings: dict[UUID, str]
     ) -> None:
         grants = await connection.fetch(
             "SELECT tool_id, effect FROM tool_grants WHERE bot_id=$1 AND NOT is_direct",
@@ -918,7 +942,7 @@ class Bots:
             raise BotProblem("Keep the instructions under 32000 characters.")
 
     @staticmethod
-    async def _free_handle(connection: Any, name: str) -> str:
+    async def _free_handle(connection: DbConnection, name: str) -> str:
         stem = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")[:92].rstrip("-")
         stem = stem or "bot"
         handle, suffix = stem, 2
@@ -927,7 +951,9 @@ class Bots:
         return handle
 
     @staticmethod
-    async def _check_tree_room(connection: Any, parent: asyncpg.Record, settings: dict[str, object]) -> None:
+    async def _check_tree_room(
+        connection: DbConnection, parent: asyncpg.Record, settings: dict[str, object]
+    ) -> None:
         depth_cap = settings.get("max_bot_depth")
         if isinstance(depth_cap, int) and parent["depth"] + 1 > depth_cap:
             raise BotProblem(f"This space allows bots at most {depth_cap} levels deep.")
@@ -945,7 +971,10 @@ class Bots:
 
     @staticmethod
     async def _add_tree(
-        connection: Any, space_id: UUID, bot_id: UUID, parent: asyncpg.Record | None
+        connection: DbConnection,
+        space_id: UUID,
+        bot_id: UUID,
+        parent: asyncpg.Record | None,
     ) -> None:
         await connection.execute(
             "INSERT INTO bot_ancestors VALUES ($1,$2,$2,0)", space_id, bot_id
@@ -961,7 +990,10 @@ class Bots:
 
     @staticmethod
     async def _grant_defaults(
-        connection: Any, access: Access, bot_id: UUID, parent: asyncpg.Record | None
+        connection: DbConnection,
+        access: Access,
+        bot_id: UUID,
+        parent: asyncpg.Record | None,
     ) -> None:
         metadata = {item.name: item for item in builtins()}
         rows = await connection.fetch("SELECT id, name FROM tools WHERE source_kind='builtin'")
@@ -999,7 +1031,7 @@ class Bots:
 
     @staticmethod
     async def _replace_shares(
-        connection: Any, space_id: UUID, bot_id: UUID, shared: list[UUID]
+        connection: DbConnection, space_id: UUID, bot_id: UUID, shared: list[UUID]
     ) -> None:
         unique: list[UUID] = sorted(set(shared))
         if bot_id in unique:
@@ -1017,7 +1049,7 @@ class Bots:
 
     async def _tool_rows(
         self,
-        connection: Any,
+        connection: DbConnection,
         bot_id: UUID,
         parent_id: UUID | None,
         *,
@@ -1094,7 +1126,7 @@ class Bots:
 
     @staticmethod
     async def _audit(
-        connection: Any, access: Access, action: str, target_id: UUID
+        connection: DbConnection, access: Access, action: str, target_id: UUID
     ) -> None:
         await connection.execute(
             """INSERT INTO audit_log

@@ -1,8 +1,9 @@
 """Connection lifecycle, with private sign-in projections and transactional key changes."""
 
 import json
+from ipaddress import ip_address
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -39,6 +40,34 @@ def _key(value: SecretStr) -> str:
     if not key or len(key) > 512 or any(c.isspace() or not c.isprintable() for c in key):
         raise Problem(400, "Paste the key without spaces or line breaks.")
     return key
+
+
+def normalize_azure(value: str | None, model: str | None) -> tuple[str | None, str | None]:
+    if not value:
+        return value, model
+    try:
+        url = urlsplit(value.strip())
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or not url.hostname.endswith((".openai.azure.com", ".services.ai.azure.com"))
+            or url.username is not None
+            or url.fragment
+            or (
+                url.query
+                and not all(p.lower().startswith("api-version=") for p in url.query.split("&"))
+            )
+        ):
+            return value, model
+    except ValueError:
+        return value, model
+    path = [p for p in url.path.split("/") if p]
+    normalized = f"https://{url.netloc}/openai/v1/"
+    if not url.query and path in ([], ["openai", "v1"]):
+        return normalized, model
+    if len(path) >= 3 and path[:2] == ["openai", "deployments"]:
+        return normalized, model if model and model.strip() else unquote(path[2])
+    return value, model
 
 
 def _address(value: str | None) -> str:
@@ -133,10 +162,34 @@ def model_routes(
         name = body.name.strip()
         if not name or len(name) > 200:
             raise Problem(400, "Give the connection a name of up to 200 characters.")
-        if len(body.defaultModel or "") > 200:
+        url, default = (
+            normalize_azure(body.baseUrl, body.defaultModel)
+            if body.kind == "openai_compatible"
+            else (body.baseUrl, body.defaultModel)
+        )
+        if len(default or "") > 200 or "\0" in (default or ""):
             raise Problem(400, "The default model name is too long.")
-        base = None if provider["addressRule"] == "fixed" else _address(body.baseUrl)
+        base = None if provider["addressRule"] == "fixed" else _address(url)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
+            if base:
+                try:
+                    literal = ip_address(urlsplit(base).hostname or "")
+                except ValueError:
+                    literal = None
+                if literal and not literal.is_global:
+                    settings = json.loads(
+                        await work.connection.fetchval(
+                            "SELECT settings FROM spaces WHERE id=$1", space_id
+                        )
+                    )
+                    if (
+                        not policy.enabled("AllowPrivateAddresses")
+                        or settings.get("allow_private_addresses") is False
+                    ):
+                        raise Problem(
+                            400,
+                            "This server does not allow connections to private addresses, and that address is one. Use a public address, or ask the operator to allow private addresses.",
+                        )
             secret = None
             if body.apiKey and body.apiKey.get_secret_value().strip():
                 if not vault:
@@ -153,7 +206,7 @@ def model_routes(
                 base,
                 "api_key" if secret else "none",
                 secret,
-                (body.defaultModel or "").strip() or None,
+                (default or "").strip() or None,
             )
             if not row:
                 raise Problem(409)

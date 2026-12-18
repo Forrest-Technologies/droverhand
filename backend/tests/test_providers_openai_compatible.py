@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import socket
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
 import pytest
-from agent_framework import ChatResponse, Content, Message, ResponseStream
+from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
 
 from drover.providers import (
@@ -130,9 +130,8 @@ async def test_local_endpoint_requires_policy_and_ignores_proxy_and_cookies(
         )
         async with client:
             models = await client.list_models()
-            response = await cast(
-                "Awaitable[ChatResponse[Any]]",
-                client.get_response([Message(role="user", contents=[Content.from_text("Hi")])]),
+            response = await client.get_response(
+                [Message(role="user", contents=[Content.from_text("Hi")])]
             )
 
         assert models[0].model_id == "model-1"

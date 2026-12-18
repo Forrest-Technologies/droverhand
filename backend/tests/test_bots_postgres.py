@@ -268,3 +268,43 @@ async def test_route_roles_crud_and_atomic_batch_validation(
         seed.builtin_tool_id,
     )
     assert effect == "allow"
+
+
+async def test_duplicate_move_and_remove_preserve_tree_invariants(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    bots = Bots(app_pool)
+    access = Access(seed.space_id, seed.owner_id)
+    parent = await bots.create(access, _request(seed, "Parent"))
+    child = await bots.create(
+        access,
+        _request(seed, "Child").model_copy(update={"parentBotId": parent.id}),
+    )
+
+    copy = await bots.duplicate(access, child.id)
+    assert copy is not None
+    assert copy.name == "Child copy"
+    assert copy.parentBotId is None
+    assert copy.depth == 0
+
+    with pytest.raises(BotProblem, match="cannot go beneath"):
+        await bots.move(access, parent.id, child.id)
+
+    moved = await bots.move(access, child.id, None)
+    assert moved is not None
+    assert moved.parentBotId is None
+    assert moved.depth == 0
+
+    kept = await bots.create(
+        access,
+        _request(seed, "Kept").model_copy(update={"parentBotId": parent.id}),
+    )
+    with pytest.raises(BotProblem, match="Choose whether"):
+        await bots.remove(access, parent.id, None)
+    assert await bots.remove(access, parent.id, "keep")
+    kept_now = await bots.detail(access, kept.id)
+    assert kept_now is not None
+    assert kept_now.parentBotId is None
+    assert kept_now.depth == 0
+    assert await bots.get(access, parent.id) is None

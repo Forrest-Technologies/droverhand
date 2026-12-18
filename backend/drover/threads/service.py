@@ -172,11 +172,10 @@ class Threads:
         self, thread: UUID | None = None, bot: UUID | None = None, project: UUID | None = None
     ) -> list[dict[str, object]]:
         async with self.scope.begin() as work:
-            if project:
-                if not await work.connection.fetchval(
-                    "SELECT true FROM projects WHERE id=$1", project
-                ):
-                    raise Problem(404)
+            if project and not await work.connection.fetchval(
+                "SELECT true FROM projects WHERE id=$1", project
+            ):
+                raise Problem(404)
             rows = await work.connection.fetch(_FIELDS, thread, bot, project)
             return [summary(row) for row in rows]
 

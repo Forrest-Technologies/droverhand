@@ -27,9 +27,9 @@ async def provider_config(
 ) -> ProviderConfig:
     if (
         not policy.offers(row["kind"])
-        or row["kind"] != "openai_compatible"
+        or row["kind"] not in {"openai_compatible", "openai", "venice", "anthropic", "gemini"}
         or row["status"] == "disabled"
-        or not row["base_url"]
+        or (row["kind"] == "openai_compatible" and not row["base_url"])
     ):
         raise ProviderError("Unavailable model connection.")
     key = None
@@ -47,7 +47,12 @@ async def provider_config(
         and json.loads(settings).get("allow_private_addresses") is not False
     )
     return ProviderConfig(
-        "openai_compatible", model, row["base_url"], key, allow_private_network=private
+        row["kind"],
+        model,
+        row["base_url"],
+        key,
+        allow_private_network=private,
+        discovery_max_bytes=int(policy.values["MaxModelListBytes"]),
     )
 
 

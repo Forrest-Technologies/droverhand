@@ -159,13 +159,11 @@ class ClaudeCli:
             if process.stdin is not None:
                 process.stdin.close()
             try:
-                output = await asyncio.wait_for(
-                    _read_all(process, 64 * 1024, 256 * 1024),
-                    timeout=self.options.command_timeout,
-                )
-                return await process.wait(), output
+                async with asyncio.timeout(self.options.command_timeout):
+                    output = await _read_all(process, 64 * 1024, 256 * 1024)
+                    return await process.wait(), output
             except BaseException:
-                process.terminate_tree()
+                await stop_process(process)
                 raise
 
     async def version(self) -> str | None:
@@ -181,12 +179,16 @@ class ClaudeCli:
             if process.stdin is not None:
                 process.stdin.close()
             try:
-                output = await asyncio.wait_for(_read_all(process, 4 * 1024, 16 * 1024), timeout=30)
-                first = output.decode("utf-8", "strict").splitlines()[0].strip()
-                return first if await process.wait() == 0 and first else None
+                async with asyncio.timeout(self.options.version_timeout):
+                    output = await _read_all(process, 4 * 1024, 16 * 1024)
+                    first = output.decode("utf-8", "strict").splitlines()[0].strip()
+                    return first if await process.wait() == 0 and first else None
             except (TimeoutError, UnicodeDecodeError, IndexError):
-                process.terminate_tree()
+                await stop_process(process)
                 return None
+            except BaseException:
+                await stop_process(process)
+                raise
 
     async def install(self) -> tuple[int, str]:
         self.options.install_home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -203,14 +205,12 @@ class ClaudeCli:
         if process.stdin is not None:
             process.stdin.close()
         try:
-            output = await asyncio.wait_for(
-                _read_all(process, 64 * 1024, 4 * 1024 * 1024),
-                timeout=self.options.install_timeout,
-            )
-            exit_code = await process.wait()
-            return exit_code, output[-512:].decode("utf-8", "replace")
+            async with asyncio.timeout(self.options.install_timeout):
+                output = await _read_all(process, 64 * 1024, 4 * 1024 * 1024)
+                exit_code = await process.wait()
+                return exit_code, output[-512:].decode("utf-8", "replace")
         except BaseException:
-            process.terminate_tree()
+            await stop_process(process)
             raise
 
 

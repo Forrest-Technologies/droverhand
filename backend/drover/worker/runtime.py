@@ -82,7 +82,7 @@ class Runtime:
         request = RunRequest(str(claim.run), key, messages, tools, approvals)
         async with ProviderClientFactory.create(config) as client:
             async for event in AgentRuntime().execute(
-                request, client, governor, PostgresSessionStore(self.pool)
+                request, client, governor, PostgresSessionStore(self.pool, fence=claim.lock)
             ):
                 yield event
 

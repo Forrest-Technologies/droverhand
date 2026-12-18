@@ -42,6 +42,7 @@ class RunnerOptions:
     turn_timeout: float = 600
     sign_in_timeout: float = 600
     command_timeout: float = 60
+    version_timeout: float = 30
     most_output_bytes: int = 32 * 1024 * 1024
     most_line_bytes: int = 8 * 1024 * 1024
 

@@ -1,0 +1,797 @@
+"""Fixed-origin OpenAI, Venice, Anthropic, and Gemini clients."""
+
+import json
+from asyncio import CancelledError
+from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from typing import Any, Self, cast
+from urllib.parse import quote
+
+import aiohttp
+from agent_framework import (
+    BaseChatClient,
+    ChatMiddlewareLayer,
+    ChatResponse,
+    ChatResponseUpdate,
+    Content,
+    FunctionInvocationLayer,
+    FunctionTool,
+    Message,
+    ResponseStream,
+    normalize_tools,
+)
+from agent_framework.observability import ChatTelemetryLayer
+
+from drover.providers.openai_compatible import (
+    ConnectionTest,
+    ModelInfo,
+    OpenAICompatibleChatClient,
+    ProviderError,
+)
+from drover.providers.transport import JsonResponse, SecureTransport
+
+
+class FixedProviderClient(
+    FunctionInvocationLayer, ChatTelemetryLayer, ChatMiddlewareLayer, BaseChatClient
+):
+    OTEL_PROVIDER_NAME = "drover-fixed-provider"
+
+    def __init__(self, transport: SecureTransport, model: str, api_key: str) -> None:
+        super().__init__()
+        if not api_key:
+            raise ValueError("Provider key is required.")
+        self.transport = transport
+        self.model = model
+        self.api_key = api_key
+
+    def _inner_get_response(
+        self,
+        *,
+        messages: Sequence[Message],
+        stream: bool,
+        options: Mapping[str, Any],
+        **kwargs: Any,
+    ) -> Awaitable[ChatResponse[Any]] | ResponseStream[ChatResponseUpdate, ChatResponse[Any]]:
+        del kwargs
+        if stream:
+            return self._build_response_stream(self._stream(messages, options))
+        return self._complete(messages, options)
+
+    async def _complete(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> ChatResponse[Any]:
+        raise NotImplementedError
+
+    def _stream(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> AsyncIterator[ChatResponseUpdate]:
+        raise NotImplementedError
+
+    async def list_models(self) -> Sequence[ModelInfo]:
+        raise NotImplementedError
+
+    async def test_connection(self) -> ConnectionTest:
+        try:
+            models = await self.list_models()
+        except ProviderError as failure:
+            return ConnectionTest(False, str(failure))
+        return ConnectionTest(True, f"Connected. The endpoint lists {len(models)} models.")
+
+    async def aclose(self) -> None:
+        await self.transport.aclose()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+
+class OpenAIResponsesClient(FixedProviderClient):
+    OTEL_PROVIDER_NAME = "drover-openai"
+
+    def _headers(self) -> dict[str, str]:
+        return _bearer(self.api_key)
+
+    async def _complete(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> ChatResponse[Any]:
+        response = await _json_request(
+            self.transport,
+            "POST",
+            "/responses",
+            self._headers(),
+            _responses_body(self.model, messages, options, stream=False),
+        )
+        _success(response)
+        return ChatResponse.from_updates([_responses_update(_object(response.body))])
+
+    async def _stream(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> AsyncIterator[ChatResponseUpdate]:
+        completed = False
+        try:
+            async with self.transport.stream(
+                "POST",
+                "/responses",
+                headers=self._headers(),
+                body=_responses_body(self.model, messages, options, stream=True),
+            ) as response:
+                _stream_status(response)
+                async for data in _sse(response):
+                    event = _object(json.loads(data))
+                    kind = event.get("type")
+                    if kind == "response.output_text.delta" and isinstance(event.get("delta"), str):
+                        yield ChatResponseUpdate(
+                            role="assistant", contents=[Content.from_text(event["delta"])]
+                        )
+                    elif kind == "response.reasoning_summary_text.delta" and isinstance(
+                        event.get("delta"), str
+                    ):
+                        yield ChatResponseUpdate(
+                            role="assistant",
+                            contents=[Content(type="text_reasoning", text=event["delta"])],
+                        )
+                    elif kind == "response.output_item.done":
+                        item = _object(event.get("item"))
+                        call = _response_call(item)
+                        if call is not None:
+                            yield ChatResponseUpdate(role="assistant", contents=[call])
+                    elif kind == "response.completed":
+                        completed = True
+                        answer = _object(event.get("response"))
+                        usage = _openai_usage(answer.get("usage"))
+                        yield ChatResponseUpdate(
+                            role="assistant",
+                            contents=[] if usage is None else [usage],
+                            finish_reason="stop",
+                        )
+                    elif kind in ("response.failed", "error"):
+                        raise ProviderError("Provider reported that the response failed.")
+        except CancelledError:
+            raise
+        except ProviderError:
+            raise
+        except _EXPECTED_FAILURES:
+            raise ProviderError("Provider stream could not be completed.") from None
+        if not completed:
+            raise ProviderError("Provider stream ended before completion.")
+
+    async def list_models(self) -> Sequence[ModelInfo]:
+        response = await _json_request(self.transport, "GET", "/models", self._headers(), None)
+        _success(response)
+        return _model_list(response.body)
+
+
+class VeniceClient(OpenAICompatibleChatClient):
+    async def list_models(self) -> Sequence[ModelInfo]:
+        response = await _json_request(
+            self._transport,
+            "GET",
+            "/models?type=text",
+            {"Accept": "application/json"},
+            None,
+        )
+        _success(response)
+        return _model_list(response.body)
+
+    async def test_connection(self) -> ConnectionTest:
+        if not self._api_key:
+            return ConnectionTest(False, "Paste a Venice inference key to finish setup.")
+        try:
+            response = await _json_request(
+                self._transport,
+                "GET",
+                "/api_keys/rate_limits",
+                self._headers(),
+                None,
+            )
+            _success(response)
+            data = _object(response.body).get("data")
+            if not isinstance(data, dict):
+                raise ProviderError("Provider connection answer is malformed.")
+            if data.get("accessPermitted") is False:
+                return ConnectionTest(
+                    False,
+                    "Venice accepted the key, but it is not allowed to run models.",
+                )
+        except ProviderError as failure:
+            return ConnectionTest(False, str(failure))
+        return ConnectionTest(True, "Connected to Venice.")
+
+
+class AnthropicClient(FixedProviderClient):
+    OTEL_PROVIDER_NAME = "drover-anthropic"
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            **_bearer(self.api_key),
+            "anthropic-version": "2026-10-21",
+        }
+
+    async def _complete(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> ChatResponse[Any]:
+        response = await _json_request(
+            self.transport,
+            "POST",
+            "/v1/messages",
+            self._headers(),
+            _anthropic_body(self.model, messages, options, stream=False),
+        )
+        _success(response)
+        return ChatResponse.from_updates([_anthropic_update(_object(response.body))])
+
+    async def _stream(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> AsyncIterator[ChatResponseUpdate]:
+        calls: dict[int, dict[str, str]] = {}
+        completed = False
+        try:
+            async with self.transport.stream(
+                "POST",
+                "/v1/messages",
+                headers=self._headers(),
+                body=_anthropic_body(self.model, messages, options, stream=True),
+            ) as response:
+                _stream_status(response)
+                async for data in _sse(response):
+                    event = _object(json.loads(data))
+                    kind = event.get("type")
+                    if kind == "content_block_start":
+                        index = event.get("index")
+                        block = _object(event.get("content_block"))
+                        if isinstance(index, int) and block.get("type") == "tool_use":
+                            calls[index] = {
+                                "id": str(block.get("id") or ""),
+                                "name": str(block.get("name") or ""),
+                                "arguments": "",
+                            }
+                    elif kind == "content_block_delta":
+                        index = event.get("index")
+                        delta = _object(event.get("delta"))
+                        if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
+                            yield ChatResponseUpdate(
+                                role="assistant", contents=[Content.from_text(delta["text"])]
+                            )
+                        elif delta.get("type") == "thinking_delta" and isinstance(
+                            delta.get("thinking"), str
+                        ):
+                            yield ChatResponseUpdate(
+                                role="assistant",
+                                contents=[Content(type="text_reasoning", text=delta["thinking"])],
+                            )
+                        elif (
+                            isinstance(index, int)
+                            and index in calls
+                            and isinstance(delta.get("partial_json"), str)
+                        ):
+                            calls[index]["arguments"] += delta["partial_json"]
+                    elif kind == "content_block_stop" and isinstance(event.get("index"), int):
+                        call = calls.pop(event["index"], None)
+                        if call is not None:
+                            yield ChatResponseUpdate(
+                                role="assistant",
+                                contents=[
+                                    Content.from_function_call(
+                                        call["id"],
+                                        call["name"],
+                                        arguments=_arguments(call["arguments"]),
+                                    )
+                                ],
+                            )
+                    elif kind == "message_delta":
+                        usage = _anthropic_usage(event.get("usage"))
+                        delta = _object(event.get("delta"))
+                        yield ChatResponseUpdate(
+                            role="assistant",
+                            contents=[] if usage is None else [usage],
+                            finish_reason=_finish(delta.get("stop_reason")),
+                        )
+                    elif kind == "message_stop":
+                        completed = True
+                    elif kind == "error":
+                        raise ProviderError("Provider reported that the response failed.")
+        except CancelledError:
+            raise
+        except ProviderError:
+            raise
+        except _EXPECTED_FAILURES:
+            raise ProviderError("Provider stream could not be completed.") from None
+        if not completed:
+            raise ProviderError("Provider stream ended before completion.")
+
+    async def list_models(self) -> Sequence[ModelInfo]:
+        response = await _json_request(
+            self.transport, "GET", "/v1/models?limit=1000", self._headers(), None
+        )
+        _success(response)
+        return _model_list(response.body)
+
+
+class GeminiClient(FixedProviderClient):
+    OTEL_PROVIDER_NAME = "drover-gemini"
+
+    def _headers(self) -> dict[str, str]:
+        return {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
+
+    def _path(self, stream: bool) -> str:
+        method = "streamGenerateContent?alt=sse" if stream else "generateContent"
+        return f"/v1beta/models/{quote(self.model, safe='')}:{method}"
+
+    async def _complete(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> ChatResponse[Any]:
+        response = await _json_request(
+            self.transport,
+            "POST",
+            self._path(False),
+            self._headers(),
+            _gemini_body(messages, options),
+        )
+        _success(response)
+        return ChatResponse.from_updates([_gemini_update(_object(response.body))])
+
+    async def _stream(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> AsyncIterator[ChatResponseUpdate]:
+        completed = False
+        try:
+            async with self.transport.stream(
+                "POST",
+                self._path(True),
+                headers=self._headers(),
+                body=_gemini_body(messages, options),
+            ) as response:
+                _stream_status(response)
+                async for data in _sse(response):
+                    event = _object(json.loads(data))
+                    if "error" in event:
+                        raise ProviderError("Provider reported that the response failed.")
+                    update = _gemini_update(event)
+                    completed |= update.finish_reason is not None
+                    yield update
+        except CancelledError:
+            raise
+        except ProviderError:
+            raise
+        except _EXPECTED_FAILURES:
+            raise ProviderError("Provider stream could not be completed.") from None
+        if not completed:
+            raise ProviderError("Provider stream ended before completion.")
+
+    async def list_models(self) -> Sequence[ModelInfo]:
+        response = await _json_request(
+            self.transport,
+            "GET",
+            "/v1beta/models?pageSize=1000",
+            self._headers(),
+            None,
+        )
+        _success(response)
+        data = _object(response.body).get("models")
+        if not isinstance(data, list):
+            raise ProviderError("Provider model list is malformed.")
+        return [
+            ModelInfo(item["name"].removeprefix("models/"))
+            for raw in data
+            if isinstance(raw, dict) and isinstance((item := _object(raw)).get("name"), str)
+        ]
+
+
+async def _json_request(
+    transport: SecureTransport,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    body: object | None,
+) -> JsonResponse:
+    try:
+        return await transport.request_json(method, path, headers=headers, body=body)
+    except CancelledError:
+        raise
+    except _EXPECTED_FAILURES:
+        raise ProviderError("Provider request could not be completed.") from None
+
+
+async def _sse(response: aiohttp.ClientResponse) -> AsyncIterator[str]:
+    total = 0
+    async for line in response.content:
+        total += len(line)
+        if len(line) > 1024 * 1024 or total > 16 * 1024 * 1024:
+            raise ProviderError("Provider stream exceeds its size limit.")
+        text = line.decode("utf-8").strip()
+        if text.startswith("data:"):
+            data = text[5:].strip()
+            if data and data != "[DONE]":
+                yield data
+
+
+def _responses_body(
+    model: str,
+    messages: Sequence[Message],
+    options: Mapping[str, Any],
+    *,
+    stream: bool,
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "model": options.get("model") or model,
+        "input": [item for message in messages for item in _responses_input(message)],
+        "store": False,
+        "stream": stream,
+    }
+    if options.get("max_tokens") is not None:
+        body["max_output_tokens"] = options["max_tokens"]
+    tools = _function_tools(options)
+    if tools:
+        body["tools"] = [tool["function"] for tool in tools]
+    return body
+
+
+def _responses_input(message: Message) -> list[dict[str, object]]:
+    text = "".join(content.text or "" for content in message.contents if content.type == "text")
+    values: list[dict[str, object]] = []
+    if text:
+        values.append({"role": message.role, "content": text})
+    for content in message.contents:
+        if content.type == "function_call":
+            values.append(
+                {
+                    "type": "function_call",
+                    "call_id": content.call_id,
+                    "name": content.name,
+                    "arguments": json.dumps(content.arguments, separators=(",", ":")),
+                }
+            )
+        elif content.type == "function_result":
+            values.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": content.call_id,
+                    "output": _result_text(content.result),
+                }
+            )
+    return values
+
+
+def _responses_update(body: dict[str, Any]) -> ChatResponseUpdate:
+    contents: list[Content] = []
+    output = body.get("output")
+    if isinstance(output, list):
+        for raw in output:
+            item = _object(raw)
+            call = _response_call(item)
+            if call is not None:
+                contents.append(call)
+            blocks = item.get("content")
+            if isinstance(blocks, list):
+                for raw_block in blocks:
+                    block = _object(raw_block)
+                    if block.get("type") == "output_text" and isinstance(block.get("text"), str):
+                        contents.append(Content.from_text(block["text"]))
+    usage = _openai_usage(body.get("usage"))
+    if usage is not None:
+        contents.append(usage)
+    return ChatResponseUpdate(role="assistant", contents=contents, finish_reason="stop")
+
+
+def _response_call(item: dict[str, Any]) -> Content | None:
+    if (
+        item.get("type") == "function_call"
+        and isinstance(item.get("call_id"), str)
+        and isinstance(item.get("name"), str)
+    ):
+        return Content.from_function_call(
+            item["call_id"], item["name"], arguments=_arguments(item.get("arguments"))
+        )
+    return None
+
+
+def _anthropic_body(
+    model: str,
+    messages: Sequence[Message],
+    options: Mapping[str, Any],
+    *,
+    stream: bool,
+) -> dict[str, object]:
+    system = "\n".join(message.text for message in messages if message.role == "system")
+    body: dict[str, object] = {
+        "model": options.get("model") or model,
+        "max_tokens": options.get("max_tokens") or 4096,
+        "messages": [
+            value
+            for message in messages
+            if message.role != "system"
+            for value in _anthropic_message(message)
+        ],
+        "stream": stream,
+    }
+    if system:
+        body["system"] = system
+    tools = _function_tools(options)
+    if tools:
+        body["tools"] = [
+            {
+                "name": value["function"]["name"],
+                "description": value["function"]["description"],
+                "input_schema": value["function"]["parameters"],
+            }
+            for value in tools
+        ]
+    return body
+
+
+def _anthropic_message(message: Message) -> list[dict[str, object]]:
+    role = "assistant" if message.role == "assistant" else "user"
+    blocks: list[dict[str, object]] = []
+    for content in message.contents:
+        if content.type == "text" and content.text:
+            blocks.append({"type": "text", "text": content.text})
+        elif content.type == "function_call":
+            blocks.append(
+                {
+                    "type": "tool_use",
+                    "id": content.call_id,
+                    "name": content.name,
+                    "input": content.arguments,
+                }
+            )
+        elif content.type == "function_result":
+            blocks.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": content.call_id,
+                    "content": _result_text(content.result),
+                }
+            )
+    return [] if not blocks else [{"role": role, "content": blocks}]
+
+
+def _anthropic_update(body: dict[str, Any]) -> ChatResponseUpdate:
+    contents: list[Content] = []
+    blocks = body.get("content")
+    if isinstance(blocks, list):
+        for raw in blocks:
+            block = _object(raw)
+            if block.get("type") == "text" and isinstance(block.get("text"), str):
+                contents.append(Content.from_text(block["text"]))
+            elif block.get("type") == "thinking" and isinstance(block.get("thinking"), str):
+                contents.append(Content(type="text_reasoning", text=block["thinking"]))
+            elif (
+                block.get("type") == "tool_use"
+                and isinstance(block.get("id"), str)
+                and isinstance(block.get("name"), str)
+            ):
+                contents.append(
+                    Content.from_function_call(
+                        block["id"], block["name"], arguments=_arguments(block.get("input"))
+                    )
+                )
+    usage = _anthropic_usage(body.get("usage"))
+    if usage is not None:
+        contents.append(usage)
+    return ChatResponseUpdate(
+        role="assistant",
+        contents=contents,
+        finish_reason=_finish(body.get("stop_reason")),
+    )
+
+
+def _gemini_body(messages: Sequence[Message], options: Mapping[str, Any]) -> dict[str, object]:
+    body: dict[str, object] = {
+        "contents": [
+            value
+            for message in messages
+            if message.role != "system"
+            for value in _gemini_message(message)
+        ]
+    }
+    system = "\n".join(message.text for message in messages if message.role == "system")
+    if system:
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    generation: dict[str, object] = {}
+    if options.get("temperature") is not None:
+        generation["temperature"] = options["temperature"]
+    if options.get("max_tokens") is not None:
+        generation["maxOutputTokens"] = options["max_tokens"]
+    if generation:
+        body["generationConfig"] = generation
+    tools = _function_tools(options)
+    if tools:
+        body["tools"] = [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": value["function"]["name"],
+                        "description": value["function"]["description"],
+                        "parametersJsonSchema": value["function"]["parameters"],
+                    }
+                    for value in tools
+                ]
+            }
+        ]
+    return body
+
+
+def _gemini_message(message: Message) -> list[dict[str, object]]:
+    parts: list[dict[str, object]] = []
+    for content in message.contents:
+        if content.type == "text" and content.text:
+            parts.append({"text": content.text})
+        elif content.type == "function_call":
+            parts.append({"functionCall": {"name": content.name, "args": content.arguments}})
+        elif content.type == "function_result":
+            parts.append(
+                {
+                    "functionResponse": {
+                        "name": content.name or "tool",
+                        "response": {"result": content.result},
+                    }
+                }
+            )
+    role = "model" if message.role == "assistant" else "user"
+    return [] if not parts else [{"role": role, "parts": parts}]
+
+
+def _gemini_update(body: dict[str, Any]) -> ChatResponseUpdate:
+    contents: list[Content] = []
+    finish: object = None
+    candidates = body.get("candidates")
+    if isinstance(candidates, list) and candidates:
+        candidate = _object(candidates[0])
+        finish = candidate.get("finishReason")
+        parts = _object(candidate.get("content")).get("parts")
+        if isinstance(parts, list):
+            for raw in parts:
+                part = _object(raw)
+                if isinstance(part.get("text"), str):
+                    contents.append(
+                        Content(type="text_reasoning", text=part["text"])
+                        if part.get("thought") is True
+                        else Content.from_text(part["text"])
+                    )
+                call = _object(part.get("functionCall"))
+                if isinstance(call.get("name"), str):
+                    call_id = str(call.get("id") or f"gemini-{len(contents)}")
+                    contents.append(
+                        Content.from_function_call(
+                            call_id, call["name"], arguments=_arguments(call.get("args"))
+                        )
+                    )
+    usage = _gemini_usage(body.get("usageMetadata"))
+    if usage is not None:
+        contents.append(usage)
+    return ChatResponseUpdate(role="assistant", contents=contents, finish_reason=_finish(finish))
+
+
+def _function_tools(options: Mapping[str, Any]) -> list[dict[str, Any]]:
+    values: list[dict[str, Any]] = []
+    for tool in normalize_tools(options.get("tools") or []):
+        if not isinstance(tool, FunctionTool):
+            raise ProviderError("This provider supports function tools only.")
+        values.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.parameters(),
+                },
+            }
+        )
+    return values
+
+
+def _model_list(body: object) -> Sequence[ModelInfo]:
+    data = _object(body).get("data")
+    if not isinstance(data, list):
+        raise ProviderError("Provider model list is malformed.")
+    return [
+        ModelInfo(item["id"], item.get("owned_by"))
+        for raw in data
+        if isinstance(raw, dict)
+        and isinstance((item := _object(raw)).get("id"), str)
+        and (item.get("owned_by") is None or isinstance(item.get("owned_by"), str))
+    ]
+
+
+def _openai_usage(raw: object) -> Content | None:
+    if not isinstance(raw, dict):
+        return None
+    usage = _object(raw)
+    return Content(
+        type="usage",
+        usage_details={
+            "input_token_count": _integer(usage.get("input_tokens")),
+            "output_token_count": _integer(usage.get("output_tokens")),
+            "reasoning_output_token_count": _integer(
+                _object(usage.get("output_tokens_details")).get("reasoning_tokens")
+            ),
+            "cache_read_input_token_count": _integer(
+                _object(usage.get("input_tokens_details")).get("cached_tokens")
+            ),
+        },
+    )
+
+
+def _anthropic_usage(raw: object) -> Content | None:
+    if not isinstance(raw, dict):
+        return None
+    usage = _object(raw)
+    return Content(
+        type="usage",
+        usage_details={
+            "input_token_count": _integer(usage.get("input_tokens")),
+            "output_token_count": _integer(usage.get("output_tokens")),
+            "cache_read_input_token_count": _integer(usage.get("cache_read_input_tokens")),
+            "cache_creation_input_token_count": _integer(usage.get("cache_creation_input_tokens")),
+        },
+    )
+
+
+def _gemini_usage(raw: object) -> Content | None:
+    if not isinstance(raw, dict):
+        return None
+    usage = _object(raw)
+    return Content(
+        type="usage",
+        usage_details={
+            "input_token_count": _integer(usage.get("promptTokenCount")),
+            "output_token_count": _integer(usage.get("candidatesTokenCount")),
+            "reasoning_output_token_count": _integer(usage.get("thoughtsTokenCount")),
+            "cache_read_input_token_count": _integer(usage.get("cachedContentTokenCount")),
+        },
+    )
+
+
+def _arguments(raw: object) -> Mapping[str, Any]:
+    if isinstance(raw, Mapping):
+        return cast("Mapping[str, Any]", raw)
+    if isinstance(raw, str):
+        value = json.loads(raw)
+        if isinstance(value, dict):
+            return cast("Mapping[str, Any]", value)
+    return {}
+
+
+def _result_text(value: object) -> str:
+    return value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))
+
+
+def _bearer(key: str) -> dict[str, str]:
+    return {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {key}",
+    }
+
+
+def _finish(value: object) -> Any:
+    if not isinstance(value, str):
+        return None
+    return "stop" if value in ("end_turn", "STOP", "stop") else value
+
+
+def _integer(value: object) -> int:
+    return value if isinstance(value, int) else 0
+
+
+def _object(value: object) -> dict[str, Any]:
+    return cast("dict[str, Any]", value) if isinstance(value, dict) else {}
+
+
+def _success(response: JsonResponse) -> None:
+    if response.status >= 400 or 300 <= response.status < 400:
+        raise ProviderError(f"Provider request failed with HTTP {response.status}.")
+
+
+def _stream_status(response: aiohttp.ClientResponse) -> None:
+    if response.status >= 400 or 300 <= response.status < 400:
+        raise ProviderError(f"Provider request failed with HTTP {response.status}.")
+
+
+_EXPECTED_FAILURES = (
+    aiohttp.ClientError,
+    OSError,
+    UnicodeDecodeError,
+    ValueError,
+)

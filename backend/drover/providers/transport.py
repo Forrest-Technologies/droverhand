@@ -66,8 +66,12 @@ class SecureTransport:
         *,
         allow_private_network: bool,
         timeout_seconds: float = 120,
+        max_json_bytes: int = 8 * 1024 * 1024,
     ) -> None:
+        if max_json_bytes < 1024 or max_json_bytes > 8 * 1024 * 1024:
+            raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")
         self._base = _validate_base_url(base_url, allow_private_network)
+        self._max_json_bytes = max_json_bytes
         connector = aiohttp.TCPConnector(
             resolver=ValidatedResolver(allow_private_network),
             use_dns_cache=True,
@@ -98,8 +102,8 @@ class SecureTransport:
             raw = bytearray()
             async for chunk in response.content.iter_chunked(64 * 1024):
                 raw.extend(chunk)
-                if len(raw) > 10 * 1024 * 1024:
-                    raise ValueError("Provider response exceeds the 10 MiB limit.")
+                if len(raw) > self._max_json_bytes:
+                    raise ValueError("Provider response exceeds its JSON size limit.")
             payload = json.loads(raw)
             return JsonResponse(response.status, payload)
 
@@ -122,8 +126,15 @@ class SecureTransport:
     def url(self, path: str) -> str:
         if not path.startswith("/") or path.startswith("//"):
             raise ValueError("Provider paths must be absolute paths on the configured origin.")
+        relative = urlsplit(path)
+        if relative.scheme or relative.netloc or relative.fragment:
+            raise ValueError("Provider paths must stay on the configured origin.")
         prefix = self._base.path.rstrip("/")
-        return self._base._replace(path=f"{prefix}{path}", query="", fragment="").geturl()
+        return self._base._replace(
+            path=f"{prefix}{relative.path}",
+            query=relative.query,
+            fragment="",
+        ).geturl()
 
     async def aclose(self) -> None:
         await self._session.close()
