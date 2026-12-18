@@ -450,3 +450,21 @@ async def test_disconnected_stream_releases_listener(
     async with notifications.run(uuid4()) as wake:
         assert not wake.is_set()
     assert pool.get_size() == pool.get_idle_size()
+
+
+async def test_signal_listener_routes_wire_uuids_only_to_intended_audience(
+    app_pool: DatabasePool,
+) -> None:
+    space, user = uuid4(), uuid4()
+    signal = UserSignal(kind="message.changed", threadId=uuid4(), runId=uuid4(), messageId=uuid4())
+    listeners = Notifications(app_pool)
+    async with (
+        listeners.user(space, user) as recipient,
+        listeners.user(space, uuid4()) as other_user,
+        listeners.user(uuid4(), user) as other_space,
+    ):
+        await publish_user_signal(app_pool, space, user, signal)
+        received = await asyncio.wait_for(recipient.get(), 3)
+        assert received == signal
+        assert set(received.model_dump()) == {"kind", "threadId", "runId", "messageId"}
+        assert other_user.empty() and other_space.empty()

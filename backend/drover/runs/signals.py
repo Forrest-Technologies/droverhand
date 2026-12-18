@@ -150,7 +150,8 @@ class Notifications:
                 return
             space_id = UUID(hex=envelope["spaceId"])
             user_id = UUID(hex=envelope["userId"])
-            signal = UserSignal.model_validate(envelope)
+            # Strict UUID fields accept strings on the JSON boundary only.
+            signal = UserSignal.model_validate_json(payload)
             if signal.kind not in SIGNAL_KINDS:
                 return
         except (KeyError, TypeError, ValueError):
