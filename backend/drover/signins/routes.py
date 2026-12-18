@@ -154,7 +154,7 @@ def signin_routes(
             else await connection_view(pool, space_id, user, result.connection_id)
         )
         return {
-            "state": result.state,
+            "status": result.state,
             "connection": connection,
             "problem": result.problem,
         }

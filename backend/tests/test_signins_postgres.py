@@ -51,6 +51,12 @@ async def test_signed_in_provider_is_private_encrypted_and_removable(
         f"sample-{space.hex}",
     )
     vault = Vault([secrets.token_bytes(32)])
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'owner')",
+        uuid4(),
+        space,
+        user,
+    )
     service = ModelSignIns(app_pool, vault, DEFAULT)
     attempt = _Attempt(
         attempt_id=uuid4(),
@@ -149,6 +155,12 @@ async def test_expired_refresh_is_serialized_across_workers(
         f"refresh-{space.hex}",
     )
     vault = Vault([secrets.token_bytes(32)])
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'owner')",
+        uuid4(),
+        space,
+        user,
+    )
     service = ModelSignIns(app_pool, vault, DEFAULT)
     attempt = _Attempt(
         attempt_id=uuid4(),
@@ -187,3 +199,82 @@ async def test_expired_refresh_is_serialized_across_workers(
 
     assert len(calls) == 1
     assert calls[0]["refresh_token"] == "refresh"  # noqa: S105
+
+
+async def test_model_sign_in_http_state_and_revocation(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from urllib.parse import parse_qs, urlsplit
+
+    from cryptography.fernet import Fernet
+    from test_files_postgres import _client, _seed
+
+    from drover.accounts.credentials import Tickets
+    from drover.app import create_app
+    from drover.providers.transport import JsonResponse
+    from drover.signins import service
+
+    calls = []
+
+    async def exchange(origin: str, path: str, body: object) -> JsonResponse:
+        assert path == "/api/v1/auth/keys"
+        calls.append(path)
+        return JsonResponse(200, {"key": secrets.token_urlsafe(24)})
+
+    monkeypatch.setattr(protocols, "_json", exchange)
+    monkeypatch.setenv("DROVER_PUBLIC_URL", "https://app.example.test")
+    owner, member, space, _ = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets, vault=Vault([secrets.token_bytes(32)]))
+    root = f"/api/spaces/{space}/model-connections"
+    start = root + "/sign-in"
+    async with (
+        await _client(app, tickets, owner) as client,
+        await _client(app, tickets, member) as other,
+    ):
+
+        async def begin() -> tuple[str, str, str]:
+            result = await client.post(start, json={"kind": "openrouter_signin"})
+            assert result.status_code == 200
+            fields = parse_qs(urlsplit(result.json()["address"]).query)
+            attempt = result.json()["attemptId"]
+            return (
+                f"{start}/{attempt}",
+                urlsplit(fields["callback_url"][0]).path,
+                "code=test&state=" + fields["state"][0],
+            )
+
+        attempt, callback, answer = await begin()
+        assert (await other.get(attempt)).status_code == 404
+        assert (await other.get(callback + "?" + answer)).status_code == 404
+        assert (await client.get(attempt)).json()["status"] == "waiting"
+        result = await client.get(callback + "?" + answer)
+        assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+        assert (await client.get(callback + "?" + answer)).status_code == 404
+        assert len(calls) == 1
+        status = (await client.get(attempt)).json()
+        assert status["status"] == "done"
+        logout = f"{root}/{status['connection']['id']}/sign-in"
+        assert (await other.delete(logout)).status_code == 404
+        assert (await client.delete(logout)).status_code == 204
+        attempt, _, answer = await begin()
+        assert (await client.post(attempt + "/finish", json={"query": answer})).status_code == 200
+        attempt, callback, answer = await begin()
+        await database.execute(
+            "DELETE FROM memberships WHERE space_id=$1 AND user_id=$2", space, owner.user_id
+        )
+        assert (await client.get(callback + "?" + answer)).status_code == 400
+
+        assert len(calls) == 2
+
+        async def poll(attempt: protocols.ProtocolAttempt) -> protocols.ProtocolStep:
+            return protocols.ProtocolStep("https://example.test", "poll", code="sample")
+
+        monkeypatch.setattr(service, "begin_protocol", poll)
+        device = await other.post(start, json={"kind": "copilot_signin"})
+        assert device.status_code == 200
+        cancel = f"{start}/{device.json()['attemptId']}"
+        assert (await other.delete(cancel)).status_code == 204
+        assert (await other.get(cancel)).status_code == 404

@@ -209,6 +209,14 @@ class ModelSignIns:
             return attempt.result
         attempt.finishing = True
         try:
+            scope = TenantScope(self._pool.raw_pool, TenantContext(space_id, user_id))
+            async with scope.begin() as work:
+                if not await work.connection.fetchval(
+                    "SELECT true FROM memberships WHERE user_id=$1 AND space_id=$2",
+                    user_id,
+                    space_id,
+                ):
+                    raise ProviderError("That sign-in is no longer available.")
             if attempt.kind == "anthropic_signin":
                 profile = attempt.kept.get("profile", "")
                 await _runner_finish(profile, answer)
@@ -238,6 +246,8 @@ class ModelSignIns:
         attempt = self._attempts.get(attempt_id)
         if (
             attempt is None
+            or attempt.kind != "openrouter_signin"
+            or not attempt.redirect_uri
             or attempt.redirect_uri != _server_return(attempt_id)
             or attempt.result.state != "waiting"
             or attempt.finishing
@@ -344,9 +354,13 @@ class ModelSignIns:
             TenantContext(attempt.space_id, attempt.user_id),
         )
         async with scope.begin() as work:
-            await work.connection.fetchval(
-                "SELECT id FROM spaces WHERE id=$1 FOR UPDATE", attempt.space_id
-            )
+            if not await work.connection.fetchval(
+                """SELECT true FROM spaces s JOIN memberships m ON m.space_id=s.id
+                   WHERE s.id=$1 AND m.user_id=$2 FOR UPDATE OF s FOR SHARE OF m""",
+                attempt.space_id,
+                attempt.user_id,
+            ) or attempt.expires_at <= datetime.now(UTC):
+                raise ProviderError("That sign-in is no longer available.")
             connection = await work.connection.fetchval(
                 "SELECT id FROM model_connections WHERE space_id=$1 AND kind=$2 ORDER BY id LIMIT 1",
                 attempt.space_id,
