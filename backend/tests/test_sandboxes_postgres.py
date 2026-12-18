@@ -17,10 +17,10 @@ from fastapi import FastAPI
 from drover.accounts.credentials import Identity, Tickets
 from drover.accounts.routes import Authentication
 from drover.accounts.service import Accounts
-from drover.data import DatabasePool, TenantWork
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem, problem_reply
-from drover.policy import DEFAULT
-from drover.sandboxes import sandbox_routes
+from drover.policy import DEFAULT, Policy
+from drover.sandboxes import retire_live_for_owners, sandbox_retention, sandbox_routes
 from drover.sandboxes.protocol import (
     Capabilities,
     Command,
@@ -192,6 +192,31 @@ def _client(app: FastAPI, tickets: Tickets, identity: Identity) -> httpx.AsyncCl
         base_url="https://localhost",
         headers={"authorization": "Bearer " + tickets.issue("access", identity)},
     )
+
+
+async def test_removed_owner_sandbox_uses_bounded_recovery_retention(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    owner, _, space, bot = await _seed(database, app_pool)
+    provider = SyntheticProvider()
+    vault = Vault([os.urandom(32)])
+    policy = Policy.resolve("self_hosted", {"MaxSandboxRetentionDays": "3"})
+    runtime = SandboxRuntime(app_pool, vault, provider, policy, space, owner.user_id)
+    await runtime.run(bot, "true")
+
+    async with TenantScope(app_pool.raw_pool, TenantContext(space, owner.user_id)).begin() as work:
+        assert await retire_live_for_owners(work, [bot, bot], policy) == (bot,)
+        await work.commit()
+    row = await database.fetchrow(
+        "SELECT state,retire_after-now() remaining FROM sandboxes WHERE owner_bot_id=$1", bot
+    )
+    assert row is not None and row["state"] == "retiring"
+    assert row["remaining"] is not None
+    assert 2.99 < row["remaining"].total_seconds() / 86400 <= 3
+
+    assert sandbox_retention(DEFAULT).days == 7
+    assert sandbox_retention(Policy.resolve("hosted", protected_keys=True)).days == 7
+    assert sandbox_retention(policy).days == 3
 
 
 async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(

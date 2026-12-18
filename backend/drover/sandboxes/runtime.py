@@ -19,6 +19,7 @@ import asyncpg
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.policy import Policy
 from drover.sandboxes.contracts import SandboxInput
+from drover.sandboxes.limits import sandbox_file_bytes
 from drover.sandboxes.protocol import (
     Command,
     Handle,
@@ -35,6 +36,7 @@ _LOCK_SEED = 0x44524F564552000B
 _PNG = b"\x89PNG\r\n\x1a\n"
 _MAX_OUTPUT = 256 * 1024
 _MAX_PICTURE = 16 * 1024 * 1024
+_MAX_LIMIT = 2_147_483_647
 _MAX_TYPED = 2000
 _POWER_TIMEOUT = 60
 _KEY_NAMES = frozenset(
@@ -297,7 +299,7 @@ class SandboxRuntime:
                 )
                 await self._replace_handle(row, handle, "running", None)
             picture = await self._call(self._provider_required().screen(handle))
-            _validate_picture(picture)
+            _validate_picture(picture, maximum=min(_MAX_PICTURE, sandbox_file_bytes(self._policy)))
             await self._used(row["id"])
         return picture
 
@@ -342,7 +344,7 @@ class SandboxRuntime:
         output_limit: int = _MAX_OUTPUT,
     ) -> RawSandboxResult:
         """Run one already-structured command with bounded raw output."""
-        if not 1 <= output_limit <= 2 * 1024 * 1024:
+        if not 1 <= output_limit <= _MAX_LIMIT:
             raise SandboxRefusal(400, "The sandbox output limit is invalid.")
         row, handle = await self._acquire(bot_id, create=True)
         if row is None or handle is None:
@@ -412,7 +414,7 @@ class SandboxRuntime:
             handle = await self._handle(work, row)
             arguments = _secret_arguments(found["arguments_text"])
         picture = await self._call(self._provider_required().screen(handle))
-        _validate_picture(picture)
+        _validate_picture(picture, maximum=min(_MAX_PICTURE, sandbox_file_bytes(self._policy)))
         return {
             "toolCallId": tool_call_id,
             "label": arguments["label"],
@@ -1104,9 +1106,9 @@ def _point(x: int | None, y: int | None) -> None:
         raise SandboxRefusal(400, "Choose a point on the 1024 by 768 sandbox screen.")
 
 
-def _validate_picture(picture: Picture) -> None:
+def _validate_picture(picture: Picture, *, maximum: int = _MAX_PICTURE) -> None:
     if (
-        len(picture.png) > _MAX_PICTURE
+        len(picture.png) > maximum
         or not picture.png.startswith(_PNG)
         or len(picture.png) < 24
         or struct.unpack(">II", picture.png[16:24]) != (picture.width, picture.height)

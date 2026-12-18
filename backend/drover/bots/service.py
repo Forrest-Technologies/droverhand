@@ -36,7 +36,12 @@ from drover.files.storage import LocalFiles
 from drover.ids import uuid7
 from drover.models.fallbacks import validate_fallbacks
 from drover.policy import DEFAULT, Policy
-from drover.sandboxes import SandboxProvider, ensure_sandbox_tools, sandbox_tools
+from drover.sandboxes import (
+    SandboxProvider,
+    ensure_sandbox_tools,
+    retire_live_for_owners,
+    sandbox_tools,
+)
 
 _TREE_LOCK_SEED = 0x44524F5645520005
 _HANDLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
@@ -672,6 +677,9 @@ class Bots:
                     "DELETE FROM bot_sandbox_shares WHERE bot_id=$1 OR shared_with_bot_id=$1",
                     bot_id,
                 )
+            await retire_live_for_owners(
+                work, removed if beneath == "remove" else [bot_id], self.policy
+            )
             await self._audit(work.connection, access, "bot.removed", bot_id)
             await work.commit()
         return True

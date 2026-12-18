@@ -197,7 +197,9 @@ def _settings(policy: Policy) -> FileSettings:
 
     return replace(
         settings,
-        max_file_bytes=maximum("MaxFileBytes", settings.max_file_bytes),
+        max_file_bytes=maximum(
+            "MaxSandboxFileBytes", maximum("MaxFileBytes", settings.max_file_bytes)
+        ),
         max_space_bytes=min(
             settings.max_space_bytes,
             policy.limit("MaxSpaceFileMegabytes") * 1024 * 1024,

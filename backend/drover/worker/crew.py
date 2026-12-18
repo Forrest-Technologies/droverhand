@@ -17,6 +17,7 @@ from drover.data import DatabasePool, TenantWork
 from drover.ids import uuid7
 from drover.mcp.names import names as mcp_names
 from drover.policy import Policy
+from drover.sandboxes import retire_live_for_owners
 from drover.worker.ledger import Claim
 
 _CREW = {"crew.list", "crew.add", "crew.change", "crew.remove"}
@@ -358,6 +359,9 @@ async def _remove(
         await work.connection.execute(
             "DELETE FROM bot_sandbox_shares WHERE bot_id=$1 OR shared_with_bot_id=$1", target["id"]
         )
+    await retire_live_for_owners(
+        work, removed if choice == "remove" else [target["id"]], service.policy
+    )
     await _audit(work, claim, "bot.removed", target["id"])
     return {
         "id": str(target["id"]),

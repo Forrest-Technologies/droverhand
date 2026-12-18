@@ -15,7 +15,7 @@ from drover.accounts.service import Accounts
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.service import Files
 from drover.files.settings import FileSettings
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.sandboxes import (
     GovernedSandbox,
     SandboxAuthorizationError,
@@ -49,6 +49,7 @@ class ScriptedProvider:
     def __init__(self) -> None:
         self.commands: list[Command] = []
         self.inputs: list[Mapping[str, object]] = []
+        self.stdout = b"worked"
 
     async def create(self, spec: Spec) -> Handle:
         return Handle("sandbox-one", spec.space_id, spec.group_id, "inert-token")
@@ -76,7 +77,7 @@ class ScriptedProvider:
     async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
         assert handle.provider_id == "sandbox-one"
         self.commands.append(command)
-        yield Output("stdout", b"worked")
+        yield Output("stdout", self.stdout)
         yield Output("exit", exit_code=0)
 
     async def screen(self, handle: Handle) -> Picture:
@@ -245,6 +246,92 @@ async def test_governed_sandbox_checks_lease_and_invokes_outside_scope(
     async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
         with pytest.raises(SandboxAuthorizationError):
             await bridge.prepare(work, context, stamp)
+
+
+async def test_sandbox_file_commands_use_deployment_byte_limit(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    policy = Policy.resolve("self_hosted", {"MaxSandboxFileBytes": "1234"})
+    provider = ScriptedProvider()
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), provider, policy)
+    seed = await _seed(database, app_pool, broker)
+    bridge = GovernedSandbox(broker)
+    context = SandboxRunContext(
+        seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1
+    )
+    read = {item.name: item for item in sandbox_tools(provider, policy)}["sandbox.read_file"]
+    read_tool = await database.fetchval(
+        "SELECT id FROM tools WHERE space_id=$1 AND name=$2", seed.space, read.name
+    )
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+           VALUES($1,$2,$3,'allow','current')""",
+        seed.space,
+        seed.bot,
+        read_tool,
+    )
+    await database.execute(
+        """UPDATE tool_calls SET tool_id=$2,tool_name=$3,tool_definition_hash=$4,
+           arguments='{"path":"report.txt"}'::jsonb WHERE id=$1""",
+        seed.call,
+        read_tool,
+        read.name,
+        read.definitionHash,
+    )
+    stamp = SandboxCallStamp(
+        seed.call,
+        read_tool,
+        read.name,
+        read.definitionHash,
+        {"path": "report.txt"},
+    )
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        prepared = await bridge.prepare(work, context, stamp)
+        await work.commit()
+    answer = await bridge.invoke(prepared)
+    assert answer.is_error is False
+    command = provider.commands[-1]
+    assert command.arguments[-2:] == ("report.txt", "1234")
+    assert '"$size" -le "$2"' in command.arguments[1]
+    provider.stdout = b"x" * 1235
+    too_large = await bridge.invoke(prepared)
+    assert too_large.is_error is True
+    assert too_large.result == {"error": "The sandbox file exceeds the file limit."}
+
+    write = {item.name: item for item in sandbox_tools(provider, policy)}["sandbox.write_file"]
+    write_tool = await database.fetchval(
+        "SELECT id FROM tools WHERE space_id=$1 AND name=$2", seed.space, write.name
+    )
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+           VALUES($1,$2,$3,'allow','current')""",
+        seed.space,
+        seed.bot,
+        write_tool,
+    )
+    arguments: dict[str, object] = {"path": "large.txt", "content": "x" * 1235}
+    await database.execute(
+        """UPDATE tool_calls SET tool_id=$2,tool_name=$3,tool_definition_hash=$4,
+           arguments=$5::jsonb WHERE id=$1""",
+        seed.call,
+        write_tool,
+        write.name,
+        write.definitionHash,
+        json_dumps(arguments),
+    )
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        with pytest.raises(SandboxAuthorizationError):
+            await bridge.prepare(
+                work,
+                context,
+                SandboxCallStamp(
+                    seed.call,
+                    write_tool,
+                    write.name,
+                    write.definitionHash,
+                    arguments,
+                ),
+            )
 
 
 async def test_secret_hold_binds_live_sandbox_and_blocks_other_screen_calls(

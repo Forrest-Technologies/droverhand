@@ -13,12 +13,13 @@ from drover.catalog import Builtin
 from drover.data import TenantWork
 from drover.sandboxes.broker import SandboxBroker
 from drover.sandboxes.contracts import SandboxInput
+from drover.sandboxes.limits import sandbox_file_bytes
 from drover.sandboxes.protocol import Command, Picture
 from drover.sandboxes.runtime import RawSandboxResult, SandboxRefusal, SandboxRuntime
 from drover.sandboxes.tools import COMPUTER_NAMES, sandbox_tools
 
 _MAX_ARGUMENT_BYTES = 64 * 1024
-_MAX_FILE_BYTES = 1024 * 1024
+_FALLBACK_FILE_BYTES = 1024 * 1024
 _MAX_PATH_BYTES = 4096
 _MAX_LIST_ENTRIES = 1000
 _NEW_SANDBOX = (
@@ -28,7 +29,7 @@ _READ = """set -eu
 path=$1
 [ -f "$path" ] || { printf 'not a regular file' >&2; exit 66; }
 size=$(wc -c < "$path")
-[ "$size" -le 1048576 ] || { printf 'file is too large' >&2; exit 75; }
+[ "$size" -le "$2" ] || { printf 'file is too large' >&2; exit 75; }
 cat -- "$path"
 """
 _WRITE = """set -eu
@@ -113,7 +114,15 @@ class GovernedSandbox:
         tool = tools.get(stamp.tool_name)
         if tool is None or tool.definitionHash != stamp.definition_hash:
             raise SandboxAuthorizationError("This sandbox call is no longer authorized.")
-        encoded = _encoded_arguments(stamp.arguments)
+        max_file_bytes = sandbox_file_bytes(self._broker.policy)
+        encoded = _encoded_arguments(
+            stamp.arguments,
+            maximum=(
+                _MAX_ARGUMENT_BYTES + max_file_bytes
+                if stamp.tool_name == "sandbox.write_file"
+                else _MAX_ARGUMENT_BYTES
+            ),
+        )
         arguments = cast(dict[str, object], json.loads(encoded))
         row = await work.connection.fetchrow(
             """SELECT t.name,t.definition_hash,t.sensitivity,t.state,t.reviewed_definition,
@@ -175,7 +184,7 @@ class GovernedSandbox:
             _computer_available(cast(dict[str, object], row), self._broker)
             if await _screen_held(work, context.run_id, stamp.tool_call_id):
                 raise SandboxAuthorizationError("The sandbox screen is held for the person.")
-        _validate_arguments(stamp.tool_name, arguments)
+        _validate_arguments(stamp.tool_name, arguments, max_file_bytes=max_file_bytes)
         settings = _object(item["sandbox_settings"])
         return PreparedSandboxInvocation(
             stamp.tool_call_id,
@@ -274,6 +283,7 @@ class GovernedSandbox:
     async def invoke(self, prepared: PreparedSandboxInvocation) -> SandboxInvocationResult:
         runtime = self._broker.for_user(prepared.context.space_id, prepared.context.user_id)
         name, arguments = prepared.tool.name, prepared.arguments
+        max_file_bytes = sandbox_file_bytes(self._broker.policy)
         try:
             if name == "sandbox.run":
                 result = await runtime.execute(
@@ -288,9 +298,18 @@ class GovernedSandbox:
                 return _command_result(result, prepared.taints_reads)
             if name == "sandbox.read_file":
                 path = _path(arguments)
-                result = await _file_command(runtime, prepared, _READ, path)
+                result = await _file_command(
+                    runtime,
+                    prepared,
+                    _READ,
+                    path,
+                    max_file_bytes=max_file_bytes,
+                    output_limit=min(max_file_bytes + 1, 2_147_483_647),
+                )
                 if result.exit_code != 0:
                     return _failed_command(result)
+                if result.truncated or len(result.stdout) > max_file_bytes:
+                    return _file_too_large()
                 try:
                     content = result.stdout.decode("utf-8")
                 except UnicodeDecodeError:
@@ -306,9 +325,14 @@ class GovernedSandbox:
                 )
             if name == "sandbox.write_file":
                 path = _path(arguments)
-                content = _text(arguments, "content", maximum=_MAX_FILE_BYTES, allow_empty=True)
+                content = _text(arguments, "content", maximum=max_file_bytes, allow_empty=True)
                 result = await _file_command(
-                    runtime, prepared, _WRITE, path, stdin=content.encode("utf-8")
+                    runtime,
+                    prepared,
+                    _WRITE,
+                    path,
+                    max_file_bytes=max_file_bytes,
+                    stdin=content.encode("utf-8"),
                 )
                 if result.exit_code != 0:
                     return _failed_command(result)
@@ -317,7 +341,9 @@ class GovernedSandbox:
                 )
             if name == "sandbox.list_files":
                 path = _path(arguments)
-                result = await _file_command(runtime, prepared, _LIST, path)
+                result = await _file_command(
+                    runtime, prepared, _LIST, path, max_file_bytes=max_file_bytes
+                )
                 if result.exit_code != 0:
                     return _failed_command(result)
                 entries, truncated = _entries(result.stdout)
@@ -331,9 +357,18 @@ class GovernedSandbox:
                 )
             if name == "sandbox.share_file":
                 path = _path(arguments)
-                result = await _file_command(runtime, prepared, _READ, path)
+                result = await _file_command(
+                    runtime,
+                    prepared,
+                    _READ,
+                    path,
+                    max_file_bytes=max_file_bytes,
+                    output_limit=min(max_file_bytes + 1, 2_147_483_647),
+                )
                 if result.exit_code != 0:
                     return _failed_command(result)
+                if result.truncated or len(result.stdout) > max_file_bytes:
+                    return _file_too_large()
                 shared = SandboxSharedFile(
                     path,
                     PurePosixPath(path).name or "file",
@@ -422,12 +457,12 @@ async def _screen_held(work: TenantWork, run_id: UUID, call_id: UUID) -> bool:
     )
 
 
-def _encoded_arguments(arguments: dict[str, object]) -> str:
+def _encoded_arguments(arguments: dict[str, object], *, maximum: int = _MAX_ARGUMENT_BYTES) -> str:
     try:
         encoded = json.dumps(arguments, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError) as failure:
         raise SandboxAuthorizationError("This sandbox call has invalid arguments.") from failure
-    if len(encoded.encode("utf-8")) > _MAX_ARGUMENT_BYTES:
+    if len(encoded.encode("utf-8")) > maximum:
         raise SandboxAuthorizationError("This sandbox call has invalid arguments.")
     return encoded
 
@@ -438,14 +473,24 @@ def _environment(arguments: dict[str, object]) -> None:
         raise SandboxAuthorizationError("Shared sandbox environments are not available.")
 
 
-def _validate_arguments(name: str, arguments: dict[str, object]) -> None:
+def _validate_arguments(
+    name: str,
+    arguments: dict[str, object],
+    *,
+    max_file_bytes: int | None = None,
+) -> None:
     if name.startswith("sandbox."):
         if name == "sandbox.run":
             _text(arguments, "command", maximum=4000)
         else:
             _path(arguments)
         if name == "sandbox.write_file":
-            _text(arguments, "content", maximum=_MAX_FILE_BYTES, allow_empty=True)
+            _text(
+                arguments,
+                "content",
+                maximum=max_file_bytes or _FALLBACK_FILE_BYTES,
+                allow_empty=True,
+            )
         return
     if name == "computer.click":
         _point(arguments)
@@ -500,12 +545,19 @@ async def _file_command(
     script: str,
     path: str,
     *,
+    max_file_bytes: int,
+    output_limit: int = _MAX_ARGUMENT_BYTES,
     stdin: bytes | None = None,
 ) -> RawSandboxResult:
     return await runtime.execute(
         prepared.context.bot_id,
-        Command("/bin/bash", ("-c", script, "drover-file", path), 60, stdin),
-        output_limit=_MAX_FILE_BYTES + 4096,
+        Command(
+            "/bin/bash",
+            ("-c", script, "drover-file", path, str(max_file_bytes)),
+            60,
+            stdin,
+        ),
+        output_limit=output_limit,
     )
 
 
@@ -528,6 +580,10 @@ def _command_result(result: RawSandboxResult, taints_reads: bool) -> SandboxInvo
 def _failed_command(result: RawSandboxResult) -> SandboxInvocationResult:
     message = result.stderr.decode("utf-8", "replace").strip()
     return SandboxInvocationResult({"error": message[:500] or "The sandbox command failed."}, True)
+
+
+def _file_too_large() -> SandboxInvocationResult:
+    return SandboxInvocationResult({"error": "The sandbox file exceeds the file limit."}, True)
 
 
 def _with_note(value: dict[str, object], result: RawSandboxResult) -> dict[str, object]:
