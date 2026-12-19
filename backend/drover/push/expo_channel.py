@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
 import aiohttp
-import httpx
 
 from drover.providers.transport import OutboundBlockedError, guarded_connector
 
@@ -25,6 +24,8 @@ MAX_TOKEN_LENGTH = 256
 MAX_TICKET_LENGTH = 128
 MAX_ANSWER_BYTES = 64 * 1024
 _PREFIXES = ("ExponentPushToken[", "ExpoPushToken[")
+
+type ExpoPost = Callable[[str, bytes, Mapping[str, str]], Awaitable[tuple[int, bytes]]]
 
 
 class PushOutcome(StrEnum):
@@ -77,8 +78,8 @@ class ExpoPushChannel:
 
     kind = "expo"
 
-    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
-        self._client = client
+    def __init__(self, post: ExpoPost | None = None) -> None:
+        self._post_fn = post
 
     async def send(self, token: str) -> ExpoPushSendResult:
         if not is_well_formed_expo_token(token):
@@ -96,10 +97,10 @@ class ExpoPushChannel:
         except OutboundBlockedError:
             _LOG.warning("Expo refused the fixed push address")
             return ExpoPushSendResult(PushOutcome.RETRY_LATER, None)
-        except (TimeoutError, httpx.TimeoutException):
+        except TimeoutError:
             _LOG.warning("Expo did not answer a wake-up in time")
             return ExpoPushSendResult(PushOutcome.RETRY_LATER, None)
-        except (aiohttp.ClientError, httpx.HTTPError, OSError):
+        except (aiohttp.ClientError, OSError):
             _LOG.warning("Expo could not be reached for a wake-up")
             return ExpoPushSendResult(PushOutcome.RETRY_LATER, None)
         return _read_send(status, content)
@@ -117,10 +118,10 @@ class ExpoPushChannel:
             return []
         try:
             status, content = await self._post(RECEIPT_ADDRESS, {"ids": ids})
-        except (TimeoutError, httpx.TimeoutException):
+        except TimeoutError:
             _LOG.warning("Expo did not answer a receipt request in time")
             return []
-        except (OutboundBlockedError, aiohttp.ClientError, httpx.HTTPError, OSError):
+        except (OutboundBlockedError, aiohttp.ClientError, OSError):
             _LOG.warning("Expo receipts could not be read")
             return []
         return _read_receipts(status, content, ids)
@@ -128,9 +129,8 @@ class ExpoPushChannel:
     async def _post(self, address: str, payload: Mapping[str, object]) -> tuple[int, bytes]:
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        if self._client is not None:
-            response = await self._client.post(address, content=raw, headers=headers)
-            return response.status_code, response.content
+        if self._post_fn is not None:
+            return await self._post_fn(address, raw, headers)
         timeout = aiohttp.ClientTimeout(total=15)
         async with aiohttp.ClientSession(
             connector=guarded_connector(allow_private_network=False),

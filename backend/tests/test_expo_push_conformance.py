@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+from collections.abc import Mapping
 from pathlib import Path
 
-import httpx
 import pytest
 
 from drover.providers.transport import OutboundBlockedError
@@ -17,6 +17,7 @@ from drover.push.expo_channel import (
     MAX_ANSWER_BYTES,
     RECEIPT_ADDRESS,
     SEND_ADDRESS,
+    ExpoPost,
     ExpoPushChannel,
     ExpoPushReceipt,
     PushOutcome,
@@ -27,23 +28,24 @@ from drover.push.expo_channel import (
 FIXTURES = Path(__file__).parent / "fixtures" / "adapters" / "expo-push"
 
 
-def _fixture_client(name: str, seen: list[httpx.Request]) -> httpx.AsyncClient:
+def _fixture_post(name: str, seen: list[tuple[str, bytes]]) -> ExpoPost:
     data = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
     exchanges = list(data["exchanges"])
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
+    async def post(address: str, raw: bytes, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        del headers
+        seen.append((address, raw))
         exchange = exchanges.pop(0)
-        assert request.method == exchange["method"]
-        assert request.url.path.endswith(exchange["path"])
+        assert exchange["method"] == "POST"
+        assert address.endswith(exchange["path"])
         body = exchange.get("body")
         if body is None:
-            return httpx.Response(exchange["status"])
+            return int(exchange["status"]), b""
         if isinstance(body, str):
-            return httpx.Response(exchange["status"], content=body.encode("utf-8"))
-        return httpx.Response(exchange["status"], json=body)
+            return int(exchange["status"]), body.encode("utf-8")
+        return int(exchange["status"]), json.dumps(body).encode("utf-8")
 
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return post
 
 
 def test_token_and_ticket_validation() -> None:
@@ -65,17 +67,16 @@ def test_token_and_ticket_validation() -> None:
 async def test_send_accepted_fixture_uses_fixed_url_and_generic_payload(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    seen: list[httpx.Request] = []
+    seen: list[tuple[str, bytes]] = []
     push_addr = f"ExponentPushToken[sample-{secrets.token_hex(6)}]"
-    async with _fixture_client("accepted", seen) as client:
-        channel = ExpoPushChannel(client)
-        with caplog.at_level(logging.DEBUG):
-            result = await channel.send(push_addr)
+    channel = ExpoPushChannel(_fixture_post("accepted", seen))
+    with caplog.at_level(logging.DEBUG):
+        result = await channel.send(push_addr)
     assert result.outcome is PushOutcome.DELIVERED
     assert result.ticket_id == "ticket-sample-1"
     assert len(seen) == 1
-    assert str(seen[0].url) == SEND_ADDRESS
-    payload = json.loads(seen[0].content)
+    assert seen[0][0] == SEND_ADDRESS
+    payload = json.loads(seen[0][1])
     assert payload == {
         "to": push_addr,
         "title": ALERT_TITLE,
@@ -101,66 +102,66 @@ async def test_send_accepted_fixture_uses_fixed_url_and_generic_payload(
 async def test_send_error_fixtures(
     fixture: str, expected: PushOutcome, caplog: pytest.LogCaptureFixture
 ) -> None:
-    seen: list[httpx.Request] = []
-    token = f"ExponentPushToken[sample-{fixture}]"
-    async with _fixture_client(fixture, seen) as client:
-        channel = ExpoPushChannel(client)
-        with caplog.at_level(logging.DEBUG):
-            result = await channel.send(token)
+    seen: list[tuple[str, bytes]] = []
+    push_addr = f"ExponentPushToken[sample-{fixture}]"
+    channel = ExpoPushChannel(_fixture_post(fixture, seen))
+    with caplog.at_level(logging.DEBUG):
+        result = await channel.send(push_addr)
     assert result.outcome is expected
     assert result.ticket_id is None
-    assert token not in caplog.text
+    assert push_addr not in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_send_malformed_token_skips_network() -> None:
-    seen: list[httpx.Request] = []
+    seen: list[tuple[str, bytes]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200)
+    async def post(address: str, raw: bytes, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        del headers
+        seen.append((address, raw))
+        return 200, b""
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        result = await ExpoPushChannel(client).send("not-a-token")
+    result = await ExpoPushChannel(post).send("not-a-token")
     assert result.outcome is PushOutcome.SUBSCRIPTION_GONE
     assert not seen
 
 
 @pytest.mark.asyncio
 async def test_send_oversize_and_blocked_responses_retry_later() -> None:
-    oversize = httpx.MockTransport(
-        lambda request: httpx.Response(200, content=b"{" + b" " * (MAX_ANSWER_BYTES + 10) + b"}")
-    )
-    async with httpx.AsyncClient(transport=oversize) as client:
-        result = await ExpoPushChannel(client).send("ExponentPushToken[sample-big]")
+    async def oversize(address: str, raw: bytes, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        del address, raw, headers
+        return 200, b"{" + b" " * (MAX_ANSWER_BYTES + 10) + b"}"
+
+    result = await ExpoPushChannel(oversize).send("ExponentPushToken[sample-big]")
     assert result.outcome is PushOutcome.RETRY_LATER
 
-    def blocked(request: httpx.Request) -> httpx.Response:
+    async def blocked(address: str, raw: bytes, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        del address, raw, headers
         raise OutboundBlockedError("blocked")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(blocked)) as client:
-        result = await ExpoPushChannel(client).send("ExponentPushToken[sample-blocked]")
+    result = await ExpoPushChannel(blocked).send("ExponentPushToken[sample-blocked]")
     assert result.outcome is PushOutcome.RETRY_LATER
 
 
 @pytest.mark.asyncio
 async def test_receipt_fixtures() -> None:
-    seen: list[httpx.Request] = []
-    async with _fixture_client("receipt_delivered", seen) as client:
-        receipts = await ExpoPushChannel(client).read_receipts(["ticket-sample-1"])
+    seen: list[tuple[str, bytes]] = []
+    receipts = await ExpoPushChannel(_fixture_post("receipt_delivered", seen)).read_receipts(
+        ["ticket-sample-1"]
+    )
     assert receipts == [ExpoPushReceipt("ticket-sample-1", PushOutcome.DELIVERED)]
-    assert str(seen[0].url) == RECEIPT_ADDRESS
+    assert seen[0][0] == RECEIPT_ADDRESS
 
     seen.clear()
-    async with _fixture_client("receipt_gone", seen) as client:
-        receipts = await ExpoPushChannel(client).read_receipts(["ticket-sample-2"])
+    receipts = await ExpoPushChannel(_fixture_post("receipt_gone", seen)).read_receipts(
+        ["ticket-sample-2"]
+    )
     assert receipts == [ExpoPushReceipt("ticket-sample-2", PushOutcome.SUBSCRIPTION_GONE)]
 
     seen.clear()
-    async with _fixture_client("receipt_mixed", seen) as client:
-        receipts = await ExpoPushChannel(client).read_receipts(
-            ["ticket-sample-1", "ticket-sample-2"]
-        )
+    receipts = await ExpoPushChannel(_fixture_post("receipt_mixed", seen)).read_receipts(
+        ["ticket-sample-1", "ticket-sample-2"]
+    )
     assert receipts == [
         ExpoPushReceipt("ticket-sample-1", PushOutcome.DELIVERED),
         ExpoPushReceipt("ticket-sample-2", PushOutcome.SUBSCRIPTION_GONE),
@@ -168,6 +169,7 @@ async def test_receipt_fixtures() -> None:
 
     for fixture in ("receipt_pending", "receipt_malformed", "receipt_unavailable"):
         seen.clear()
-        async with _fixture_client(fixture, seen) as client:
-            receipts = await ExpoPushChannel(client).read_receipts(["ticket-sample-1"])
+        receipts = await ExpoPushChannel(_fixture_post(fixture, seen)).read_receipts(
+            ["ticket-sample-1"]
+        )
         assert receipts == [], fixture
