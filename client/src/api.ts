@@ -15,6 +15,7 @@ import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import { handleBotEditor } from './botEditorHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
+import { handleMemory } from './memoryHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
@@ -115,6 +116,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botLifecycle(action: string, args: Record<string, unknown>) {
             return handleBotLifecycle(scopedHttp(), action, args)
+        },
+        async botMemory(action: string, args: Record<string, unknown>) {
+            return handleMemory(scopedHttp(), action, args)
         },
         async spaceInstructions(action: string) {
             return handleSpaceInstructions(scopedHttp(), action)
