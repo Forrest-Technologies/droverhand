@@ -149,7 +149,10 @@ _PATH = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # machine: the home volume, the profile's tmpfs folders, and the cgroup files Docker shows a
 # container on cgroup v2, written from the limits the adapter asked for. The limits are shown, not
 # enforced: the suite checks what the adapter asks the engine for.
+# /home is a fresh tmpfs first, so the home volume needs no /home/user on this machine.
 _INIT = """set -e
+mount -t tmpfs -o mode=755 tmpfs /home
+mkdir /home/user
 mount --bind "$1" /home/user
 mount -t tmpfs -o size=16m,mode=1777 tmpfs /run
 mount -t tmpfs tmpfs /sys/fs/cgroup
