@@ -17,6 +17,7 @@ const marks = {
     tools: 'Projects',
     rules: 'File',
     routines: 'Refresh',
+    sandbox: 'Controls',
     team: 'Crew',
 } as const
 
@@ -26,7 +27,7 @@ type Props = {
     name: string
     handle: string
     summaries: Summaries
-    automation: boolean
+    hasDefinition: boolean
     selected?: Section
     select: (section?: Section) => void
     back: () => void
@@ -42,7 +43,7 @@ export default function BotProfile({
     name,
     handle,
     summaries,
-    automation,
+    hasDefinition,
     selected,
     select,
     back,
@@ -58,7 +59,9 @@ export default function BotProfile({
     const split = width / fontScale >= 576
     const active = selected ?? (split ? 'instructions' : undefined)
     const detail = !split && !!selected
-    const matches = findSections(query, summaries).filter(key => automation || (key !== 'rules' && key !== 'routines'))
+    const matches = findSections(query, summaries).filter(
+        (key) => hasDefinition || (key !== 'rules' && key !== 'routines' && key !== 'sandbox'),
+    )
     const destination = useRef<React.ComponentRef<typeof View>>(null)
     const origin = useRef<React.ComponentRef<typeof View>>(null)
     function go(key?: Section) {

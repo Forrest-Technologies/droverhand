@@ -35,13 +35,14 @@ export function tuneModel(
     model: string,
     tuning: Tuning,
     context: ModelContext,
+    desktop = saved.sandboxSettings.desktop,
 ) {
     const { screenReader, ...settings } = tuning
     const draft = previewDefinition(saved, {
         modelConnectionId: connection,
         model,
         modelSettings: settings,
-        sandboxSettings: screenReader === undefined ? undefined : { screenReader },
+        sandboxSettings: screenReader === undefined ? { desktop } : { desktop, screenReader },
     })
     const switching = connection !== saved.modelConnectionId || model.trim() !== saved.model
     const before = draft.modelSettings

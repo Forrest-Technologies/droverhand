@@ -8,8 +8,8 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 40 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
-| `preserved` | 15 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
+| `editable` | 44 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `preserved` | 11 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
 | `missing` | 19 | The full job is absent. A partial screen can expose a subset, such as reading incoming-call policy. |
 | **Total** | **74** | Every inventory ID is classified once. |
@@ -19,9 +19,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 47 |
+| Current React screen present (`yes` or `partial`) | 50 |
 | All required TypeScript actions registered | 58 |
-| Reachable on a live `createApiTransport` host | 40 |
+| Reachable on a live `createApiTransport` host | 44 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -83,13 +83,13 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `routines.crud_and_run_once` | editable | partial | yes | yes | Create time schedules off, check cron and zone, edit owned prompts and schedules, confirm run once and removal. Existing incoming routines retain their trigger and setup. |
 | `routines.call_secret_and_options` | missing | partial | yes | no | Checks whether incoming calls are allowed when a call routine is selected. No setup or secret rotation. |
 | `routines.call_advanced_api_only` | missing | no | no | no | Server call-auth/filter/delivery routes remain. |
-| `sandbox.policy_and_sharing` | preserved | partial | yes | no | Team prints `sandboxPolicy`. Sharing is not shown. Policy is sent as `null` unless edited. |
-| `sandbox.network_and_hosts` | preserved | no | yes | no | Unchanged `sandboxSettings` stay `null`. |
-| `sandbox.idle_timeout_minutes` | preserved | no | yes | no | Same sandbox merge. |
-| `sandbox.desktop` | preserved | no | yes | no | Same sandbox merge. |
-| `sandbox.staged_tool_grants` | editable | yes | yes | yes | Team stages individual sandbox and desktop tools within the ceiling. The definition saves first. Recovery retries remaining grants only. |
+| `sandbox.policy_and_sharing` | editable | yes | yes | yes | Sandbox shows the space default or limit. Sharing by name excludes the current bot and supports multiple choices. |
+| `sandbox.network_and_hosts` | editable | yes | yes | yes | Provider and space limits narrow the choices. Named hosts are validated and deduplicated. A retired network stays visible for downgrade. |
+| `sandbox.idle_timeout_minutes` | editable | yes | yes | yes | Blank uses the server default. The draft checks whole minutes against the server maximum. |
+| `sandbox.desktop` | editable | yes | yes | yes | The desktop switch warns about file loss. Turning it off clears pending screen grants. |
+| `sandbox.staged_tool_grants` | editable | yes | yes | yes | Sandbox stages individual sandbox and desktop tools within the ceiling. The definition saves first. Recovery retries remaining grants only. |
 | `sandbox.size_cpu_memory` | preserved | no | yes | no | Merge keeps `size`, `cpu`, `memoryMb`. |
-| `sandbox.status_and_git_links` | missing | partial | yes | no | Team reads status and a Git access summary with the sandbox options. No continuously updated status or links. |
+| `sandbox.status_and_git_links` | missing | partial | yes | no | Sandbox reads status and a Git access summary with the sandbox options. No continuously updated status or links. |
 | `team.build_limits` | preserved | no | yes | no | `buildLimits` sent as `null` unless edited. |
 | `limits.run_limits` | preserved | no | yes | no | `runLimits` sent as `null` unless edited. |
 | `limits.max_judged_checks` | preserved | no | yes | no | Copied when `runLimits` is sent. |
@@ -119,7 +119,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 - Tool groups and bulk grants remain open. Definition review starts in Tool permissions. Connections has no comparison view.
 - The model default action copies the current choice. Fallback-chain editing, space defaults administration and first-bot onboarding remain open.
 - Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
-- Sandbox policy, sharing, network, size, console, compaction and run or build limits still lack editors.
+- Sandbox sizing, console access, compaction and run or build limits still lack editors.
 
 ## 5. Evidence from the sample
 
@@ -134,6 +134,12 @@ On iPhone Duo the offline simulator host opened the split editor. A touch round 
 The editor helps a person choose what a bot checks or when it works and review the effect before saving. The original Rules list stopped at status changes. Routines displayed raw cron. [The automation interaction check](tests/fixtures/check-automation.mjs) opens Crew with the labeled observatory sample. It checks inherited restrictions, sentence availability, an unsaved trial and replacement trial, failed writes, draft retention on Back and section changes, empty lists, cron refusal, time-zone fallback, non-owner restrictions, schedule creation off, editing, run-once confirmation and removal. The request fixture simulates the responses. No model evaluated a real sample and no run started.
 
 The follow-up Chromium review used touch and keyboard at 360 and 1280 px in Daybreak and Front Office, dark and light. It included long prompts, empty lists, loading and failed saves. The split index stayed beside the desktop form. On the phone, expanding the prompt keeps the full text available without pushing actions below a long prompt by default. Device evidence above applies only to the earlier review.
+
+### Sandbox follow-up
+
+A person can decide who shares the bot’s sandbox and what it can reach before saving the profile. The Team view previously mixed a read-only policy with grants and lifecycle actions. Sandbox now has a searchable section and shares the draft with Model. [The sandbox interaction check](tests/fixtures/check-sandbox.mjs) covers named sharing, policy changes, invalid hosts and minutes, inherited limits, retired choices, discard, failed saves and retrying pending grants. [Offline action tests](tests/bot-sandbox.test.mjs) check that a reader change or reset survives the same write as network settings and custom sizing.
+
+The follow-up started at `f23187036`. Chromium used the labeled observatory sample with keyboard and touch at 360 and 1280 px in dark and light. Save and retry remained reachable with long host names. The sample also exercised loading, missing providers and failed loads. Earlier simulator results do not cover these controls.
 
 ## 6. Verification limits
 
@@ -152,14 +158,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 40,
-    "preserved": 15,
+    "editable": 44,
+    "preserved": 11,
     "pilot_only": 0,
     "missing": 19,
     "serverPresent": 74,
-    "screenPresent": 47,
+    "screenPresent": 50,
     "tsComplete": 58,
-    "liveReachable": 40
+    "liveReachable": 44
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -207,10 +213,10 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"routines.crud_and_run_once","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine","checkRoutine","timeZones","myRoutines","routineOptions"]},
     {"id":"routines.call_secret_and_options","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["routineOptions","replaceRoutineSecret"]},
     {"id":"routines.call_advanced_api_only","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"sandbox.policy_and_sharing","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition"]},
-    {"id":"sandbox.network_and_hosts","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"sandbox.idle_timeout_minutes","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"sandbox.desktop","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
+    {"id":"sandbox.policy_and_sharing","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","sandbox","saveSandbox"]},
+    {"id":"sandbox.network_and_hosts","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","sandbox","saveSandbox"]},
+    {"id":"sandbox.idle_timeout_minutes","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","sandbox","saveSandbox"]},
+    {"id":"sandbox.desktop","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","sandbox","saveSandbox"]},
     {"id":"sandbox.staged_tool_grants","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["sandbox","saveSandbox","retrySandboxGrants"]},
     {"id":"sandbox.size_cpu_memory","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"sandbox.status_and_git_links","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["sandbox"]},

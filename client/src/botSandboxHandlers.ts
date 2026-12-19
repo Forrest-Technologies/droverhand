@@ -118,6 +118,10 @@ export async function handleBotSandbox(http: ScopedHttp, action: string, args: R
 function mergeEdits(saved: BotDefinition, args: Record<string, unknown>): DefinitionEdits {
     const sandbox = sandboxEditsFromAction(args, saved)
     const rest = editsFromAction(args)
+    // The Model section can change the reader in the same draft as the sandbox settings.
+    if (sandbox.sandboxSettings && rest.sandboxSettings && 'screenReader' in rest.sandboxSettings) {
+        sandbox.sandboxSettings.screenReader = rest.sandboxSettings.screenReader
+    }
     return { ...rest, ...sandbox }
 }
 

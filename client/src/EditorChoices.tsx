@@ -51,13 +51,14 @@ export function Choices({
 }: {
     title: string
     items: Option[]
-    value: string
+    value: string | string[]
     choose: (value: string) => void
     disabled: boolean
 }) {
     const c = useTheme()
     const [query, search] = useState('')
     const [page, move] = useState(0)
+    const selected = (id: string) => Array.isArray(value) ? value.includes(id) : value === id
     const matches = items.filter((item) =>
         [item.label, item.detail].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
     )
@@ -85,7 +86,7 @@ export function Choices({
                         key={item.value}
                         title={[title, item.label, item.detail].filter(Boolean).join(', ')}
                         style={[s.row, { justifyContent: 'flex-start' }]}
-                        active={value === item.value}
+                        active={selected(item.value)}
                         disabled={disabled}
                         press={() => choose(item.value)}
                     >
@@ -97,7 +98,7 @@ export function Choices({
                                 </T>
                             )}
                         </View>
-                        {value === item.value && (
+                        {selected(item.value) && (
                             <T kind="sub" color={c.live}>
                                 Selected
                             </T>
