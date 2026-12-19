@@ -20,9 +20,15 @@ from drover.rules.types import Rule, RuleCondition, RuleSubject
 from drover.worker.ledger import Claim
 
 
+@pytest.mark.parametrize("cleared", [False, True])
 async def test_concurrent_run_checks_share_a_durable_budget(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    cleared: bool,
 ) -> None:
+    """ToolCallRepository.ListLatestFinishedCalls: every finished call of the run is evidence,
+    a call a rule check cleared (ToolCall.ClearedAt) as any other."""
     seed = await _seed(database)
     await database.execute(
         """INSERT INTO decision_connections (id,space_id,kind,model,status,input_price_per_million)
@@ -82,9 +88,10 @@ async def test_concurrent_run_checks_share_a_durable_budget(
         ],
     )
     await database.execute(
-        """UPDATE tool_calls SET status='completed',finished_at=now(),result='{"ok":true}'
-                            WHERE id=$1""",
+        """UPDATE tool_calls SET status='completed',finished_at=now(),result='{"ok":true}',
+             cleared_at=CASE WHEN $2 THEN now() END WHERE id=$1""",
         seed.call,
+        cleared,
     )
     calls = 0
 

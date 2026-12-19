@@ -133,6 +133,32 @@ class Grant:
 PREVIEW_LENGTH = 500
 _CARD_MODEL_NAME = "conversation_show"
 
+# RunExecutor.LoadRun: the answers an execution hands over. ReadLastApprovalRequests: the
+# approval requests the run last went to wait on, those between its last two run.waiting events,
+# in the order they were asked. ListAnsweredCalls: one whose call has a result in the conversation
+# is done, and answering it again would put a second result after later messages. ToAnswers: a
+# row a person has not answered yet gives none, a denied one a no, any other a yes. The session
+# that holds the requests is saved again only when the run next stops, with its run.waiting in
+# the same transaction, so an execution that takes over after a crash hands the same answers over.
+# A call's id is derived from its run (ToolCallIds.For), so its result is a message of this run:
+# reading the run's messages, not the whole conversation's, finds the same results.
+_ANSWERS = """
+WITH e AS MATERIALIZED (
+  SELECT seq,type,data->>'toolCallId' AS call FROM run_events
+  WHERE run_id=$1 AND type IN ('tool.approval_requested','run.waiting')),
+waits AS (SELECT seq FROM e WHERE type='run.waiting' ORDER BY seq DESC LIMIT 2),
+asked AS (
+  SELECT seq,call::uuid AS id FROM e WHERE type='tool.approval_requested'
+    AND seq<(SELECT max(seq) FROM waits)
+    AND seq>coalesce((SELECT min(seq) FROM waits HAVING count(*)=2),0))
+SELECT c.approval_request_id,c.status FROM asked a JOIN tool_calls c ON c.id=a.id
+WHERE c.run_id=$1 AND c.approval_request_id IS NOT NULL
+  AND c.status NOT IN ('pending_approval','claimed')
+  AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=$2 AND m.run_id=$1
+    AND m.role='tool' AND m.position IS NOT NULL AND m.parts @> jsonb_build_array(
+      jsonb_build_object('type','tool_result','tool_call_id',a.id::text)))
+ORDER BY a.seq"""
+
 
 def preview(value: JsonValue, secrets: Sequence[str], model_name: str | None = None) -> str:
     """RunSession.Preview: a string as it is, anything else as its JSON as System.Text.Json
@@ -213,8 +239,8 @@ class Governor:
         self.refused_arguments: dict[str, Mapping[str, JsonValue]] = {}
         # Model call ids of cut-off calls this execution runs again (resume_reads).
         self.again: set[str] = set()
-        # Held calls a rule check let go on with no person (ToolCallLedger.Clear): their rows say so
-        # once they finish, as running calls are read by whether a person's approval was used up.
+        # Held calls a rule check let go on with no person (ToolCallLedger.Clear): their rows carry
+        # cleared_at from the clear on, and they never count as a person's approval.
         self.cleared: set[UUID] = set()
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
@@ -379,13 +405,7 @@ class Governor:
         async with self.claim.begin(self.pool) as work:
             grants = await self.grants(work)
             self.offered = grants
-            decisions = await work.connection.fetch(
-                """SELECT approval_request_id,status FROM tool_calls WHERE run_id=$1
-                   AND approval_request_id IS NOT NULL AND (status IN ('approved','denied')
-                       OR (status='completed' AND tool_name='computer.ask_secret'))
-                   AND cleared_at IS NULL ORDER BY id""",
-                self.claim.run,
-            )
+            decisions = await work.connection.fetch(_ANSWERS, self.claim.run, self.claim.thread)
             tools = [
                 ToolDefinition(
                     str(g.id),
@@ -400,7 +420,7 @@ class Governor:
                 for g in grants.values()
             ]
             return tools, [
-                ApprovalResponse(r["approval_request_id"], r["status"] in {"approved", "completed"})
+                ApprovalResponse(r["approval_request_id"], r["status"] != "denied")
                 for r in decisions
             ]
 
@@ -618,7 +638,11 @@ class Governor:
         approval: str | None,
         via: str | None = None,
         value: object = None,
+        *,
+        cleared: bool = False,
     ) -> asyncpg.Record:
+        """The call's row. ``cleared``: a rule check let a held call go on with no person, and
+        the row records when (ToolCallLedger.Clear), before the call starts."""
         c = self.claim
         if (
             not 0 < len(call) <= 200
@@ -632,8 +656,10 @@ class Governor:
         await self._say_asked(work)
         row = await work.connection.fetchrow(
             """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
-               arguments,status,is_error,model_call_id,approval_request_id,tool_definition_hash)
-               VALUES($1,$2,$3,$4,$5,$6,$12,$7,$8,false,$9,$10,$11) RETURNING *""",
+               arguments,status,is_error,model_call_id,approval_request_id,tool_definition_hash,
+               cleared_at)
+               VALUES($1,$2,$3,$4,$5,$6,$12,$7,$8,false,$9,$10,$11,CASE WHEN $13 THEN now() END)
+               RETURNING *""",
             # ToolCallIds.For: derived from the run and the model's call id, so every part of the
             # run, and every execution of it, finds the same row.
             _tool_call_id(c.run, call),
@@ -648,6 +674,7 @@ class Governor:
             approval,
             grant.tool.definitionHash,
             grant.tool.name,
+            cleared,
         )
         if not row:
             raise RuntimeError("Tool request was not recorded")
@@ -780,8 +807,7 @@ class Governor:
                     and row["same_args"]
                     and row["tool_definition_hash"] == grant.tool.definitionHash
                     and row["tool_id"] == grant.id
-                    and row["decided_at"]
-                    and not row["cleared_at"]
+                    and row["decided_by_user_id"] is not None
                 ):
                     recorded = json.loads(row["result"])
                     return ToolOutcome(
@@ -793,7 +819,6 @@ class Governor:
                     and row["same_args"]
                     and row["tool_definition_hash"] == grant.tool.definitionHash
                     and row["tool_id"] == grant.id
-                    and not row["cleared_at"]
                 )
                 if not again and not (
                     request.approved
@@ -802,8 +827,7 @@ class Governor:
                     and row["same_args"]
                     and row["tool_definition_hash"] == grant.tool.definitionHash
                     and row["tool_id"] == grant.id
-                    and row["decided_at"]
-                    and not row["cleared_at"]
+                    and row["decided_by_user_id"] is not None
                 ):
                     return refused
             elif grant.effect == "allow" and (
@@ -811,7 +835,13 @@ class Governor:
                 or ((local or grant.later) and not (decision and decision.effect == "ask"))
             ):
                 row = await self._record(
-                    work, grant, request.call_id, args, None, value=dict(request.arguments)
+                    work,
+                    grant,
+                    request.call_id,
+                    args,
+                    None,
+                    value=dict(request.arguments),
+                    cleared=request.approved,
                 )
                 if request.approved:
                     self.cleared.add(row["id"])
@@ -1039,7 +1069,7 @@ class Governor:
                 rec = await db.fetchrow(
                     """SELECT tc.*,r.status AS child_status,r.bot_id,r.thread_id AS child_thread
                     FROM tool_calls tc JOIN runs r ON r.id=tc.child_run_id AND r.parent_run_id=tc.run_id
-                    WHERE tc.run_id=$1 AND tc.status='running' AND tc.cleared_at IS NULL
+                    WHERE tc.run_id=$1 AND tc.status='running'
                     ORDER BY tc.id LIMIT 1 FOR UPDATE OF tc,r""",
                     c.run,
                 )
@@ -1193,7 +1223,7 @@ class Governor:
             live = await RuleRuntime(self.policy).load(work, c.bot)
             if not await db.fetchval(
                 """SELECT true FROM tool_calls WHERE id=$1 AND run_id=$2
-                    AND status='running' AND cleared_at IS NULL FOR UPDATE""",
+                    AND status='running' FOR UPDATE""",
                 call,
                 c.run,
             ):
@@ -1263,13 +1293,11 @@ class Governor:
         duration = await db.fetchval(
             """UPDATE tool_calls SET status=CASE WHEN $3 THEN 'failed' ELSE 'completed' END,
             started_at=coalesce(started_at,now()),
-            finished_at=clock_timestamp(),result=$2,is_error=$3,
-            cleared_at=CASE WHEN $4 THEN coalesce(cleared_at,now()) ELSE cleared_at END
+            finished_at=clock_timestamp(),result=$2,is_error=$3
             WHERE id=$1 RETURNING (extract(epoch FROM finished_at-started_at)*1000)::bigint""",
             call,
             encoded,
             result.is_error,
-            call in self.cleared,
         )
         self.claim.calls.completed.add(request.call_id)
         await append(

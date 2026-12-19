@@ -285,9 +285,11 @@ class CallWork:
                 return CardOutcome(
                     GONE, _tool_error("This conversation is no longer available."), False
                 )
-            if earlier >= limit(self._policy, "MaxCardsPerReply"):
+            most = limit(self._policy, "MaxCardsPerReply")
+            if earlier >= most:
+                # ConversationCards.Write, which VoiceService runs for a call's cards too.
                 return CardOutcome(
-                    WRITTEN, _tool_error("The reply has reached the card limit."), False
+                    WRITTEN, _tool_error(f"A reply can show at most {most} cards."), False
                 )
             try:
                 shown = card(parsed, self._policy)

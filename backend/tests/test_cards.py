@@ -263,7 +263,8 @@ async def test_cards_per_reply_limit_and_no_limit(
     )
 
     assert not first.is_error
-    assert refused.is_error
+    # ConversationCards.Write: the reference's sentence, with the limit in force.
+    assert refused == ToolOutcome({"error": "A reply can show at most 1 cards."}, True)
     assert not unbounded.is_error
 
 

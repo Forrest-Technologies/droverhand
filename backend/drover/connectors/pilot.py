@@ -626,7 +626,7 @@ class LocalPilot:
                   AND sight.name='local.look' AND sight.state='available'
                  JOIN effective_grants(r.bot_id) own ON own.tool_id=sight.id
                 WHERE tc.id=$1 AND tc.run_id=$2 AND tc.tool_name='local.pilot'
-                  AND tc.status='running' AND tc.cleared_at IS NULL
+                  AND tc.status='running'
                   AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
                   AND h.audience_user_id=$8
                   AND r.status='running' AND r.cancel_requested_at IS NULL
@@ -842,7 +842,7 @@ class _DatabaseAuthority:
                        JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
                        JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
                       WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
-                        AND tc.cleared_at IS NULL AND r.status='running'
+                        AND r.status='running'
                         AND r.cancel_requested_at IS NULL AND r.lease_owner=$3 AND r.attempt=$4
                         AND r.lease_expires_at>clock_timestamp()
                         AND root.status='running' AND root.cancel_requested_at IS NULL
@@ -1358,7 +1358,7 @@ async def _authority_effect(work: TenantWork, context: PilotContext, tool: str) 
                   AND sight.name='local.look' AND sight.state='available'
                  JOIN effective_grants(r.bot_id) own ON own.tool_id=sight.id
             WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
-              AND tc.cleared_at IS NULL AND tc.tool_name='local.pilot'
+              AND tc.tool_name='local.pilot'
               AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
               AND r.status='running' AND r.cancel_requested_at IS NULL
               AND r.lease_owner=$6 AND r.attempt=$7

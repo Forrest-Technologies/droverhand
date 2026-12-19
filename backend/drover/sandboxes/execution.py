@@ -121,7 +121,7 @@ class GovernedSandbox:
         row = await work.connection.fetchrow(
             """SELECT t.name,t.definition_hash,t.sensitivity,t.state,t.reviewed_definition,
                       g.effect,r.tainted,r.requires_call_approval,tc.status AS call_status,
-                      tc.approval_request_id,tc.decided_at,tc.cleared_at,
+                      tc.approval_request_id,tc.decided_at,tc.decided_by_user_id,
                       b.sandbox_policy,b.sandbox_settings,
                       (h.audience_user_id='00000000-0000-0000-0000-000000000000'::uuid
                        OR (s.kind='personal' AND
@@ -407,12 +407,14 @@ class GovernedSandbox:
 
 
 def _authorized(row: dict[str, object], stamp: SandboxCallStamp, tool: Builtin) -> bool:
+    # ToolCallLedger.WasApprovedByAPerson: a person decided the call, and not with a no. A call a
+    # rule check cleared has no person's decision, so it never counts here.
     approved = (
         stamp.approved
         and row["call_status"] == "approved"
         and row["approval_request_id"] is not None
         and row["decided_at"] is not None
-        and row["cleared_at"] is None
+        and row["decided_by_user_id"] is not None
     )
     approval_needed = (
         row["effect"] == "ask"

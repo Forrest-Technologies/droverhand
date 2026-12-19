@@ -172,7 +172,7 @@ class Devices:
                 if registered and info["enabled"] and kind == "approval.waiting":
                     calls = await db.fetch(
                         """SELECT c.id,c.tool_name,coalesce(t.title,c.tool_name) AS title FROM tool_calls c
-                        JOIN tools t ON t.id=c.tool_id WHERE c.thread_id=$1 AND c.status='pending_approval' AND c.cleared_at IS NULL LIMIT 2""",
+                        JOIN tools t ON t.id=c.tool_id WHERE c.thread_id=$1 AND c.status='pending_approval' LIMIT 2""",
                         thread,
                     )
                     if len(calls) == 1 and calls[0]["tool_name"].replace(".", "_") not in {

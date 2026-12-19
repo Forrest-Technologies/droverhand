@@ -617,13 +617,9 @@ class Runner:
             if row["cancel_requested_at"]:
                 status, reason = "cancelled", "cancelled_by_user"
             elif checkpoint and status in {"waiting", "completed"}:
+                # The run.waiting written below, in this transaction, closes the answers the
+                # next execution hands over (RunExecutor.ReadLastApprovalRequests).
                 await checkpoint.publish(work)
-                await work.connection.execute(
-                    """UPDATE tool_calls SET cleared_at=now()
-                    WHERE run_id=$1 AND approval_request_id IS NOT NULL AND cleared_at IS NULL
-                    AND status IN ('denied','completed','failed')""",
-                    claim.run,
-                )
             if status == "waiting" and await work.connection.fetchval(
                 """SELECT true FROM tool_calls
                 WHERE run_id=$1 AND status='pending_approval'

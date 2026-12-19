@@ -468,12 +468,16 @@ async def test_secret_hold_binds_live_sandbox_and_blocks_other_screen_calls(
     assert saved["secret_origin"] == "sandbox"  # noqa: S105
 
 
+@pytest.mark.parametrize("cleared", [False, True])
 async def test_sandbox_publication_stays_private_until_governed_attachment(
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    cleared: bool,
 ) -> None:
+    """A running call publishes its file whether a person approved it or a rule check cleared it
+    (ToolCall.ClearedAt): the publication reads that the call is running, nothing more."""
     monkeypatch.setenv("Files__Root", str(tmp_path))
     monkeypatch.setenv("Sandbox__Available", "true")
     provider = ScriptedProvider()
@@ -492,11 +496,13 @@ async def test_sandbox_publication_stays_private_until_governed_attachment(
     )
     await database.execute(
         """UPDATE tool_calls SET tool_id=$2,tool_name=$3,tool_definition_hash=$4,
-           arguments='{"path":"report.txt"}'::jsonb WHERE id=$1""",
+           arguments='{"path":"report.txt"}'::jsonb,cleared_at=CASE WHEN $5 THEN now() END
+           WHERE id=$1""",
         seed.call,
         tool,
         share.name,
         share.definitionHash,
+        cleared,
     )
     source = uuid4()
     await database.execute(

@@ -14,13 +14,16 @@ from drover.worker.ledger import Claim
 
 
 async def show(work: TenantWork, c: Claim, policy: Policy, args: dict[str, object]) -> ToolOutcome:
+    # ConversationCards.Write: every earlier card call of the run counts, across a pause for a
+    # person (RunContext.EarlierCallsOfSameTool). This call's own row is among those counted.
     count = await work.connection.fetchval(
         """SELECT count(*) FROM tool_calls WHERE run_id=$1 AND
-        tool_name IN ('conversation.show','conversation_show') AND cleared_at IS NULL""",
+        tool_name IN ('conversation.show','conversation_show')""",
         c.run,
     )
-    if count > limit(policy, "MaxCardsPerReply"):
-        return ToolOutcome({"error": "The reply has reached the card limit."}, True)
+    most = limit(policy, "MaxCardsPerReply")
+    if count > most:
+        return ToolOutcome({"error": f"A reply can show at most {most} cards."}, True)
     try:
         return ToolOutcome(card(args, policy))
     except (KeyError, ValueError, TypeError, OverflowError):
@@ -85,11 +88,16 @@ async def choose(work: TenantWork, c: Claim, args: dict[str, object]) -> ToolOut
 
 
 async def selected_quote(work: TenantWork, c: Claim) -> list[dict[str, object]]:
+    # RunExecutor.ApplyReplyQuote: the run's latest successful reply_to call whose result names a
+    # message (ListSuccessfulCalls, newest first; ConversationReply.SelectedMessage).
     row = await work.connection.fetchrow(
         """SELECT t.*,v.result->>'message_id' AS quoted FROM threads t JOIN LATERAL
         (SELECT result FROM tool_calls tc JOIN tools q ON q.id=tc.tool_id
         WHERE tc.thread_id=t.id AND tc.run_id=$1 AND q.source_kind='builtin' AND q.name='conversation.reply_to'
-        AND tc.status='completed' AND NOT tc.is_error AND tc.cleared_at IS NULL ORDER BY tc.finished_at DESC LIMIT 1) v ON true
+        AND tc.status='completed' AND NOT tc.is_error
+        AND jsonb_typeof(tc.result->'message_id')='string'
+        AND tc.result->>'message_id' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+        ORDER BY tc.finished_at DESC,tc.id DESC LIMIT 1) v ON true
         WHERE t.id=$2""",
         c.run,
         c.thread,

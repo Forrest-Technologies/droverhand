@@ -66,7 +66,7 @@ class PushQueue:
                 return set()
             if kind == "approval.waiting":
                 calls = await db.fetch(
-                    """SELECT tool_name FROM tool_calls WHERE thread_id=$1 AND status='pending_approval' AND cleared_at IS NULL""",
+                    """SELECT tool_name FROM tool_calls WHERE thread_id=$1 AND status='pending_approval'""",
                     c.thread,
                 )
                 if not calls:

@@ -162,7 +162,7 @@ class CellularRelayServer:
                       JOIN threads h ON h.id=r.thread_id AND h.bot_id=$3
                       JOIN effective_grants($3) g ON g.tool_id=tc.tool_id
                      WHERE tc.id=$1 AND tc.run_id=$2 AND tc.tool_name=ANY($4::text[])
-                       AND tc.status='running' AND tc.cleared_at IS NULL
+                       AND tc.status='running'
                        AND r.principal_user_id=$5 AND r.cancel_requested_at IS NULL
                        AND r.status='running' AND r.lease_owner=$8 AND r.attempt=$9
                        AND r.lease_expires_at>clock_timestamp()

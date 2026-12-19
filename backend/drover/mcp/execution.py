@@ -95,7 +95,7 @@ class GovernedMcp:
                       t.annotations,c.id AS connection_id,c.url,c.auth_kind,c.credential_scope,
                       c.status,c.trust,c.protocol_mode,c.transport,c.oauth,
                       g.effect,r.tainted,r.requires_call_approval,tc.status AS call_status,
-                      tc.approval_request_id,tc.decided_at,tc.cleared_at,s.settings,
+                      tc.approval_request_id,tc.decided_at,tc.decided_by_user_id,s.settings,
                       NOT EXISTS (
                         SELECT 1 FROM tool_grants review
                         JOIN bot_ancestors ancestor ON ancestor.ancestor_bot_id=review.bot_id
@@ -325,7 +325,7 @@ def _authorized(row: object, stamp: McpCallStamp) -> bool:
         and item["call_status"] == "approved"
         and item["approval_request_id"] is not None
         and item["decided_at"] is not None
-        and item["cleared_at"] is None
+        and item["decided_by_user_id"] is not None
     )
     approval_needed = (
         item["effect"] == "ask"
