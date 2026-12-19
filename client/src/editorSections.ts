@@ -11,8 +11,8 @@ export const sections = {
     behavior: ['Memory and initiative', 'personal notes requests other bots suggest rules behavior'],
     approvals: ['Approvals', 'ask writes risky actions follow space policy'],
     tools: ['Tool permissions', 'grants access'],
-    rules: ['Rules', 'inherited checks enable disable locked'],
-    routines: ['Routines', 'schedule automation trigger pause'],
+    rules: ['Rules', 'inherited checks enable disable locked trial try sentence conditions block redact'],
+    routines: ['Routines', 'schedule automation trigger pause daily review weekdays cron time zone run once'],
     team: ['Team and availability', 'reports to parent sandbox policy desktop screen access pause resume duplicate copy remove delete'],
 } as const
 
