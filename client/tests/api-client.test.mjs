@@ -1,3 +1,4 @@
+import { botRuleActions } from '../src/botRulesHandlers.ts'
 import { botVoiceActions } from '../src/botVoiceHandlers.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
