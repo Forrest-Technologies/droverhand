@@ -23,5 +23,8 @@
     "bundle:apple": "node bundle.cjs ios --entry index.apple.js --apple-host --out dist/apple.jsbundle",
     "bundle:rollback": "node bundle.cjs ios --entry index.js --out dist/rollback.jsbundle",
     "check": "npm run typecheck && npm test && npm run bundle -- ios && npm run bundle -- android && npm run bundle:apple && npm run bundle:rollback"
+  },
+  "overrides": {
+    "graceful-fs": "4.2.11"
   }
 }
