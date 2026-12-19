@@ -1,5 +1,6 @@
 import BotAutomation from './BotAutomation'
-import SandboxAccess from './SandboxAccess'
+import SandboxAccess, { type Sandbox } from './SandboxAccess'
+import { policies, sandboxDraft, type SandboxFields } from './sandboxDraft'
 import { type StagedGrants, SandboxGrantError } from './botSandbox'
 import { useOptions } from './EditorChoices'
 import ModelEditor, { type Tuning } from './ModelEditor'
@@ -358,6 +359,7 @@ function Profile({
                 : 'behavior'
             : undefined,
     )
+    const [sandboxFields, editSandbox] = useState<SandboxFields>({})
     const [staged, stage] = useState<StagedGrants>({})
     const [pending, recover] = useState<StagedGrants>()
     const hasGrants = !!Object.keys(staged).length
@@ -442,6 +444,18 @@ function Profile({
     }, [attempt])
     const limitEdit = modelLimits(original ?? {}, editedLimits)
     const baseline = original?.saved
+    const sandboxOptions = useOptions<Sandbox>(
+        request,
+        'sandbox',
+        baseline && (section === 'sandbox' || hasGrants || Object.keys(sandboxFields).length)
+            ? { bot: baseline.id }
+            : null,
+    )
+    const sandboxLocks = sandboxOptions.data?.locks ?? original?.locks
+    const sandbox = useMemo(
+        () => baseline && sandboxDraft(baseline, sandboxFields, sandboxOptions.data?.options, sandboxLocks),
+        [baseline, sandboxFields, sandboxOptions.data, sandboxLocks],
+    )
     const calls = baseline && callEdits(baseline, slots, editedFace ? face : undefined)
     const modelChanged =
         !!baseline &&
@@ -459,8 +473,9 @@ function Profile({
             ? { connection }
             : null,
     )
-    const context = { ...modelOptions.data, locks: original?.locks }
-    const tuned = baseline && tuneModel(baseline, connection, model, tuning, context)
+    const context = { ...modelOptions.data, locks: sandboxLocks }
+    const hasDesktop = sandbox?.policy !== 'none' && sandbox?.desktop
+    const tuned = baseline && tuneModel(baseline, connection, model, tuning, context, hasDesktop)
     const maximum = tuned?.projection.capabilities?.maxOutputSize
     const tokens = Number(editedLimits.maxOutputTokens ?? original?.maxOutputTokens)
     const limitsProblem =
@@ -471,6 +486,7 @@ function Profile({
     const change = original
         ? {
               ...identity.patch,
+              ...sandbox?.action,
               ...calls?.edits,
               ...tuned?.edits,
               ...limitEdit.patch,
@@ -492,6 +508,7 @@ function Profile({
           !identity.invalid &&
           !limitsProblem &&
           !callProblem &&
+          !sandbox?.problem &&
           !(modelChanged && modelOptions.loading) &&
           (move
               ? parent !== (original.parentBotId ?? '')
@@ -504,7 +521,7 @@ function Profile({
     const dirty = move
         ? parent !== (original?.parentBotId ?? bot?.parentBotId ?? '')
         : bot
-          ? hasGrants || !!limitsProblem || !!callProblem || Object.keys(change).length > 0
+          ? hasGrants || !!sandbox?.problem || !!limitsProblem || !!callProblem || Object.keys(change).length > 0
           : !!(
                 name ||
                 instructions ||
@@ -578,7 +595,7 @@ function Profile({
                 })
             else if (move) await request('moveBot', { bot: bot.id, parent: parent || null })
             else
-                await request(hasGrants ? 'saveSandbox' : 'updateBot', {
+                await request(hasGrants || sandbox?.action ? 'saveSandbox' : 'updateBot', {
                     ...(hasGrants && { stagedGrants: staged }),
                     bot: bot.id,
                     saved: original?.saved,
@@ -902,7 +919,9 @@ function Profile({
                         ? 'voice'
                         : limitsProblem
                           ? 'limits'
-                          : undefined
+                          : sandbox?.problem
+                            ? 'sandbox'
+                            : undefined
         const defaults =
             (editedLimits.temperature ?? original.temperature ?? '') === '' &&
             (editedLimits.maxOutputTokens ?? original.maxOutputTokens ?? '') === ''
@@ -1246,30 +1265,32 @@ function Profile({
                     return (
                         <>
                             <T>Save or clear the pending sandbox grants before changing tool access.</T>
-                            <Button title="Review pending grants" press={() => select('team')} />
+                            <Button title="Review pending grants" press={() => select('sandbox')} />
                         </>
                     )
+                case 'sandbox':
+                    return baseline && sandbox && sandboxOptions.data ? (
+                        <SandboxAccess
+                            data={sandboxOptions.data}
+                            saved={baseline}
+                            bots={bots}
+                            locks={sandboxLocks}
+                            draft={sandbox}
+                            fields={sandboxFields}
+                            change={(edit) => {
+                                setError('')
+                                editSandbox((fields) => ({ ...fields, ...edit }))
+                            }}
+                            disabled={saving}
+                            staged={staged}
+                            stage={stage}
+                        />
+                    ) : sandboxOptions.notice
                 case 'team':
                     return (
                         <>
                             <T kind="name">{reports}</T>
-                            <T>Sandbox policy — {original.sandboxPolicy}</T>
-                            {hasGrants && (
-                                <Button
-                                    title="Clear pending grants"
-                                    disabled={saving}
-                                    press={() => stage({})}
-                                />
-                            )}
-                            {baseline && (
-                                <SandboxAccess
-                                    request={request}
-                                    bot={bot.id}
-                                    disabled={saving}
-                                    staged={staged}
-                                    stage={stage}
-                                />
-                            )}
+                            {!baseline && <T>Sandbox policy — {original.sandboxPolicy}</T>}
                             <T kind="name">Availability</T>
                             {['active', 'paused'].includes(original.status) && (
                                 <>
@@ -1349,7 +1370,7 @@ function Profile({
                     handle={handle || original.handle}
                     portrait={portrait}
                     surface={surface}
-                    automation={!!baseline}
+                    hasDefinition={!!baseline}
                     summaries={{
                         profile: description.trim() || 'Add a purpose',
                         instructions: instructions.trim() || 'Describe how to reply',
@@ -1380,10 +1401,10 @@ function Profile({
                         tools: 'Review access and grants',
                         rules: 'This bot and inherited rules',
                         routines: 'Schedules and incoming calls',
-                        team:
-                            (original.status === 'paused' ? 'Paused' : reports) +
-                            ', sandbox: ' +
-                            original.sandboxPolicy,
+                        sandbox: sandbox?.policy === 'named'
+                            ? 'Selected bots — ' + sandbox.shared.length
+                            : policies[sandbox?.policy ?? original.sandboxPolicy],
+                        team: original.status === 'paused' ? 'Paused' : reports,
                     }}
                     selected={section}
                     select={navigateSection}
@@ -1401,6 +1422,7 @@ function Profile({
                     }
                     notice={
                         problem ||
+                        (section === 'sandbox' && !!sandbox?.problem && <Problem text={sandbox.problem} />) ||
                         (hasGrants && (
                             <T center kind="sub">
                                 Pending sandbox grants — {Object.keys(staged).length}

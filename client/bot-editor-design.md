@@ -4,7 +4,7 @@ Help a person recognize their bot, find the setting they want, and save one draf
 
 In the shared pilot, Pause and Duplicate came before the instructions. On a short screen the model, permissions and inherited settings were out of sight. Crew now opens an illustrated profile with the bot’s purpose, searchable section summaries and a single Save action once there are edits. Choose the portrait to change identity. Search includes field names such as “temperature” even when the summary says “Model defaults”.
 
-On a narrow pane, Back from a section keeps the draft. Leaving the profile asks before discarding changes. When the pane has room for both columns, the index stays beside the selected fields. The pane measures its own width, including when the app’s navigation occupies part of a larger window. The draft includes model capabilities, both voice slots and the live avatar. Direct tool grants have their own Save action. Team stages new sandbox grants with the bot, then retries only unapplied grants if a write fails. Rule and routine changes require a clean draft and a separate confirmation.
+On a narrow pane, Back from a section keeps the draft. Leaving the profile asks before discarding changes. When the pane has room for both columns, the index stays beside the selected fields. The pane measures its own width, including when the app’s navigation occupies part of a larger window. The draft includes model capabilities, both voice slots and the live avatar. Direct tool grants have their own Save action. Sandbox stages new grants with the bot, then retries only unapplied grants if a write fails. Rule and routine changes require a clean draft and a separate confirmation.
 
 The illustrated replies are labeled examples. Choosing a style previews wording locally. **Add to instructions** appends the displayed sentence to the editable text. Saving uses the ordinary instructions field. Neither previewing nor adding a sentence changes a voice, a model, a permission or a person’s account preferences.
 
@@ -20,7 +20,7 @@ The first review found the profile easy to recognize but the Voice and Live avat
 | S4 | Look shows the draft picture, symbol or drawing. Live avatar chooses a face independently, keeping the still portrait visible. | Add generation and interactive cropping. Keep saved animations intact. |
 | S5 | Memory and initiative includes requests from bots. Team and availability identifies the manager. | Put compaction under Memory, build limits under Team and per-run ceilings under Run limits. Retain noneditable note and rule limits. |
 | S6 | Voice expands one slot at a time. Each slot offers the space default, connected models and named or supported custom voices. | Add real audio samples when playback is available. Keep dictation in space settings. |
-| S7 | Team and availability shows policy, available status and Git access. New tool grants are staged until Save. | Add sharing, network, desktop, size, idle limits and console access. |
+| S7 | Sandbox shows policy, sharing, network, idle timeout, desktop, available status and Git access. New tool grants are staged until Save. | Preserve custom sizing until size controls ship. Add console access. |
 | S8 | Rules shows inherited checks, local status and allowed space opt-outs. Suggest rules stays under Memory and initiative. | Add rule creation, editing, removal and trial. |
 | S9 | Routines reviews schedules and supports turning time schedules off or on. Incoming calls can be disabled. | Add authoring, run once, call setup and bot export. Keep import in Crew. |
 

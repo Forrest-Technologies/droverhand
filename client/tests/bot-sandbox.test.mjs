@@ -1,3 +1,4 @@
+import { sandboxChoices, sandboxDraft } from '../src/sandboxDraft.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -553,4 +554,65 @@ test('a grant changed elsewhere cannot be raised by retrying an older pending gr
         tool.toolId === ids.run ? { ...tool, grant: 'ask' } : tool) }))
     await assert.rejects(retrySandboxGrants(http, ids.bot, { [ids.run]: 'allow' }), /Tool access changed/)
     assert.deepEqual(http.calls.map(call => call.method), ['GET'])
+})
+
+test('sandbox draft keeps invalid input dirty and omits inactive or reverted fields', () => {
+    const bot = saved()
+    const fields = { sandboxPolicy: 'named', sandboxSharedWith: [ids.other], idleTimeoutMinutes: '1.5' }
+    assert.match(sandboxDraft(bot, fields, options()).problem, /whole number/)
+    const off = sandboxDraft(bot, { ...fields, sandboxPolicy: 'none' }, options())
+    assert.equal(off.problem, null)
+    assert.deepEqual(off.action, { sandboxPolicy: 'none' })
+    const reverted = sandboxDraft(bot, {
+        ...fields, sandboxPolicy: 'private', idleTimeoutMinutes: '', network: 'off', allowedHosts: 'bad/path',
+    }, options())
+    assert.equal(reverted.action, undefined)
+    assert.equal(reverted.problem, null)
+    const edited = sandboxDraft(bot, { ...fields, idleTimeoutMinutes: '15' }, options())
+    assert.deepEqual(edited.action, { ...fields, idleTimeoutMinutes: '15' })
+    const previouslyShared = saved({ sandboxPolicy: 'named', sandboxSharedWith: [ids.other] })
+    const removed = sandboxDraft(previouslyShared, { sandboxSharedWith: [] }, options())
+    assert.deepEqual(removed.action, { sandboxSharedWith: [] })
+})
+
+test('sandbox choices intersect server and provider capabilities with each space limit', () => {
+    const limits = locks({ sandboxChangeable: false, sandboxPolicy: 'subtree', sandboxNetwork: 'allowlist' })
+    assert.deepEqual(sandboxChoices(options(), limits), {
+        policies: ['none', 'private', 'subtree'], networks: ['off', 'allowlist'], desktop: false,
+    })
+    assert.deepEqual(sandboxChoices(options({ networks: ['off', 'open'] }), limits).networks, ['off'])
+    assert.deepEqual(sandboxChoices(options({ openNetwork: false })).networks, ['off', 'allowlist'])
+    assert.equal(sandboxChoices(options({ desktop: false }), locks({ sandboxDesktop: true })).desktop, false)
+    assert.deepEqual(sandboxChoices(options(), locks({ sandboxChangeable: false })).policies, ['none'])
+})
+
+test('one profile save combines a screen reader change or reset with sandbox edits and custom sizing', async () => {
+    const reader = { modelConnectionId: ids.connection, model: 'star-map' }
+    for (const screenReader of [reader, null]) {
+        const initial = detail({ sandboxSettings: {
+            ...detail().sandboxSettings, desktop: true, screenReader: screenReader ? null : reader,
+        } })
+        const http = client(({ method, path, body }) => {
+            if (path === optionsPath) return { status: 200, value: options() }
+            if (path === toolsPath) return { status: 200, value: [] }
+            assert.equal(path, definitionPath)
+            if (method === 'GET') return { status: 200, value: initial }
+            assert.equal(method, 'PUT')
+            assert.deepEqual(body.sandboxSettings, {
+                ...initial.sandboxSettings, network: 'allowlist', allowedHosts: ['api.sample.test'], screenReader,
+            })
+            assert.equal(body.sandboxPolicy, 'named')
+            assert.deepEqual(body.sandboxSharedWith, [ids.other])
+            return { status: 200, value: { ...initial, sandboxSettings: body.sandboxSettings } }
+        })
+        const bot = readBotDetail(initial)
+        const draft = sandboxDraft(bot, {
+            sandboxPolicy: 'named', sandboxSharedWith: [ids.other],
+            network: 'allowlist', allowedHosts: 'API.Sample.test',
+        }, options())
+        await handleBotSandbox(http, 'saveSandbox', {
+            bot: ids.bot, saved: bot, locks: locks(), screenReader, ...draft.action,
+        })
+        assert.equal(http.calls.filter((call) => call.method === 'PUT').length, 1)
+    }
 })

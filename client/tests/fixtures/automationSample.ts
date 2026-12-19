@@ -46,14 +46,14 @@ export function automationSample(bot: string, scenario: Scenario) {
                   effect: 'ask',
                   conditions: [{ kind: 'tool_kind', toolKinds: ['write'] }],
               },
-              ...(bot === '000001'
+              ...(bot === '22222222-2222-4222-8222-222222222221'
                   ? [
                         {
                             ...base,
                             id: next(),
                             allBots: false,
                             locked: false,
-                            botId: '000000',
+                            botId: '11111111-1111-4111-8111-111111111111',
                             name: 'Check club messages',
                             botName: 'Scout',
                         },

@@ -13,7 +13,8 @@ export const sections = {
     tools: ['Tool permissions', 'grants access'],
     rules: ['Rules', 'inherited checks enable disable locked trial try sentence conditions block redact'],
     routines: ['Routines', 'schedule automation trigger pause daily review weekdays cron time zone run once'],
-    team: ['Team and availability', 'reports to parent sandbox policy desktop screen access pause resume duplicate copy remove delete'],
+    sandbox: ['Sandbox', 'policy private team sharing chosen bots network allowed hosts allowlist internet idle timeout minutes desktop screen access'],
+    team: ['Team and availability', 'reports to parent pause resume duplicate copy remove delete'],
 } as const
 
 export type Section = keyof typeof sections

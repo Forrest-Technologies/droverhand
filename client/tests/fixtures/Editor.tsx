@@ -1,4 +1,5 @@
 import { automationSample, type Scenario } from './automationSample'
+import { sandboxEditsFromAction } from '../../src/botSandbox'
 import { SandboxGrantError } from '../../src/botSandboxHandlers'
 // Offline review entry. Only the review host imports this file.
 import React, { useRef, useState } from 'react'
@@ -37,7 +38,7 @@ const catalog = ['night-planner', 'star-map'].map((model, index) => ({
     },
 }))
 const scout = {
-    id: '000000',
+    id: '11111111-1111-4111-8111-111111111111',
     name: 'Scout',
     handle: 'scout',
     status: 'active',
@@ -55,7 +56,7 @@ const scout = {
     sandboxPolicy: 'private',
     modelSettings: { webSearch: 'off' },
     memorySettings: { enabled: true, compaction: 'summarization' },
-    sandboxSettings: { network: 'off', desktop: true, allowedHosts: [] },
+    sandboxSettings: { network: 'off', desktop: true, allowedHosts: [], size: 'custom', cpu: 3, memoryMb: 3072 },
     buildLimits: {},
     runLimits: {},
     depth: 0,
@@ -65,7 +66,7 @@ const crew = [
     scout,
     {
         ...scout,
-        id: '000001',
+        id: '22222222-2222-4222-8222-222222222221',
         name: 'Pip',
         handle: 'pip',
         parentBotId: scout.id,
@@ -76,7 +77,7 @@ const crew = [
     },
     {
         ...scout,
-        id: '000002',
+        id: '33333333-3333-4333-8333-333333333333',
         name: 'Fern',
         handle: 'fern',
         parentBotId: scout.id,
@@ -97,15 +98,20 @@ export default function Editor({
     failSave = false,
     empty = false,
     loading = false,
+    sandboxMode,
     ...scenario
 }: Scenario & {
     failLoad?: boolean
     failSave?: boolean
     loading?: boolean
+    sandboxMode?: 'limited' | 'unavailable' | 'loading' | 'failure' | 'retired' | 'screen'
 }) {
     const guard: Guard = useRef(null)
     const c = useTheme()
-    const [bots, setBots] = useState<Bot[]>(crew)
+    const [bots, setBots] = useState<Bot[]>(() => sandboxMode === 'retired'
+        ? crew.map(bot => ({ ...bot, sandboxSettings: { ...bot.sandboxSettings, network: 'open' } }))
+        : crew)
+    const sandboxError = useRef(sandboxMode === 'failure')
     const [other, show] = useState('')
     const loadError = useRef(failLoad),
         saveError = useRef(failSave)
@@ -192,10 +198,27 @@ export default function Editor({
                     limits: {},
                 } as T
             case 'sandbox':
+                if (sandboxMode === 'loading') return new Promise<T>(() => {})
+                if (sandboxError.current) {
+                    sandboxError.current = false
+                    throw new Error('Sample sandbox choices failed to load.')
+                }
                 return {
-                    options: { available: true, desktop: true },
-                    settingsShown: true,
-                    settings: { desktop: true },
+                    options: {
+                        available: sandboxMode !== 'unavailable',
+                        desktop: sandboxMode !== 'retired',
+                        networks: sandboxMode === 'retired' ? ['off', 'allowlist'] : ['off', 'allowlist', 'open'],
+                        openNetwork: sandboxMode !== 'retired',
+                        maxIdleMinutes: 60,
+                    },
+                    locks: {
+                        memoryChangeable: true,
+                        limitsChangeable: true,
+                        sandboxChangeable: sandboxMode !== 'limited',
+                        sandboxPolicy: 'private',
+                        sandboxNetwork: 'off',
+                        sandboxDesktop: false,
+                    },
                     status: { hasSandbox: true, state: 'paused' },
                     gitLine: 'Git — sample-observatory (read)',
                     tools: [
@@ -213,7 +236,7 @@ export default function Editor({
                             name: 'computer.click',
                             title: 'Click the screen',
                             grant: 'off',
-                            ceiling: 'off',
+                            ceiling: sandboxMode === 'screen' ? 'allow' : 'off',
                         },
                     ],
                 } as T
@@ -292,7 +315,17 @@ export default function Editor({
                     throw new Error('Sample save failed. Your draft is here. Try saving again.')
                 }
                 if (action === 'updateBot' || action === 'saveSandbox') {
-                    const draft = previewDefinition(readBotDetail(args.saved), editsFromAction(args))
+                    const saved = readBotDetail(args.saved)
+                    const edits = editsFromAction(args)
+                    const sandbox = sandboxEditsFromAction(args, saved)
+                    if (action !== 'saveSandbox' && Object.keys(sandbox).length) throw new Error('Expected saveSandbox.')
+                    const draft = previewDefinition(saved, {
+                        ...edits,
+                        ...sandbox,
+                        sandboxSettings: { ...sandbox.sandboxSettings, ...edits.sandboxSettings },
+                    })
+                    if (draft.sandboxSettings.cpu !== 3 || draft.sandboxSettings.memoryMb !== 3072)
+                        throw new Error('Lost the sample custom size.')
                     const next = {
                         ...draft,
                         parentBotId: draft.parentBotId ?? undefined,
@@ -301,7 +334,7 @@ export default function Editor({
                         liveFace: !!(draft.simliFaceId || draft.talkingAvatarId),
                     }
                     setBots(bots.map((item) => (item === bot ? next : item)))
-                    if (action === 'saveSandbox') {
+                    if (action === 'saveSandbox' && args.stagedGrants) {
                         if (JSON.stringify(args.stagedGrants) !== JSON.stringify({ run: 'ask' }))
                             throw new Error('Expected ask.')
                         throw new SandboxGrantError(
