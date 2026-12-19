@@ -2,15 +2,21 @@
 #import "Keychain.h"
 
 NSString *const DroverUpgradeProductionIdentity = @"ai.droverhand.client";
+NSString *const DroverUpgradeShippedIdentity = @"com.forresttechnologies.drover.client";
 NSString *const DroverUpgradeOriginKey = @"drover.native.origin";
 NSString *const DroverUpgradeLegacyPointerKey = @"drover.server";
 NSString *const DroverUpgradeRefreshPrefix = @"drover.native.refresh:";
+NSString *const DroverUpgradeMacDesktopKeychainService = @"Drover";
 
 @interface DroverUpgradeHostStore : NSObject <DroverUpgradeStore>
 @end
 
 static BOOL ProductionIdentity(NSString *identity) {
   return [identity isEqualToString:DroverUpgradeProductionIdentity];
+}
+
+static BOOL LegacyUpgradeAllowed(id<DroverUpgradeStore> store) {
+  return store.legacyUpgradeAllowed && ProductionIdentity(store.identity);
 }
 
 static NSString *_Nullable CanonicalLegacyOrigin(NSString *_Nullable pointer) {
@@ -49,14 +55,14 @@ static BOOL UsableRefresh(NSString *_Nullable value) {
 }
 
 static void ClearObsoletePointer(id<DroverUpgradeStore> store) {
-  if (!ProductionIdentity(store.identity)) return;
+  if (!LegacyUpgradeAllowed(store)) return;
   [store clearLegacyPointer];
 }
 
 @implementation DroverUpgradeSession
 
 + (nullable NSString *)originAfterReading:(nullable NSString *)modernOrigin store:(id<DroverUpgradeStore>)store {
-  if (!ProductionIdentity(store.identity)) return modernOrigin;
+  if (!LegacyUpgradeAllowed(store)) return modernOrigin;
   if (modernOrigin) {
     ClearObsoletePointer(store);
     return modernOrigin;
@@ -116,6 +122,14 @@ static void ClearObsoletePointer(id<DroverUpgradeStore> store) {
   return bundle.length ? bundle : @"";
 }
 
+- (BOOL)legacyUpgradeAllowed {
+#if TARGET_OS_MACCATALYST
+  return NO;
+#else
+  return YES;
+#endif
+}
+
 - (BOOL)secureStoreAvailable {
   NSDictionary *status = [DroverKeychain status];
   return [status[@"available"] boolValue] && ![status[@"sessionOnly"] boolValue];
@@ -144,11 +158,13 @@ static void ClearObsoletePointer(id<DroverUpgradeStore> store) {
 }
 
 - (nullable NSString *)legacyPointer {
+  if (!self.legacyUpgradeAllowed) return nil;
   id stored = [NSUserDefaults.standardUserDefaults objectForKey:DroverUpgradeLegacyPointerKey];
   return [stored isKindOfClass:NSString.class] ? stored : nil;
 }
 
 - (void)clearLegacyPointer {
+  if (!self.legacyUpgradeAllowed) return;
   [NSUserDefaults.standardUserDefaults removeObjectForKey:DroverUpgradeLegacyPointerKey];
 }
 
