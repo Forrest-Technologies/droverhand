@@ -1,8 +1,8 @@
 # Mobile preview license decisions
 
-For [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836), Brian and Steven can review each decision independently on [PR #1837](https://github.com/Forrest-Technologies/droverhand/pull/1837). DroverHand stays Apache-2.0. The existing package allowlist and distribution checks stay in force.
+For [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836), Brian and Steven can review each decision independently on [PR #1837](https://github.com/Forrest-Technologies/droverhand/pull/1837). DroverHand stays Apache-2.0. The [license policy](05-dependencies.md#license-policy-enforced) allows permissive licenses without approval. Only the decisions about other terms are left: B, C, D and E.
 
-This sheet records proposals, one reported maintainer agreement, and five pending npm reviews. Merging it grants no allowlist change, no implemented exception, no counsel clearance and no permission to distribute.
+This sheet records those proposals and one reported maintainer agreement. Merging it approves none of B, C or D. It gives no counsel clearance and no permission to distribute.
 
 ## Record the votes
 
@@ -10,26 +10,26 @@ Each maintainer can copy the decision IDs into a review and write **approve**, *
 
 | ID | Recommended decision | Recorded status |
 | --- | --- | --- |
-| A | Use [component review](05-dependencies.md#bundled-component-review) for additional permissive terms. Record MIT for fast_float where offered. Review Boost, LLVM exceptions, NCSA, Lucent, IJG and Zlib against the actual inputs. | Pending |
-| B | Permit only the [identified Android Public Suffix List](android-release-license-review.md#decision-1-keep-cookie-behavior-or-wait-for-a-replacement) after the separate policy amendment and source-access checks. | Reported targeted acceptance, 2026-12-19. Not in force. |
+| A | Permissive terms in bundled components: MIT for fast_float where offered, BSL-1.0 for Boost, the LLVM exception, NCSA, Lucent (dtoa), IJG and Zlib. | Settled by the [permissive rule](05-dependencies.md#permissive-licenses). No vote needed. Ship the notices. |
+| B | Permit only the [identified Android Public Suffix List](android-release-license-review.md#decision-1-keep-cookie-behavior-or-wait-for-a-replacement) after recorded approval and source-access checks. | Reported targeted acceptance, 2026-12-19. Not in force. |
 | C | Temporarily accept SocketRocket 0.7.1 for internal iOS TestFlight previews under the conditions below. | Reported provisional acceptance, 2026-12-19. Not in force. |
 | D | Temporarily accept bolts-tasks 1.4.0 via Fresco 3.7.0 for Google Play internal testing under the same conditions. | Reported provisional acceptance, 2026-12-19. Not in force. |
 | E | Pursue the MIT Bolts replacement and investigate removing SocketRocket while retaining React Native. Track each separately, even if a preview exception is approved. | Pending |
-| N1 | Review `jsc-safe-url` 0.2.4 as an exact 0BSD Metro input, or keep the check blocking. | Pending specific review |
-| N2 | Review `caniuse-lite` 1.0.30001835 as an exact CC-BY-4.0 Browserslist dataset. | Pending specific review |
-| N3 | Review `unicode-match-property-value-ecmascript` 2.2.1 against the published files, not npm metadata alone. | Pending specific review |
-| N4 | Review `css-in-js-utils` 3.1.0 MIT code separately from the README CC-BY-4.0 documentation sentence. | Pending specific review |
-| N5 | Review `inline-style-prefixer` 7.0.1 on the same split as N4, and confirm browser-bundle inclusion. | Pending specific review |
+| N1 | `jsc-safe-url` 0.2.4, a 0BSD Metro helper. | Settled. 0BSD is on the allowlist. |
+| N2 | `caniuse-lite` 1.0.30001835, the CC-BY-4.0 Browserslist dataset. | Settled as a [development-only tool](05-dependencies.md#development-only-tools), cleared by name. Needs approval if a bundle ever includes the data. |
+| N3 | `unicode-match-property-value-ecmascript` 2.2.1, MIT code with generated Unicode data. | Settled. The Unicode license is on the allowlist. Cleared by name because the reported label is not an SPDX identifier. |
+| N4 | `css-in-js-utils` 3.1.0, MIT code with CC-BY-4.0 README documentation. | Settled. The code is MIT and the documentation does not ship. Cleared by name. |
+| N5 | `inline-style-prefixer` 7.0.1, the same split as N4. | Settled, as N4. |
 
-Decision A keeps the seven package defaults. A future expansion of the general allowlist requires its own review. Decision B goes beyond the existing development-tool exception. If declined, retain the current block until a tested replacement preserves cookie boundaries. Neither A nor B accepts patent terms. N1–N5 stay outside the package allowlist until a later reviewed change records a specific decision.
+A and N1 to N5 need no vote. An embedded text that matches no listed identifier, such as the Henry Spencer regex and Solar Designer notices in Hermes LLVH, is added to the allowlist by an ordinary pull request if it passes the permissive test, and needs approval if it does not. Decision B is MPL-2.0 data in a shipped package, so it [needs approval](05-dependencies.md#licenses-that-need-approval). If declined, retain the current block until a tested replacement preserves cookie boundaries. The permissive rule accepts no separate patent terms, so C and D need approval too.
 
 ## Reported agreement on 2026-12-19
 
-On 2026-12-19 the user reported agreement to proceed with targeted acceptance of the Android Public Suffix List and provisional acceptance of the Facebook patent-grant components. This section records that report.
+On 2026-12-19 Brian reported agreement to proceed with targeted acceptance of the Android Public Suffix List and provisional acceptance of the Facebook patent-grant components. This section records that report.
 
 It is not an independent formal review, not a GitHub review from each maintainer, not counsel clearance, not release authorization, and not permission to distribute. Steven’s comments on this pull request addressed development-only MPL tools. They did not record a separate GitHub vote for B, C or D. No independent formal review of B, C or D is claimed here.
 
-The reported agreement does not amend policy, does not start the six-month clock, and does not enable TestFlight, Play, or any other distribution. Those steps still need the conditions below, a reviewed implementation change, and the remaining checks.
+The reported agreement is not an approval under the policy, does not start the six-month clock, and does not enable TestFlight, Play, or any other distribution. Those steps still need the conditions below, a reviewed implementation change, and the remaining checks.
 
 ### B. Targeted acceptance of the OkHttp Public Suffix List
 
@@ -41,11 +41,11 @@ The reported agreement does not amend policy, does not start the six-month clock
 | `publicsuffixes.gz` | `a1ef3d0e4ec2cbce14c1884ab0f3a4fef46e258de83530dc562ebb805bdb12fd` |
 | `NOTICE` | `8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a` |
 
-**What this report does not cover.** MPL-2.0 code, other data files, other OkHttp versions, other packages, other targets, and the development-tool exception. The package allowlist stays unchanged.
+**What this report does not cover.** MPL-2.0 code, other data files, other OkHttp versions, other packages, other targets, and the development-only rule. MPL-2.0 does not join the allowlist.
 
 **Conditions before the exception can take effect.** Keep every condition in [Android decision 1](android-release-license-review.md#decision-1-keep-cookie-behavior-or-wait-for-a-replacement):
 
-1. Amend policy explicitly for this identified data file only. Accepting this sheet does not amend it.
+1. Record the approval for this identified data file only, as a row in the policy's [approvals table](05-dependencies.md#licenses-that-need-approval). Accepting this sheet does not approve it.
 2. Archive the exact corresponding editable list and notices, and document how to reproduce the compiled data.
 3. Make that matching source available under MPL-2.0, with durable retrieval instructions, and verify access from the tester’s perspective.
 4. Recheck both Android packages against the hashes above and record the data separately in the release inventory.
@@ -93,18 +93,18 @@ The benefit of temporary acceptance is earlier testing with upstream builds whil
 - **Apple.** The [React Native 0.88.2 binary audit](https://github.com/Forrest-Technologies/droverhand/blob/1e18668741eb2ef50ea606b8b3900d58c52065ce/client/apple/audit/RESULTS.md) found SocketRocket in the iOS dependencies framework. The staged notices lacked its texts. Investigate a supported upstream update or a build excluding it. Verify absence in the final binary and test React Native networking, streaming, WebSockets and calls. The same audit supports retiring ZIP/miniz for the inspected runtime after independent verification.
 - **Android.** The [pinned MIT 1.5.0 experiment](https://github.com/Forrest-Technologies/droverhand/blob/1e18668741eb2ef50ea606b8b3900d58c52065ce/client/android/experiments/bolts/evidence/APK-RESULTS.md) passed debug image loading, cold cache and JPEG transcode. Follow the [release replacement checks](android-release-license-review.md#decision-2-replace-bolts-140) before adoption. A debug experiment cannot clear a release package.
 
-## Pending npm reviews for PR 1858
+## npm packages from PR 1858
 
 These five lockfile packages made the required check `New dependencies (vulnerabilities and licenses)` fail on [PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858). The evidence is the client audit on `origin/feat/react-wave-three`: [results](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/RESULTS.md), [recommended treatment](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/MAINTAINER-REVIEW.md) and [remaining decisions](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/REMAINING-DECISIONS.md). That audit is not merged here.
 
-Each row is a pending specific review. None is an approved exception. Do not add these packages to `licenses/allowed.json` or `licenses/allowed-exceptions.json` from this sheet. Keep the dependency-review check fail-closed.
+Each row is settled under the [license policy](05-dependencies.md#metadata-gaps-and-packages-cleared-by-name). The dependency-review check stays fail-closed for every package it does not name.
 
-| ID | Exact input | GitHub license | Recommended treatment |
+| ID | Exact input | GitHub license | Outcome |
 | --- | --- | --- | --- |
-| N1 | `jsc-safe-url` 0.2.4, required by Metro 0.87.4. Five published files, no generated dataset. Lockfile `client/package-lock.json`. | 0BSD | Keep blocking, or later review 0BSD for this exact Metro helper only. 0BSD is a zero-clause permissive grant. Adding it would still be a policy change. Replacing Metro’s helper would be a separate dependency change. |
-| N2 | `caniuse-lite` 1.0.30001835, Browserslist dataset used by Babel target selection. 842 files, including 584 generated feature tables. Lockfile `client/package-lock.json`. | CC-BY-4.0 | Do not treat transform-time use as automatic clearance. If a later review admits this exact version, scope it to the locked tarball, keep the CC-BY-4.0 text, and decide whether any distributed artifact shares the dataset or only uses it at transform time. No maintained allow-list replacement was identified. |
-| N3 | `unicode-match-property-value-ecmascript` 2.2.1, Babel `regexpu-core` transform input. npm declares MIT. Published `data/mappings.js` is generated Unicode property-value alias data. Lockfile `client/package-lock.json`. | LicenseRef-scancode-unicode AND MIT | Review the published files, not npm metadata alone. Decide whether ScanCode’s classification is a metadata correction or a Unicode-data admission. Include sibling Unicode packages in that review, including `unicode-property-aliases-ecmascript` 2.2.0. Do not copy the native ICU Unicode admission onto this npm package without that review. |
-| N4 | `css-in-js-utils` 3.1.0, scratch browser graph required by `inline-style-prefixer`. npm MIT. README places documentation under CC-BY-4.0. Lockfile `client/browser/scratch/package-lock.json`. | CC-BY-4.0 AND MIT | Review the README documentation sentence separately from the MIT code license. If the browser proof ships or hosts `react-native-web`, inspect that output. Source maps cannot rule out transformed data. |
-| N5 | `inline-style-prefixer` 7.0.1, runtime dependency of `react-native-web` 0.21.2. npm MIT. README places documentation under CC-BY-4.0. Generated prefix maps ship in `lib/data.js`. Lockfile `client/browser/scratch/package-lock.json`. | CC-BY-4.0 AND MIT | Same scoped review as N4. Confirm whether a later browser bundle contains the prefixer runtime. A rebuilt browser map contained JavaScript from both N4 and N5 and neither README. |
+| N1 | `jsc-safe-url` 0.2.4, required by Metro 0.87.4. Five published files, no generated dataset. Lockfile `client/package-lock.json`. | 0BSD | Allowed. 0BSD is a zero-clause permissive grant and is on the allowlist. |
+| N2 | `caniuse-lite` 1.0.30001835, Browserslist dataset used by Babel target selection. 842 files, including 584 generated feature tables. Lockfile `client/package-lock.json`. | CC-BY-4.0 | Development-only, cleared by name. The data chooses build targets and is not in the bundle. If a later artifact includes the dataset, it needs approval, the CC-BY-4.0 text and attribution. |
+| N3 | `unicode-match-property-value-ecmascript` 2.2.1, Babel `regexpu-core` transform input. npm declares MIT. Published `data/mappings.js` is generated Unicode property-value alias data. Lockfile `client/package-lock.json`. | LicenseRef-scancode-unicode AND MIT | Allowed, cleared by name. The code is MIT and the generated data is under the Unicode license, which is on the allowlist. A sibling Unicode package that GitHub reports the same way, such as `unicode-property-aliases-ecmascript` 2.2.0, is cleared the same way. |
+| N4 | `css-in-js-utils` 3.1.0, scratch browser graph required by `inline-style-prefixer`. npm MIT. README places documentation under CC-BY-4.0. Lockfile `client/browser/scratch/package-lock.json`. | CC-BY-4.0 AND MIT | Allowed, cleared by name. The code is MIT. The CC-BY-4.0 sentence covers the README documentation, which does not ship. |
+| N5 | `inline-style-prefixer` 7.0.1, runtime dependency of `react-native-web` 0.21.2. npm MIT. README places documentation under CC-BY-4.0. Generated prefix maps ship in `lib/data.js`. Lockfile `client/browser/scratch/package-lock.json`. | CC-BY-4.0 AND MIT | Allowed, as N4. A rebuilt browser map contained JavaScript from both N4 and N5 and neither README. |
 
-A later graph refresh could add related Unicode packages that the failing check did not list. Absence from a source map is not clearance. Weakening the workflow allow-list, rewriting lockfile license fields, or treating npm MIT as enough when GitHub reports a compound expression are out of scope.
+A later graph refresh could add related Unicode packages that the failing check did not list. Clear each by name, with a row in the policy. Never rewrite a lockfile license field to make a check pass.
