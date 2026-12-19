@@ -10,6 +10,12 @@ test('Apple development identity stays distinct from the release identifier', ()
     assert.match(plist, /<string>ai\.droverhand\.client\.dev<\/string>/)
     assert.doesNotMatch(plist, /<string>ai\.droverhand\.client<\/string>/)
     assert.doesNotMatch(plist, /com\.forresttechnologies\.drover\.client/)
+    const production = readFileSync(resolve(root, 'apple/Info.production.plist'), 'utf8')
+    assert.match(production, /<string>ai\.droverhand\.client<\/string>/)
+    assert.doesNotMatch(production, /ai\.droverhand\.client\.dev/)
+    const packaging = readFileSync(resolve(root, 'apple/tools/package-testflight.sh'), 'utf8')
+    assert.match(packaging, /Info\.production\.plist/)
+    assert.doesNotMatch(packaging, /codesign --force/)
 })
 
 test('Apple build includes sibling Networking and Media modules when those files exist', () => {

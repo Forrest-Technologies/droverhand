@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Fail-closed distribution preflight for the Apple TestFlight candidate.
+
+Unsigned local staging builds stay available. This command never signs,
+uploads, or publishes. It exits non-zero while any pending review remains
+or while signing and profile gates are still open.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from apple_release import fail, pending_reviews
+
+
+def load_verify():
+    spec = importlib.util.spec_from_file_location(
+        "verify_testflight", Path(__file__).with_name("verify-testflight.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", type=Path, required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--build", required=True)
+    parser.add_argument("--require-unsigned", action="store_true")
+    args = parser.parse_args(argv)
+
+    verify = load_verify()
+    report = verify.inspect_app(
+        args.app,
+        version=args.version,
+        build=args.build,
+        require_unsigned=args.require_unsigned,
+    )
+    pending = pending_reviews()
+    print(f"identity={report['identity']}")
+    print(f"unsigned={report['unsigned']}")
+    print(f"pendingReviews={len(pending['items'])}")
+    print("signingGate=Apple Distribution certificate and App Store profile for ai.droverhand.client")
+    print("keychainGate=signed Release.entitlements with the production Keychain group")
+    print("pushGate=aps-environment and DroverExpoProjectId stay unset on this unsigned candidate")
+
+    lines = [
+        "Distribution preflight failed closed.",
+        "Pending maintainer reviews remain:",
+    ]
+    for item in pending["items"]:
+        lines.append(f" - {item['id']}: {item['reason']}")
+    lines.extend(
+        [
+            "Signing and profile gates remain:",
+            " - An Apple Distribution certificate and App Store Connect profile for ai.droverhand.client",
+            " - A signed payload that carries Release.entitlements for Keychain migration",
+            " - Push Notifications capability only after a later signed build sets DroverExpoProjectId",
+            "Unsigned local staging is still allowed. This command grants no waiver.",
+        ]
+    )
+    fail("\n".join(lines))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

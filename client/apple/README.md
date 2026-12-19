@@ -58,10 +58,25 @@ Outputs:
 
 `python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, the absence of .NET assemblies or a provisioning profile, the simulator’s embedded Keychain group and ad-hoc signature, and that device payloads stay unsigned. `./tools/check-keychain.sh` exercises host Keychain storage and compiles the store for each Apple target. `./tools/check-upgrade-session.sh` exercises the production upgrade-session helper with fake stores. Neither check launches a simulator.
 
+## Unsigned TestFlight candidate
+
+The development identity, default simulator build, and Mac Catalyst build stay unchanged. An explicit packaging path builds an unsigned production-identity staging app for `ai.droverhand.client` from the same `index.apple.js` entry. It does not sign, upload, or call Apple.
+
+```sh
+export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
+./tools/package-testflight.sh 0.1.0 1
+python3 tools/verify-testflight.py build/testflight/DroverHand.app --version 0.1.0 --build 1 --require-unsigned
+python3 tools/preflight-distribution.py --app build/testflight/DroverHand.app --version 0.1.0 --build 1 --require-unsigned
+```
+
+Or `./tools/check-testflight.sh` to run the packaging tests, the upgrade-session check, the staging build, and the fail-closed preflight.
+
+The staging app is `client/apple/build/testflight/DroverHand.app`. Version and build are required inputs. The payload includes the brand-kit icon, privacy manifest, usage descriptions, embedded React and Hermes frameworks, and `THIRD-PARTY-NOTICES.txt`. Distribution preflight is expected to fail while [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) reviews and the signing, profile, and Keychain entitlement gates remain. See [RELEASE.md](RELEASE.md).
+
 ## Remaining work
 
 1. Verify the native HTTP module against a live HTTPS session.
 2. Draw the conversation call controls against the typed actions in [src/call/README.md](../src/call/README.md). Mount `LiveAvatar` from `client/src/LiveAvatar.apple.tsx` for the native face. Metro's iOS platforms are `ios` and `native`, so `bundle.cjs --apple-host` maps `./LiveAvatar` to `LiveAvatar.apple.tsx`. Default Metro does not. The fallback `LiveAvatar.tsx` belongs to the screen work. Live faces stay off until a member-readable policy read exists.
 3. Device, simulator, and Catalyst launch checks are separate from this packaging host. This change does not install or start an app.
-4. Native framework licenses remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). This host grants no release exception.
-5. Production registration stays on the current client until #1844 parity checks.
+4. Native framework licenses remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). Neither the development host nor the unsigned staging candidate grants a release exception.
+5. Production registration of `index.js` stays on the current client until #1844 parity checks. The staging candidate uses the explicit Apple entry and does not replace that registration.

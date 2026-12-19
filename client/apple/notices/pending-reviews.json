@@ -1,0 +1,42 @@
+{
+  "grantsApproval": false,
+  "issue": "https://github.com/Forrest-Technologies/droverhand/issues/1836",
+  "applicationId": "ai.droverhand.client",
+  "items": [
+    {
+      "id": "reactnative-boost-headers",
+      "component": "React Native 0.88.2 ReactNativeDependencies.xcframework ios-arm64",
+      "reason": "The Apple dependencies framework still ships ReactNativeDependencies_boost.bundle. Boost Software License 1.0 is not on licenses/allowed.json."
+    },
+    {
+      "id": "hermes-llvh",
+      "component": "Hermes 260318099.0.5 hermesvm.xcframework ios-arm64",
+      "reason": "Apache-2.0 WITH LLVM-exception is not the same SPDX identifier as Apache-2.0. Include the legacy NCSA, Unicode, regular expression and Solar Designer notices in the review."
+    },
+    {
+      "id": "hermes-dragonbox",
+      "component": "Hermes 260318099.0.5 Dragonbox",
+      "reason": "Dual Apache-2.0 WITH LLVM-exception or Boost Software License 1.0; no recorded selection."
+    },
+    {
+      "id": "hermes-lucent-dtoa",
+      "component": "Hermes 260318099.0.5 dtoa.c and g_fmt.c",
+      "reason": "Lucent permissive terms are not on licenses/allowed.json."
+    },
+    {
+      "id": "hermes-zip-unproven",
+      "component": "Hermes 260318099.0.5 ZIP/miniz",
+      "reason": "The iOS hermesvm slice is stripped. Confirm whether ZIP objects survive before treating the Unlicense notice as unused."
+    },
+    {
+      "id": "fast-float-boost-option",
+      "component": "fast_float in React Native 0.88.2 and Hermes 260318099.0.5",
+      "reason": "fast_float is Apache-2.0 or MIT or BSL-1.0; no recorded selection, and BSL-1.0 is not on the allowlist."
+    },
+    {
+      "id": "socketrocket-notice",
+      "component": "ReactNativeDependencies_SocketRocket.bundle",
+      "reason": "The Apple dependencies framework ships SocketRocket. Confirm the exact BSD notice for the pinned 0.88.2 slice before distribution."
+    }
+  ]
+}
