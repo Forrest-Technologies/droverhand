@@ -1,0 +1,12 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from Expo's push API: a single accepted wake answers 200 with data.status ok and a ticket id. No live Expo service produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/push/send",
+      "status": 200,
+      "body": { "data": { "status": "ok", "id": "ticket-sample-1" } }
+    }
+  ]
+}
