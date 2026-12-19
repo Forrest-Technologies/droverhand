@@ -4,12 +4,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
+from starlette.responses import JSONResponse
 
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
-from drover.http import Problem
+from drover.http import BAD_REQUEST_TYPE, Problem
 from drover.policy import Policy
 from drover.push.channel import Channel
+from drover.push.expo_service import ExpoPushService
 from drover.push.service import Devices
 from drover.spaces import require_space
 from drover.throttle import FixedWindows
@@ -33,6 +35,17 @@ class Setting(BaseModel):
     notifies: StrictBool
 
 
+class ExpoDevice(BaseModel):
+    token: str
+    installationId: UUID
+
+    def __str__(self) -> str:
+        return "ExpoDevice"
+
+    def __repr__(self) -> str:
+        return "ExpoDevice"
+
+
 def push_routes(
     auth: Authentication, pool: DatabasePool, policy: Policy, channel: Channel | None
 ) -> APIRouter:
@@ -45,6 +58,33 @@ def push_routes(
         if space:
             await require_space(pool, identity, space)
         return Devices(pool, identity.user_id)
+
+    expo = ExpoPushService(pool, policy)
+
+    @router.put("/push/expo", status_code=204, response_model=None)
+    async def turn_on_expo(request: Request, body: ExpoDevice) -> Response | None:
+        identity = await auth.require(request)
+        if not expo.is_allowed:
+            raise Problem(404)
+        if not await expo.turn_on(identity.user_id, body.token, body.installationId):
+            return JSONResponse(
+                {
+                    "type": BAD_REQUEST_TYPE,
+                    "title": "One or more validation errors occurred.",
+                    "status": 400,
+                    "errors": {"Token": ["This is not an Expo push token the server can use."]},
+                },
+                status_code=400,
+                media_type="application/problem+json",
+            )
+        return None
+
+    @router.delete("/push/expo/{installation_id:uuid}", status_code=204)
+    async def turn_off_expo(request: Request, installation_id: UUID) -> None:
+        identity = await auth.require(request)
+        if not expo.is_allowed:
+            raise Problem(404)
+        await expo.turn_off(identity.user_id, installation_id)
 
     @router.get("/push/key")
     async def key(request: Request) -> dict[str, str | None]:

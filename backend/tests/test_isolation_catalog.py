@@ -298,6 +298,7 @@ def _columns(table: str, privilege: str, names: str) -> set[str]:
 
 SYSTEM_ROLE_TABLE_PRIVILEGES = {
     "sys.audit INSERT",
+    "public.expo_push_registrations DELETE",
     "public.oauth_flows DELETE",
     "public.sandboxes DELETE",
     "public.tool_connection_credentials DELETE",
@@ -353,6 +354,12 @@ SYSTEM_ROLE_COLUMN_PRIVILEGES = (
     | _columns("memory_forget_requests", "SELECT", "id space_id attempted_at created_at")
     | _columns("secrets", "SELECT", "id space_id")
     | _columns("tool_connections", "SELECT", "id space_id auth_kind status")
+    | _columns(
+        "expo_push_registrations",
+        "SELECT",
+        "id user_id token pending_ticket_id ticketed_at",
+    )
+    | _columns("expo_push_registrations", "UPDATE", "ticketed_at")
     | _columns("threads", "SELECT", "id space_id project_id")
     | _columns("threads", "UPDATE", "project_id")
     | _columns(

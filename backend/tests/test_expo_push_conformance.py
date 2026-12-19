@@ -1,0 +1,173 @@
+"""Offline conformance tests for ExpoPushChannel against the recorded fixtures."""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+from pathlib import Path
+
+import httpx
+import pytest
+
+from drover.providers.transport import OutboundBlockedError
+from drover.push.expo_channel import (
+    ALERT_BODY,
+    ALERT_TITLE,
+    MAX_ANSWER_BYTES,
+    RECEIPT_ADDRESS,
+    SEND_ADDRESS,
+    ExpoPushChannel,
+    ExpoPushReceipt,
+    PushOutcome,
+    is_expo_ticket_id,
+    is_well_formed_expo_token,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "expo_push"
+
+
+def _fixture_client(name: str, seen: list[httpx.Request]) -> httpx.AsyncClient:
+    data = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    exchanges = list(data["exchanges"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        exchange = exchanges.pop(0)
+        assert request.method == exchange["method"]
+        assert request.url.path.endswith(exchange["path"])
+        body = exchange.get("body")
+        if body is None:
+            return httpx.Response(exchange["status"])
+        if isinstance(body, str):
+            return httpx.Response(exchange["status"], content=body.encode("utf-8"))
+        return httpx.Response(exchange["status"], json=body)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def test_token_and_ticket_validation() -> None:
+    assert is_well_formed_expo_token("ExponentPushToken[sample-abc_123]")
+    assert is_well_formed_expo_token("ExpoPushToken[sample-abc_123]")
+    assert not is_well_formed_expo_token("")
+    assert not is_well_formed_expo_token("ExponentPushToken[]")
+    assert not is_well_formed_expo_token("ExponentPushToken[bad space]")
+    assert not is_well_formed_expo_token("not-a-token")
+    assert not is_well_formed_expo_token(f"ExponentPushToken[{'a' * 250}]")
+
+    assert is_expo_ticket_id("ticket-sample_1")
+    assert not is_expo_ticket_id("")
+    assert not is_expo_ticket_id("ticket with space")
+    assert not is_expo_ticket_id("a" * 129)
+
+
+@pytest.mark.asyncio
+async def test_send_accepted_fixture_uses_fixed_url_and_generic_payload(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    seen: list[httpx.Request] = []
+    push_addr = f"ExponentPushToken[sample-{secrets.token_hex(6)}]"
+    async with _fixture_client("accepted", seen) as client:
+        channel = ExpoPushChannel(client)
+        with caplog.at_level(logging.DEBUG):
+            result = await channel.send(push_addr)
+    assert result.outcome is PushOutcome.DELIVERED
+    assert result.ticket_id == "ticket-sample-1"
+    assert len(seen) == 1
+    assert str(seen[0].url) == SEND_ADDRESS
+    payload = json.loads(seen[0].content)
+    assert payload == {
+        "to": push_addr,
+        "title": ALERT_TITLE,
+        "body": ALERT_BODY,
+        "sound": "default",
+        "priority": "high",
+        "data": {"kind": "wake"},
+    }
+    assert push_addr not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [
+        ("gone", PushOutcome.SUBSCRIPTION_GONE),
+        ("malformed", PushOutcome.RETRY_LATER),
+        ("refused", PushOutcome.RETRY_LATER),
+        ("too_many_requests", PushOutcome.RETRY_LATER),
+        ("unavailable", PushOutcome.RETRY_LATER),
+    ],
+)
+async def test_send_error_fixtures(
+    fixture: str, expected: PushOutcome, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen: list[httpx.Request] = []
+    token = f"ExponentPushToken[sample-{fixture}]"
+    async with _fixture_client(fixture, seen) as client:
+        channel = ExpoPushChannel(client)
+        with caplog.at_level(logging.DEBUG):
+            result = await channel.send(token)
+    assert result.outcome is expected
+    assert result.ticket_id is None
+    assert token not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_send_malformed_token_skips_network() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await ExpoPushChannel(client).send("not-a-token")
+    assert result.outcome is PushOutcome.SUBSCRIPTION_GONE
+    assert not seen
+
+
+@pytest.mark.asyncio
+async def test_send_oversize_and_blocked_responses_retry_later() -> None:
+    oversize = httpx.MockTransport(
+        lambda request: httpx.Response(200, content=b"{" + b" " * (MAX_ANSWER_BYTES + 10) + b"}")
+    )
+    async with httpx.AsyncClient(transport=oversize) as client:
+        result = await ExpoPushChannel(client).send("ExponentPushToken[sample-big]")
+    assert result.outcome is PushOutcome.RETRY_LATER
+
+    def blocked(request: httpx.Request) -> httpx.Response:
+        raise OutboundBlockedError("blocked")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(blocked)) as client:
+        result = await ExpoPushChannel(client).send("ExponentPushToken[sample-blocked]")
+    assert result.outcome is PushOutcome.RETRY_LATER
+
+
+@pytest.mark.asyncio
+async def test_receipt_fixtures() -> None:
+    seen: list[httpx.Request] = []
+    async with _fixture_client("receipt_delivered", seen) as client:
+        receipts = await ExpoPushChannel(client).read_receipts(["ticket-sample-1"])
+    assert receipts == [ExpoPushReceipt("ticket-sample-1", PushOutcome.DELIVERED)]
+    assert str(seen[0].url) == RECEIPT_ADDRESS
+
+    seen.clear()
+    async with _fixture_client("receipt_gone", seen) as client:
+        receipts = await ExpoPushChannel(client).read_receipts(["ticket-sample-2"])
+    assert receipts == [ExpoPushReceipt("ticket-sample-2", PushOutcome.SUBSCRIPTION_GONE)]
+
+    seen.clear()
+    async with _fixture_client("receipt_mixed", seen) as client:
+        receipts = await ExpoPushChannel(client).read_receipts(
+            ["ticket-sample-1", "ticket-sample-2"]
+        )
+    assert receipts == [
+        ExpoPushReceipt("ticket-sample-1", PushOutcome.DELIVERED),
+        ExpoPushReceipt("ticket-sample-2", PushOutcome.SUBSCRIPTION_GONE),
+    ]
+
+    for fixture in ("receipt_pending", "receipt_malformed", "receipt_unavailable"):
+        seen.clear()
+        async with _fixture_client(fixture, seen) as client:
+            receipts = await ExpoPushChannel(client).read_receipts(["ticket-sample-1"])
+        assert receipts == [], fixture

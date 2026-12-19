@@ -24,6 +24,7 @@ _CSP = (
 _ACCOUNT_PATHS = frozenset(
     {
         "/api/push/device/test",
+        "/api/push/expo",
         "/api/setup",
         "/api/sign-in",
         "/api/register",
@@ -41,6 +42,7 @@ _ACCOUNT_PATHS = frozenset(
 # limit of its own for each person, kept by its route once the person is known.
 _SIGN_IN_PATHS = _ACCOUNT_PATHS - {
     "/api/push/device/test",
+    "/api/push/expo",
     "/api/account/appearance",
     "/api/account/style",
 }

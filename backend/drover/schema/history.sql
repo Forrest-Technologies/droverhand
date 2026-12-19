@@ -5217,3 +5217,116 @@ INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
 VALUES ('20261215005500_ProjectWorkspace', '11.0.1');
 
 COMMIT;
+
+START TRANSACTION;
+CREATE TABLE expo_push_registrations (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    installation_id uuid NOT NULL,
+    token character varying(256) NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    pending_ticket_id character varying(128),
+    ticketed_at timestamp with time zone,
+    CONSTRAINT pk_expo_push_registrations PRIMARY KEY (id),
+    CONSTRAINT fk_expo_push_registrations_users_user_id FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX ix_expo_push_registrations_user_id_installation_id ON expo_push_registrations (user_id, installation_id);
+
+CREATE UNIQUE INDEX ix_expo_push_registrations_token ON expo_push_registrations (token);
+
+ALTER TABLE expo_push_registrations ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE expo_push_registrations FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY user_isolation ON expo_push_registrations FOR ALL
+  USING (user_id = sys.current_user_id())
+  WITH CHECK (user_id = sys.current_user_id());
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON expo_push_registrations TO drover_app;
+
+GRANT SELECT (id, user_id, token, pending_ticket_id, ticketed_at) ON expo_push_registrations TO drover_system;
+GRANT DELETE ON expo_push_registrations TO drover_system;
+GRANT UPDATE (ticketed_at) ON expo_push_registrations TO drover_system;
+
+CREATE FUNCTION sys.release_expo_push_token(push_token text)
+RETURNS TABLE (id uuid)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+  WITH released AS (
+    DELETE FROM public.expo_push_registrations
+    WHERE token = push_token
+      AND user_id IS DISTINCT FROM sys.current_user_id()
+    RETURNING id),
+  logged AS (
+    INSERT INTO sys.audit (function_name, caller, row_count)
+    SELECT 'release_expo_push_token', session_user, count(*)::integer FROM released HAVING count(*) > 0)
+  SELECT released.id FROM released;
+END;
+$function$;
+
+GRANT CREATE ON SCHEMA sys TO drover_system;
+
+ALTER FUNCTION sys.release_expo_push_token(text) OWNER TO drover_system;
+
+REVOKE CREATE ON SCHEMA sys FROM drover_system;
+
+REVOKE ALL ON FUNCTION sys.release_expo_push_token(text) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION sys.release_expo_push_token(text) TO drover_app;
+
+CREATE FUNCTION sys.claim_due_expo_push_receipts(at_time timestamp with time zone, claim_until timestamp with time zone, max_rows integer)
+RETURNS TABLE (user_id uuid, registration_id uuid, ticket_id text)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+  WITH picked AS (
+    SELECT r.id AS picked_id, r.user_id AS picked_user, r.pending_ticket_id AS picked_ticket
+    FROM public.expo_push_registrations r
+    WHERE r.pending_ticket_id IS NOT NULL
+      AND r.ticketed_at IS NOT NULL
+      AND r.ticketed_at <= at_time - interval '15 minutes'
+      AND at_time BETWEEN now() - interval '1 hour' AND now() + interval '1 minute'
+      AND claim_until >= at_time + interval '1 second'
+      AND claim_until <= now() + interval '1 hour'
+    ORDER BY r.ticketed_at, r.id
+    LIMIT greatest(max_rows, 0)
+    FOR UPDATE OF r SKIP LOCKED),
+  claimed AS (
+    UPDATE public.expo_push_registrations
+    SET ticketed_at = claim_until
+    FROM picked
+    WHERE expo_push_registrations.id = picked.picked_id
+    RETURNING picked.picked_user AS claimed_user, picked.picked_id AS claimed_id,
+      picked.picked_ticket::text AS claimed_ticket),
+  logged AS (
+    INSERT INTO sys.audit (function_name, caller, row_count)
+    SELECT 'claim_due_expo_push_receipts', session_user, count(*)::integer FROM claimed HAVING count(*) > 0)
+  SELECT claimed_user, claimed_id, claimed_ticket FROM claimed;
+END;
+$function$;
+
+GRANT CREATE ON SCHEMA sys TO drover_system;
+
+ALTER FUNCTION sys.claim_due_expo_push_receipts(timestamp with time zone, timestamp with time zone, integer) OWNER TO drover_system;
+
+REVOKE CREATE ON SCHEMA sys FROM drover_system;
+
+REVOKE ALL ON FUNCTION sys.claim_due_expo_push_receipts(timestamp with time zone, timestamp with time zone, integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION sys.claim_due_expo_push_receipts(timestamp with time zone, timestamp with time zone, integer) TO drover_app;
+
+INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+VALUES ('20261218120000_ExpoPushChannel', '11.0.1');
+
+COMMIT;

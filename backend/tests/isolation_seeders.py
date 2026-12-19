@@ -806,6 +806,16 @@ SEEDERS: Mapping[str, Seeder] = {
         },
     ),
     # --- A person's own rows, in every space ---
+    "expo_push_registrations": Seeder(
+        U,
+        lambda seed: {
+            "id": uuid7(),
+            "installation_id": uuid7(),
+            "token": f"ExponentPushToken[{unique('expo')}]",
+            "created_at": now(),
+            "updated_at": now(),
+        },
+    ),
     "push_subscriptions": Seeder(
         U,
         lambda seed: {

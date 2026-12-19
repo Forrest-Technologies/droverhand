@@ -538,6 +538,14 @@
     "type": "Permission"
   },
   {
+    "name": "AllowExpoPush",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": true,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
     "name": "MaxPhoneCallMinutes",
     "isLocked": true,
     "isLimit": true,

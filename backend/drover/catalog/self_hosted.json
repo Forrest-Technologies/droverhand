@@ -398,6 +398,12 @@
       "enforcedBy": "PhoneConnectionService, RunExecutor, and PhoneTools"
     },
     {
+      "rule": "AllowExpoPush",
+      "setting": "false",
+      "isEnforced": true,
+      "enforcedBy": "ExpoPushService, ExpoPushNotifier, and the Expo registration routes"
+    },
+    {
       "rule": "MaxPhoneCallMinutes",
       "setting": "15",
       "isEnforced": true,

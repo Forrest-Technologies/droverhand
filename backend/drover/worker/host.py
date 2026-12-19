@@ -12,6 +12,8 @@ from drover.files.settings import FileSettings
 from drover.memory.honcho import Honcho
 from drover.memory.retry import ForgetRetry
 from drover.push.channel import Channel
+from drover.push.expo_channel import ExpoPushChannel
+from drover.push.expo_service import ExpoPushReceipts
 from drover.push.jobs import PushQueue
 from drover.sandboxes import SandboxBroker, SandboxSweeper
 from drover.sandboxes.host import sandbox_host
@@ -110,9 +112,17 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
                 name="tool-sign-in-renewal",
             )
         channel = Channel.load(runtime.vault)
-        push = PushQueue(runtime.pool, channel) if channel else None
+        expo = ExpoPushChannel() if runtime.policy.enabled("AllowExpoPush") else None
+        push = (
+            PushQueue(runtime.pool, channel, expo=expo, policy=runtime.policy)
+            if (channel or expo)
+            else None
+        )
         if push:
             tasks.create_task(supervised(push.serve), name="push")
+        if expo:
+            receipts = ExpoPushReceipts(runtime.pool, expo, runtime.policy)
+            tasks.create_task(periodic(receipts.check, 300), name="expo-push-receipts")
         tasks.create_task(supervised(lambda: runtime.serve(push)), name="runs")
         tasks.create_task(periodic(cleanup.sweep, 60), name="upload-cleanup")
         if provider is not None:
