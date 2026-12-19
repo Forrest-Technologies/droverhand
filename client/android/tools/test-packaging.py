@@ -53,6 +53,16 @@ class PackagingRulesTest(unittest.TestCase):
         self.assertNotIn("storePassword", PROPERTIES)
         self.assertNotIn("DROVER_UPLOAD", PROPERTIES)
 
+    def test_debug_and_release_build_the_react_native_appmodules_library(self):
+        self.assertIn("prefab = true", GRADLE)
+        self.assertIn('path = file("src/main/jni/CMakeLists.txt")', GRADLE)
+        self.assertIn("libs.versions.ndk.get()", GRADLE)
+        cmake = (ROOT / "app" / "src" / "main" / "jni" / "CMakeLists.txt").read_text()
+        onload = (ROOT / "app" / "src" / "main" / "jni" / "OnLoad.cpp").read_text()
+        self.assertIn("project(appmodules)", cmake)
+        self.assertIn("javaModuleProvider", onload)
+        self.assertIn("FBReactNativeSpec_ModuleProvider", onload)
+
     def test_generated_js_assets_use_the_agp_generated_source_api(self):
         self.assertIn("addGeneratedSourceDirectory", GRADLE)
         self.assertIn("BundleAndroidJsTask::outputAssetsDir", GRADLE)

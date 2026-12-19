@@ -1,6 +1,6 @@
 # DroverHand Android host (shared React client)
 
-This directory owns the Android native host for [#1840](https://github.com/Forrest-Technologies/droverhand/issues/1840). It hosts the shared React screens from `client/src/` using React Native 0.88.2 with Hermes and pure-Kotlin Android platform bindings (`DroverModule`).
+This directory owns the Android native host for [#1840](https://github.com/Forrest-Technologies/droverhand/issues/1840). It hosts the shared React screens from `client/src/` using React Native 0.88.2 with Hermes and Kotlin Android platform bindings (`DroverModule`). `libappmodules.so` is the React Native entry point that registers core Java TurboModules.
 
 ## Current mode
 
@@ -23,7 +23,7 @@ Debug application ID is `com.forresttechnologies.drover.client.dev` so debug ins
 - **Android SDK** (`ANDROID_HOME`) with:
   - `platforms;android-37` (`compileSdk = 37`, `targetSdk = 36`, `minSdk = 24`)
   - `build-tools;37.0.0`
-- **NDK / CMake**: not required for the current pure-Kotlin Android bindings because `com.facebook.react:react-android:0.88.2` and `com.facebook.hermes:hermes-android:260318099.0.5` ship prebuilt native binaries.
+- **NDK 27.1.12297006** and **CMake 3.22.1**. The Kotlin bindings stay in `DroverModule`, but React Native 0.88 bridgeless startup loads `libappmodules.so` to register Java TurboModules such as `DeviceInfo`. Without that library the process abort on launch.
 
 ## Pinned tooling and licenses
 

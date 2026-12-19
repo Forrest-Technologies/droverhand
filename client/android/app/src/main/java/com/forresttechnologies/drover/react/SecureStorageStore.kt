@@ -1,7 +1,6 @@
 package com.forresttechnologies.drover.react
 
 import java.nio.charset.StandardCharsets
-import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -25,12 +24,14 @@ interface KeyValueBacking {
 
 class AesGcmCipher(
     private val keyProvider: () -> SecretKey,
-    private val random: SecureRandom = SecureRandom(),
 ) : SecureCipher {
     override fun encrypt(associatedKey: String, plaintext: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        val iv = ByteArray(IV_LENGTH_BYTES).also(random::nextBytes)
-        cipher.init(Cipher.ENCRYPT_MODE, keyProvider(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        // Android Keystore refuses a caller-supplied GCM nonce when the key
+        // requires randomized encryption. Let the provider generate the IV.
+        cipher.init(Cipher.ENCRYPT_MODE, keyProvider())
+        val iv = cipher.iv
+        require(iv != null && iv.size == IV_LENGTH_BYTES) { "Cipher did not produce a 12-byte IV." }
         cipher.updateAAD(associatedKey.toByteArray(StandardCharsets.UTF_8))
         val encrypted = cipher.doFinal(plaintext)
         return ByteArray(1 + iv.size + encrypted.size).apply {

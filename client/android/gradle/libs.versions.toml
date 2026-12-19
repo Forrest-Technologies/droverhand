@@ -4,6 +4,7 @@ minSdk = "24"
 targetSdk = "36"
 compileSdk = "37"
 buildTools = "37.0.0"
+ndk = "27.1.12297006"
 agp = "9.2.1"
 
 # Runtime libraries (exact pinned versions; native C++ notices tracked under #1836)
