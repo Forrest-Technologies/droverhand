@@ -36,7 +36,12 @@ export function createExpoPush(options: ExpoPushOptions) {
     let chain = Promise.resolve()
 
     function run<T>(work: () => Promise<T>): Promise<T> {
-        const next = chain.then(work, work)
+        // Bind consent to the account that initiated the action, even while queued.
+        const owner = ownerNow()
+        const next = chain.then(() => {
+            requireOwner(owner)
+            return work()
+        })
         chain = next.then(
             () => undefined,
             () => undefined,
@@ -46,6 +51,13 @@ export function createExpoPush(options: ExpoPushOptions) {
 
     function ownerNow(): PushOwner | null {
         return readOwner(options.session.origin, options.session.person?.userId)
+    }
+
+    function requireOwner(owner: PushOwner | null): void {
+        const current = ownerNow()
+        if (current?.origin !== owner?.origin || current?.userId !== owner?.userId) {
+            throw new Error('The session changed. Try again.')
+        }
     }
 
     function signedIn(): boolean {
@@ -62,6 +74,7 @@ export function createExpoPush(options: ExpoPushOptions) {
 
     async function register(owner: PushOwner, token: string): Promise<void> {
         const installationId = await saved.installation()
+        requireOwner(owner)
         try {
             await options.session.request('PUT', '/api/push/expo', { token, installationId })
         } catch (error) {

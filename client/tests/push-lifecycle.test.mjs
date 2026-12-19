@@ -4,9 +4,9 @@ import http from 'node:http'
 import { createExpoPush, isInstallationId, readExpoWake } from '../src/push/index.ts'
 import { createSession, memoryStore } from '../src/session.ts'
 
-const password = 'correct-horse-battery'
-const tokenOne = 'ExponentPushToken[sample-one]'
-const tokenTwo = 'ExponentPushToken[sample-two]'
+const password = crypto.randomUUID()
+const tokenOne = `ExponentPushToken[${crypto.randomUUID()}]`
+const tokenTwo = `ExponentPushToken[${crypto.randomUUID()}]`
 const user = {
     userId: 'user-1',
     email: 'ada@example.com',
@@ -313,5 +313,27 @@ test('errors and state never include the push token', async () => {
         assertNoSecret(await pushFor(session, store).state())
     } finally {
         await server.close()
+    }
+})
+
+test('queued consent and pending token reads cannot register a different user or server', async () => {
+    for (const phase of ['queued', 'reading']) {
+        const requests = []
+        const session = {
+            origin: 'https://first.example',
+            person: user,
+            request: async (...args) => requests.push(args),
+        }
+        const push = pushFor(session, memoryStore(), {
+            readToken: async () => {
+                if (phase === 'reading') session.origin = 'https://second.example'
+                return tokenOne
+            },
+        })
+        const pending = push.enable()
+        if (phase === 'queued') session.person = other
+        await assert.rejects(pending, /session changed/)
+        assert.deepEqual(requests, [])
+        assert.equal((await push.state()).status, 'off')
     }
 })
