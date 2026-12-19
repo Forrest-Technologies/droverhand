@@ -1,0 +1,12 @@
+PR 1858 check: New dependencies (vulnerabilities and licenses)
+Job: https://github.com/Forrest-Technologies/droverhand/actions/runs/50511944235/job/155858038518
+Head: dd5147e106b86d44c21569f6a8e3a38be49f63bf
+allow-licenses: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, MS-PL
+
+The following dependencies have incompatible licenses:
+client/browser/scratch/package-lock.json » css-in-js-utils@3.1.0 – License: CC-BY-4.0 AND MIT
+client/browser/scratch/package-lock.json » inline-style-prefixer@7.0.1 – License: CC-BY-4.0 AND MIT
+client/package-lock.json » caniuse-lite@1.0.30001835 – License: CC-BY-4.0
+client/package-lock.json » jsc-safe-url@0.2.4 – License: 0BSD
+client/package-lock.json » unicode-match-property-value-ecmascript@2.2.1 – License: LicenseRef-scancode-unicode AND MIT
+Dependency review detected incompatible licenses.
