@@ -173,7 +173,9 @@ async def test_the_model_reads_each_result_itself_and_each_failure_as_its_error(
     }
 
 
-async def test_a_kept_session_carries_whether_each_result_failed() -> None:
+async def test_a_kept_session_keeps_no_result_for_a_later_run_to_read() -> None:
+    """A later run reads each result, and whether it failed, from DroverHand's own messages
+    (PostgresChatHistoryProvider); the session is working state and keeps no conversation."""
     sessions = MemorySessionStore()
     outcomes = {
         "lookup": ToolOutcome({"answer": 42}),
@@ -185,46 +187,52 @@ async def test_a_kept_session_carries_whether_each_result_failed() -> None:
 
     kept = await sessions.load(_KEY)
     assert kept is not None
-    flags = {
-        found["call_id"]: (found["result"], found["additional_properties"][ERROR_PROPERTY])
-        for found in _function_results(kept)
+    assert _function_results(kept) == []
+    # A result kept as working state still carries whether it failed.
+    working: dict[str, object] = {
+        "state": {
+            "tool_approval": {"r": Content.from_function_result("c-broken", result="{}").to_dict()}
+        }
     }
-    assert flags == {"c-lookup": ('{"answer":42}', False), "c-broken": ('{"error":"x"}', True)}
+    failed = ToolOutcomes()
+    failed.record("c-broken", True)
+    assert [
+        found["additional_properties"][ERROR_PROPERTY]
+        for found in _function_results(mark_results(working, failed))
+    ] == [True]
 
 
 async def test_a_session_kept_with_the_old_wrapper_is_read_and_its_results_sent_as_themselves() -> (
     None
 ):
-    sessions = MemorySessionStore()
-    await sessions.save(
-        _KEY,
-        _legacy_session(
-            # As the gate sent it, and as an earlier version rebuilt a stored result.
-            ("c-old", '{"is_error":false,"value":{"answer":42}}'),
-            ("c-failed", '{"value": {"error": "gone"}, "is_error": true}'),
-            # The framework's own error text was never wrapped.
-            ("c-text", "Error: Requested function not found."),
-        ),
+    legacy = _legacy_session(
+        # As the gate sent it, and as an earlier version rebuilt a stored result.
+        ("c-old", '{"is_error":false,"value":{"answer":42}}'),
+        ("c-failed", '{"value": {"error": "gone"}, "is_error": true}'),
+        # The framework's own error text was never wrapped.
+        ("c-text", "Error: Requested function not found."),
     )
-    client = _Client([[_text("Done")]])
-
-    await _run(client, _Governor({}), [], sessions)
-
-    assert _results(client.requests[0]) == {
-        "c-old": '{"answer":42}',
-        "c-failed": '{"error":"gone"}',
-        "c-text": "Error: Requested function not found.",
-    }
-    kept = await sessions.load(_KEY)
-    assert kept is not None
     read = {
-        found["call_id"]: tool_result(Content.from_dict(found)) for found in _function_results(kept)
+        found["call_id"]: tool_result(Content.from_dict(found))
+        for found in _function_results(migrate_results(json.loads(json.dumps(legacy))))
     }
     assert read == {
         "c-old": ({"answer": 42}, False),
         "c-failed": ({"error": "gone"}, True),
         "c-text": ("Error: Requested function not found.", False),
     }
+    sessions = MemorySessionStore()
+    await sessions.save(_KEY, legacy)
+    client = _Client([[_text("Done")]])
+
+    await _run(client, _Governor({}), [], sessions)
+
+    # The framework's own copy of the conversation an earlier version kept is not replayed:
+    # the run is given its request alone, read from DroverHand's own messages.
+    assert [(m.role, m.text) for m in client.requests[0]] == [("user", "Work")]
+    kept = await sessions.load(_KEY)
+    assert kept is not None
+    assert _function_results(kept) == []
 
 
 def test_migrating_a_kept_session_leaves_current_results_alone() -> None:

@@ -54,6 +54,8 @@ from drover.agents.history import (
     CanonicalMessage,
     FrameworkHistoryProvider,
     MemoryCanonicalHistory,
+    RunHistory,
+    ToolCallPart,
     to_framework_messages,
 )
 from drover.agents.lookup import (
@@ -215,11 +217,16 @@ class AgentRuntime:
     ) -> AsyncIterator[AgentEvent]:
         session = await self._load_session(request.session_key, sessions)
         canonical = history or MemoryCanonicalHistory()
-        inputs = (
-            [self._approval_message(session, request.approvals)]
-            if request.approvals
-            else to_framework_messages(request.messages)
-        )
+        # The request holds the whole conversation, read from DroverHand's own messages. An
+        # approval run carries on from it and from the answer that asked (see held_turn), and
+        # hands the person's answers as its input (AgentRuntime.ApprovalMessages).
+        held = held_turn(session, request)
+        if request.approvals:
+            run_history = RunHistory([*to_framework_messages(request.messages), *held])
+            inputs = [self._approval_message(session, request.approvals)]
+        else:
+            run_history = RunHistory()
+            inputs = to_framework_messages(request.messages)
 
         lookup, meta = lookup_tools(request)
         tools = build_tools(request.tools)
@@ -254,6 +261,8 @@ class AgentRuntime:
             ],
             # The shaper itself runs as provider middleware: after history is loaded for each call.
             context_providers=[
+                # Loads, so the framework adds no history of its own to the session.
+                run_history,
                 FrameworkHistoryProvider(canonical, outcomes),
                 *([ShaperProvider(shaper)] if shaper is not None else []),
             ],
@@ -299,6 +308,8 @@ class AgentRuntime:
             inputs = [self._approval_message(session, automatic)]
         for call in pending_calls.values():
             yield _requested(call, None)
+        if waiting:
+            session.state[_HELD_TURN] = run_history.last_turn()
         # A cancelled or failed turn must never replace a resumable checkpoint.
         await sessions.save(
             request.session_key,
@@ -313,7 +324,7 @@ class AgentRuntime:
         if stored is None:
             return AgentSession()
         try:
-            return AgentSession.from_dict(migrate_results(stored))
+            return AgentSession.from_dict(migrate_results(without_history(stored)))
         except (KeyError, TypeError, ValueError):
             await sessions.delete(key)
             return AgentSession()
@@ -444,6 +455,68 @@ def _requested(
         _required(call.name, "function name"),
         _json(arguments),
     )
+
+
+# Where the framework kept its own copy of the conversation before RunHistory replaced it.
+_FRAMEWORK_HISTORY = "in_memory"
+# The model's answer that asked for the calls a person is deciding.
+_HELD_TURN = "drover_held_turn"
+
+
+def held_turn(session: AgentSession, request: RunRequest) -> list[Message]:
+    """The model's answer whose calls wait for a person, which DroverHand's messages do not
+    hold yet: a call is kept as a message once it starts, and the answer's words not at all.
+    The reference server stores the answer when the model call returns
+    (PostgresChatHistoryProvider.StoreChatHistoryAsync), so the run that resumes reads it from
+    its rows; this run is given it from the session, after the rows it read. It is taken from
+    the session here, so no later run is given it again. An answer one of whose calls this run
+    already keeps as a message is the rows' to tell (a resumed run stopped mid-call)."""
+    raw = session.state.pop(_HELD_TURN, None)
+    if not request.approvals or not isinstance(raw, list):
+        return []
+    # The session restores a kept message as a Message.
+    held = [
+        item if isinstance(item, Message) else Message.from_dict(item)
+        for item in raw
+        if isinstance(item, (Message, dict))
+    ]
+    kept = {
+        part.call_id
+        for message in request.messages
+        if message.run_id == request.run_id
+        for part in message.parts
+        if isinstance(part, ToolCallPart)
+    }
+    if any(
+        content.type == "function_call" and content.call_id in kept
+        for message in held
+        for content in message.contents
+    ):
+        return []
+    return held
+
+
+def without_history(stored: dict[str, object]) -> dict[str, object]:
+    """A kept session without the framework's own copy of the conversation. An earlier version
+    let the framework keep one, which was replayed in front of every later run's request; the
+    conversation is read from DroverHand's own messages alone. Its last answer is kept as the
+    held turn, so a run that waited under that version resumes as it would have."""
+    state = stored.get("state")
+    if not isinstance(state, dict):
+        return stored
+    kept = state.pop(_FRAMEWORK_HISTORY, None)
+    messages = kept.get("messages") if isinstance(kept, dict) else None
+    if isinstance(messages, list) and _HELD_TURN not in state:
+        start = len(messages)
+        while (
+            start > 0
+            and isinstance(messages[start - 1], dict)
+            and messages[start - 1].get("role") == "assistant"
+        ):
+            start -= 1
+        if start < len(messages):
+            state[_HELD_TURN] = messages[start:]
+    return stored
 
 
 def migrate_results(stored: dict[str, object]) -> dict[str, object]:

@@ -5,10 +5,10 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal, Protocol, cast
+from typing import Any, ClassVar, Literal, Protocol, cast
 from uuid import UUID, uuid4
 
-from agent_framework import Content, HistoryProvider, Message
+from agent_framework import Content, HistoryProvider, InMemoryHistoryProvider, Message
 
 from drover.agents.fitting import REFERENCE_PROPERTY, RUN_PROPERTY
 from drover.agents.governance import (
@@ -264,6 +264,54 @@ class PostgresCanonicalHistory:
             self._pool.raw_pool,
             TenantContext(UUID(self._key.space_id), UUID(self._key.user_id)),
         )
+
+
+class RunHistory(InMemoryHistoryProvider):
+    """The conversation as the framework's function loop carries it between one run's model
+    calls, held by the run and never by the session.
+
+    The run's request already holds the whole canonical history (PostgresChatHistoryProvider
+    reads it from DroverHand's own messages for every run), so nothing of the conversation is
+    kept for a later run. Without a provider that loads, the framework would add its own
+    in-memory history to the session state, which is saved to agent_sessions and replayed in
+    front of the next run's request: every later run would send the conversation twice.
+    """
+
+    SOURCE_ID: ClassVar[str] = "drover_run"
+
+    def __init__(self, seed: Sequence[Message] = ()) -> None:
+        super().__init__(self.SOURCE_ID)
+        self._held: dict[str, Any] = {"messages": list(seed)} if seed else {}
+
+    def last_turn(self) -> list[Message]:
+        """The model's last answer, as the run holds it: the messages after the last one that
+        is not the model's."""
+        messages: list[Message] = self._held.get("messages", [])
+        start = len(messages)
+        while start > 0 and messages[start - 1].role == "assistant":
+            start -= 1
+        return messages[start:]
+
+    async def get_messages(
+        self,
+        session_id: str | None,
+        *,
+        state: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> list[Message]:
+        del state
+        return await super().get_messages(session_id, state=self._held, **kwargs)
+
+    async def save_messages(
+        self,
+        session_id: str | None,
+        messages: Sequence[Message],
+        *,
+        state: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        del state
+        await super().save_messages(session_id, messages, state=self._held, **kwargs)
 
 
 class FrameworkHistoryProvider(HistoryProvider):
