@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Literal
 from uuid import UUID
 
@@ -255,11 +256,16 @@ def default_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> 
         *,
         save: bool = False,
         fingerprint: str | None = None,
+        admin: bool = False,
+        sent: Callable[[], tuple[str, Defaults | None, str | None]] | None = None,
     ) -> Response:
         who = await auth.require(request)
         role = await require_space(pool, who, space)
-        if setting and role not in {"owner", "admin"}:
+        if (admin or setting) and role not in {"owner", "admin"}:
             raise Problem(403)
+        # What the request carried is read only now that the caller is known to be allowed.
+        if sent:
+            setting, proposed, fingerprint = sent()
         async with TenantScope(pool.raw_pool, TenantContext(space, who.user_id)).begin() as work:
             db = work.connection
             if setting:
@@ -325,7 +331,11 @@ def default_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> 
     @router.put("")
     async def set_defaults(request: Request, space_id: UUID, body: Save) -> Response:
         return await process(
-            request, space_id, "lock", body.defaults, save=True, fingerprint=body.fingerprint
+            request,
+            space_id,
+            "lock",
+            save=True,
+            sent=lambda: ("lock", body.defaults, body.fingerprint),
         )
 
     @router.post("/preview")
@@ -339,7 +349,11 @@ def default_routes(auth: Authentication, pool: DatabasePool, policy: Policy) -> 
     @router.post("/apply")
     async def apply(request: Request, space_id: UUID, body: Apply) -> Response:
         return await process(
-            request, space_id, body.setting, save=True, fingerprint=body.fingerprint
+            request,
+            space_id,
+            save=True,
+            admin=True,
+            sent=lambda: (body.setting, None, body.fingerprint),
         )
 
     return router

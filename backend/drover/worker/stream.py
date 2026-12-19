@@ -1,0 +1,253 @@
+"""Coalesce streamed model text into bounded events for one run tree.
+
+A model answers a few characters at a time. Writing every piece in its own
+transaction costs a commit and a notification each, so the text of one message
+part is buffered and written as one ``message.delta`` when the chunk reaches
+``delta_flush_characters`` UTF-16 code units or ``delta_flush_interval`` has
+passed since its first piece, whichever comes first, and always before any
+other event of the tree, in that event's transaction. The log therefore keeps
+the order things happened in, and replay and live delivery read the same rows.
+
+One writer at a time per tree: every transaction opened through a claim that
+carries the stream holds the stream's gate from before it takes a connection
+until it has ended, so the chunk an event carried is known to be stored, or
+known to be still owed, before anything else is written.
+
+What can be lost: only the one chunk still in memory. It is younger than the
+flush interval and shorter than the size limit plus one model piece. It is lost
+when the process dies, when the lease is lost, and when the worker stops and
+releases the run, the cases in which the reference server writes nothing more
+either. The next claim discards the step that text belonged to.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Self
+from uuid import UUID
+
+import asyncpg
+
+from drover.data import (
+    DatabasePool,
+    TenantContext,
+    TenantScope,
+    TenantScopeError,
+    TenantWork,
+)
+from drover.worker.ledger import Claim, LeaseLost, write_event
+from drover.worker.options import RunOptions
+
+_LOG = logging.getLogger(__name__)
+
+type Sleep = Callable[[float], Awaitable[object]]
+
+
+def utf16_units(text: str) -> int:
+    """Length as the reference counts it, so both servers cut a stream at the same place."""
+    if text.isascii():
+        return len(text)
+    return len(text.encode("utf-16-le", "surrogatepass")) >> 1
+
+
+@dataclass(slots=True, eq=False)
+class _Chunk:
+    claim: Claim
+    message: UUID
+    part: int
+    kind: str
+    pieces: list[str] = field(default_factory=list)
+    units: int = 0
+    timer: asyncio.Task[None] | None = None
+
+    def same_part(self, claim: Claim, message: UUID, kind: str) -> bool:
+        return self.claim.run == claim.run and self.message == message and self.kind == kind
+
+    def data(self) -> dict[str, object]:
+        return {
+            "messageId": str(self.message),
+            "partIndex": self.part,
+            "kind": self.kind,
+            "text": "".join(self.pieces),
+        }
+
+
+class RunStream:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        options: RunOptions | None = None,
+        *,
+        sleep: Sleep = asyncio.sleep,
+    ) -> None:
+        self._pool = pool
+        self._options = options or RunOptions()
+        self._sleep = sleep
+        self._gate = asyncio.Lock()
+        self._chunk: _Chunk | None = None
+        self._open: TenantWork | None = None
+        self._carried = False
+        self._timers: set[asyncio.Task[None]] = set()
+        self._closed = False
+
+    def scope(self, context: TenantContext) -> TenantScope:
+        """A scope whose transactions take their turn at writing this tree."""
+        return _GatedScope(self._pool.raw_pool, context, self)
+
+    async def delta(self, claim: Claim, message: UUID, part: int, kind: str, text: str) -> None:
+        """Add text to the part being streamed. Another part, message or run writes this one first."""
+        if not text or self._closed:
+            return
+        async with self._gate:
+            if self._chunk is not None and not self._chunk.same_part(claim, message, kind):
+                await self._flush()
+            chunk = self._chunk
+            if chunk is None:
+                chunk = self._chunk = _Chunk(claim, message, part, kind)
+                chunk.timer = asyncio.create_task(self._flush_later(chunk))
+                self._timers.add(chunk.timer)
+                chunk.timer.add_done_callback(self._timers.discard)
+            chunk.pieces.append(text)
+            chunk.units += utf16_units(text)
+            if chunk.units >= self._options.delta_flush_characters:
+                await self._flush()
+
+    async def carry(self, work: TenantWork, writer: Claim) -> None:
+        """Write the buffered chunk in ``work``, ahead of the event ``writer`` is about to add."""
+        if work is not self._open:
+            raise TenantScopeError(
+                "Run events are written in a transaction begun through the claim."
+            )
+        chunk = self._chunk
+        if chunk is None or self._carried:
+            return
+        try:
+            await write_event(work, chunk.claim, "message.delta", chunk.data())
+        except LeaseLost:
+            if chunk.claim.run == writer.run:
+                raise
+            # The run that streamed this text has ended without it. The writer's own event
+            # checks the tree's lease next, so nothing is hidden by letting this text go.
+            self._drop(chunk)
+            return
+        self._carried = True
+
+    async def aclose(self) -> None:
+        """Stop the timed flushes. Text still buffered is not written."""
+        self._closed = True
+        timers = tuple(self._timers)
+        for timer in timers:
+            timer.cancel()
+        await asyncio.gather(*timers, return_exceptions=True)
+        self._chunk = None
+
+    async def _flush(self) -> None:
+        """Write the chunk in a transaction of its own. The gate is held by the caller."""
+        chunk = self._chunk
+        if chunk is None:
+            return
+        scope = TenantScope(self._pool.raw_pool, TenantContext(chunk.claim.space, chunk.claim.user))
+        async with scope.begin() as work:
+            await write_event(work, chunk.claim, "message.delta", chunk.data())
+            await work.commit()
+        self._drop(chunk)
+
+    async def _flush_later(self, chunk: _Chunk) -> None:
+        """Write the chunk when the flush interval passes, unless something wrote it first."""
+        await self._sleep(self._options.delta_flush_interval)
+        try:
+            async with self._gate:
+                if self._chunk is chunk:
+                    await self._flush()
+        except LeaseLost:
+            _LOG.debug("A timed flush of run %s found the run taken over", chunk.claim.run)
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as error:
+            # The chunk stays buffered, so the next write carries it and reports the failure.
+            _LOG.warning(
+                "A timed flush of run %s failed with %s; the next write retries it",
+                chunk.claim.run,
+                type(error).__name__,
+            )
+
+    def _drop(self, chunk: _Chunk) -> None:
+        if self._chunk is chunk:
+            self._chunk = None
+        if chunk.timer is not None and chunk.timer is not asyncio.current_task():
+            chunk.timer.cancel()
+
+    def _entered(self, work: TenantWork) -> None:
+        self._open = work
+        self._carried = False
+
+    def _ended(self, committed: bool) -> None:
+        self._open = None
+        if self._carried:
+            self._carried = False
+            if committed and self._chunk is not None:
+                self._drop(self._chunk)
+
+
+class _GatedScope(TenantScope):
+    def __init__(
+        self, pool: asyncpg.Pool[asyncpg.Record], context: TenantContext, stream: RunStream
+    ) -> None:
+        super().__init__(pool, context)
+        self._stream = stream
+
+    def begin(self) -> TenantWork:
+        return _GatedWork(super().begin(), self._stream)
+
+
+class _GatedWork(TenantWork):
+    """A tenant transaction that waits for the tree's gate before it takes a connection.
+
+    It delegates to the plain transaction it wraps and adds nothing to tenancy: the
+    inner work still sets the tenant, rolls back unless committed and releases the
+    connection. The gate is taken first so that no database lock is ever held while
+    waiting for it.
+    """
+
+    def __init__(self, inner: TenantWork, stream: RunStream) -> None:
+        # The wrapped work owns the connection and the scope token; the base state is unused.
+        self._inner = inner
+        self._stream = stream
+        self._held = False
+        self._done = False
+
+    @property
+    def connection(self) -> asyncpg.pool.PoolConnectionProxy[asyncpg.Record]:
+        return self._inner.connection
+
+    async def __aenter__(self) -> Self:
+        try:
+            await self._stream._gate.acquire()
+        except BaseException:
+            await self._inner.close()
+            raise
+        self._held = True
+        try:
+            await self._inner.__aenter__()
+        except BaseException:
+            self._release()
+            raise
+        self._stream._entered(self)
+        return self
+
+    async def commit(self) -> None:
+        await self._inner.commit()
+        self._done = True
+
+    async def close(self) -> None:
+        try:
+            await self._inner.close()
+        finally:
+            self._release()
+
+    def _release(self) -> None:
+        if self._held:
+            self._held = False
+            self._stream._ended(self._done)
+            self._stream._gate.release()

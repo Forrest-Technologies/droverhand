@@ -11,6 +11,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover import audit
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.policy import Policy
@@ -421,12 +422,13 @@ class PhoneToolHandlers:
             async with TenantScope(
                 self._pool.raw_pool, TenantContext(context.space, context.user)
             ).begin() as work:
+                call = uuid7()
                 await work.connection.execute(
                     """INSERT INTO phone_calls
                     (id,space_id,audience_user_id,bot_id,thread_id,run_id,principal_user_id,
                      provider_kind,provider_call_id,phone_number,task_summary,status)
                     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
-                    uuid7(),
+                    call,
                     context.space,
                     context.audience,
                     context.bot,
@@ -438,6 +440,20 @@ class PhoneToolHandlers:
                     request.phone_number,
                     request.task,
                     placed.status,
+                )
+                # Never the number called or the task: the entry says only that a call was placed.
+                await audit.record(
+                    work.connection,
+                    context.space,
+                    context.user,
+                    "phone.call_placed",
+                    "phone_call",
+                    call,
+                    about={
+                        "provider_kind": prepared.provider_kind,
+                        "provider_call_id": placed.call_id,
+                    },
+                    bot=context.bot,
                 )
                 await work.commit()
             return True

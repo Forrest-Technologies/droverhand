@@ -70,6 +70,8 @@ class ConnectorExecution:
     def __init__(self, pool: DatabasePool, broker: ConnectorBroker) -> None:
         self._pool = pool
         self._broker = broker
+        # True once a computer has answered: from then on the outcome holds that computer's text.
+        self.answered = False
 
     async def execute(self, call: ConnectorCall) -> ToolOutcome:
         kind = _KINDS.get(call.tool_name)
@@ -98,6 +100,7 @@ class ConnectorExecution:
         )
         if result is None:
             return self._error("The computer did not finish this call in time.", computer.name)
+        self.answered = True
         return self._outcome(call.tool_name, computer, result)
 
     async def _choose(self, call: ConnectorCall) -> _Computer | str:

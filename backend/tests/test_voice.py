@@ -285,8 +285,21 @@ class _Resolver:
         del space, user, thread
         return self.plan
 
-    async def cellular(self, identity: ConnectorIdentity, offer: CellularOffer) -> RealtimePlan:
-        del identity, offer
+    async def cellular_allowed(
+        self, identity: ConnectorIdentity, offer: CellularOffer, context: object
+    ) -> bool:
+        del identity, offer, context
+        return True
+
+    async def cellular(
+        self,
+        identity: ConnectorIdentity,
+        offer: CellularOffer,
+        request: object = None,
+        prior_consent: bool = False,
+        announce_as_ai: bool = True,
+    ) -> RealtimePlan:
+        del identity, offer, request, prior_consent, announce_as_ai
         return self.plan
 
     async def sample(
@@ -731,6 +744,12 @@ async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> Non
     queue = CellularQueue(DEFAULT)
     connection = uuid4()
 
+    async def reach(identity: ConnectorIdentity, context: PhoneToolContext) -> bool:
+        del identity, context
+        return True
+
+    queue.bind_reach(reach)
+
     async def choice(context: PhoneToolContext) -> tuple[UUID, str, str]:
         del context
         return connection, "gpt-realtime", "alloy"
@@ -773,3 +792,24 @@ async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> Non
             await server.close()
     finally:
         os.rmdir(directory)
+
+
+def test_call_instructions_name_the_bot_then_its_role_then_its_rules_and_end_with_speech() -> None:
+    # VoiceService.CallInstructions, as VoiceCallWorkTests reads it.
+    from drover.voice.realtime import SPOKEN_REPLY_INSTRUCTION, call_instructions
+
+    full = call_instructions(
+        " Inbox Desk ", "Helps triage the inbox.", "Answer briefly.", live_face=True
+    )
+    assert full == (
+        "You are Inbox Desk, the bot this person called. Speak in the first person as Inbox Desk.\n"
+        "Use Inbox Desk when asked who you are. The speech model and its provider are separate "
+        "from your identity.\n\n"
+        "Bot description (use this to explain your role):\nHelps triage the inbox.\n\n"
+        "Bot instructions:\nAnswer briefly.\n\n"
+        "The person can see your live face when video is on in this call.\n\n"
+        + SPOKEN_REPLY_INSTRUCTION
+    )
+    bare = call_instructions("Helper", "  ", None)
+    assert "Bot description" not in bare and "Bot instructions" not in bare
+    assert bare.endswith("separate from your identity.\n\n" + SPOKEN_REPLY_INSTRUCTION)

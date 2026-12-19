@@ -49,7 +49,7 @@ class DockerNetworkSettler:
     ) -> None:
         self._engine = engine
         self._server_container = server_container
-        self._subnet = _pool(subnet)
+        self._subnet = subnet_pool(subnet)
         self._egress_port = egress_port
         self._server: str | None = None
         self._lock = asyncio.Lock()
@@ -63,20 +63,35 @@ class DockerNetworkSettler:
             self._server = None
             return False
         async with self._lock:
-            reply = await self._engine.request(
-                "GET", f"{_API}/containers/{quote(self._server_container, safe='')}/json"
-            )
-            if reply.status == 404:
+            server = await self._find_server()
+            if server is None:
                 self._server = None
                 return False
-            server = reply.json().get("Id")
-            if not isinstance(server, str) or _SERVER.fullmatch(server) is None:
+            if _SERVER.fullmatch(server) is None:
                 self._server = None
                 raise NetworkError("The sandbox server container identity was invalid.")
             self._server = server
             for item in (await self._managed())[:500]:
                 await self._settle_one(item, server)
             return True
+
+    async def _find_server(self) -> str | None:
+        """Find this server's own container by id, then by exact name, through the list call.
+
+        The gate and the socket proxy allow the list and refuse an inspect of any container
+        that is not a sandbox, so the server is never looked up by inspecting it.
+        """
+        for kind, value in (
+            ("id", self._server_container),
+            ("name", f"^/{re.escape(self._server_container)}$"),
+        ):
+            filters = quote(json.dumps({kind: [value]}, separators=(",", ":")), safe="")
+            reply = await self._engine.request("GET", f"{_API}/containers/json?filters={filters}")
+            found = _rows(reply, "container")
+            if len(found) == 1:
+                identifier = found[0].get("Id")
+                return identifier if isinstance(identifier, str) else ""
+        return None
 
     async def ensure(self, container: str, key: UUID) -> str:
         server = self._server
@@ -168,15 +183,7 @@ class DockerNetworkSettler:
     async def _managed(self) -> list[dict[str, Any]]:
         filters = quote(json.dumps({"label": ["drover.managed=true"]}, separators=(",", ":")))
         reply = await self._engine.request("GET", f"{_API}/networks?filters={filters}")
-        if not 200 <= reply.status < 300 or len(reply.body) > _MAX_REPLY:
-            raise NetworkError("The sandbox network list was unavailable.")
-        try:
-            value = json.loads(reply.body)
-        except (UnicodeDecodeError, json.JSONDecodeError) as failure:
-            raise NetworkError("The sandbox network list was invalid.") from failure
-        if not isinstance(value, list) or len(value) > 100_000:
-            raise NetworkError("The sandbox network list was invalid.")
-        return [cast(dict[str, Any], item) for item in value if isinstance(item, dict)]
+        return _rows(reply, "network")
 
     async def _next_subnet(self, key: UUID) -> str:
         used = {block for item in await self._managed() for block in _subnets(item)}
@@ -220,7 +227,19 @@ def _network_key(name: str) -> UUID | None:
         return None
 
 
-def _pool(value: str) -> ipaddress.IPv4Network:
+def _rows(reply: NetworkReply, what: str) -> list[dict[str, Any]]:
+    if not 200 <= reply.status < 300 or len(reply.body) > _MAX_REPLY:
+        raise NetworkError(f"The sandbox {what} list was unavailable.")
+    try:
+        value = json.loads(reply.body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as failure:
+        raise NetworkError(f"The sandbox {what} list was invalid.") from failure
+    if not isinstance(value, list) or len(value) > 100_000:
+        raise NetworkError(f"The sandbox {what} list was invalid.")
+    return [cast(dict[str, Any], item) for item in value if isinstance(item, dict)]
+
+
+def subnet_pool(value: str) -> ipaddress.IPv4Network:
     try:
         network = ipaddress.ip_network(value, strict=True)
     except ValueError as failure:

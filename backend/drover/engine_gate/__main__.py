@@ -15,6 +15,9 @@ async def _run() -> None:
     host, port = split_endpoint(addresses.upstream)
 
     async def open_upstream() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        # Exempt from the outbound address guard on purpose: the upstream is the socket proxy
+        # beside the engine, a private address by design, read once from the operator's
+        # environment (DROVER_GATE_UPSTREAM). No request can change where this connects.
         return await asyncio.open_connection(host, port)
 
     gate = GateServer(settings, open_upstream)

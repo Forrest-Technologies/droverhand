@@ -201,7 +201,7 @@ def look_routes(
                 media_type="application/problem+json",
             )
         uploaded = await files.upload_picture(bot_id, clean)
-        return _upload_result(uploaded.file, uploaded.problem, response, space_id)
+        return _upload_result(uploaded.file, uploaded.problem, response, space_id, settings)
 
     @router.post("/sheet")
     @router.post("/animation")

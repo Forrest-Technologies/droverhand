@@ -1,3 +1,4 @@
+import hashlib
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -35,6 +36,27 @@ async def test_local_store_writes_atomically_and_privately(tmp_path: Path) -> No
     assert path.stat().st_mode & 0o777 == 0o600
     assert path.parent.stat().st_mode & 0o777 == 0o700
     assert list(path.parent.glob("*.partial")) == []
+
+
+async def test_local_store_keeps_order_and_bound_across_write_batches(tmp_path: Path) -> None:
+    space, file = uuid4(), uuid4()
+    store = LocalFiles(tmp_path / "files")
+    key = storage_key(space, file)
+    # Uneven pieces cross the 1 MiB write batch several times and leave a partial last batch.
+    pieces = [bytes([index % 251]) * (70_001 + index) for index in range(40)]
+    content = b"".join(pieces)
+
+    saved = await store.save(space, key, chunks(*pieces), len(content))
+
+    path = store.path(space, key)
+    assert path is not None and path.read_bytes() == content
+    assert (saved.size, saved.sha256) == (len(content), hashlib.sha256(content).hexdigest())
+    assert saved.head == content[: 256 * 1024]
+    other = storage_key(space, uuid4())
+    with pytest.raises(FileTooLargeError):
+        await store.save(space, other, chunks(*pieces), len(content) - 1)
+    assert store.path(space, other) is None
+    assert sorted(item.name for item in (tmp_path / "files" / space.hex).iterdir()) == [file.hex]
 
 
 async def test_local_store_removes_partial_file_after_bound(tmp_path: Path) -> None:

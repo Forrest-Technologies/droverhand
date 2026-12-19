@@ -14,6 +14,14 @@ from drover.catalog import seed_tools
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
 
+SESSIONS_ENDED_CHANNEL = "drover_sessions_ended"
+"""Carries a user id after sessions of that person end, so open streams check at once."""
+
+
+async def _announce_ended(work: TenantWork, user: UUID) -> None:
+    # Delivered only if the transaction commits. A listener still asks the database.
+    await work.connection.execute("SELECT pg_notify($1, $2)", SESSIONS_ENDED_CHANNEL, user.hex)
+
 
 class Accounts:
     def __init__(self, pool: DatabasePool) -> None:
@@ -101,6 +109,11 @@ class Accounts:
                 identity.user_id,
             )
             await seed_tools(work, space)
+            # AccountService: a new space gets every built-in this server registers. Imported
+            # here: the tool module reaches drover.agents, which imports this module.
+            from drover.websearch import tool as web_search
+
+            await web_search.ensure_search_tool(work, space, web_search.configured())
             await self._open(work, identity)
             await work.commit()
         return identity
@@ -233,6 +246,7 @@ class Accounts:
             await work.connection.execute(
                 "DELETE FROM user_sessions WHERE id=$1", identity.session_id
             )
+            await _announce_ended(work, identity.user_id)
             await work.commit()
 
     async def session(self, identity: Identity) -> dict[str, object]:
@@ -305,6 +319,7 @@ class Accounts:
             await work.connection.execute(
                 "DELETE FROM user_sessions WHERE id<>$1", identity.session_id
             )
+            await _announce_ended(work, user)
             await work.commit()
         return Identity(user, identity.session_id, stamp)
 
@@ -368,4 +383,5 @@ class Accounts:
                 user,
             )
             await work.connection.execute("DELETE FROM user_sessions")
+            await _announce_ended(work, user)
             await work.commit()

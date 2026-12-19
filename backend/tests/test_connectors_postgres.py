@@ -760,7 +760,9 @@ async def test_authorized_local_call_runs_through_broker_without_holding_databas
             result={"exitCode": 0, "timedOut": False, "platform": "macos"},
         ),
     )
+    assert not execution.answered
     outcome = await pending
+    assert execution.answered
     assert not outcome.is_error
     assert outcome.result == {
         "computer": "Mac mini",

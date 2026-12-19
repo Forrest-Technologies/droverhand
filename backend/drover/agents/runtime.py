@@ -1,9 +1,9 @@
 """Microsoft Agent Framework runtime behind DroverHand-owned contracts."""
 
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from dataclasses import dataclass, replace
-from typing import Protocol, cast
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any, Protocol, cast, runtime_checkable
 
 from agent_framework import (
     Agent,
@@ -12,8 +12,11 @@ from agent_framework import (
     ChatContext,
     ChatMiddleware,
     ChatOptions,
+    ChatResponse,
     Content,
+    FunctionTool,
     Message,
+    ResponseStream,
     SupportsChatGetResponse,
 )
 
@@ -22,18 +25,29 @@ from drover.agents.events import (
     ApprovalRequested,
     ReasoningDelta,
     RunFinished,
+    StepEstimated,
     TextDelta,
     ToolCallFinished,
     ToolCallRequested,
     UsageRecorded,
 )
+from drover.agents.fitting import FitOptions, RequestShaper, ShaperProvider
 from drover.agents.governance import (
+    ERROR_PROPERTY,
+    JsonValue,
+    MetaCall,
+    MetaTool,
     ToolCallRequest,
     ToolCallSanitizer,
     ToolDefinition,
     ToolGate,
     ToolGovernor,
+    ToolOutcome,
+    ToolOutcomes,
     build_tools,
+    legacy_result,
+    model_text,
+    tool_result,
 )
 from drover.agents.history import (
     CanonicalHistory,
@@ -41,6 +55,20 @@ from drover.agents.history import (
     FrameworkHistoryProvider,
     MemoryCanonicalHistory,
     to_framework_messages,
+)
+from drover.agents.lookup import (
+    FIND_NAME,
+    FIND_SCHEMA,
+    READ_DESCRIPTION,
+    READ_RESULT_NAME,
+    READ_SCHEMA,
+    USE_DESCRIPTION,
+    USE_NAME,
+    USE_SCHEMA,
+    VIA,
+    LoadResult,
+    ToolLookup,
+    read_result,
 )
 from drover.agents.sessions import SessionKey, SessionStore
 
@@ -52,7 +80,14 @@ class ApprovalResponse:
 
 
 class InferenceCheck(Protocol):
-    async def before_inference(self) -> None: ...
+    async def before_inference(self) -> Sequence[CanonicalMessage] | None: ...
+
+
+@runtime_checkable
+class JoinedMessages(Protocol):
+    """A check whose joined messages are stored once the call that read them returns."""
+
+    async def after_inference(self) -> None: ...
 
 
 class _BeforeInference(ChatMiddleware):
@@ -60,8 +95,27 @@ class _BeforeInference(ChatMiddleware):
         self.check = check
 
     async def process(self, context: ChatContext, call_next: Callable[[], Awaitable[None]]) -> None:
-        await self.check.before_inference()
+        # A check may hand the call messages that joined the run since the last one (a person
+        # steering it). They go after the request's own messages, so after any tool results, and
+        # the function loop keeps them for every later call of the run.
+        joined = await self.check.before_inference()
+        if joined:
+            if not isinstance(context.messages, list):
+                raise TypeError("The framework's request messages are not a list.")
+            context.messages.extend(to_framework_messages(joined))
         await call_next()
+        if joined and isinstance(self.check, JoinedMessages):
+            # StoreChatHistoryAsync: they are stored only when the call returns whole. A streamed
+            # call returns when its final response is read, before any tool it asked for runs.
+            stored = self.check.after_inference
+            if context.stream and isinstance(context.result, ResponseStream):
+
+                async def returned(_: ChatResponse[Any]) -> None:
+                    await stored()
+
+                context.stream_result_hooks.append(returned)
+            else:
+                await stored()
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +126,80 @@ class RunRequest:
     tools: Sequence[ToolDefinition] = ()
     approvals: Sequence[ApprovalResponse] = ()
     checks: Sequence[InferenceCheck] = ()
+    # The tools reached through tools_find and tools_use instead of being listed (see lookup.split).
+    unlisted: frozenset[str] = frozenset()
+    find_limit: int = 10
+    # How each model call's outgoing copy is shortened and fitted. None sends it as it is.
+    fit: FitOptions | None = None
+    model: str = ""
+    # Reads a stored result of this run's own tools for tool_result_read.
+    read_result: LoadResult | None = None
+    too_long: Callable[[str], Exception] | None = None
+    # What the provider raises when it says the request is too long; retried once, shorter.
+    refusals: tuple[type[BaseException], ...] = ()
+    # The run's own model key or sign-in tokens: removed from tool arguments and results
+    # wherever they show. A redaction.Secrets is kept, so a renewed token joins it.
+    secrets: Sequence[str] = field(default=(), repr=False)
+
+
+def lookup_tools(
+    request: RunRequest,
+) -> tuple[ToolLookup | None, list[MetaTool]]:
+    """The lookup over the run's unlisted tools, and the meta tools offered beside the catalog."""
+    lookup = (
+        ToolLookup(
+            [tool for tool in request.tools if tool.name in request.unlisted],
+            [tool.name for tool in request.tools if tool.name not in request.unlisted],
+            request.find_limit,
+        )
+        if request.unlisted
+        else None
+    )
+    meta: list[MetaTool] = []
+    if lookup is not None:
+        found = lookup
+
+        async def find(arguments: Mapping[str, JsonValue]) -> ToolOutcome:
+            return found.find(arguments)
+
+        async def use(arguments: Mapping[str, JsonValue]) -> ToolOutcome:
+            return found.use(arguments)
+
+        meta.append(_meta(FIND_NAME, lookup.find_description, FIND_SCHEMA, find))
+        meta.append(_meta(USE_NAME, USE_DESCRIPTION, USE_SCHEMA, use))
+    load = request.read_result
+    # A run with no tools has no results to read, and is offered nothing.
+    if (
+        load is not None
+        and request.fit is not None
+        and request.fit.spill_characters > 0
+        and request.tools
+    ):
+        reader = load
+
+        async def read(arguments: Mapping[str, JsonValue]) -> ToolOutcome:
+            return await read_result(arguments, reader)
+
+        meta.append(_meta(READ_RESULT_NAME, READ_DESCRIPTION, READ_SCHEMA, read))
+    return lookup, meta
+
+
+def _meta(name: str, description: str, schema: object, call: MetaCall) -> MetaTool:
+    return MetaTool(
+        FunctionTool(
+            name=name,
+            description=description,
+            input_model=cast("dict[str, object]", schema),
+            approval_mode="never_require",
+            func=_answered_by_the_gate,
+        ),
+        call,
+    )
+
+
+async def _answered_by_the_gate(**arguments: object) -> str:
+    del arguments
+    raise RuntimeError("Lookup tools are answered only through ToolGate.")
 
 
 class AgentRuntime:
@@ -93,16 +221,42 @@ class AgentRuntime:
             else to_framework_messages(request.messages)
         )
 
-        gate = ToolGate(request.run_id, request.tools, governor)
+        lookup, meta = lookup_tools(request)
+        tools = build_tools(request.tools)
+        _reject_duplicates([*(t.name for t in tools), *(m.tool.name for m in meta)])
+        outcomes = ToolOutcomes()
+        gate = ToolGate(request.run_id, request.tools, governor, meta, request.secrets, outcomes)
+        shaper = (
+            RequestShaper(
+                request.fit or FitOptions(request.run_id, 0, 0),
+                model=request.model,
+                lookup=lookup,
+                too_long=request.too_long,
+                refusals=request.refusals,
+                outcomes=outcomes,
+            )
+            if request.fit is not None or lookup is not None
+            else None
+        )
+        estimated = 0
         agent = Agent(
             client=client,
-            tools=build_tools(request.tools),
+            tools=[*tools, *(m.tool for m in meta)],
             middleware=[
                 *(_BeforeInference(check) for check in request.checks),
+                # Inside the sanitizer: stream hooks run innermost first (the framework applies
+                # them in reverse), so a tools_use call becomes the real call before the gate
+                # prepares it, and every event names the real tool (ToolLookupChatClient sits
+                # below AgentEventTranslator).
                 ToolCallSanitizer(gate),
+                *([shaper.resolver] if shaper is not None else []),
                 gate,
             ],
-            context_providers=[FrameworkHistoryProvider(canonical)],
+            # The shaper itself runs as provider middleware: after history is loaded for each call.
+            context_providers=[
+                FrameworkHistoryProvider(canonical, outcomes),
+                *([ShaperProvider(shaper)] if shaper is not None else []),
+            ],
             require_per_service_call_history_persistence=True,
         )
         waiting: dict[str, ApprovalRequested] = {}
@@ -110,11 +264,22 @@ class AgentRuntime:
         while True:
             automatic: list[ApprovalResponse] = []
             async for update in agent.run(inputs, session=session, stream=True):
-                for event in self._translate(update, gate, pending_calls):
+                if shaper is not None:
+                    for step in shaper.estimates[estimated:]:
+                        yield StepEstimated(step.tokens, step.shortened)
+                    estimated = len(shaper.estimates)
+                for event in self._translate(update, gate, pending_calls, lookup):
                     if isinstance(event, ApprovalRequested):
                         decision = gate.prepared_decision(event.call_id)
                         if decision is not None and decision.verdict == "refuse":
                             automatic.append(ApprovalResponse(event.request_id, False))
+                            # A held call refused before anyone is asked (RefusesBeforeAsking).
+                            await gate.refused(
+                                event.call_id,
+                                event.tool_name,
+                                decision.reason or "Refused.",
+                                held=event,
+                            )
                             continue
                         if decision is not None and decision.reuse_consent:
                             automatic.append(ApprovalResponse(event.request_id, True))
@@ -135,7 +300,10 @@ class AgentRuntime:
         for call in pending_calls.values():
             yield _requested(call, None)
         # A cancelled or failed turn must never replace a resumable checkpoint.
-        await sessions.save(request.session_key, cast("dict[str, object]", session.to_dict()))
+        await sessions.save(
+            request.session_key,
+            mark_results(cast("dict[str, object]", session.to_dict()), outcomes),
+        )
 
         yield RunFinished("waiting" if waiting else "completed")
 
@@ -145,7 +313,7 @@ class AgentRuntime:
         if stored is None:
             return AgentSession()
         try:
-            return AgentSession.from_dict(stored)
+            return AgentSession.from_dict(migrate_results(stored))
         except (KeyError, TypeError, ValueError):
             await sessions.delete(key)
             return AgentSession()
@@ -175,6 +343,7 @@ class AgentRuntime:
         update: AgentResponseUpdate,
         gate: ToolGate,
         pending_calls: dict[str, Content],
+        lookup: ToolLookup | None = None,
     ) -> list[AgentEvent]:
         events: list[AgentEvent] = []
         for content in update.contents:
@@ -189,7 +358,7 @@ class AgentRuntime:
                 call = pending_calls.pop(call_id, None)
                 if call is not None:
                     events.append(_requested(call, gate.effective_request(call_id)))
-                result, is_error = _tool_result(content.result)
+                result, is_error = tool_result(content, gate.outcomes)
                 events.append(
                     ToolCallFinished(
                         call_id,
@@ -210,6 +379,7 @@ class AgentRuntime:
                         call_id,
                         _required(call.name, "approval function name"),
                         _json(call.arguments),
+                        via=VIA if lookup is not None and lookup.holds(call.name) else None,
                     )
                 )
             elif content.type == "usage" and content.usage_details is not None:
@@ -224,6 +394,17 @@ class AgentRuntime:
                     )
                 )
         return events
+
+
+def _reject_duplicates(names: Sequence[str]) -> None:
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            raise ValueError(
+                f"Two tools in this run are named {name}. Tool names must be unique, because the "
+                "model calls tools by name."
+            )
+        seen.add(name)
 
 
 def _pending_approvals(session: AgentSession) -> dict[str, Content]:
@@ -265,13 +446,59 @@ def _requested(
     )
 
 
-def _tool_result(value: object) -> tuple[object, bool]:
-    decoded: object = value
-    if isinstance(value, str):
+def migrate_results(stored: dict[str, object]) -> dict[str, object]:
+    """A kept session as this version reads it: a result an earlier version kept as
+    ``{"is_error":..,"value":..}`` becomes the result itself, its flag a content property. The
+    model is then sent every result as the reference server sends it, old ones included."""
+    for content in _results(stored):
+        properties = content.get("additional_properties")
+        if isinstance(properties, dict) and ERROR_PROPERTY in properties:
+            continue
+        text = content.get("result")
+        # Earlier versions sent {"is_error":..,"value":..} from the gate, and {"value": ..,
+        # "is_error": ..} for a stored result; nothing else they kept is a JSON object.
+        if not isinstance(text, str) or not text.startswith("{"):
+            continue
         try:
-            decoded = json.loads(value)
+            decoded = json.loads(text)
         except json.JSONDecodeError:
-            return value, False
-    if isinstance(decoded, dict) and "is_error" in decoded and "value" in decoded:
-        return decoded["value"], decoded["is_error"] is True
-    return decoded, False
+            continue
+        value, is_error = legacy_result(decoded)
+        if value is decoded:
+            continue
+        result = model_text(cast("JsonValue", value))
+        content["result"] = result
+        content["items"] = [{"type": "text", "text": result}]
+        content["additional_properties"] = {
+            **(properties if isinstance(properties, dict) else {}),
+            ERROR_PROPERTY: is_error,
+        }
+    return stored
+
+
+def mark_results(session: dict[str, object], outcomes: ToolOutcomes) -> dict[str, object]:
+    """The session to keep, with each of this run's results carrying whether it failed, so a
+    later host reads the flag without the run's record."""
+    for content in _results(session):
+        is_error = outcomes.known(cast("str | None", content.get("call_id")))
+        if is_error is None:
+            continue
+        properties = content.get("additional_properties")
+        content["additional_properties"] = {
+            **(properties if isinstance(properties, dict) else {}),
+            ERROR_PROPERTY: is_error,
+        }
+    return session
+
+
+def _results(value: object) -> Iterator[dict[str, object]]:
+    """Every function result in a session's JSON, wherever its history keeps it."""
+    if isinstance(value, dict):
+        if value.get("type") == "function_result":
+            yield cast("dict[str, object]", value)
+            return
+        for item in value.values():
+            yield from _results(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _results(item)

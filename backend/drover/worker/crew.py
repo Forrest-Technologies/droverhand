@@ -552,20 +552,25 @@ async def _write_grants(
             )
             else "current"
         )
+        # A bot never issues a direct grant: its grants only narrow along the tree, so they
+        # follow whatever an admin later does to an ancestor. A grant whose effect the bot
+        # leaves as it is stays untouched, an admin's direct one included; one the bot changes
+        # becomes the bot's own narrowing grant. The review state of a stored grant is not
+        # rewritten, because choosing an effect is not reading a changed definition.
         await work.connection.execute(
             """INSERT INTO tool_grants
                  (space_id,bot_id,tool_id,effect,review_state,granted_by_bot_id,is_direct)
-               VALUES($1,$2,$3,$4,$5,$6,$7)
+               VALUES($1,$2,$3,$4,$5,$6,false)
                ON CONFLICT(space_id,bot_id,tool_id) DO UPDATE SET effect=excluded.effect,
-                 review_state=excluded.review_state,granted_by_user_id=NULL,
-                 granted_by_bot_id=excluded.granted_by_bot_id,is_direct=excluded.is_direct""",
+                 granted_by_user_id=NULL,granted_by_bot_id=excluded.granted_by_bot_id,
+                 is_direct=false
+               WHERE tool_grants.effect IS DISTINCT FROM excluded.effect""",
             claim.space,
             bot,
             tool["id"],
             effect,
             review,
             claim.bot,
-            tool["tool_connection_id"] is not None,
         )
         await _audit(work, claim, "grant.changed", bot)
 

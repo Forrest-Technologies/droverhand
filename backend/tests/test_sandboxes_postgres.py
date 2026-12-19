@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 from collections.abc import AsyncIterator, Mapping
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -22,11 +22,15 @@ from drover.http import Problem, problem_reply
 from drover.policy import DEFAULT, Policy
 from drover.sandboxes import retire_live_for_owners, sandbox_retention, sandbox_routes
 from drover.sandboxes.protocol import (
+    Button,
     Capabilities,
     Command,
+    Entry,
     Handle,
+    LetGo,
     Output,
     Picture,
+    SandboxInfo,
     SecretPayload,
     Spec,
 )
@@ -48,11 +52,14 @@ class SyntheticProvider:
         self.created: list[Spec] = []
         self.commands: list[Command] = []
         self.inputs: list[Mapping[str, object]] = []
+        self.down: set[str] = set()
         self.destroyed: list[str] = []
         self.paused: set[str] = set()
+        self.described: list[str] = []
         self.token = "synthetic-access-token"  # noqa: S105 - inert test credential
         self.secret_submissions: list[tuple[int, int, bool]] = []
         self.block_secret = False
+        self.secret_failure: Exception | None = None
         self.secret_started = asyncio.Event()
         self.secret_release = asyncio.Event()
         self.run_started = asyncio.Event()
@@ -66,6 +73,12 @@ class SyntheticProvider:
             spec.group_id,
             self.token,
         )
+
+    async def describe(self, handle: Handle) -> SandboxInfo:
+        self.described.append(handle.provider_id)
+        if handle.provider_id in self.destroyed:
+            return SandboxInfo("gone")
+        return SandboxInfo("stopped" if handle.provider_id in self.paused else "running")
 
     async def pause(self, handle: Handle) -> None:
         self.paused.add(handle.provider_id)
@@ -101,9 +114,22 @@ class SyntheticProvider:
         png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
         return Picture(png, 2, 3)
 
-    async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+    async def input(self, handle: Handle, action: Mapping[str, object]) -> LetGo | None:
         assert handle.access_token == self.token
+        kind, button = action["kind"], str(action.get("button") or "left")
         self.inputs.append(action)
+        if kind == "down":
+            self.down.add(button)
+        elif kind == "up":
+            # ``down`` is the sandbox's own record of a press, which a real one keeps as a
+            # marker file. A lift that checks it reports the button only when it was there.
+            recorded = button in self.down
+            self.down.discard(button)
+            if action.get("recorded") and recorded:
+                return (cast("Button", button),)
+        elif kind == "release_held":
+            self.down.clear()
+        return None
 
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
         assert handle.access_token == self.token
@@ -111,7 +137,26 @@ class SyntheticProvider:
         self.secret_started.set()
         if self.block_secret:
             await self.secret_release.wait()
+        if self.secret_failure is not None:
+            raise self.secret_failure
         self.secret_submissions.append((payload.x, payload.y, payload.submit))
+
+    # The file calls and keep-alive of the provider protocol; nothing here uses them.
+    async def keep_alive(self, handle: Handle, idle_seconds: int) -> None:
+        del handle, idle_seconds
+
+    async def read_file(self, handle: Handle, path: str) -> AsyncIterator[bytes]:
+        del handle, path
+        raise AssertionError("not used")
+        yield b""
+
+    async def write_file(self, handle: Handle, path: str, content: bytes) -> None:
+        del handle, path, content
+        raise AssertionError("not used")
+
+    async def list_files(self, handle: Handle, path: str) -> list[Entry]:
+        del handle, path
+        raise AssertionError("not used")
 
 
 class FailingStoreVault(Vault):
@@ -127,6 +172,16 @@ class FailingStoreVault(Vault):
     ) -> UUID:
         del work, space, user, kind, value, private
         raise RuntimeError("synthetic vault failure")
+
+
+@pytest.fixture(autouse=True)
+async def clean_holds() -> AsyncIterator[None]:
+    from drover.sandboxes.holds import HOLDS
+
+    # The registry is the process's own: an app that stopped earlier in this run closed it.
+    await HOLDS.reset()
+    yield
+    await HOLDS.reset()
 
 
 async def _seed(
@@ -236,8 +291,18 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert initial.status_code == 200
         assert initial.json()["state"] == "none"
         assert initial.json()["hasSandbox"] is True
-        assert (await member_client.get(path)).status_code == 403
-        options = await member_client.get(path + "/options")
+        refused = await member_client.get(path)
+        # The reference server's own default body for a role that is too low, and an empty
+        # answer for a bot that is not here.
+        assert refused.status_code == 403
+        assert refused.json() == {"status": 403, "title": "Forbidden"}
+        missing = await owner_client.get(path.replace(str(bot), str(uuid4())))
+        assert (missing.status_code, missing.content) == (404, b"")
+        absent = await owner_client.post(path.replace(str(bot), str(uuid4())) + "/pause")
+        assert (absent.status_code, absent.content) == (404, b"")
+        # The previous server keeps the options under the bot editor, for owners and admins.
+        assert (await member_client.get(path + "/options")).status_code == 403
+        options = await owner_client.get(path + "/options")
         assert options.status_code == 200
         assert options.json() == {
             "available": True,
@@ -383,6 +448,18 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         )
         assert saved_call is not None and saved_call["status"] == "completed"
         assert saved_call["result"] == '{"typed": true}'
+        # SecretInputService.Finish: ToolCompleted(id, "completed", false, the result's raw JSON, 0).
+        finished = await database.fetch(
+            "SELECT type,data::text data FROM run_events WHERE run_id=$1 ORDER BY seq", run
+        )
+        assert [row["type"] for row in finished][-2:] == ["tool.approved", "tool.completed"]
+        assert json.loads(finished[-1]["data"]) == {
+            "toolCallId": str(call),
+            "outcome": "completed",
+            "isError": False,
+            "preview": '{"typed":true}',
+            "durationMs": 0,
+        }
         assert (
             await owner_client.post(
                 path + "/secret-input",
@@ -431,6 +508,112 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
     )
 
 
+async def _secret_request(
+    database: asyncpg.Connection[Any], owner: Identity, space: UUID, bot: UUID
+) -> tuple[UUID, UUID]:
+    """A run waiting on one secret input in the bot's running sandbox."""
+    sandbox_id = await database.fetchval(
+        "SELECT id FROM sandboxes WHERE owner_bot_id=$1 AND state='running'", bot
+    )
+    thread, run, tool, call = uuid4(), uuid4(), uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin)
+        VALUES($1,$2,$3,$4,$3,'chat')""",
+        thread,
+        space,
+        owner.user_id,
+        bot,
+    )
+    await database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+         depth,status,status_reason,tainted,attempt,last_event_seq)
+        VALUES($1,$2,$3,$4,$5,'message',$1,0,'waiting','awaiting_takeover',false,0,0)""",
+        run,
+        space,
+        thread,
+        bot,
+        owner.user_id,
+    )
+    tool = await database.fetchval(
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+         definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+        VALUES($1,$2,'builtin','computer.ask_secret','Secret','Secret','{}','ask-secret',
+         'write','available',now(),now())
+        ON CONFLICT (space_id,tool_connection_id,name) DO UPDATE SET name=EXCLUDED.name
+        RETURNING id""",
+        tool,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
+         arguments,status,is_error,sandbox_id,secret_window_id,secret_window_title,secret_origin)
+        VALUES($1,$2,$3,$4,$5,$6,'computer.ask_secret',$7::jsonb,'pending_approval',false,$8,
+         'window-1','Sign in','https://example.test')""",
+        call,
+        space,
+        owner.user_id,
+        run,
+        thread,
+        tool,
+        '{"label":"API key","x":20,"y":30,"submit":true}',
+        sandbox_id,
+    )
+    return run, call
+
+
+async def test_a_refused_or_cancelled_secret_input_finishes_the_call_as_not_typed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    """SecretInputService.TypeSecret: a refusal or a cancelled request finishes the call as
+    {typed:false, note} and writes tool.approved and tool.completed, as a typed value does."""
+    owner, _, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    provider = SyntheticProvider()
+    app = _app(app_pool, tickets, Vault([os.urandom(32)]), provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox"
+    async with _client(app, tickets, owner) as client:
+        assert (await client.post(path + "/commands", json={"command": "true"})).status_code == 200
+        body = {"value": "one-time-value", "x": 21, "y": 31}
+
+        async def finished(run: UUID, call: UUID, note: str) -> None:
+            saved = await database.fetchrow(
+                "SELECT status,result::text result FROM tool_calls WHERE id=$1", call
+            )
+            assert saved is not None and saved["status"] == "completed"
+            assert json.loads(saved["result"]) == {"typed": False, "note": note}
+            found = await database.fetch(
+                "SELECT type,data::text data FROM run_events WHERE run_id=$1 ORDER BY seq", run
+            )
+            assert [row["type"] for row in found] == ["tool.approved", "tool.completed"]
+            assert json.loads(found[1]["data"]) == {
+                "toolCallId": str(call),
+                "outcome": "completed",
+                "isError": False,
+                "preview": '{"typed":false,"note":"' + note + '"}',
+                "durationMs": 0,
+            }
+
+        run, call = await _secret_request(database, owner, space, bot)
+        provider.secret_failure = RuntimeError("the screen went away")
+        refused = await client.post(path + "/secret-input", json={"toolCallId": str(call), **body})
+        assert refused.status_code == 204, refused.text
+        await finished(run, call, "The sandbox provider could not complete the request.")
+
+        run, call = await _secret_request(database, owner, space, bot)
+        provider.secret_failure = None
+        provider.block_secret = True
+        provider.secret_started.clear()
+        provider.secret_release.clear()
+        typing = asyncio.create_task(
+            client.post(path + "/secret-input", json={"toolCallId": str(call), **body})
+        )
+        await asyncio.wait_for(provider.secret_started.wait(), timeout=5)
+        typing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await typing
+        await finished(run, call, "The value was not confirmed typed.")
+
+
 async def test_successful_provider_create_is_compensated_when_vault_store_fails(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
@@ -465,6 +648,7 @@ async def test_handback_drains_screen_and_rejects_queued_input(
     from drover.connectors.routes import connector_routes
     from drover.sandboxes import SandboxBroker
     from drover.sandboxes.contracts import SandboxInput
+    from drover.sandboxes.holds import HOLDS
     from drover.sandboxes.runtime import SandboxRefusal
 
     releasing, resume, checked = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -516,6 +700,12 @@ async def test_handback_drains_screen_and_rejects_queued_input(
     runtime = ObservedRuntime(app_pool, vault, provider, DEFAULT, seed.space, seed.owner)
     await runtime.run(seed.bot, "echo synthetic")
     await runtime.input(seed.bot, SandboxInput(kind="down", x=10, y=20), operator=True)
+    held_on = await database.fetchval(
+        "SELECT id FROM sandboxes WHERE owner_bot_id=$1 AND state='running'", seed.bot
+    )
+    assert HOLDS.is_held_on(seed.space, held_on)
+    holds = "SELECT count(*) FROM sandbox_pointer_holds WHERE sandbox_id=$1"
+    assert await database.fetchval(holds, held_on) == 1
     checked.clear()
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)
@@ -550,6 +740,9 @@ async def test_handback_drains_screen_and_rejects_queued_input(
             with pytest.raises(SandboxRefusal, match="screen changed"):
                 await pending
         assert [action["kind"] for action in provider.inputs] == ["down", "release_held"]
+        assert not HOLDS.is_held_on(seed.space, held_on)
+        # The hand-back let go of every button, and the server's record of them went with it.
+        assert await database.fetchval(holds, held_on) == 0
         assert (await client.post(path, json={"done": True})).status_code == 409
         assert len(provider.inputs) == 2
 
@@ -567,9 +760,14 @@ async def test_operator_input_reserves_release_capacity_and_recovers_after_cance
     resume = asyncio.Event()
 
     async def block(
-        self: SandboxRuntime, bot_id: UUID, body: SandboxInput, *, operator: bool = False
+        self: SandboxRuntime,
+        bot_id: UUID,
+        body: SandboxInput,
+        *,
+        operator: bool = False,
+        session: UUID | None = None,
     ) -> None:
-        assert operator
+        assert operator and session
         entered.put_nowait(body.kind)
         await resume.wait()
 
@@ -634,3 +832,50 @@ async def test_power_change_invalidates_operator_input(
         with pytest.raises(SandboxRefusal, match="screen changed"):
             await pending
     assert not provider.inputs
+
+
+async def test_a_resume_records_when_the_sandbox_pauses_again(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # SandboxBroker.AdvanceAfterApply: a resume anchors the row's pause time to the moment the
+    # provider was asked plus the idle time, so the sweeper pauses a sandbox nobody then uses.
+    owner, _, space, bot = await _seed(database, app_pool)
+    provider = SyntheticProvider()
+    runtime = SandboxRuntime(
+        app_pool, Vault([os.urandom(32)]), provider, DEFAULT, space, owner.user_id
+    )
+    await runtime.run(bot, "true")
+    # As the sweeper leaves a sandbox it paused: no pause time.
+    await database.execute(
+        "UPDATE sandboxes SET state='paused',expires_at=NULL WHERE owner_bot_id=$1", bot
+    )
+    provider.paused.add(
+        await database.fetchval(
+            "SELECT provider_sandbox_id FROM sandboxes WHERE owner_bot_id=$1", bot
+        )
+    )
+    assert (await runtime.resume(bot))["state"] == "running"
+    left = await database.fetchval(
+        "SELECT extract(epoch FROM expires_at-now()) FROM sandboxes WHERE owner_bot_id=$1", bot
+    )
+    # The seeded bot's idle time is five minutes.
+    assert left is not None and 295 < float(left) <= 300
+
+    # A row whose pause time has passed (a person's pause) moves to the new deadline too, and
+    # one that already says later keeps it.
+    await database.execute(
+        "UPDATE sandboxes SET expires_at=now()-interval '1 hour' WHERE owner_bot_id=$1", bot
+    )
+    await runtime.resume(bot)
+    left = await database.fetchval(
+        "SELECT extract(epoch FROM expires_at-now()) FROM sandboxes WHERE owner_bot_id=$1", bot
+    )
+    assert left is not None and 295 < float(left) <= 300
+    await database.execute(
+        "UPDATE sandboxes SET expires_at=now()+interval '1 hour' WHERE owner_bot_id=$1", bot
+    )
+    await runtime.restart(bot)
+    left = await database.fetchval(
+        "SELECT extract(epoch FROM expires_at-now()) FROM sandboxes WHERE owner_bot_id=$1", bot
+    )
+    assert left is not None and float(left) > 3500

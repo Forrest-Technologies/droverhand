@@ -71,6 +71,73 @@ class OAuthTokens:
     account_label: str | None = None
 
 
+class SignInEndedError(ProviderError):
+    """SignInEndedException: the provider says the sign-in is over (the refresh token was revoked,
+    ran out or was already spent). Signing in again is the only way on. Fixed words only."""
+
+    def __init__(self) -> None:
+        super().__init__("The sign-in has ended. Sign in again.")
+
+
+class SignInUnreachableError(ProviderError):
+    """The provider could not renew the sign-in just now: it did not answer, failed on its side or
+    sent an answer that could not be read. The sign-in stays as it is. Fixed words only."""
+
+    def __init__(self) -> None:
+        super().__init__("The sign-in could not be renewed just now.")
+
+
+# OpenAIPlanSignIn.endedCodes: the provider's codes for a refresh token that cannot be used any more.
+_OPENAI_ENDED = frozenset(
+    {
+        "invalid_grant",
+        "invalid_refresh_token",
+        "token_expired",
+        "refresh_token_expired",
+        "refresh_token_invalidated",
+        "refresh_token_reused",
+    }
+)
+
+
+def _refresh_codes(body: object) -> list[str]:
+    """OpenAIPlanSignIn.ErrorCodes: `error` as a word or as an object's `code`, `code`, `error_code`."""
+    if not isinstance(body, dict):
+        return []
+    codes = []
+    for name in ("error", "code", "error_code"):
+        value = body.get(name)
+        if isinstance(value, str):
+            codes.append(value)
+        elif isinstance(value, dict) and isinstance(value.get("code"), str):
+            codes.append(cast("str", value["code"]))
+    return codes
+
+
+def _refresh_ended(kind: SignInKind, response: JsonResponse) -> bool:
+    """Whether a refused refresh answer says the sign-in is over, per adapter.
+
+    OpenAIPlanSignIn.PostToken, XaiPlanSignIn.Refresh and CopilotPlanSignIn.Failure. Any other
+    refused answer may pass, and is the provider being unreachable for now.
+    """
+    status = response.status
+    if 200 <= status < 300 or status not in {400, 401, 403}:
+        return False
+    codes = _refresh_codes(response.body)
+    if kind == "openai_signin":
+        return any(code in _OPENAI_ENDED or code.startswith("refresh_token_") for code in codes)
+    if kind == "xai_signin":
+        code = _error(response.body) if isinstance(response.body, dict) else None
+        return code is not None and (code == "invalid_grant" or code.startswith("refresh_token_"))
+    if kind == "copilot_signin":
+        code = _error(response.body) if isinstance(response.body, dict) else None
+        named = code is not None and (
+            code in {"invalid_grant", "bad_refresh_token"} or code.startswith("refresh_token_")
+        )
+        return named or status in {401, 403}
+    return False
+
+
 class PollPending(ProviderError):
     def __init__(self, interval_seconds: int = 5) -> None:
         super().__init__("The provider is still waiting for approval.")
@@ -233,11 +300,47 @@ async def finish_protocol(attempt: ProtocolAttempt, answer: str) -> OAuthTokens:
 
 
 async def refresh_protocol(kind: SignInKind, current: OAuthTokens) -> OAuthTokens:
+    """A renewed token set, or SignInEndedError when the provider says the sign-in is over, or
+    SignInUnreachableError for any other failure, which leaves the sign-in as it is."""
     refresh = current.refresh_token
     if refresh is None:
         if current.expires_at is None or current.expires_at > datetime.now(UTC):
             return current
-        raise ProviderError("The model sign-in has ended.")
+        raise SignInEndedError
+    try:
+        response = await _refresh_request(kind, current, refresh)
+    except SignInEndedError:
+        raise
+    except ProviderError:
+        raise SignInUnreachableError from None
+    if response is None:
+        return current
+    if _refresh_ended(kind, response):
+        raise SignInEndedError
+    try:
+        renewed = _oauth_tokens(response, refresh)
+    except ProviderError:
+        raise SignInUnreachableError from None
+    account = _jwt_claim(renewed.access_token, "https://api.openai.com/auth.chatgpt_account_id")
+    if (
+        kind == "openai_signin"
+        and isinstance(account, str)
+        and current.details.get("account_id") not in (None, account)
+    ):
+        # An answer for another account ends the sign-in, so calls never go out as someone else.
+        raise SignInEndedError
+    return OAuthTokens(
+        renewed.access_token,
+        renewed.refresh_token,
+        renewed.expires_at,
+        current.details,
+        current.account_label,
+    )
+
+
+async def _refresh_request(
+    kind: SignInKind, current: OAuthTokens, refresh: str
+) -> JsonResponse | None:
     if kind == "xai_signin":
         response = await _form(
             ORIGINS.xai_auth,
@@ -280,22 +383,8 @@ async def refresh_protocol(kind: SignInKind, current: OAuthTokens) -> OAuthToken
             fields["resource"] = "https://api.openai.com/v1"
             response = await _form(ORIGINS.openai_auth, "/api/accounts/oauth/token", fields)
     else:
-        return current
-    renewed = _oauth_tokens(response, refresh)
-    account = _jwt_claim(renewed.access_token, "https://api.openai.com/auth.chatgpt_account_id")
-    if (
-        kind == "openai_signin"
-        and isinstance(account, str)
-        and current.details.get("account_id") not in (None, account)
-    ):
-        raise ProviderError("The model sign-in changed accounts and has ended.")
-    return OAuthTokens(
-        renewed.access_token,
-        renewed.refresh_token,
-        renewed.expires_at,
-        current.details,
-        current.account_label,
-    )
+        return None
+    return response
 
 
 async def revoke_protocol(kind: str, current: OAuthTokens) -> None:
@@ -545,14 +634,31 @@ async def _form(
     headers: dict[str, str] | None = None,
 ) -> JsonResponse:
     try:
-        async with SecureTransport(
-            origin,
-            allow_private_network=ORIGINS.allow_private_network,
-            max_json_bytes=64 * 1024,
-        ) as transport:
-            return await transport.request_form_json("POST", path, headers=headers, form=form)
+        async with (
+            SecureTransport(
+                origin,
+                allow_private_network=ORIGINS.allow_private_network,
+                max_json_bytes=64 * 1024,
+            ) as transport,
+            transport.stream_form("POST", path, headers=headers, form=form) as response,
+        ):
+            return JsonResponse(response.status, await _json_or_none(response))
     except (aiohttp.ClientError, OSError, ValueError):
         raise ProviderError("The provider sign-in service is unavailable.") from None
+
+
+async def _json_or_none(response: aiohttp.ClientResponse) -> object:
+    """The answer's JSON, or None for an empty or non-JSON body, so a bare refusal keeps its status
+    (CopilotPlanSignIn.Failure ends a sign-in on a 401 or 403 whatever the body says)."""
+    raw = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        raw.extend(chunk)
+        if len(raw) > 64 * 1024:
+            raise ValueError("Provider response exceeds its JSON size limit.")
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
 
 
 async def _openai_identity(

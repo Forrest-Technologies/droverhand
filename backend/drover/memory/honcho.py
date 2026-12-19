@@ -17,6 +17,14 @@ def workspace(space: UUID, person: UUID) -> str:
     return f"/v3/workspaces/{UUID(bytes_le=digest[:16]).hex}"
 
 
+class MemoryRefused(OSError):
+    """The memory service answered with an error status; the status says why, no content."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__("Memory service refused operation")
+        self.status = status
+
+
 @dataclass(frozen=True, slots=True)
 class Honcho:
     transport: SecureTransport
@@ -59,7 +67,7 @@ class Honcho:
             if reply.status == 404 and missing_ok:
                 return None
             if not 200 <= reply.status < 300:
-                raise OSError("Memory service refused operation")
+                raise MemoryRefused(reply.status)
             if method == "DELETE":
                 return None
             raw = bytearray()
@@ -163,5 +171,5 @@ class Honcho:
         if data is None:
             return ""
         if not isinstance(data, dict) or not isinstance(text := data.get("representation"), str):
-            raise OSError("Invalid memory representation")
+            raise ValueError("Invalid memory representation")  # noqa: TRY004 - a malformed reply
         return text.strip()[:maximum]

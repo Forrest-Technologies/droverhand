@@ -1,6 +1,8 @@
 """Apply the historical SQL exported from Drover.Data without a CLR dependency."""
 
+import enum
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +16,45 @@ _END = re.compile(
     r"""INSERT INTO "__EFMigrationsHistory" \(migration_id, product_version\)
 VALUES \('(\d{14}_\w+)', '[\d.]+'\);"""
 )
+
+
+# Drover.Data migrations that build an index CONCURRENTLY: drop if exists, create, record.
+# Rerunning one that was interrupted drops the invalid index a failed concurrent build leaves and
+# builds it again.
+_CONCURRENT = frozenset({"20261119201057_ConversationSearchRecentMessages"})
+
+# The migrations the Python server adds after the Drover.Data history ends, in order, each with
+# whether it runs in one transaction. They are recorded in sys.python_migrations and never in
+# __EFMigrationsHistory, so the other server reads exactly the history it knows and its readiness
+# check stays at UpToDate. Each is additive and every statement can run again: a later Drover.Data
+# migration may make the same objects, and the database it leaves upgrades cleanly.
+_PYTHON = (
+    ("20261219120000_RunsByThread", False),
+    ("20261219140000_SandboxPointerHolds", True),
+    ("20261219160000_MessagesNewestByThread", False),
+)
+PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
+
+# The Python server's history. Readiness reads the ids as the application role, as it reads the
+# other history through sys.applied_migration(); the rows hold no tenant data.
+_PYTHON_HISTORY = """
+CREATE TABLE IF NOT EXISTS sys.python_migrations (
+    migration_id character varying(150) NOT NULL,
+    applied_at timestamp with time zone NOT NULL DEFAULT (now()),
+    CONSTRAINT pk_python_migrations PRIMARY KEY (migration_id)
+);
+REVOKE ALL ON sys.python_migrations FROM PUBLIC;
+GRANT SELECT (migration_id) ON sys.python_migrations TO drover_app;
+"""
+# An earlier Python build wrote its own ids into __EFMigrationsHistory: they move to its table.
+_MOVE_PYTHON_ROWS = """
+WITH moved AS (
+    DELETE FROM "__EFMigrationsHistory" WHERE migration_id = ANY($1::text[])
+    RETURNING migration_id
+)
+INSERT INTO sys.python_migrations (migration_id) SELECT migration_id FROM moved
+ON CONFLICT (migration_id) DO NOTHING
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,8 +81,8 @@ def _load() -> tuple[str, tuple[Migration, ...]]:
             start += end.end()
             statements = (sql.removeprefix("START TRANSACTION;"),)
             atomic = True
-        elif match[1] == "20261119201057_ConversationSearchRecentMessages":
-            # This specific migration rebuilds an index CONCURRENTLY, outside a transaction.
+        elif match[1] in _CONCURRENT:
+            # These migrations rebuild an index CONCURRENTLY, outside a transaction.
             statements = tuple(sql.split(";\n\n", 2))
             if len(statements) != 3:
                 raise ValueError("Unexpected concurrent index migration")
@@ -54,7 +95,19 @@ def _load() -> tuple[str, tuple[Migration, ...]]:
     return intro, tuple(steps)
 
 
+def _python_steps() -> tuple[Migration, ...]:
+    steps = []
+    for name, atomic in _PYTHON:
+        sql = (_ROOT / "python" / f"{name}.sql").read_text(encoding="utf-8").strip()
+        # A concurrent build cannot run in a transaction or share a call with another statement.
+        statements = (sql,) if atomic else tuple(part for part in sql.split(";\n\n") if part)
+        steps.append(Migration(name, statements, atomic))
+    return tuple(steps)
+
+
 _INTRO, _STEPS = _load()
+_PYTHON_STEPS = _python_steps()
+# The Drover.Data history only: what __EFMigrationsHistory holds when it is up to date.
 MIGRATION_IDS = tuple(step.name for step in _STEPS)
 
 
@@ -72,6 +125,9 @@ async def migrate(owner: asyncpg.Connection) -> None:
     await owner.execute("SELECT pg_advisory_lock($1)", _LOCK)
     try:
         await owner.execute(_INTRO)
+        async with owner.transaction():
+            await owner.execute(_PYTHON_HISTORY)
+            await owner.execute(_MOVE_PYTHON_ROWS, list(PYTHON_MIGRATIONS))
         rows = await owner.fetch(
             'SELECT migration_id FROM "__EFMigrationsHistory" ORDER BY migration_id COLLATE "C"'
         )
@@ -79,14 +135,27 @@ async def migrate(owner: asyncpg.Connection) -> None:
         if applied != MIGRATION_IDS[: len(applied)]:
             raise RuntimeError("Unknown or non-contiguous migration history")
         for step in _STEPS[len(applied) :]:
-            if step.transactional:
-                async with owner.transaction():
-                    await owner.execute(step.statements[0])
-            else:
-                for sql in step.statements:
-                    await owner.execute(sql)
+            await _run(owner, step)
+        done = {
+            row["migration_id"]
+            for row in await owner.fetch("SELECT migration_id FROM sys.python_migrations")
+        }
+        if not done <= set(PYTHON_MIGRATIONS):
+            raise RuntimeError("Unknown Python migration history")
+        for step in _PYTHON_STEPS:
+            if step.name not in done:
+                await _run(owner, step)
     finally:
         await owner.execute("SELECT pg_advisory_unlock($1)", _LOCK)
+
+
+async def _run(owner: asyncpg.Connection, step: Migration) -> None:
+    if step.transactional:
+        async with owner.transaction():
+            await owner.execute(step.statements[0])
+    else:
+        for sql in step.statements:
+            await owner.execute(sql)
 
 
 async def initialize(admin_config: Database, owner_config: Database, app_config: Database) -> None:
@@ -106,8 +175,60 @@ async def initialize(admin_config: Database, owner_config: Database, app_config:
             await admin.execute((_ROOT / "database.sql").read_text(encoding="utf-8"))
     finally:
         await admin.close()
+    await _upgrade(owner_config)
+
+
+async def _upgrade(owner_config: Database) -> None:
     owner = await asyncpg.connect(owner_config.dsn(), timeout=owner_config.timeout)
     try:
         await migrate(owner)
     finally:
         await owner.close()
+
+
+class StartupMigration(enum.Enum):
+    """What the serving process does about the database's migrations before it serves."""
+
+    # Nothing: the one-off --initialize-database step is how migrations are applied.
+    OFF = "off"
+    # Apply pending migrations as drover_owner only. The roles already exist from an earlier
+    # initialization, so the superuser password need not be kept on the serving process.
+    OWNER_ONLY = "owner only"
+    # The whole initialization, as the one-off step does it: roles, passwords, then migrations.
+    FULL = "full"
+
+
+def startup_migration(env: Mapping[str, str], *, allowed: bool) -> StartupMigration:
+    """Lets an upgrade work without a separate step, where the deployment allows it.
+
+    ``allowed`` is the AllowMigrationCredentialInServer rule. Only a connection built from
+    Database__* settings qualifies: an explicit ConnectionStrings__Drover is a custom deployment,
+    which initializes its database separately.
+    """
+    settings = {key.lower(): value for key, value in env.items()}
+
+    def given(setting: str) -> bool:
+        return any((settings.get(setting + suffix) or "").strip() for suffix in ("", "file"))
+
+    if (
+        not allowed
+        or "connectionstrings__drover" in settings
+        or not given("database__ownerpassword")
+    ):
+        return StartupMigration.OFF
+    return StartupMigration.FULL if given("database__password") else StartupMigration.OWNER_ONLY
+
+
+async def migrate_at_start(mode: StartupMigration) -> None:
+    """Apply pending migrations before the first request.
+
+    Safe to repeat and to run from several processes at once: both steps take the advisory lock.
+    The passwords are read for the one connection and not kept; the server then serves as
+    drover_app as ever.
+    """
+    if mode is StartupMigration.FULL:
+        await initialize(Database.load("postgres"), Database.load("drover_owner"), Database.load())
+    elif mode is StartupMigration.OWNER_ONLY:
+        await _upgrade(Database.load("drover_owner"))
+    else:
+        raise ValueError("There is nothing to apply at start")

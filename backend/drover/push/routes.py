@@ -1,10 +1,8 @@
 """Subscription lifecycle, notification preferences and authenticated wake text."""
 
-from collections import OrderedDict
-from time import monotonic
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
 
 from drover.accounts.routes import Authentication
@@ -14,6 +12,7 @@ from drover.policy import Policy
 from drover.push.channel import Channel
 from drover.push.service import Devices
 from drover.spaces import require_space
+from drover.throttle import FixedWindows
 
 
 class Query(BaseModel):
@@ -38,7 +37,8 @@ def push_routes(
     auth: Authentication, pool: DatabasePool, policy: Policy, channel: Channel | None
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
-    windows: OrderedDict[UUID, tuple[float, int]] = OrderedDict()
+    # The person is known by then, so the limit is theirs whatever address they come from.
+    tests = FixedWindows(policy.limit("MaxPushTestsPerMinute"))
 
     async def devices(request: Request, space: UUID | None = None) -> Devices:
         identity = await auth.require(request)
@@ -62,10 +62,9 @@ def push_routes(
 
     @router.post("/push/device/move", status_code=204)
     async def move(request: Request, body: Move) -> None:
+        current = await devices(request)
         d = body.device
-        await (await devices(request)).set_device(
-            d.endpoint, d.publicKey, d.authSecret, body.previousEndpoint
-        )
+        await current.set_device(d.endpoint, d.publicKey, d.authSecret, body.previousEndpoint)
 
     @router.post("/push/device/off", status_code=204)
     async def remove(request: Request, body: Query) -> None:
@@ -76,16 +75,11 @@ def push_routes(
         current = await devices(request)
         return {"on": await current.find(body.endpoint) is not None, "accountId": current.user}
 
-    @router.post("/push/device/test", status_code=204)
-    async def test(request: Request, body: Query) -> None:
+    @router.post("/push/device/test", status_code=204, response_model=None)
+    async def test(request: Request, body: Query) -> Response | None:
         current = await devices(request)
-        now = monotonic()
-        while windows and next(iter(windows.values()))[0] <= now:
-            windows.popitem(last=False)
-        expires, count = windows.get(current.user, (now + 60, 0))
-        if count >= policy.limit("MaxPushTestsPerMinute") or (not count and len(windows) >= 65536):
-            raise Problem(429)
-        windows[current.user] = (expires, count + 1)
+        if not tests.permit(current.user):
+            return Response(status_code=429)
         status = 503
         if channel:
             found = await current.find(body.endpoint)
@@ -99,6 +93,7 @@ def push_routes(
             )
         if status != 204:
             raise Problem(503, "The notification distributor could not accept the test.")
+        return None
 
     @router.get("/push/wake")
     async def wake(

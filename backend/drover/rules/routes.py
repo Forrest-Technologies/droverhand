@@ -18,7 +18,6 @@ from drover.decisions.judge import judgments
 from drover.decisions.judge import read_sentence as translate
 from drover.decisions.service import Decisions
 from drover.http import Problem
-from drover.ids import uuid7
 from drover.policy import Policy
 from drover.rules.runtime import RuleSet
 from drover.rules.store import RuleProblem, RuleStore, validate
@@ -150,7 +149,7 @@ def rule_routes(
     async def delete_space(request: Request, space_id: UUID, rule_id: UUID) -> None:
         user = await access(request, space_id, admin=True)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
-            if not await store.remove(work, bot_id=None, rule_id=rule_id):
+            if not await store.remove(work, bot_id=None, rule_id=rule_id, actor_user_id=user):
                 raise Problem(404)
             await work.commit()
 
@@ -165,7 +164,7 @@ def rule_routes(
         user = await access(request, space_id, admin=True)
         try:
             async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
-                await store.set_space_rule(work, bot_id, rule_id, on=body.on)
+                await store.set_space_rule(work, bot_id, rule_id, on=body.on, actor_user_id=user)
                 await work.commit()
         except LookupError as failure:
             raise Problem(404) from failure
@@ -196,7 +195,7 @@ def rule_routes(
 
     @router.get("/bots/{bot_id}/rules")
     async def list_bot(request: Request, space_id: UUID, bot_id: UUID) -> list[dict[str, object]]:
-        user = await access(request, space_id)
+        user = await access(request, space_id, admin=True)
         try:
             async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
                 rules = (await store.list(work, bot_id)).rules
@@ -234,7 +233,7 @@ def rule_routes(
     async def delete_bot(request: Request, space_id: UUID, bot_id: UUID, rule_id: UUID) -> None:
         user = await access(request, space_id, admin=True)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
-            if not await store.remove(work, bot_id=bot_id, rule_id=rule_id):
+            if not await store.remove(work, bot_id=bot_id, rule_id=rule_id, actor_user_id=user):
                 raise Problem(404)
             await work.commit()
 
@@ -419,21 +418,10 @@ def rule_routes(
                         conditions=conditions,
                     ),
                     actor_user_id=identity.user_id,
+                    suggestion_id=suggestion_id,
                 )
             except RuleProblem as failure:
                 raise Problem(409, str(failure)) from failure
-            await work.connection.execute(
-                """INSERT INTO audit_log
-                   (id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
-                   VALUES($1,$2,'user',$3,$4,$5,$6,$7::jsonb)""",
-                uuid7(),
-                space_id,
-                identity.user_id,
-                "space_rule.added" if body.allBots else "rule.added",
-                "space" if body.allBots else "bot",
-                space_id if body.allBots else row["bot_id"],
-                json.dumps({"rule_id": str(rule_id), "suggestion_id": str(suggestion_id)}),
-            )
             updated = await work.connection.fetchrow(
                 """UPDATE rule_suggestions
                       SET status='added',rule_id=$2,for_all_bots=$3,decided_at=now()

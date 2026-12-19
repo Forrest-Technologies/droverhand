@@ -1,10 +1,12 @@
 """Persist the entire delegation edge before allowing the child to run."""
 
 import json
+from collections.abc import Sequence
 from decimal import Decimal
 from uuid import UUID
 
 from drover.agents import ToolCallRequest, ToolOutcome
+from drover.agents.governance import JsonValue
 from drover.data import TenantWork
 from drover.ids import uuid7
 from drover.limits import Limits, _lower
@@ -13,11 +15,30 @@ from drover.redaction import redact
 from drover.worker.ledger import Claim, append
 
 NAMES = {"delegate", "message_bot"}
+_TITLE_LENGTH = 500
+
+
+def _over(detail: str, rest: str) -> dict[str, JsonValue]:
+    return {
+        "error": "This chain of tasks " + rest,
+        "reason": "budget_exceeded",
+        "detail": detail,
+    }
 
 
 async def begin(
-    work: TenantWork, parent: Claim, policy: Policy, call: UUID, request: ToolCallRequest
+    work: TenantWork,
+    parent: Claim,
+    policy: Policy,
+    call: UUID,
+    request: ToolCallRequest,
+    secrets: Sequence[str] = (),
 ) -> Claim | ToolOutcome:
+    """Starts the child run of a delegation, or says why not.
+
+    The task the child is handed, and its conversation's title, pass the parent run's redactor
+    (``secrets``, its own key or sign-in tokens) first (RunExecutor.Delegation).
+    """
     db = work.connection
     run = await parent.lock(work)
     root = run["root_run_id"]
@@ -56,7 +77,14 @@ async def begin(
         parent.run,
         bot,
     ):
-        return ToolOutcome({"error": "This bot is already working on this chain of tasks."}, True)
+        return ToolOutcome(
+            {
+                "error": f"{target['name']} is already working on this chain of tasks. "
+                "Handing it this task would make a loop.",
+                "reason": "loop_detected",
+            },
+            True,
+        )
     stats = await db.fetchrow(
         """SELECT count(*) AS total,count(*) FILTER(WHERE parent_run_id=$2) AS children,
         coalesce(sum((usage->>'cost')::numeric),0) AS cost FROM runs WHERE root_run_id=$1""",
@@ -65,22 +93,47 @@ async def begin(
     )
     settings = json.loads(target["settings"])
     limits = Limits.resolve(policy, target["settings"], target["caller_limits"])
-    if (
-        not stats
-        or stats["children"] >= limits.delegations
-        or run["is_bot_request"]
-        and stats["children"] >= 1
-        or stats["total"]
-        >= _lower(
-            policy.values["MaxRunsPerDelegationTree"], settings.get("max_runs_per_delegation_tree")
-        )
-        or run["depth"]
-        >= _lower(policy.values["MaxDelegationDepth"], settings.get("max_delegation_depth"))
-        or Decimal(stats["cost"]) * 100 >= limits.cents
-    ):
+    if not stats:
         return ToolOutcome({"error": "This task has reached a delegation limit."}, True)
+    # The tree's own budget is asked first, so a tree that is full says so. Each refusal names
+    # its budget in `detail`, which a screen puts in its own words.
+    depth = _lower(policy.values["MaxDelegationDepth"], settings.get("max_delegation_depth"))
+    runs = _lower(
+        policy.values["MaxRunsPerDelegationTree"], settings.get("max_runs_per_delegation_tree")
+    )
+    handoffs, cost = int(stats["children"]), Decimal(stats["cost"])
+    over: dict[str, JsonValue] | None = None
+    if run["depth"] >= depth:
+        over = _over("depth", f"is as deep as it may go: MaxDelegationDepth is {depth}.")
+    elif stats["total"] >= runs:
+        over = _over(
+            "runs", f"has as many runs as it may have: MaxRunsPerDelegationTree is {runs}."
+        )
+    elif run["is_bot_request"] and (handoffs >= 1 or limits.delegations == 0):
+        over = {
+            "error": "This conversation allows no further requests. "
+            "Reply now with what you know and any blocker.",
+            "reason": "advice_limit",
+        }
+    elif handoffs >= limits.delegations:
+        over = {
+            "error": "This bot has handed work over as often as it may in one run: its limit "
+            f"is {limits.delegations}. Finish with what has come back.",
+            "reason": "budget_exceeded",
+            "detail": "handoffs",
+            "used": handoffs,
+            "cap": limits.delegations,
+        }
+    elif cost * 100 >= limits.cents:
+        over = _over(
+            "cost",
+            f"has spent its budget: it cost {cost:.2f}, "
+            f"and MaxDelegationTreeCostCents is {limits.cents}.",
+        )
+    if over is not None:
+        return ToolOutcome(over, True)
     thread, child, source = uuid7(), uuid7(), uuid7()
-    task = redact(task)
+    task = redact(task, secrets)
     await db.execute(
         """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,title)
         VALUES($1,$2,$3,$4,$5,'delegation',$6)""",
@@ -89,7 +142,8 @@ async def begin(
         parent.audience,
         bot,
         target["owner_user_id"],
-        task[:80],
+        # ThreadService.Shorten: trimmed, at most 500 characters, none when blank.
+        task.strip()[:_TITLE_LENGTH] or None,
     )
     await db.execute(
         """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,trigger_message_id,
@@ -143,4 +197,5 @@ async def begin(
         bot,
         parent.audience,
         root,
+        parent.stream,
     )

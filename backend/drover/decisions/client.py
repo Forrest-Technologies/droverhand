@@ -1,15 +1,25 @@
 """Bounded System One transport. A snapshot may be used only outside tenant transactions."""
 
 import base64
+import json
 import math
 import secrets
+import time
 from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
 import aiohttp
 
-from drover.providers.transport import SecureTransport
+from drover.providers.failures import from_status
+from drover.providers.transport import OutboundBlockedError, SecureTransport
+
+MAX_QUESTIONS_PER_REQUEST = 64
+"""How many questions one request takes (SystemOneKinds.MaxQuestionsPerRequest); more go out as
+several requests, one after another, answered as one."""
+MAX_ANSWER_BYTES = 1024 * 1024
+"""The most bytes one answer may hold (SystemOneProvider.MaxAnswerBytes)."""
+MAX_PICTURE_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,8 +68,45 @@ KINDS = {
 }
 
 
+_WORDS = {
+    "rejected": "The decision model refused the request.",
+    "invalid_key": "The decision model needs a key. Add one to the connection.",
+    "unreachable": "The decision model could not be reached. Check the address and try again.",
+}
+
+
 class Failure(RuntimeError):
-    pass
+    """ModelProviderException for a decision model. ``str(failure)`` is its kind, as callers read
+    it; ``message`` says what is wrong in words a person setting up the connection can act on,
+    never with the key or the provider's own text."""
+
+    def __init__(self, kind: str, message: str | None = None) -> None:
+        super().__init__(kind)
+        self.kind = kind
+        self.message = message or _WORDS.get(kind, "The decision model could not answer.")
+
+
+_NOT_THIS_API = (
+    "The server answered, but not in the decision model API DroverHand speaks. Check the address."
+)
+_TOO_LARGE = (
+    "The decision model's answer is larger than any answer to these questions can be, "
+    "so it was refused."
+)
+
+
+def _blocked(error: BaseException) -> OutboundBlockedError | None:
+    """The outbound policy's refusal, however aiohttp wrapped it."""
+    seen: BaseException | None = error
+    for _ in range(8):
+        if seen is None:
+            return None
+        if isinstance(seen, OutboundBlockedError):
+            return seen
+        if isinstance(found := getattr(seen, "os_error", None), OutboundBlockedError):
+            return found
+        seen = seen.__cause__ or seen.__context__
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +131,7 @@ class Client:
     model: str
     key: str | None = field(repr=False)
     private: bool = False
+    max_answer_bytes: int = MAX_ANSWER_BYTES
 
     def target(self) -> str:
         if self.kind == "typesafe":
@@ -118,18 +166,14 @@ class Client:
         *,
         picture: bytes | None = None,
     ) -> DecisionAnswer:
-        if not 1 <= len(questions) <= 64:
+        if not questions:
             raise Failure("rejected")
         kind = KINDS.get(self.kind)
         if kind is None:
             raise Failure("rejected")
-        if picture is not None and (not picture or len(picture) > 4 * 1024 * 1024):
-            raise Failure("too_long")
-        if picture is not None and kind.picture_wire is None:
-            raise Failure("rejected")
-        picture_format = _picture_format(picture) if picture is not None else None
-        if picture is not None and picture_format is None:
-            raise Failure("rejected")
+        refusal = _refusal(kind, questions, picture)
+        if refusal is not None:
+            raise Failure("rejected", refusal)
         headers = {}
         if self.key:
             headers = (
@@ -138,58 +182,80 @@ class Client:
                 else {"Authorization": "Bearer " + self.key}
             )
         elif kind.required:
-            raise Failure("invalid_key")
+            raise Failure("invalid_key", f"{kind.title} needs a key. Add one to the connection.")
         request_state = dict(state)
-        body = {
-            "model": self.model,
-            "state": request_state,
-            "questions": {f"q{i}": item for i, item in enumerate(questions, 1)},
-        }
+        assets: dict[str, object] = {}
         if picture is not None:
             encoded = base64.b64encode(picture).decode("ascii")
             if kind.picture_wire == "assets":
                 reference = f"drv-{secrets.token_hex(16)}"
                 request_state["picture"] = reference
-                body["assets"] = {
+                assets["assets"] = {
                     reference: {
                         "type": "image",
-                        "format": picture_format,
+                        "format": _picture_format(picture),
                         "data_base64": encoded,
                     }
                 }
                 headers["TypeSafe-Danger-Zone-Images"] = "true"
             else:
                 request_state["picture"] = "picture 1"
-                body["images"] = [encoded]
-        try:
-            url = urlsplit(self.target())
-            async with SecureTransport(
-                url._replace(path="").geturl(),
-                allow_private_network=self.private,
-                timeout_seconds=15,
-                max_json_bytes=1024 * 1024,
-            ) as transport:
-                reply = await transport.request_json(
-                    "POST", url.path or "/", headers=headers, body=body
+                assets["images"] = [encoded]
+        answers: dict[str, object] = {}
+        input_tokens = 0
+        # SystemOneClient.Decide: one request per batch, numbered across the whole list, and
+        # every request carries the whole state.
+        for first in range(0, len(questions), MAX_QUESTIONS_PER_REQUEST):
+            batch = {
+                f"q{first + index}": item
+                for index, item in enumerate(
+                    questions[first : first + MAX_QUESTIONS_PER_REQUEST], 1
                 )
+            }
+            body = {"model": self.model, "state": request_state, "questions": batch, **assets}
+            read, tokens = await self._send(headers, body)
+            answers.update((name, read[name]) for name in batch if name in read)
+            input_tokens += tokens
+        return DecisionAnswer(answers, input_tokens)
+
+    async def _send(
+        self, headers: dict[str, str], body: dict[str, object]
+    ) -> tuple[dict[str, object], int]:
+        url = urlsplit(self.target())
+        try:
+            async with (
+                SecureTransport(
+                    url._replace(path="").geturl(),
+                    allow_private_network=self.private,
+                    timeout_seconds=15,
+                    max_json_bytes=8 * 1024 * 1024,
+                ) as transport,
+                transport.stream("POST", url.path or "/", headers=headers, body=body) as response,
+            ):
+                if not 200 <= response.status < 300:
+                    failure = from_status(response.status)
+                    raise Failure(failure.kind, failure.message)
+                if (response.content_length or 0) > self.max_answer_bytes:
+                    raise Failure("rejected", _TOO_LARGE)
+                raw = bytearray()
+                async for chunk in response.content.iter_chunked(16 * 1024):
+                    if len(raw) + len(chunk) > self.max_answer_bytes:
+                        raise Failure("rejected", _TOO_LARGE)
+                    raw += chunk
         except (OSError, aiohttp.ClientError, ValueError) as error:
+            blocked = _blocked(error)
+            if blocked is not None:
+                raise Failure("rejected", str(blocked)) from None
             raise Failure("unreachable") from error
-        if not 200 <= reply.status < 300:
-            raise Failure(
-                {
-                    401: "invalid_key",
-                    403: "invalid_key",
-                    402: "out_of_credit",
-                    429: "retry_later",
-                    413: "too_long",
-                }.get(reply.status, "unreachable" if reply.status >= 500 else "rejected")
-            )
-        value = reply.body
+        try:
+            value = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise Failure("rejected", _NOT_THIS_API) from None
         if self.kind == "cloudflare_workers_ai" and isinstance(value, dict):
             value = value.get("result")
         answers = value.get("answers") if isinstance(value, dict) else None
         if not isinstance(answers, dict):
-            raise Failure("rejected")
+            raise Failure("rejected", _NOT_THIS_API)
         usage = value.get("usage") if isinstance(value, dict) else None
         tokens = usage.get("input_tokens") if isinstance(usage, dict) else None
         input_tokens = (
@@ -199,7 +265,68 @@ class Client:
             and tokens <= 9_223_372_036_854_775_807
             else 0
         )
-        return DecisionAnswer(answers, input_tokens)
+        return answers, input_tokens
+
+
+def _refusal(kind: Kind, questions: list[dict[str, object]], picture: bytes | None) -> str | None:
+    """SystemOneClient.Refusal: why the kind cannot take the request, or None when it can."""
+    locates = any(question.get("type") == "box" for question in questions)
+    if picture is None:
+        return (
+            "A question that asks where something is needs a picture to look in. "
+            "Add the picture to the request."
+            if locates
+            else None
+        )
+    if kind.picture_wire is None:
+        return (
+            f"{kind.title} is not sent pictures, so a question about a picture cannot go to it. "
+            "Choose a decision model that reads pictures."
+        )
+    if locates and not kind.locates_pictures:
+        return (
+            f"{kind.title} does not say where something is in a picture. "
+            "Choose a decision model that locates in pictures."
+        )
+    if not picture or len(picture) > MAX_PICTURE_BYTES:
+        return "A picture must hold at least one byte and at most 4 MiB. Send a smaller picture."
+    if _picture_format(picture) is None:
+        return "A picture must be a PNG or a JPEG."
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class TestResult:
+    """ConnectionTestResult."""
+
+    succeeded: bool
+    failure: str | None
+    message: str
+
+
+async def test_connection(client: Client) -> TestResult:
+    """SystemOneProvider.TestConnection: asks the one fixed question and says how long the answer
+    took, or what is wrong in the words the failure maps to. An answer that is not yes is a model
+    that does not work for rule checks."""
+    started = time.monotonic()
+    try:
+        answers = await client.ask(
+            {"text": "The sky on a clear day is blue."},
+            [
+                {
+                    "type": "noul",
+                    "instructions": "Does the text say that the sky on a clear day is blue?",
+                }
+            ],
+        )
+    except Failure as failure:
+        return TestResult(False, failure.kind, failure.message)
+    elapsed = int((time.monotonic() - started) * 1000)
+    if (probability(answers.get("q1")) or 0) < 0.5:
+        return TestResult(
+            False, "rejected", "The model answered, but not correctly. Choose a decision model."
+        )
+    return TestResult(True, None, f"Connected. Answered in {elapsed} ms.")
 
 
 def probability(answer: object) -> float | None:

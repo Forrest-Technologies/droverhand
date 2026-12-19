@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import socket
 import time
@@ -19,6 +18,7 @@ from drover.egress.policy import EgressGrant, destination_refusal
 from drover.egress.settings import BrokerSettings
 from drover.egress.usage import EgressUsage
 from drover.policy import Policy
+from drover.providers.transport import is_refused_address
 
 _HEAD_END = b"\r\n\r\n"
 _MEGABYTE = 1024 * 1024
@@ -213,7 +213,7 @@ class EgressProxy:
         addresses = tuple(dict.fromkeys(item[4][0] for item in found))
         if not addresses:
             return None, None, "unresolved"
-        if any(_refused(address) for address in addresses):
+        if any(is_refused_address(address) for address in addresses):
             return None, None, "blocked_address"
         for address in addresses:
             try:
@@ -457,13 +457,6 @@ async def _read_head(reader: asyncio.StreamReader) -> ProxyRequestHead | None:
     if len(raw) - len(_HEAD_END) > MAX_HEAD_BYTES:
         return None
     return ProxyRequestHead.parse(raw[: -len(_HEAD_END)])
-
-
-def _refused(value: str) -> bool:
-    address = ipaddress.ip_address(value)
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        return True
-    return not address.is_global
 
 
 def _limit(policy: Policy, name: str) -> int:

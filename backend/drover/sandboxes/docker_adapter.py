@@ -10,14 +10,19 @@ import os
 import re
 import secrets
 import struct
-from collections.abc import AsyncIterator, Callable, Mapping
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol, cast
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 import aiohttp
 
+from drover.providers.transport import guarded_connector
+from drover.sandboxes import desktop
+from drover.sandboxes.desktop import BOT_HEAD_BYTES, DesktopActionError, DesktopScripts
 from drover.sandboxes.docker_networks import (
     DockerNetworkSettler,
     NetworkError,
@@ -26,9 +31,18 @@ from drover.sandboxes.docker_networks import (
 from drover.sandboxes.protocol import (
     Capabilities,
     Command,
+    Entry,
+    EntryKind,
     Handle,
+    HeldButtonsError,
+    LetGo,
     Output,
     Picture,
+    SandboxFailure,
+    SandboxGoneError,
+    SandboxInfo,
+    SandboxPathMissingError,
+    SandboxProviderError,
     SecretPayload,
     Spec,
 )
@@ -39,99 +53,166 @@ _MAX_FRAME = 1024 * 1024
 _PROXY_NAMES = frozenset(
     {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy"}
 )
-_WRAP = (
-    'mkdir -p /run/drover && echo $$ > "/run/drover/$0.pid" && '
-    '{ "$@"; code=$?; rm -f "/run/drover/$0.pid"; exit $code; }'
-)
+# Everything in a sandbox runs as the one sandbox user. The held-button scripts and what they
+# hold to are in drover.sandboxes.desktop; their markers are in /run/drover, a tmpfs.
+_SHELL = ("/bin/bash", "-p", "-c")
+_SETSID = "/usr/bin/setsid"
+_TOOL_PATH = "PATH=/usr/sbin:/usr/bin:/sbin:/bin\n"
+_DESKTOP = DesktopScripts("/run/drover")
+# Record this call's process id so that a cancelled call can be killed. The first try is one
+# shell builtin. Only when it fails is the folder looked at and put right.
+_RECORD_PID = """
+drover_pid() {
+  [ ! -L /run/drover ] && { echo $$ > "/run/drover/$0.pid"; } 2>/dev/null && return 0
+  if [ -L /run/drover ] || { [ -e /run/drover ] && [ ! -d /run/drover ]; }; then
+    /usr/bin/rm -f /run/drover
+  fi
+  /usr/bin/mkdir -p /run/drover && /usr/bin/chmod u+rwx /run/drover \\
+    && /usr/bin/rm -rf -- "/run/drover/$0.pid" && echo $$ > "/run/drover/$0.pid"
+}
+drover_pid || exit 1
+"""
+_WRAP = _RECORD_PID + '"$@"; code=$?; /usr/bin/rm -f "/run/drover/$0.pid"; exit $code\n'
 _KILL = (
-    'for _ in $(seq 20); do [ -s "/run/drover/$0.pid" ] && break; sleep 0.1; done; '
+    _TOOL_PATH + 'for _ in $(seq 20); do [ -s "/run/drover/$0.pid" ] && break; sleep 0.1; done; '
     'p=$(cat "/run/drover/$0.pid" 2>/dev/null) && [ -n "$p" ] || exit 0; '
+    'case "$p" in *[!0-9]*|0|1) exit 0;; esac; '
     'kill -s KILL -- "-$p" 2>/dev/null; rm -f "/run/drover/$0.pid"; exit 0'
 )
-# The independent watchdog cannot take the server's advisory lock. Serialize
-# marker checks and X11 events on the runtime directory inode inside the guest.
-_POINTER_LOCK = """
-exec 9</run/drover || exit 1
-flock -w 5 9 || exit 1
-"""
-_RELEASE_HELD = (
-    _POINTER_LOCK
-    + """
-for button in 1 2 3; do
-  file="/run/drover/pointer-$button.pid"
-  [ -e "$file" ] || continue
-  timeout -k 1 2 xdotool mouseup "$button" || exit 1
-  rm -f -- "$file" || exit 1
-done
+# A bot's call lets go of what a person holds inside its own command (desktop.py). The process
+# id is written first, as in _WRAP, so a cancelled call is killed while it lets go and never
+# goes on to run its command.
+_WRAP_FOR_BOT = (
+    _RECORD_PID
+    + _DESKTOP.let_go_for_bot
+    + """if [ "$held" = 2 ]; then /usr/bin/rm -f "/run/drover/$0.pid"; exit 0; fi
+unset held
+unset -f drover_pid
+"$@"; code=$?; /usr/bin/rm -f "/run/drover/$0.pid"; exit $code
 """
 )
-# Start the independent release before sending input. Keep the marker on a
-# failed lift so handback can retry. A replaced marker disarms an old timer.
-_POINTER_DOWN = (
-    _POINTER_LOCK
-    + """
-file="/run/drover/pointer-$3.pid"
-setsid bash -c '
-  sleep 15
-  exec 9</run/drover || exit 1
-  flock 9 || exit 1
-  [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0
-  DISPLAY=:0 timeout -k 1 2 xdotool mouseup "$1" && rm -f -- "$2"
-' bash "$3" "$file" 9<&- </dev/null >/dev/null 2>&1 &
-printf '%s' "$!" > "$file" || exit 1
-exec timeout -k 1 2 xdotool mousemove "$1" "$2" mousedown "$3"
-"""
-)
-_POINTER_UP = (
-    _POINTER_LOCK
-    + """
-file="/run/drover/pointer-$1.pid"
-shift
-timeout -k 1 2 xdotool "$@" && rm -f -- "$file"
-"""
-)
-_KEY_SYMBOLS = {
-    "alt": "Alt_L",
-    "alt_left": "Alt_L",
-    "alt_right": "Alt_R",
-    "backspace": "BackSpace",
-    "caps_lock": "Caps_Lock",
-    "ctrl": "Control_L",
-    "control": "Control_L",
-    "ctrl_left": "Control_L",
-    "ctrl_right": "Control_R",
-    "delete": "Delete",
-    "down": "Down",
-    "end": "End",
-    "enter": "Return",
-    "escape": "Escape",
-    "esc": "Escape",
-    "home": "Home",
-    "insert": "Insert",
-    "left": "Left",
-    "menu": "Menu",
-    "page_down": "Page_Down",
-    "page_up": "Page_Up",
-    "right": "Right",
-    "shift": "Shift_L",
-    "shift_left": "Shift_L",
-    "shift_right": "Shift_R",
-    "space": "space",
-    "super": "Super_L",
-    "tab": "Tab",
-    "up": "Up",
-    "minus": "minus",
-    "equal": "equal",
-    "period": "period",
-    "comma": "comma",
-    "slash": "slash",
-    **{f"f{number}": f"F{number}" for number in range(1, 13)},
-    **{character: character for character in "abcdefghijklmnopqrstuvwxyz0123456789"},
-}
 
 
-class DockerAdapterError(RuntimeError):
+# DockerFailures.cs: the words the status page shows when the engine does not answer.
+UNREACHABLE = (
+    "Docker could not be reached. Check that the docker-gate and docker-proxy services are "
+    "running: docker compose ps."
+)
+NO_SOCKET = (
+    "The Docker socket was not found. If Docker's socket is not at /var/run/docker.sock, set "
+    "DOCKER_SOCKET in .env and run docker compose up again."
+)
+_READINESS_MEMORY = 30.0
+_READINESS_WAIT = 5.0
+
+
+def _ping_problem(status: int) -> str:
+    """DockerFailures.FromStatus for the statuses a ping can answer with."""
+    if status in {502, 504}:
+        return NO_SOCKET
+    if status == 403:
+        return (
+            "The docker gate or docker-proxy refused this request. It only allows the calls the "
+            "sandbox adapter makes."
+        )
+    if status >= 500:
+        return "Docker failed on its side. Try again shortly."
+    return f"Docker refused the request (HTTP {status})."
+
+
+class DockerAdapterError(SandboxProviderError):
     """Fixed adapter failure that never includes an engine body or a credential."""
+
+
+class DockerSandboxGoneError(DockerAdapterError, SandboxGoneError):
+    """The engine has no container of that name."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, SandboxFailure.NOT_FOUND)
+
+
+class DockerPathMissingError(DockerAdapterError, SandboxPathMissingError):
+    """The container is there, but not the file or folder."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, SandboxFailure.NOT_FOUND)
+
+
+# DockerFailures.cs: the refusals the sandbox suite tells apart by kind.
+def _not_supported(message: str) -> DockerAdapterError:
+    return DockerAdapterError(message, SandboxFailure.NOT_SUPPORTED)
+
+
+def _not_running() -> DockerAdapterError:
+    return DockerAdapterError("The sandbox is not running.", SandboxFailure.NOT_RUNNING)
+
+
+def _handle_mismatch() -> DockerAdapterError:
+    return DockerAdapterError(
+        "The sandbox identity did not match its provider record.", SandboxFailure.HANDLE_MISMATCH
+    )
+
+
+def _unauthorized() -> DockerAdapterError:
+    return DockerAdapterError(
+        "The sandbox refused the access token, so nothing was done.", SandboxFailure.UNAUTHORIZED
+    )
+
+
+# Scripts.cs and SandboxFiles.cs: fixed programs that take the path as an argument, never as
+# script text, so nothing a bot or a model wrote is parsed as shell.
+_HOME = "/home/user"
+_MISSING_EXIT = 44
+_WRONG_KIND_EXIT = 45
+_WRITE_SCRIPT = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"'
+_READ_SCRIPT = (
+    f'[ -e "$1" ] || exit {_MISSING_EXIT}; [ -d "$1" ] && exit {_WRONG_KIND_EXIT}; exec cat -- "$1"'
+)
+_LIST_SCRIPT = (
+    f'[ -d "$1" ] || {{ [ -e "$1" ] && exit {_WRONG_KIND_EXIT}; exit {_MISSING_EXIT}; }}; '
+    "exec find \"$1\" -mindepth 1 -maxdepth 1 -printf '%f\\0%y\\0%s\\0%T@\\0'"
+)
+_MAX_LISTING = 16 * 1024 * 1024
+_MAX_ERROR = 4096
+_EXIT_POLLS = 40
+_EXIT_POLL_EVERY = 0.05
+_KINDS: dict[str, EntryKind] = {"f": "file", "d": "directory", "l": "symlink"}
+
+
+def _resolve(path: str | None) -> str:
+    """Paths.Resolve: absolute as given, otherwise under the home folder; nothing is the home."""
+    if path is None or not path.strip():
+        return _HOME
+    return path if path.startswith("/") else f"{_HOME}/{path}"
+
+
+def _unless_done(exit_code: int, wrong_kind: str, otherwise: str) -> None:
+    if exit_code == 0:
+        return
+    if exit_code == _MISSING_EXIT:
+        raise DockerPathMissingError("The sandbox has no such file or folder.")
+    raise DockerAdapterError(wrong_kind if exit_code == _WRONG_KIND_EXIT else otherwise)
+
+
+def _entries(output: bytes, folder: str) -> list[Entry]:
+    """Entries as ``name NUL type NUL size NUL modified NUL``, the format the list script asks of find."""
+    fields = output.decode("utf-8", errors="replace").split("\0")
+    entries = []
+    for index in range(0, len(fields) - 3, 4):
+        name, kind, size, modified = fields[index : index + 4]
+        try:
+            entries.append(
+                Entry(
+                    name,
+                    f"{folder.rstrip('/')}/{name}",
+                    _KINDS.get(kind, "other"),
+                    int(size),
+                    datetime.fromtimestamp(int(float(modified) * 1000) / 1000, UTC),
+                )
+            )
+        except (ValueError, OverflowError) as error:
+            raise DockerAdapterError("The sandbox engine returned an invalid listing.") from error
+    return entries
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +287,10 @@ class EngineGateTransport:
         if self._client is None or self._client.closed:
             self._client = aiohttp.ClientSession(
                 base_url=self._address,
-                connector=aiohttp.TCPConnector(limit=32, limit_per_host=32),
+                # The gate is a sidecar on the deployment's own private network and its address
+                # comes only from the operator's environment, so private addresses are allowed.
+                # The shared connector is still used: one place builds every connector.
+                connector=guarded_connector(True, limit=32, limit_per_host=32),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 timeout=aiohttp.ClientTimeout(total=120),
                 trust_env=False,
@@ -222,6 +306,8 @@ class EngineGateTransport:
         reader: asyncio.StreamReader
         writer: asyncio.StreamWriter
         try:
+            # A raw stream to the same operator-configured gate as `request`: the engine's
+            # exec stream is an HTTP upgrade that the HTTP client cannot carry.
             reader, writer = await asyncio.open_connection(self._host, self._port)
             request = (
                 f"POST {path} HTTP/1.1\r\nHost: {self._authority}\r\n"
@@ -291,8 +377,11 @@ class DockerSandboxProvider:
         transport: EngineTransport,
         settings: DockerSettings,
         issue_egress: EgressIssuer | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._engine = transport
+        self._clock = clock
+        self._readiness: tuple[str | None, float] | None = None
         self._settings = settings
         self._issue_egress = issue_egress
         self._networks = DockerNetworkSettler(
@@ -304,6 +393,7 @@ class DockerSandboxProvider:
         self.capabilities = self._capabilities(False)
         self._create_lock = asyncio.Lock()
         self._recent: dict[str, str] = {}
+        self._displays = desktop.Displays(clock)
 
     def _capabilities(self, networked: bool) -> Capabilities:
         return Capabilities(
@@ -328,8 +418,27 @@ class DockerSandboxProvider:
         self.capabilities = self._capabilities(networked)
         return networked
 
-    async def check(self) -> None:
-        await self._expect(await self._engine.request("GET", "/_ping"), {200})
+    async def problem(self) -> str | None:
+        """Why a sandbox cannot be made right now, in words a person can act on, or None.
+
+        Port of DockerSandboxProvider.Problem: never asked at start, so the server starts without
+        Docker, and answered from a 30-second memory so the status page costs at most one ping per
+        process every 30 seconds. Sandboxes come back with the gate: nothing here is a latch.
+        The image is not looked for: this server's engine gate forwards no image route.
+        """
+        now = self._clock()
+        known = self._readiness
+        if known is not None and now - known[1] < _READINESS_MEMORY:
+            return known[0]
+        try:
+            # Bounded well under the engine call limit: a status page waits on this.
+            async with asyncio.timeout(_READINESS_WAIT):
+                reply = await self._engine.request("GET", "/_ping")
+            found = None if reply.status == 200 else _ping_problem(reply.status)
+        except (DockerAdapterError, TimeoutError):
+            found = UNREACHABLE
+        self._readiness = (found, self._clock())
+        return found
 
     async def close(self) -> None:
         close = getattr(self._engine, "close", None)
@@ -338,9 +447,9 @@ class DockerSandboxProvider:
 
     async def create(self, spec: Spec) -> Handle:
         if spec.network not in self.capabilities.networks:
-            raise DockerAdapterError("This Docker adapter cannot provide that network setting.")
+            raise _not_supported("This Docker adapter cannot provide that network setting.")
         if spec.desktop and not self._settings.desktop_image:
-            raise DockerAdapterError("This server has no desktop sandbox image.")
+            raise _not_supported("This server has no desktop sandbox image.")
         name = _name(spec.idempotency_key)
         async with self._create_lock:
             network = None
@@ -379,6 +488,7 @@ class DockerSandboxProvider:
 
     async def pause(self, handle: Handle) -> None:
         await self._verified(handle)
+        self._displays.forget(handle.provider_id)
         await self._expect(
             await self._engine.request(
                 "POST", f"{_API}/containers/{_segment(handle.provider_id)}/stop?t=10"
@@ -390,6 +500,7 @@ class DockerSandboxProvider:
         del idle_seconds
         found = await self._verified(handle)
         running = _running(found)
+        self._displays.forget(handle.provider_id)
         if not running:
             await self._expect(
                 await self._engine.request(
@@ -408,20 +519,27 @@ class DockerSandboxProvider:
     async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
         del idle_seconds
         await self._verified(handle)
-        await self._expect(
-            await self._engine.request(
-                "POST", f"{_API}/containers/{_segment(handle.provider_id)}/restart?t=10"
-            ),
-            {204},
-        )
+        self._displays.forget(handle.provider_id)
+        # Stop, then start: the two calls the engine gate and the socket proxy allow. The engine's
+        # own restart call is not on either list.
+        container = f"{_API}/containers/{_segment(handle.provider_id)}"
+        await self._expect(await self._engine.request("POST", f"{container}/stop?t=10"), {204, 304})
+        await self._expect(await self._engine.request("POST", f"{container}/start"), {204, 304})
         return handle
+
+    async def describe(self, handle: Handle) -> SandboxInfo:
+        # A container has no end time of its own: the sweeper pauses it when it goes idle.
+        found = await self._inspect(handle.provider_id)
+        if found is None:
+            return SandboxInfo("gone")
+        _check(found, handle)
+        return SandboxInfo("running" if _running(found) else "stopped")
 
     async def destroy(self, handle: Handle) -> None:
         found = await self._inspect(handle.provider_id)
-        if found is not None and not _matches(
-            found, handle.space_id, handle.group_id, handle.access_token
-        ):
-            raise DockerAdapterError("The sandbox identity did not match its provider record.")
+        if found is not None:
+            _check(found, handle)
+        self._displays.forget(handle.provider_id)
         reply = await self._engine.request(
             "DELETE", f"{_API}/containers/{_segment(handle.provider_id)}?force=true"
         )
@@ -445,9 +563,11 @@ class DockerSandboxProvider:
         allowed_hosts: tuple[str, ...],
     ) -> Handle:
         del allowed_hosts  # The broker reads the current tenant policy on every connection.
-        if network not in self.capabilities.networks:
-            raise DockerAdapterError("This Docker adapter cannot provide that network setting.")
+        # SetNetworkPolicy: the handle is checked first (a read), then the setting, so a foreign
+        # or gone handle is refused as such whatever it asks for.
         found = await self._verified(handle)
+        if network not in self.capabilities.networks:
+            raise _not_supported("This Docker adapter cannot provide that network setting.")
         current = _network_mode(found)
         desired: str | None = None
         if network != "off":
@@ -593,91 +713,195 @@ class DockerSandboxProvider:
         await self._verified(handle, running=True)
         run_token = secrets.token_hex(16)
         wrapped = (
-            "setsid",
+            _SETSID,
             "-w",
-            "bash",
-            "-c",
-            _WRAP,
+            *_SHELL,
+            _WRAP_FOR_BOT if handle.for_bot else _WRAP,
             run_token,
             command.program,
             *command.arguments,
         )
         exec_id = await self._create_exec(handle, wrapped, command)
+        # CommandRun.Next: past the time limit the command is killed and the call says so.
+        deadline = (
+            asyncio.get_running_loop().time() + command.timeout_seconds
+            if command.timeout_seconds > 0
+            else None
+        )
         complete = False
+        head = bytearray() if handle.for_bot else None
+        refused = False
+        frames = _frames(
+            self._engine.hijack(
+                f"{_API}/exec/{exec_id}/start",
+                {"Detach": False, "Tty": False},
+                command.stdin,
+            )
+        )
         try:
-            async for frame in _frames(
-                self._engine.hijack(
-                    f"{_API}/exec/{exec_id}/start",
-                    {"Detach": False, "Tty": False},
-                    command.stdin,
-                )
-            ):
-                yield frame
-            inspected = (
-                await self._engine.request("GET", f"{_API}/exec/{_segment(exec_id)}/json")
-            ).json()
-            exit_code = inspected.get("ExitCode")
-            if type(exit_code) is not int:
-                raise DockerAdapterError("The sandbox command returned no exit status.")
+            while (frame := await _within(deadline, anext(frames, None))) is not None:
+                if head is None or frame.stream != "stdout":
+                    yield frame
+                    continue
+                head.extend(frame.data)
+                if len(head) < BOT_HEAD_BYTES:
+                    continue
+                let_go = _bot_head(bytes(head[:BOT_HEAD_BYTES]))
+                rest = bytes(head[BOT_HEAD_BYTES:])
+                head = None
+                if let_go is None:
+                    refused = True
+                    continue
+                if let_go:
+                    yield Output("let_go", buttons=let_go)
+                if rest:
+                    yield Output("stdout", rest)
+            if head is not None:
+                raise DockerAdapterError("The sandbox command did not say what was held.")
+            if refused:
+                complete = True
+                raise HeldButtonsError
+            exit_code = await _within(deadline, self._exit_code(exec_id))
             complete = True
             yield Output("exit", exit_code=exit_code)
+        except _PastTheLimit:
+            await frames.aclose()
+            await self._kill_quietly(handle, run_token)
+            complete = True
+            yield Output("exit", timed_out=True)
         finally:
             if not complete:
                 await self._kill_quietly(handle, run_token)
 
     async def screen(self, handle: Handle) -> Picture:
-        output, error, exit_code = await self._collect(
-            handle,
-            Command(
-                "/bin/bash",
-                (
-                    "-c",
-                    "export DISPLAY=:0; scrot --pointer /tmp/drover-screen.png && cat /tmp/drover-screen.png; rm -f /tmp/drover-screen.png",
-                ),
-                30,
-            ),
-            16 * 1024 * 1024,
+        await self._ensure_display(handle)
+        output, error, exit_code, let_go = await self._collect(
+            handle, desktop.screenshot(), 16 * 1024 * 1024
         )
         if exit_code != 0 or error or len(output) < 24:
             raise DockerAdapterError("The sandbox screen could not be captured.")
         width, height = struct.unpack(">II", output[16:24])
-        return Picture(output, width, height)
+        return Picture(output, width, height, let_go)
 
-    async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+    async def input(self, handle: Handle, action: Mapping[str, object]) -> LetGo:
         command = _desktop_command(action)
-        _, _, exit_code = await self._collect(handle, command, 64 * 1024)
+        if desktop.needs_display(action):
+            await self._ensure_display(handle)
+        output, _, exit_code, let_go = await self._collect(handle, command, 64 * 1024)
         if exit_code != 0:
             raise DockerAdapterError("The sandbox desktop action was refused.")
+        if action.get("recorded") and output:
+            # The deadline's lift printed the button's number: the sandbox still recorded it.
+            try:
+                return (*let_go, desktop.button_named(output))
+            except ValueError as failure:
+                raise DockerAdapterError(str(failure)) from None
+        return let_go
 
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
-        arguments = (
-            "-c",
-            (
-                'export DISPLAY=:0; xdotool mousemove "$1" "$2" click 1; '
-                "xdotool type --clearmodifiers --delay 12 --file -; "
-                '[ "$3" = 1 ] && xdotool key Return || true'
-            ),
-            "bash",
-            str(payload.x),
-            str(payload.y),
-            "1" if payload.submit else "0",
-        )
-        _, _, exit_code = await self._collect(
-            handle,
-            Command("/bin/bash", arguments, 30, stdin=payload.value.encode()),
-            64 * 1024,
-        )
+        await self._ensure_display(handle)
+        _, _, exit_code, _ = await self._collect(handle, desktop.type_secret(payload), 64 * 1024)
         if exit_code != 0:
             raise DockerAdapterError("The secret could not be confirmed typed.")
+
+    async def _ensure_display(self, handle: Handle) -> None:
+        """EnsureDisplay: the display and desktop session are started when they are not running,
+        and a display found running is not asked about again for 30 seconds."""
+        await desktop.ensure_display(self._displays, handle, self.run, DockerAdapterError)
+
+    # region Files and keep-alive (DockerSandboxProvider.cs, SandboxFiles.cs)
+
+    async def keep_alive(self, handle: Handle, idle_seconds: int) -> None:
+        """Only the check. Docker has no idle timer: the sandbox row holds the deadline, and the
+        sweep stops a sandbox whose time has run out."""
+        del idle_seconds
+        await self._verified(handle)
+
+    async def read_file(self, handle: Handle, path: str) -> AsyncIterator[bytes]:
+        await self._verified(handle, running=True)
+        exit_code = 0
+        async for output in self._exec(
+            handle, ("bash", "-c", _READ_SCRIPT, "bash", _resolve(path))
+        ):
+            if output.stream == "stdout" and output.data:
+                yield output.data
+            elif output.stream == "exit" and output.exit_code is not None:
+                exit_code = output.exit_code
+        _unless_done(
+            exit_code, "That path is a folder, not a file.", "The sandbox could not read the file."
+        )
+
+    async def write_file(self, handle: Handle, path: str, content: bytes) -> None:
+        await self._verified(handle, running=True)
+        errors = bytearray()
+        exit_code = 0
+        arguments = ("bash", "-c", _WRITE_SCRIPT, "bash", _resolve(path))
+        async for output in self._exec(handle, arguments, content):
+            if output.stream == "stderr" and len(errors) < _MAX_ERROR:
+                errors.extend(output.data)
+            elif output.stream == "exit" and output.exit_code is not None:
+                exit_code = output.exit_code
+        if exit_code != 0:
+            if b"No space left" in errors or b"File too large" in errors:
+                raise DockerAdapterError("The sandbox's disk is full, so the file was not written.")
+            raise DockerAdapterError("The sandbox could not write the file there.")
+
+    async def list_files(self, handle: Handle, path: str) -> list[Entry]:
+        await self._verified(handle, running=True)
+        folder = _resolve(path)
+        listing = bytearray()
+        exit_code = 0
+        async for output in self._exec(handle, ("bash", "-c", _LIST_SCRIPT, "bash", folder)):
+            if output.stream == "stdout":
+                listing.extend(output.data)
+                if len(listing) > _MAX_LISTING:
+                    raise DockerAdapterError("The folder has more entries than can be listed.")
+            elif output.stream == "exit" and output.exit_code is not None:
+                exit_code = output.exit_code
+        _unless_done(
+            exit_code,
+            "That path is a file, not a folder.",
+            "The sandbox could not list the folder.",
+        )
+        return _entries(bytes(listing), folder)
+
+    async def _exec(
+        self, handle: Handle, arguments: tuple[str, ...], stdin: bytes | None = None
+    ) -> AsyncIterator[Output]:
+        """A short exec of a fixed script: its output, then its exit once the engine records it."""
+        exec_id = await self._create_exec(
+            handle, arguments, Command(arguments[0], arguments[1:], 0, stdin=stdin)
+        )
+        async for frame in _frames(
+            self._engine.hijack(
+                f"{_API}/exec/{exec_id}/start", {"Detach": False, "Tty": False}, stdin
+            )
+        ):
+            yield frame
+        yield Output("exit", exit_code=await self._exit_code(exec_id))
+
+    async def _exit_code(self, exec_id: str) -> int:
+        """ExecChannel.Exit: after the output ends the engine may need a moment to record the
+        exit, so it is asked up to 40 times, 50 ms apart."""
+        for _ in range(_EXIT_POLLS):
+            reply = (
+                await self._engine.request("GET", f"{_API}/exec/{_segment(exec_id)}/json")
+            ).json()
+            code = reply.get("ExitCode")
+            if not reply.get("Running") and type(code) is int:
+                return code
+            await asyncio.sleep(_EXIT_POLL_EVERY)
+        raise DockerAdapterError("The sandbox command returned no exit status.")
+
+    # endregion
 
     async def _verified(self, handle: Handle, *, running: bool = False) -> dict[str, Any]:
         found = await self._inspect(handle.provider_id)
         if found is None:
-            raise DockerAdapterError("The sandbox no longer exists.")
-        if not _matches(found, handle.space_id, handle.group_id, handle.access_token):
-            raise DockerAdapterError("The sandbox identity did not match its provider record.")
+            raise DockerSandboxGoneError("The sandbox no longer exists.")
+        _check(found, handle)
         if running and not _running(found):
-            raise DockerAdapterError("The sandbox is not running.")
+            raise _not_running()
         return found
 
     async def _inspect(self, name: str) -> dict[str, Any] | None:
@@ -795,9 +1019,10 @@ class DockerSandboxProvider:
 
     async def _collect(
         self, handle: Handle, command: Command, limit: int
-    ) -> tuple[bytes, bytes, int | None]:
+    ) -> tuple[bytes, bytes, int | None, LetGo]:
         stdout, stderr = bytearray(), bytearray()
         exit_code: int | None = None
+        let_go: LetGo = ()
         async for output in self.run(handle, command):
             target = stdout if output.stream == "stdout" else stderr
             if output.stream in {"stdout", "stderr"}:
@@ -807,13 +1032,15 @@ class DockerSandboxProvider:
                 target.extend(output.data)
             elif output.stream == "exit":
                 exit_code = output.exit_code
-        return bytes(stdout), bytes(stderr), exit_code
+            elif output.stream == "let_go":
+                let_go = output.buttons
+        return bytes(stdout), bytes(stderr), exit_code, let_go
 
     async def _kill_quietly(self, handle: Handle, token: str) -> None:
         try:
             async with asyncio.timeout(10):
-                command = Command("bash", ("-c", _KILL, token), 10)
-                exec_id = await self._create_exec(handle, ("bash", "-c", _KILL, token), command)
+                command = Command(_SHELL[0], (*_SHELL[1:], _KILL, token), 10)
+                exec_id = await self._create_exec(handle, (*_SHELL, _KILL, token), command)
                 async for _ in self._engine.hijack(
                     f"{_API}/exec/{exec_id}/start", {"Detach": False, "Tty": False}, None
                 ):
@@ -893,7 +1120,32 @@ class DockerSandboxProvider:
         }
 
 
-async def _frames(source: AsyncIterator[bytes]) -> AsyncIterator[Output]:
+def _bot_head(head: bytes) -> LetGo | None:
+    """What a bot's command let go of, or None when it ran nothing because a held button stayed
+    down. Whatever comes first must be the wrapper's word: a command cannot pass for it."""
+    try:
+        return desktop.read_bot_head(head)
+    except ValueError as failure:
+        raise DockerAdapterError(str(failure)) from None
+
+
+class _PastTheLimit(Exception):
+    """The command was still running at its time limit. Raised and caught inside run()."""
+
+
+async def _within[T](deadline: float | None, step: Awaitable[T]) -> T:
+    """Awaits ``step`` until ``deadline`` (loop time, None for none). Only the deadline's own
+    expiry is _PastTheLimit; any other timeout is the step's failure."""
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await step
+    except TimeoutError:
+        if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+            raise _PastTheLimit from None
+        raise
+
+
+async def _frames(source: AsyncIterator[bytes]) -> AsyncGenerator[Output]:
     # RUST CANDIDATE: extract this byte parser only if profiling shows sustained output is CPU-bound.
     buffer = bytearray()
     async for part in source:
@@ -943,6 +1195,21 @@ def _matches(container: Mapping[str, Any], space: UUID, group: UUID, token: str)
         and isinstance(found, str)
         and hmac.compare_digest(found, expected)
     )
+
+
+def _check(container: Mapping[str, Any], handle: Handle) -> None:
+    """The record must name the handle's space and group (HandleMismatch), then hold the hash of
+    the handle's token (Unauthorized), as DockerSandboxProvider.Find and FindRunning check."""
+    config = container.get("Config")
+    labels = config.get("Labels") if isinstance(config, dict) else None
+    if not (
+        isinstance(labels, dict)
+        and labels.get("drover.space") == str(handle.space_id)
+        and labels.get("drover.group") == str(handle.group_id)
+    ):
+        raise _handle_mismatch()
+    if not _matches(container, handle.space_id, handle.group_id, handle.access_token):
+        raise _unauthorized()
 
 
 def _running(container: Mapping[str, Any]) -> bool:
@@ -996,131 +1263,10 @@ def _proxy_environment(identifier: UUID, token: str, port: int) -> tuple[str, ..
 
 
 def _desktop_command(action: Mapping[str, object]) -> Command:
-    kind = action["kind"]
-    display = {"DISPLAY": ":0"}
-    if kind == "release_held":
-        return Command("/bin/bash", ("-c", _RELEASE_HELD), 10, environment=display)
-    if kind == "click":
-        repeat = ("--repeat", "2") if action.get("twice") else ()
-        args = (
-            "mousemove",
-            str(action["x"]),
-            str(action["y"]),
-            "click",
-            *repeat,
-            _button(action.get("button")),
-        )
-    elif kind == "down":
-        button = _button(action.get("button"))
-        return Command(
-            "/bin/bash",
-            (
-                "-c",
-                _POINTER_DOWN,
-                "bash",
-                str(action["x"]),
-                str(action["y"]),
-                button,
-            ),
-            30,
-            environment=display,
-        )
-    elif kind == "up":
-        button = _button(action.get("button"))
-        move = (
-            ("mousemove", str(action["x"]), str(action["y"]))
-            if "x" in action and "y" in action
-            else ()
-        )
-        return Command(
-            "/bin/bash",
-            ("-c", _POINTER_UP, "bash", button, *move, "mouseup", button),
-            10,
-            environment=display,
-        )
-    elif kind == "move":
-        args = ("mousemove", str(action["x"]), str(action["y"]))
-    elif kind == "drag":
-        start_x, start_y = _coordinate(action, "x"), _coordinate(action, "y")
-        end_x, end_y = _coordinate(action, "x2"), _coordinate(action, "y2")
-        args = (
-            "mousemove",
-            str(start_x),
-            str(start_y),
-            "mousedown",
-            _button(action.get("button")),
-            "sleep",
-            "0.02",
-            *(
-                item
-                for step in range(1, 9)
-                for item in (
-                    "mousemove",
-                    str(start_x + (end_x - start_x) * step // 9),
-                    str(start_y + (end_y - start_y) * step // 9),
-                    "sleep",
-                    "0.02",
-                )
-            ),
-            "mousemove",
-            str(end_x),
-            str(end_y),
-            "sleep",
-            "0.02",
-            "mouseup",
-            _button(action.get("button")),
-        )
-    elif kind == "type":
-        args = ("type", "--delay", "12", "--", str(action.get("text", "")))
-    elif kind == "key":
-        keys = action.get("keys")
-        if not isinstance(keys, list):
-            raise DockerAdapterError("The desktop key action was invalid.")
-        try:
-            symbols = [_KEY_SYMBOLS[str(key)] for key in keys]
-        except KeyError as error:
-            raise DockerAdapterError("The desktop key action was invalid.") from error
-        args = ("key", "+".join(symbols))
-    elif kind == "scroll":
-        amount = action.get("amount", 3)
-        if type(amount) is not int:
-            raise DockerAdapterError("The desktop scroll action was invalid.")
-        clicks = amount
-        button = {"up": "4", "down": "5", "left": "6", "right": "7"}[str(action["direction"])]
-        move = (
-            ("mousemove", str(action["x"]), str(action["y"]))
-            if "x" in action and "y" in action
-            else ()
-        )
-        args = (*move, "click", "--repeat", str(clicks), button)
-    elif kind == "open_terminal":
-        return Command(
-            "/bin/bash",
-            (
-                "-c",
-                'terminal=$(command -v xfce4-terminal || command -v x-terminal-emulator) || exit 127; setsid -f "$terminal" </dev/null >/dev/null 2>&1',
-            ),
-            30,
-            environment=display,
-        )
-    else:
-        raise DockerAdapterError("The desktop adapter does not support this action.")
-    return Command("xdotool", args, 30, environment=display)
-
-
-def _button(value: object) -> str:
-    if value == "middle":
-        return "2"
-    if value == "right":
-        return "3"
-    return "1"
-
-
-def _coordinate(action: Mapping[str, object], name: str) -> int:
-    value = action.get(name)
-    if type(value) is not int:
-        raise DockerAdapterError("The desktop pointer action was invalid.")
-    return value
+    try:
+        return _DESKTOP.command(action)
+    except DesktopActionError as failure:
+        raise DockerAdapterError(str(failure)) from None
 
 
 def docker_provider_from_environment(

@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import cast
 from uuid import UUID, uuid4
@@ -19,7 +19,9 @@ from drover.models.catalog import project
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory, ProviderConfig
+from drover.redaction import Secrets, redact
 from drover.signins import load_signed_in_provider
+from drover.threads.handoff import reference_text
 from drover.vault import Vault
 from drover.worker.ledger import Claim, roll_up_usage
 
@@ -100,7 +102,11 @@ class ConversationSummarizer:
             timeout = self._policy.limit("MaxConversationSummarySeconds")
             remaining = pending.plan
             while remaining.covered:
-                current = _fit(remaining, pending.context_tokens)
+                current = _fit(
+                    remaining,
+                    pending.context_tokens,
+                    [pending.config.api_key] if pending.config is not None else [],
+                )
                 prompt = framing(current)
                 answer = await asyncio.wait_for(
                     (self._ask_override or self._ask)(pending, prompt, claim.user),
@@ -204,6 +210,9 @@ class ConversationSummarizer:
             )
 
     async def _ask(self, pending: _Pending, prompt: str, user: UUID) -> SummaryAnswer:
+        # new Redactor([pending.Key]): the connection's key, or for a sign-in its access token
+        # and each one renewed for the call, is removed from what is sent and what comes back.
+        secrets = Secrets([pending.config.api_key] if pending.config is not None else [])
         provider = (
             await load_signed_in_provider(
                 self._pool,
@@ -213,12 +222,16 @@ class ConversationSummarizer:
                 user,
                 pending.connection,
                 pending.model,
+                revealed=secrets.remember,
             )
             if pending.sign_in
             else ProviderClientFactory.create(cast("ProviderConfig", pending.config))
         )
         async with provider as client:
-            return await summarize(client, INSTRUCTION, prompt, MAX_SUMMARY_TOKENS)
+            answer = await summarize(
+                client, INSTRUCTION, redact(prompt, secrets), MAX_SUMMARY_TOKENS
+            )
+        return replace(answer, text=redact(answer.text, secrets))
 
     async def _store(
         self,
@@ -369,12 +382,15 @@ def framing(plan: SummaryPlan) -> str:
     )
 
 
-def _fit(plan: SummaryPlan, context_tokens: int | None) -> SummaryPlan:
+def _fit(plan: SummaryPlan, context_tokens: int | None, key: Sequence[str | None]) -> SummaryPlan:
+    """FitSummary: halves the pass until the request as sent, redacted by the connection's key
+    (Request(pass, new Redactor([key]))), leaves room for the answer. A sign-in's token is only
+    known once the call is made, so its pass is estimated with the credential shapes removed."""
     if not context_tokens:
         return plan
     limit = max(1, context_tokens - MAX_SUMMARY_TOKENS)
     current = plan
-    while _tokens(INSTRUCTION) + _tokens(framing(current)) > limit:
+    while _tokens(INSTRUCTION) + _tokens(redact(framing(current), key)) > limit:
         if len(current.covered) <= 1:
             raise ValueError("A summary message is too large for the model context.")
         count = (len(current.covered) + 1) // 2
@@ -425,8 +441,7 @@ def _lines(message: SummaryMessage) -> list[str]:
         elif kind == "bot_mention":
             said.append("@" + str(part.get("bot_name") or ""))
         elif kind == "handoff":
-            target = part.get("bot_name") or part.get("bot") or "another bot"
-            output.append(f"{speaker}: {_escape(_cut(f'[Handed the conversation to {target}.]'))}")
+            output.append(f"{speaker}: {_escape(reference_text(part))}")
         elif kind == "thread_reference":
             output.append(
                 f"{speaker}: [Referenced the conversation {_escape(_cut(str(part.get('title') or '')))}.]"

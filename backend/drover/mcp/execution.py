@@ -8,8 +8,11 @@ from dataclasses import dataclass, field
 from typing import cast
 from uuid import UUID
 
-from drover.data import TenantWork
-from drover.mcp.client import McpClient, McpEndpoint
+import asyncpg
+
+from drover.data import DatabasePool, TenantWork
+from drover.mcp.client import McpClient, McpEndpoint, McpError, McpFailure, ToolSignIn
+from drover.mcp.service import KeptToolTokens, McpConnections, protocol_mode_of, transport_of
 from drover.policy import Policy
 from drover.vault import Vault
 
@@ -51,6 +54,8 @@ class PreparedMcpInvocation:
     arguments: dict[str, object] = field(repr=False)
     secrets: tuple[str, ...] = field(repr=False)
     taints_run: bool
+    tokens: KeptToolTokens | None = field(default=None, repr=False)
+    """The sign-in's tokens when the call may renew them, and every token they handed out."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,9 +68,10 @@ class McpInvocationResult:
 class GovernedMcp:
     """Resolve authority in a tenant transaction, then invoke outside that transaction."""
 
-    def __init__(self, vault: Vault, policy: Policy) -> None:
+    def __init__(self, vault: Vault, policy: Policy, pool: DatabasePool | None = None) -> None:
         self._vault = vault
         self._policy = policy
+        self._connections = McpConnections(pool, vault, policy) if pool is not None else None
 
     async def prepare(
         self,
@@ -80,7 +86,7 @@ class GovernedMcp:
         row = await work.connection.fetchrow(
             """SELECT t.name,t.definition_hash,t.sensitivity,t.state,t.reviewed_definition,
                       t.annotations,c.id AS connection_id,c.url,c.auth_kind,c.credential_scope,
-                      c.status,c.trust,
+                      c.status,c.trust,c.protocol_mode,c.transport,c.oauth,
                       g.effect,r.tainted,r.requires_call_approval,tc.status AS call_status,
                       tc.approval_request_id,tc.decided_at,tc.cleared_at,s.settings,
                       NOT EXISTS (
@@ -123,7 +129,7 @@ class GovernedMcp:
         )
         if row is None or not _authorized(row, stamp):
             raise McpAuthorizationError("This tool call is no longer authorized.")
-        endpoint, secrets = await self._resolve_endpoint(work, context, row)
+        endpoint, secrets, tokens = await self._resolve(work, context, row)
         return PreparedMcpInvocation(
             stamp.tool_call_id,
             cast(str, row["name"]),
@@ -131,12 +137,22 @@ class GovernedMcp:
             bound_arguments,
             secrets,
             row["trust"] == "untrusted",
+            tokens,
         )
 
     async def invoke(self, prepared: PreparedMcpInvocation) -> McpInvocationResult:
-        async with McpClient(prepared.endpoint) as client:
-            value = await client.call_tool(prepared.tool_name, prepared.arguments)
-        scrubbed = _scrub(value, prepared.secrets)
+        tokens = prepared.tokens
+        try:
+            value = await McpClient(prepared.endpoint).call_tool(
+                prepared.tool_name, prepared.arguments
+            )
+        except McpError as failure:
+            if tokens is not None and failure.failure is McpFailure.SIGN_IN_REQUIRED:
+                # The refresh token was refused: the person signs in again (RunGovernor).
+                await tokens.needs_reconnect()
+            raise
+        secrets = prepared.secrets if tokens is None else (*prepared.secrets, *tokens.seen)
+        scrubbed = _scrub(value, secrets)
         if not isinstance(scrubbed, dict):
             raise TypeError("The tool server returned an invalid result.")
         result = cast(dict[str, object], scrubbed)
@@ -150,22 +166,37 @@ class GovernedMcp:
         self,
         work: TenantWork,
         context: McpRunContext,
-        row: object,
+        row: asyncpg.Record,
     ) -> tuple[McpEndpoint, tuple[str, ...]]:
+        endpoint, secrets, _ = await self._resolve(work, context, row)
+        return endpoint, secrets
+
+    async def _resolve(
+        self,
+        work: TenantWork,
+        context: McpRunContext,
+        row: asyncpg.Record,
+    ) -> tuple[McpEndpoint, tuple[str, ...], KeptToolTokens | None]:
+        """The endpoint a call uses: the connection's credential, kept per credential so no
+        session is shared between two, and for a sign-in the tokens the call may renew."""
         item = cast(dict[str, object], row)
         headers: dict[str, str] = {}
         secrets: list[str] = []
+        tokens: KeptToolTokens | None = None
+        sign_in: ToolSignIn | None = None
+        credential_key: UUID | None = None
         auth_kind = cast(str, item["auth_kind"])
         if auth_kind != "none":
             audience = _SHARED if item["credential_scope"] == "space" else context.user_id
             credential = await work.connection.fetchrow(
-                """SELECT secret_id FROM tool_connection_credentials
+                """SELECT id,secret_id FROM tool_connection_credentials
                     WHERE tool_connection_id=$1 AND audience_user_id=$2 AND status='active'""",
                 item["connection_id"],
                 audience,
             )
             if credential is None:
                 raise McpAuthorizationError("This tool call is no longer authorized.")
+            credential_key = cast(UUID, credential["id"])
             kind = "tool_header" if auth_kind == "header" else "oauth_tokens"
             try:
                 secret = await self._vault.reveal(
@@ -194,8 +225,22 @@ class GovernedMcp:
                         or "\n" in token
                     ):
                         raise ValueError
-                    headers["authorization"] = f"Bearer {token}"
                     secrets.append(token)
+                    if self._connections is not None:
+                        tokens = await self._connections.kept_tokens(
+                            work,
+                            context.space_id,
+                            context.user_id,
+                            cast(UUID, item["connection_id"]),
+                            row.get("oauth"),
+                            credential,
+                            audience,
+                            secret,
+                        )
+                    if tokens is None:
+                        headers["authorization"] = f"Bearer {token}"
+                    else:
+                        sign_in = tokens.sign_in
             except (KeyError, TypeError, ValueError, json.JSONDecodeError) as failure:
                 raise McpAuthorizationError("This tool call is no longer authorized.") from failure
         settings = _object(item["settings"])
@@ -210,8 +255,13 @@ class GovernedMcp:
                 allow_private,
                 _policy_int(self._policy, "MaxToolResponseBytes"),
                 _policy_int(self._policy, "MaxToolsPerConnection"),
+                credential_key=credential_key,
+                protocol_mode=protocol_mode_of(row),
+                transport=transport_of(row),
+                sign_in=sign_in,
             ),
             tuple(secrets),
+            tokens,
         )
 
 

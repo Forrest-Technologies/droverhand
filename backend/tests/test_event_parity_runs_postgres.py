@@ -1,0 +1,368 @@
+"""A run's event stream as the reference engine writes it, through a real worker and provider.
+
+Ported from the reference engine: AgentEventTranslator.Translate (tool.requested for every
+FunctionCallContent as the response streams in, and tool.completed for every
+FunctionResultContent), RunSession.RequestTool and its Effect (a lookup tool is allowed, any
+other name no run tool has is denied), RunExecutor.RecoveryEvents (a call a person denied is
+closed with its row's outcome when the run goes on) and AgentEventTranslator.SettleHeldCalls with
+ToolCallLedger.RecordPendingApproval (a held call the gate refuses keeps its row).
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+from aiohttp import web
+from test_run_shaping_postgres import _chunks, _world
+from test_run_stream import scripted, seed_runs
+
+from drover.accounts.service import Accounts
+from drover.agents.history import _tool_call_id
+from drover.data import DatabasePool
+from drover.worker.cancellation import request_cancel
+from drover.worker.execute import Runner
+from drover.worker.ledger import Claim
+from drover.worker.runtime import Runtime
+
+
+def _calls(*calls: tuple[str, str, dict[str, object]]) -> web.Response:
+    return _chunks(
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "index": i,
+                    "id": call,
+                    "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(arguments)},
+                }
+                for i, (call, name, arguments) in enumerate(calls)
+            ],
+        },
+        "tool_calls",
+    )
+
+
+def _then_done(first: web.Response) -> Any:
+    answered: list[int] = []
+
+    def answer(body: dict[str, Any]) -> web.Response:
+        answered.append(1)
+        if len(answered) > 1:
+            return _chunks({"role": "assistant", "content": "Done"}, "stop")
+        return first
+
+    return answer
+
+
+async def _log(database: asyncpg.Connection, run: UUID) -> list[tuple[str, dict[str, Any]]]:
+    rows = await database.fetch(
+        "SELECT type,data FROM run_events WHERE run_id=$1 ORDER BY seq", run
+    )
+    return [(row["type"], json.loads(row["data"])) for row in rows]
+
+
+def _tools(log: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, str]]:
+    return [(kind, data["toolCallId"]) for kind, data in log if kind.startswith("tool.")]
+
+
+async def test_a_lookup_call_is_requested_when_the_model_asks_and_completed_when_it_returns(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """AgentEventTranslator: each FunctionCallContent is ToolCallRequested as the response
+    streams, so a lookup call beside a governed one is requested first, in the model's order.
+    Its FunctionResultContent comes with the batch's results, after the governed call ran
+    (FunctionInvokingChatClient). RunSession.RequestTool: a lookup tool is in no catalog and
+    is "allow"; CompleteTool: it never started, so it took no time."""
+    async with _world(database, app_pool) as world:
+        world.reply[0] = _then_done(
+            _calls(("c1", "tool_result_read", {"id": "absent"}), ("c2", "time_now", {}))
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "Read it")
+
+        log = await _log(database, run)
+        c1, c2 = str(_tool_call_id(run, "c1")), str(_tool_call_id(run, "c2"))
+        assert _tools(log) == [
+            ("tool.requested", c1),
+            ("tool.requested", c2),
+            ("tool.started", c2),
+            ("tool.completed", c2),
+            ("tool.completed", c1),
+        ]
+        requested = next(data for kind, data in log if kind == "tool.requested")
+        assert requested == {
+            "toolCallId": c1,
+            "toolName": "tool_result_read",
+            "title": "tool_result_read",
+            "arguments": '{"id":"absent"}',
+            "effect": "allow",
+            "via": None,
+        }
+        completed = [data for kind, data in log if kind == "tool.completed"][-1]
+        assert (completed["outcome"], completed["isError"], completed["durationMs"]) == (
+            "failed",
+            True,
+            0,
+        )
+        # The call and its result are kept in the conversation once each.
+        kept = await database.fetch(
+            "SELECT role FROM messages WHERE run_id=$1 AND parts::text LIKE '%tool_result_read%'",
+            run,
+        )
+        assert [row["role"] for row in kept] == ["assistant"]
+
+
+async def test_a_tool_the_model_invents_is_requested_as_denied_and_completed_with_its_answer(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunSession.Effect: a name that is neither a run tool nor a lookup tool is "deny", named as
+    the model wrote it. FunctionInvokingChatClient answers it as not found, with no exception, so
+    CompleteTool ends it "completed" with that answer as its preview. No row: no gate saw it."""
+    async with _world(database, app_pool) as world:
+        world.reply[0] = _then_done(_calls(("made", "made_up", {"x": 1})))
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "Do it")
+
+        log = await _log(database, run)
+        call = str(_tool_call_id(run, "made"))
+        assert [(kind, data) for kind, data in log if kind.startswith("tool.")] == [
+            (
+                "tool.requested",
+                {
+                    "toolCallId": call,
+                    "toolName": "made_up",
+                    "title": "made_up",
+                    "arguments": '{"x":1}',
+                    "effect": "deny",
+                    "via": None,
+                },
+            ),
+            (
+                "tool.completed",
+                {
+                    "toolCallId": call,
+                    "outcome": "completed",
+                    "isError": False,
+                    "preview": 'Error: Requested function "made_up" not found.',
+                    "durationMs": 0,
+                },
+            ),
+        ]
+        assert not await database.fetchval("SELECT count(*) FROM tool_calls WHERE run_id=$1", run)
+        assert (await world.status(run))["status"] == "completed"
+
+
+async def test_a_call_a_person_denied_is_completed_as_denied_when_the_run_goes_on(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """ApprovalService.Decide stores the denial as the row's result (ToolDecisions.Deny), and
+    RunExecutor.RecoveryEvents closes the call the log never saw finish with what its row says,
+    right after run.started. The framework's own rejected result is not said again
+    (MarkSettled)."""
+    async with _world(database, app_pool) as world:
+        await database.execute(
+            """UPDATE tool_grants SET effect='ask' WHERE bot_id=$1
+               AND tool_id IN (SELECT id FROM tools WHERE name='time.now')""",
+            UUID(world.bot),
+        )
+        world.reply[0] = _then_done(_calls(("held", "time_now", {})))
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What time is it?")
+        assert (await world.status(run))["status"] == "waiting"
+        call = _tool_call_id(run, "held")
+        decided = await world.client.post(
+            f"{world.prefix}/tool-calls/{call}/decision",
+            json={"approved": False, "reason": "Not now"},
+        )
+        assert decided.status_code == 200, decided.text
+
+        assert await Runner(world.pool, Runtime(world.pool, world.vault).execute).run_one()
+
+        log = await _log(database, run)
+        kinds = [kind for kind, _ in log]
+        resumed = kinds.index("run.started", kinds.index("tool.denied"))
+        assert kinds[resumed + 1] == "tool.completed"
+        assert log[resumed + 1][1] == {
+            "toolCallId": str(call),
+            "outcome": "denied",
+            "isError": True,
+            "preview": '{"error":"The person declined this call. They said: Not now"}',
+            "durationMs": 0,
+        }
+        assert [c for k, c in _tools(log) if k == "tool.completed"] == [str(call)]
+        assert (await world.status(run))["status"] == "completed"
+
+
+async def test_a_held_call_refused_before_anyone_is_asked_keeps_its_row(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """AgentEventTranslator.RecordPendingApproval writes the held call's row as it streams in
+    (ToolCallLedger.RecordPendingApproval: pending_approval, with the request and the model's call
+    id). SettleHeldCalls then refuses it before a card (RefusesBeforeAsking), and
+    ToolCallLedger.RefuseHeld completes that row as failed, with the refusal as its result. The
+    events are tool.requested and tool.completed "failed", and nobody is asked."""
+    async with _world(database, app_pool) as world:
+        bot = UUID(world.bot)
+        await database.execute(
+            """UPDATE tool_grants SET effect='ask' WHERE bot_id=$1
+               AND tool_id IN (SELECT id FROM tools WHERE name='time.now')""",
+            bot,
+        )
+        await database.execute(
+            """INSERT INTO bot_rules(id,space_id,bot_id,name,enabled,position,checkpoint,effect,
+                 conditions)
+               VALUES(gen_random_uuid(),$1,$2,'No clocks',true,0,'before_tool','block',$3::jsonb)""",
+            world.space,
+            bot,
+            json.dumps([{"kind": "tool_is", "tools": ["time.now"]}]),
+        )
+        world.reply[0] = _then_done(_calls(("held", "time_now", {"time_zone": "UTC"})))
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What time is it?")
+
+        call = _tool_call_id(run, "held")
+        log = await _log(database, run)
+        tools = [(kind, data) for kind, data in log if kind.startswith("tool.")]
+        assert [kind for kind, _ in tools] == ["tool.requested", "tool.completed"]
+        assert (tools[1][1]["outcome"], tools[1][1]["isError"]) == ("failed", True)
+        row = await database.fetchrow("SELECT * FROM tool_calls WHERE run_id=$1", run)
+        assert row is not None
+        assert row["id"] == call
+        assert (row["status"], row["is_error"], row["model_call_id"], row["tool_name"]) == (
+            "failed",
+            True,
+            "held",
+            "time.now",
+        )
+        assert row["approval_request_id"] and row["started_at"] and row["finished_at"]
+        assert json.loads(row["result"]) == json.loads(tools[1][1]["preview"])
+        assert json.loads(row["arguments"]) == {"time_zone": "UTC"}
+        assert row["decided_by_user_id"] is None
+        assert (await world.status(run))["status"] == "completed"
+
+
+async def test_a_space_admin_cancels_a_run_in_a_thread_they_cannot_see(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunService.Cancel: a space admin may stop any run of the space, even in a thread only its
+    person sees. The run is asked to stop and its worker ends it, since only a thread that can be
+    read is ended on the spot. The answer is the run's summary, as GET shows it to an admin, and
+    nothing of the thread. A run of another space is not found."""
+    async with _world(database, app_pool) as world:
+        member = await Accounts(app_pool)._create(
+            f"{uuid4()}@example.test", "Member", secrets.token_urlsafe(24), first=False, terms=None
+        )
+        await database.execute(
+            "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+            uuid4(),
+            world.space,
+            member.user_id,
+        )
+        thread, run = uuid4(), uuid4()
+        await database.execute(
+            """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,
+                 title,last_activity_at)
+               VALUES($1,$2,$3,$4,$3,'chat','Private plans',now())""",
+            thread,
+            world.space,
+            member.user_id,
+            UUID(world.bot),
+        )
+        await database.execute(
+            """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+                 depth,status,tainted,attempt,last_event_seq)
+               VALUES($1,$2,$3,$4,$5,'message',$1,0,'queued',false,0,0)""",
+            run,
+            world.space,
+            thread,
+            UUID(world.bot),
+            member.user_id,
+        )
+        other = await seed_runs(database)
+
+        stopped = await world.client.post(f"{world.prefix}/runs/{run}/cancel")
+
+        assert stopped.status_code == 200, stopped.text
+        body = stopped.json()
+        assert (body["id"], body["status"]) == (str(run), "queued")
+        assert "Private plans" not in stopped.text
+        assert await database.fetchval(
+            "SELECT cancel_requested_at IS NOT NULL FROM runs WHERE id=$1", run
+        )
+        foreign = await world.client.post(f"{world.prefix}/runs/{other.runs[0]}/cancel")
+        assert foreign.status_code == 404
+        assert not await database.fetchval(
+            "SELECT cancel_requested_at IS NOT NULL FROM runs WHERE id=$1", other.runs[0]
+        )
+
+        # The worker ends it for its own person (the other space's run is not its business).
+        await database.execute(
+            "UPDATE runs SET status='completed',finished_at=now() WHERE id=$1", other.runs[0]
+        )
+        assert await Runner(app_pool, scripted()).run_one()
+        state = await database.fetchrow("SELECT status,status_reason FROM runs WHERE id=$1", run)
+        assert state is not None
+        assert (state["status"], state["status_reason"]) == ("cancelled", "cancelled_by_user")
+        assert [kind for kind, _ in await _log(database, run)][-1] == "run.cancelled"
+
+
+async def test_a_cancelled_run_places_the_withheld_messages_waiting_behind_it(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """ThreadLine.RunEnded, as RunService.Cancel reaches it: the run's own message joins the
+    conversation, then a pending message a rule withheld joins it where people read it and
+    starts nothing (AppendMessages: the next positions, each the parent of the next, not
+    steering), and the oldest other pending message starts the next run."""
+    seed = await seed_runs(database)
+    run = seed.runs[0]
+    thread = await database.fetchval("SELECT thread_id FROM runs WHERE id=$1", run)
+    own, withheld, waiting = uuid4(), uuid4(), uuid4()
+    for message, later, held in ((own, 0, False), (withheld, 1, True), (waiting, 2, False)):
+        await database.execute(
+            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                 author_user_id,parts,withheld,steers,created_at)
+               VALUES($1,$2,$3,$4,NULL,'user',$3,'[{"type":"text","text":"Sample"}]',$5,true,
+                 now()+make_interval(secs=>$6))""",
+            message,
+            seed.space,
+            seed.user,
+            thread,
+            held,
+            later,
+        )
+    await database.execute("UPDATE runs SET trigger_message_id=$2 WHERE id=$1", run, own)
+    claim = Claim(run, seed.space, seed.user, "", 0, thread, seed.bot, seed.user)
+
+    async with claim.begin(app_pool) as work:
+        row = await work.connection.fetchrow("SELECT * FROM runs WHERE id=$1 FOR UPDATE", run)
+        assert row is not None
+        await request_cancel(app_pool, work, row)
+        await work.commit()
+
+    rows = await database.fetch(
+        "SELECT id,position,parent_id,steers,withheld FROM messages WHERE thread_id=$1",
+        thread,
+    )
+    placed = {r["id"]: (r["position"], r["parent_id"], r["steers"]) for r in rows}
+    assert placed[own][0] == 1
+    assert placed[withheld] == (2, own, False)
+    assert placed[waiting][0] is None
+    assert (
+        await database.fetchval(
+            "SELECT status FROM runs WHERE thread_id=$1 AND trigger_message_id=$2", thread, waiting
+        )
+        == "queued"
+    )

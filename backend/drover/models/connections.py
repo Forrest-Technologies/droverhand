@@ -1,7 +1,6 @@
 """Connection lifecycle, with private sign-in projections and transactional key changes."""
 
 import json
-from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
@@ -14,6 +13,7 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.policy import Policy
+from drover.providers.transport import outbound_host, private_literal
 from drover.spaces import require_space
 from drover.vault import Vault
 
@@ -82,6 +82,7 @@ def _address(value: str | None) -> str:
             or any(c.isspace() or not c.isprintable() for c in address)
         ):
             raise ValueError
+        outbound_host(address, allow_private_network=True)
         if url.username is not None or any(c in address for c in "?#\\"):
             raise Problem(
                 400,
@@ -192,25 +193,20 @@ def model_routes(
             raise Problem(400, "The default model name is too long.")
         base = None if provider["addressRule"] == "fixed" else _address(url)
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
-            if base:
-                try:
-                    literal = ip_address(urlsplit(base).hostname or "")
-                except ValueError:
-                    literal = None
-                if literal and not literal.is_global:
-                    settings = json.loads(
-                        await work.connection.fetchval(
-                            "SELECT settings FROM spaces WHERE id=$1", space_id
-                        )
+            if base and private_literal(base):
+                settings = json.loads(
+                    await work.connection.fetchval(
+                        "SELECT settings FROM spaces WHERE id=$1", space_id
                     )
-                    if (
-                        not policy.enabled("AllowPrivateAddresses")
-                        or settings.get("allow_private_addresses") is False
-                    ):
-                        raise Problem(
-                            400,
-                            "This server does not allow connections to private addresses, and that address is one. Use a public address, or ask the operator to allow private addresses.",
-                        )
+                )
+                if (
+                    not policy.enabled("AllowPrivateAddresses")
+                    or settings.get("allow_private_addresses") is False
+                ):
+                    raise Problem(
+                        400,
+                        "This server does not allow connections to private addresses, and that address is one. Use a public address, or ask the operator to allow private addresses.",
+                    )
             secret = None
             if body.apiKey and body.apiKey.get_secret_value().strip():
                 if not vault:

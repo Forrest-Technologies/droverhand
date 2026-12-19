@@ -10,6 +10,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover import audit
 from drover.connectors.auth import ConnectorIdentity
 from drover.connectors.broker import connector_job_allowed
 from drover.connectors.contracts import (
@@ -261,7 +262,8 @@ class Connectors:
         wanted = set(request.botIds)
         async with self._scope(space_id, user_id).begin() as work:
             connector = await work.connection.fetchrow(
-                "SELECT true FROM connectors WHERE id=$1 AND paired_at IS NOT NULL FOR UPDATE",
+                """SELECT only_chosen_bots FROM connectors
+                   WHERE id=$1 AND paired_at IS NOT NULL FOR UPDATE""",
                 connector_id,
             )
             if connector is None:
@@ -273,8 +275,9 @@ class Connectors:
                 raise Problem(
                     400, "One of those bots is not in this space. Load the list again and choose."
                 )
-            await work.connection.execute(
-                "DELETE FROM connector_bots WHERE connector_id=$1", connector_id
+            # The bots chosen before come back with their removal, for the audit entry.
+            former = await work.connection.fetch(
+                "DELETE FROM connector_bots WHERE connector_id=$1 RETURNING bot_id", connector_id
             )
             if wanted:
                 await work.connection.executemany(
@@ -286,6 +289,22 @@ class Connectors:
                 "UPDATE connectors SET only_chosen_bots=$1 WHERE id=$2",
                 request.onlyChosenBots,
                 connector_id,
+            )
+            await audit.record(
+                work.connection,
+                space_id,
+                user_id,
+                "connector.bots_changed",
+                "connector",
+                connector_id,
+                {
+                    "only_chosen_bots": connector["only_chosen_bots"],
+                    "bot_ids": sorted(str(row["bot_id"]) for row in former),
+                },
+                {
+                    "only_chosen_bots": request.onlyChosenBots,
+                    "bot_ids": sorted(str(bot_id) for bot_id in wanted),
+                },
             )
             if request.onlyChosenBots:
                 await work.connection.execute(

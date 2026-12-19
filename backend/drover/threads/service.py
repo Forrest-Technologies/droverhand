@@ -16,6 +16,7 @@ from drover.rules.suggestions import briefs as suggestion_briefs
 from drover.runs.contracts import UserSignal
 from drover.runs.repository import Runs
 from drover.runs.signals import publish_user_signal
+from drover.threads import handoff
 from drover.threads.cards import Answer, answer_text
 from drover.threads.parts import Quote, Reference, assemble
 from drover.timestamps import format_offset
@@ -25,7 +26,25 @@ HANDOFF_READ_ONLY = (
     "To change the work, send your message in the conversation where the task was given."
 )
 
-_FIELDS = """
+
+def _thread_query(*, recent: bool, where: str = "", limit: int = 200) -> str:
+    """The thread summary rows: $1 one thread or none, $2 a bot or none, $3 a project or none.
+
+    The threads are picked and cut to `limit` first, and only those get the run laterals and the
+    new-message check. The newest finished run is read only for one thread ($1): a list leaves it
+    out, so the planner never prices it. Priced for every thread, its estimate put the list over
+    PostgreSQL's JIT threshold, and compiling cost far more than the query itself.
+    """
+    finished = (
+        """LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
+                    AND bot_id=t.bot_id AND active.id IS NULL AND $1::uuid IS NOT NULL
+                    AND finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 1) recent ON true"""
+        if recent
+        else """LEFT JOIN LATERAL (SELECT NULL::uuid id,NULL::varchar status,
+                    NULL::timestamptz started_at,NULL::timestamptz finished_at) recent ON true"""
+    )
+    # Every part is a constant of this module; values only ever go in as $n parameters.
+    return f"""
 SELECT t.*, active.id active_id, recent.id finished_id, recent.status finished_status,
        recent.started_at, recent.finished_at, mine.status mine_status, mine.finished_at mine_finished,
        mine.id mine_id, mine.error mine_error, seen.seen_at,
@@ -38,20 +57,35 @@ SELECT t.*, active.id active_id, recent.id finished_id, recent.status finished_s
               AND ((r.principal_user_id=sys.current_user_id() AND r.parent_run_id IS NULL)
                    OR (m.run_id IS NULL AND m.author_bot_id<>t.bot_id)
                    OR m.mark='initiative')) has_new
-FROM threads t
+FROM (SELECT * FROM threads t
+       WHERE ($1::uuid IS NULL OR t.id=$1) AND ($2::uuid IS NULL OR t.bot_id=$2)
+         AND ($1 IS NOT NULL OR t.archived_at IS NULL)
+         AND ($3::uuid IS NULL OR t.project_id=$3)
+         AND ($1 IS NOT NULL OR $2 IS NOT NULL OR $3 IS NOT NULL
+              OR t.owner_user_id=sys.current_user_id()){where}
+       ORDER BY t.last_activity_at DESC,t.id DESC LIMIT {limit}) t
 LEFT JOIN thread_reads seen ON seen.thread_id=t.id AND seen.audience_user_id=sys.current_user_id()
 LEFT JOIN LATERAL (SELECT id FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL AND status IN
                     ('queued','running','waiting') ORDER BY id LIMIT 1) active ON true
-LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
-                    AND bot_id=t.bot_id AND active.id IS NULL AND $1::uuid IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 1) recent ON true
+{finished}
 LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
                     AND principal_user_id=sys.current_user_id() ORDER BY id DESC LIMIT 1) mine ON true
-WHERE ($1::uuid IS NULL OR t.id=$1) AND ($2::uuid IS NULL OR t.bot_id=$2)
-  AND ($1 IS NOT NULL OR t.archived_at IS NULL)
-  AND ($3::uuid IS NULL OR t.project_id=$3)
-  AND ($1 IS NOT NULL OR $2 IS NOT NULL OR $3 IS NOT NULL OR t.owner_user_id=sys.current_user_id())
-ORDER BY t.last_activity_at DESC,t.id DESC LIMIT 200
-"""
+ORDER BY t.last_activity_at DESC,t.id DESC
+"""  # noqa: S608
+
+
+# One thread's row ($1 set), with its newest finished run.
+_FIELDS = _thread_query(recent=True)
+# A list of threads ($1 null).
+_LIST = _thread_query(recent=False)
+# A bot's side chats, 30 to a page and one more to tell whether there are older ones.
+_SIDE_CHATS = _thread_query(
+    recent=False,
+    where="""
+         AND NOT t.is_main AND t.project_id IS NULL AND t.origin<>'delegation'
+         AND ($4::timestamptz IS NULL OR (t.last_activity_at,t.id)<($4,$5::uuid))""",
+    limit=31,
+)
 
 
 _CAUSES = {
@@ -64,7 +98,8 @@ _CAUSES = {
     "step_limit": "budget_reached",
     "token_limit": "budget_reached",
     "unmetered_call_limit": "budget_reached",
-    "unmetered_limit": "budget_reached",
+    # Only the model-step tree budget fails a run with this code; a refused handoff does not.
+    "budget_exceeded": "budget_reached",
     "stopped_by_rule": "stopped_by_rule",
     "blocked_by_rule": "stopped_by_rule",
     "lease_lost": "server_restarted",
@@ -134,6 +169,7 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
             "thread_reference",
             "call_body",
             "answer",
+            "handoff",
         }:
             continue
         part: dict[str, object] = dict.fromkeys(
@@ -184,6 +220,22 @@ def message_view(row: asyncpg.Record) -> dict[str, object]:
                     "caption": item.get("caption"),
                 },
             )
+        elif kind == "handoff":
+            part["handoff"] = {
+                "childRunId": item["child_run_id"],
+                "fromBotId": item["from_bot_id"],
+                "fromBotName": item["from_bot_name"],
+                "toBotId": item["to_bot_id"],
+                "delegationThreadId": item["delegation_thread_id"],
+                "task": item["task"],
+                "outcome": item["outcome"],
+                "answer": item.get("answer"),
+                "answerCut": item.get("answer_cut", False),
+            }
+            # RunViews.ToResponses: the note's plain words follow, for a client that does not know it.
+            parts.append(part)
+            part = dict.fromkeys(part) | {"kind": "text", "isError": False}
+            part["text"] = handoff.plain_text(item)
         elif kind == "call_body":
             part["text"] = item["text"]
         elif kind == "bot_mention":
@@ -261,14 +313,7 @@ class Threads:
             db = work.connection
             if not await db.fetchval("SELECT true FROM bots WHERE id=$1", bot):
                 raise Problem(404)
-            query = (
-                _FIELDS.partition("ORDER BY t.last_activity_at")[0]
-                + """
-              AND NOT t.is_main AND t.project_id IS NULL AND t.origin<>'delegation'
-              AND ($4::timestamptz IS NULL OR (t.last_activity_at,t.id)<($4,$5::uuid))
-              ORDER BY t.last_activity_at DESC,t.id DESC LIMIT 31"""
-            )
-            rows = await db.fetch(query, None, bot, None, before, cursor)
+            rows = await db.fetch(_SIDE_CHATS, None, bot, None, before, cursor)
             return {
                 "chats": [summary(r) for r in rows[:30]],
                 "older": {
@@ -360,7 +405,9 @@ class Threads:
                 "SELECT true FROM projects WHERE id=$1", project
             ):
                 raise Problem(404)
-            rows = await work.connection.fetch(_FIELDS, thread, bot, project)
+            rows = await work.connection.fetch(
+                _LIST if thread is None else _FIELDS, thread, bot, project
+            )
             return [summary(row, detail=thread is not None) for row in rows]
 
     async def create(
@@ -577,7 +624,10 @@ class Threads:
         quote: Quote | None = None,
         answer: Answer | None = None,
         refs: list[Reference] | None = None,
+        summary: bool = True,
     ) -> tuple[UUID, dict[str, object]]:
+        """``summary=False`` leaves out the run's view, which takes a second transaction to read,
+        and gives the run's ``lastEventSeq`` as it stood in this one (a live call's hand-over)."""
         if files and (not settings or len(files) > settings.max_files_per_message):
             raise Problem(400, "Attach up to 10 files.")
         if files and len(files) != len(set(files)):
@@ -596,7 +646,7 @@ class Threads:
             if row["origin"] in {"delegation", "initiative"}:
                 raise Problem(409, HANDOFF_READ_ONLY)
             active = await db.fetchrow(
-                """SELECT id, principal_user_id, cancel_requested_at FROM runs WHERE thread_id=$1
+                """SELECT id, principal_user_id, cancel_requested_at, last_event_seq FROM runs WHERE thread_id=$1
                    AND parent_run_id IS NULL AND status IN ('queued','waiting','running') ORDER BY id LIMIT 1""",
                 thread,
             )
@@ -691,4 +741,7 @@ class Threads:
         view = message_view(stored)
         if author_can_steer and not steer:
             view["steerableRunId"] = run
+        if not summary:
+            # A top-level run is its own root; a new one has written run.queued, seq 1.
+            return run, {"message": view, "lastEventSeq": active["last_event_seq"] if active else 1}
         return run, {"message": view, "run": await Runs(self.pool).get(self.space, self.user, run)}

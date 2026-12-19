@@ -489,7 +489,8 @@ async def test_initiative_quiet_budget_and_brief_kind_gate_inference(
             dreamApply="review",
         ),
     )
-    assert not await dispatcher.recheck_before_inference(access.space_id, bot_id, access.user_id)
+    # Quiet hours hold outreach, never a pass (InitiativeChecks.FindEligibleBot).
+    assert await dispatcher.recheck_before_inference(access.space_id, bot_id, access.user_id)
     await database.execute(
         """UPDATE bot_initiative SET quiet_hours='{"start":"00:00","end":"00:00","time_zone":"UTC"}',
            next_brief_at=now()-interval '1 minute',next_check_at=NULL WHERE bot_id=$1""",

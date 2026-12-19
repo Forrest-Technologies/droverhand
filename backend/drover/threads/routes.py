@@ -117,8 +117,9 @@ def thread_routes(
         bot_id: UUID,
         body: CreateThread | None = None,
     ) -> dict[str, object]:
+        threads = await service(request, space_id)
         params = body or CreateThread(title=None)
-        view = await (await service(request, space_id)).create(
+        view = await threads.create(
             bot_id, main=False, title=params.title, project=params.projectId
         )
         response.headers["location"] = f"/api/spaces/{space_id}/threads/{view['id']}"

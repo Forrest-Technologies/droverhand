@@ -7,7 +7,7 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.sandboxes.protocol import Handle, SandboxProvider
-from drover.sandboxes.runtime import sandbox_operation
+from drover.sandboxes.runtime import SandboxBusy, sandbox_operation
 from drover.vault import Vault
 
 _KIND = "sandbox_token"
@@ -45,8 +45,12 @@ class SandboxSweeper:
         return finished
 
     async def _one(self, space: UUID, identifier: UUID, now: datetime) -> bool:
-        async with sandbox_operation(self._tenant, space, identifier):
-            return await self._one_locked(space, identifier, now)
+        # Tidying up never waits for a sandbox in use and never queues behind its commands.
+        try:
+            async with sandbox_operation(self._tenant, space, identifier, idle_only=True):
+                return await self._one_locked(space, identifier, now)
+        except SandboxBusy:
+            return False
 
     async def _one_locked(self, space: UUID, identifier: UUID, now: datetime) -> bool:
         scope = TenantScope(self._tenant.raw_pool, TenantContext(space_id=space))

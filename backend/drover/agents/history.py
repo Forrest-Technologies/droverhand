@@ -10,9 +10,17 @@ from uuid import UUID, uuid4
 
 from agent_framework import Content, HistoryProvider, Message
 
-from drover.agents.governance import JsonValue
+from drover.agents.fitting import REFERENCE_PROPERTY, RUN_PROPERTY
+from drover.agents.governance import (
+    ERROR_PROPERTY,
+    JsonValue,
+    ToolOutcomes,
+    model_text,
+    tool_result,
+)
 from drover.agents.sessions import SessionKey
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.threads.handoff import reference_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +71,29 @@ class CanonicalMessage:
     parts: Sequence[CanonicalPart]
     message_id: str | None = None
     created_at: datetime | None = None
+    # The run that wrote a stored message: an earlier run's long tool results are shortened.
+    run_id: str | None = None
+    # Reference material (a summary), never pinned as the person's own message when fitting.
+    reference: bool = False
+    # Text from outside the conversation (a referenced conversation, a handoff, a call's body, a
+    # mention's answer, or a tainted pass's outreach): the run that reads it is tainted.
+    untrusted: bool = False
+
+
+_UNTRUSTED_PARTS = frozenset({"thread_reference", "handoff", "call_body"})
+
+
+def untrusted_parts(parts: Sequence[object]) -> bool:
+    """Whether stored parts carry text from outside the conversation (PostgresChatHistoryProvider)."""
+    return any(
+        isinstance(part, dict)
+        and (
+            part.get("type") in _UNTRUSTED_PARTS
+            or part.get("type") == "tool_call"
+            and str(part.get("call_id", "")).startswith("mention-")
+        )
+        for part in parts
+    )
 
 
 class CanonicalHistory(Protocol):
@@ -122,7 +153,8 @@ class PostgresCanonicalHistory:
                 thread["summary_through_position"] or 0 if summary is not None else 0,
             )
             rows = await work.connection.fetch(
-                """SELECT m.id,m.role,m.parts::text AS parts,m.created_at
+                """SELECT m.id,m.role,m.parts::text AS parts,m.created_at,m.run_id,
+                          m.mark='initiative' AND m.tainted AS tainted_outreach
                      FROM messages AS m
                     WHERE m.thread_id=$1 AND m.position IS NOT NULL
                       AND m.position > $2
@@ -151,10 +183,18 @@ class PostgresCanonicalHistory:
             )
         messages = [
             CanonicalMessage(
-                role=cast("Literal['system', 'user', 'assistant', 'tool']", row["role"]),
+                # A handoff note is a user-role turn of quoted reference data (MessageParts.CarriesHandoff).
+                role=cast(
+                    "Literal['system', 'user', 'assistant', 'tool']",
+                    "user"
+                    if any(isinstance(p, dict) and p.get("type") == "handoff" for p in parts)
+                    else row["role"],
+                ),
                 parts=_parts(parts, visible, include_images=row["role"] != "assistant"),
                 message_id=str(row["id"]),
                 created_at=row["created_at"],
+                run_id=str(row["run_id"]) if row["run_id"] is not None else None,
+                untrusted=bool(row["tainted_outreach"]) or untrusted_parts(parts),
             )
             for row, parts in decoded
         ]
@@ -171,6 +211,7 @@ class PostgresCanonicalHistory:
                             + summary
                         )
                     ],
+                    reference=True,
                 ),
             )
         return messages
@@ -228,7 +269,7 @@ class PostgresCanonicalHistory:
 class FrameworkHistoryProvider(HistoryProvider):
     """Keep framework types inside this adapter and canonical rows outside it."""
 
-    def __init__(self, history: CanonicalHistory) -> None:
+    def __init__(self, history: CanonicalHistory, outcomes: ToolOutcomes | None = None) -> None:
         super().__init__(
             "drover_messages",
             load_messages=False,
@@ -236,6 +277,8 @@ class FrameworkHistoryProvider(HistoryProvider):
             store_outputs=True,
         )
         self._history = history
+        # Whether each of the run's results failed, as its gate recorded it.
+        self._outcomes = outcomes
 
     async def get_messages(
         self,
@@ -260,7 +303,7 @@ class FrameworkHistoryProvider(HistoryProvider):
             [
                 converted
                 for message in messages
-                if (converted := _from_framework(message)) is not None
+                if (converted := _from_framework(message, self._outcomes)) is not None
             ]
         )
 
@@ -292,16 +335,25 @@ def _to_framework(message: CanonicalMessage) -> Message:
                 )
             )
         elif isinstance(part, ToolResultPart):
+            # The model reads the result itself; whether it failed rides beside it
+            # (MessageParts.ToolResult).
             contents.append(
                 Content.from_function_result(
                     part.call_id,
-                    result={"value": part.result, "is_error": part.is_error},
+                    result=model_text(part.result),
+                    additional_properties={ERROR_PROPERTY: part.is_error},
                 )
             )
+    properties: dict[str, object] = {}
+    if message.run_id is not None:
+        properties[RUN_PROPERTY] = message.run_id
+    if message.reference:
+        properties[REFERENCE_PROPERTY] = True
     return Message(
         role=message.role,
         contents=contents,
         message_id=message.message_id,
+        additional_properties=properties or None,
     )
 
 
@@ -309,7 +361,9 @@ def to_framework_messages(messages: Sequence[CanonicalMessage]) -> list[Message]
     return [_to_framework(message) for message in messages]
 
 
-def _from_framework(message: Message) -> CanonicalMessage | None:
+def _from_framework(
+    message: Message, outcomes: ToolOutcomes | None = None
+) -> CanonicalMessage | None:
     parts: list[CanonicalPart] = []
     for content in message.contents:
         if content.type == "text" and content.text:
@@ -325,8 +379,8 @@ def _from_framework(message: Message) -> CanonicalMessage | None:
                 )
             )
         elif content.type == "function_result" and content.call_id:
-            result, is_error = _result(content.result)
-            parts.append(ToolResultPart(content.call_id, result, is_error))
+            result, is_error = tool_result(content, outcomes)
+            parts.append(ToolResultPart(content.call_id, cast("JsonValue", result), is_error))
     if not parts:
         return None
     role = message.role if message.role in ("system", "user", "assistant", "tool") else "assistant"
@@ -361,6 +415,8 @@ def _parts(
             )
         elif kind == "bot_mention":
             parts.append(TextPart("@" + str(value["bot_name"])))
+        elif kind == "handoff":
+            parts.append(TextPart(reference_text(value)))
         elif kind == "quote":
             parts.append(
                 TextPart(
@@ -490,18 +546,6 @@ def _parts_json(parts: Sequence[CanonicalPart], run_id: UUID) -> list[dict[str, 
 
 def _mapping(value: object) -> Mapping[str, JsonValue]:
     return cast("Mapping[str, JsonValue]", value if isinstance(value, Mapping) else {})
-
-
-def _result(value: object) -> tuple[JsonValue, bool]:
-    decoded = value
-    if isinstance(value, str):
-        try:
-            decoded = json.loads(value)
-        except json.JSONDecodeError:
-            return value, False
-    if isinstance(decoded, dict) and "value" in decoded:
-        return cast("JsonValue", decoded["value"]), decoded.get("is_error") is True
-    return cast("JsonValue", decoded), False
 
 
 def _message_uuid(value: str | None) -> UUID:

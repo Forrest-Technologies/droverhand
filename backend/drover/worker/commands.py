@@ -29,8 +29,8 @@ class Decision(BaseModel):
 def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
-    async def summary(space: UUID, user: UUID, run: UUID) -> RunSummary:
-        found = await Runs(pool).get(space, user, run)
+    async def summary(space: UUID, user: UUID, run: UUID, *, admin: bool = False) -> RunSummary:
+        found = await Runs(pool).get(space, user, run, admin=admin)
         if not found:
             raise Problem(404)
         return found
@@ -156,23 +156,30 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
             role = await lock_membership(work, space_id, user)
-            # Same lock order as Runner._finish.
+            admin = role in {"owner", "admin"}
+            # Same lock order as Runner._finish: the thread, when this person can see it, then
+            # the run. Row-level security keeps both to this space.
             thread = await db.fetchval(
                 "SELECT t.id FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t",
                 run_id,
             )
-            if not thread:
+            # RunService.Cancel: a space admin may stop a run in a thread they cannot see.
+            # Nothing of that thread is read, and the answer is the run's summary as GET shows
+            # it to an admin.
+            if not thread and not admin:
                 raise Problem(404)
             run = await db.fetchrow(
-                "SELECT * FROM runs WHERE id=$1 AND thread_id=$2 FOR UPDATE", run_id, thread
+                "SELECT * FROM runs WHERE id=$1 AND ($2::uuid IS NULL OR thread_id=$2) FOR UPDATE",
+                run_id,
+                thread,
             )
             if not run:
                 raise Problem(404)
-            if run["principal_user_id"] != user and role not in {"owner", "admin"}:
+            if run["principal_user_id"] != user and not admin:
                 raise Problem(403)
-            await request_cancel(pool, work, run)
+            await request_cancel(pool, work, run, visible=thread is not None)
             await work.commit()
-        return await summary(space_id, user, run_id)
+        return await summary(space_id, user, run_id, admin=admin)
 
     @router.post("/runs/{run_id:uuid}/retry", status_code=202)
     async def retry(

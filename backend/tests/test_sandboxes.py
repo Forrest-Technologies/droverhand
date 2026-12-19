@@ -9,9 +9,11 @@ from drover.sandboxes.contracts import SandboxInput
 from drover.sandboxes.protocol import (
     Capabilities,
     Command,
+    Entry,
     Handle,
     Output,
     Picture,
+    SandboxInfo,
     SecretPayload,
     Spec,
 )
@@ -57,6 +59,10 @@ class SyntheticProvider:
             "synthetic-" + spec.idempotency_key.hex, spec.space_id, spec.group_id, "token"
         )
 
+    async def describe(self, handle: Handle) -> SandboxInfo:
+        del handle
+        return SandboxInfo("running")
+
     async def pause(self, handle: Handle) -> None:
         del handle
 
@@ -84,3 +90,20 @@ class SyntheticProvider:
 
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
         del handle, payload
+
+    # The file calls and keep-alive of the provider protocol; nothing here uses them.
+    async def keep_alive(self, handle: Handle, idle_seconds: int) -> None:
+        del handle, idle_seconds
+
+    async def read_file(self, handle: Handle, path: str) -> AsyncIterator[bytes]:
+        del handle, path
+        raise AssertionError("not used")
+        yield b""
+
+    async def write_file(self, handle: Handle, path: str, content: bytes) -> None:
+        del handle, path, content
+        raise AssertionError("not used")
+
+    async def list_files(self, handle: Handle, path: str) -> list[Entry]:
+        del handle, path
+        raise AssertionError("not used")

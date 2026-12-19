@@ -3,6 +3,7 @@
 import asyncio
 import ipaddress
 import json
+import re
 import socket
 from dataclasses import dataclass
 from typing import Self
@@ -10,6 +11,15 @@ from urllib.parse import SplitResult, urlsplit
 
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
+from yarl import URL
+
+_BLOCKED = "This server does not allow requests to private addresses."
+_LOCAL_NAT64 = ipaddress.IPv6Network("64:ff9b:1::/48")
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+# A last label of digits or 0x-hex makes the platform resolver read the whole
+# host as an IPv4 address in one of its legacy forms.
+_NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
 
 
 class OutboundBlockedError(ConnectionError):
@@ -29,12 +39,10 @@ class ValidatedResolver(AbstractResolver):
         addresses = await _resolve(host, port, family)
         if not addresses:
             raise OSError(f"The host {host} has no addresses.")
-        if not self._allow_private_network:
-            refused = [address for address in addresses if _is_refused(address[0])]
-            if refused:
-                raise OutboundBlockedError(
-                    "This server does not allow requests to private addresses."
-                )
+        if not self._allow_private_network and any(
+            is_refused_address(address[0]) for address in addresses
+        ):
+            raise OutboundBlockedError(_BLOCKED)
         return [
             ResolveResult(
                 hostname=host,
@@ -72,13 +80,8 @@ class SecureTransport:
             raise ValueError("JSON response limit must be between 1 KiB and 8 MiB.")
         self._base = _validate_base_url(base_url, allow_private_network)
         self._max_json_bytes = max_json_bytes
-        connector = aiohttp.TCPConnector(
-            resolver=ValidatedResolver(allow_private_network),
-            use_dns_cache=True,
-            ttl_dns_cache=300,
-        )
         self._session = aiohttp.ClientSession(
-            connector=connector,
+            connector=guarded_connector(allow_private_network, ttl_dns_cache=300),
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=aiohttp.ClientTimeout(total=timeout_seconds),
             trust_env=False,
@@ -185,6 +188,110 @@ class SecureTransport:
         await self.aclose()
 
 
+def guarded_connector(
+    allow_private_network: bool,
+    *,
+    limit: int = 100,
+    limit_per_host: int = 0,
+    ttl_dns_cache: int = 10,
+) -> aiohttp.TCPConnector:
+    """Build the one connector every outbound client uses.
+
+    aiohttp asks its resolver only about names. A host it reads as an address
+    literal skips the resolver, and its URL library turns several non-ASCII
+    spellings into such a literal. The socket factory is the one step every
+    connection passes, whatever the host looked like, so the rule is held there
+    on the address the socket is about to connect to. It costs no lookup and no
+    round trip: the address is already in hand.
+    """
+    return aiohttp.TCPConnector(
+        resolver=ValidatedResolver(allow_private_network),
+        socket_factory=None if allow_private_network else _checked_socket,
+        use_dns_cache=True,
+        ttl_dns_cache=ttl_dns_cache,
+        limit=limit,
+        limit_per_host=limit_per_host,
+    )
+
+
+def outbound_host(url: str, *, allow_private_network: bool) -> str:
+    """Return the host a request to this address connects to, as aiohttp reads it.
+
+    Refuses a host that only becomes an address after normalization, one in a
+    legacy numeric form, one with a zone, and, unless private addresses are
+    allowed, a literal the address rule refuses. A name is returned unresolved;
+    the connector judges what it resolves to.
+    """
+    try:
+        written = urlsplit(url).hostname
+        host = URL(url).raw_host
+    except ValueError as error:
+        raise ValueError("The address has no valid host.") from error
+    if not written or not host:
+        raise ValueError("The address has no valid host.")
+    literal = address_literal(host)
+    if literal is not None:
+        if not written.isascii():
+            raise ValueError("Write an address host in plain digits.")
+        if not allow_private_network and is_refused_address(literal):
+            raise OutboundBlockedError(_BLOCKED)
+    return host
+
+
+def private_literal(url: str) -> bool:
+    """Say whether the address names a refused address outright, without resolving a name."""
+    literal = address_literal(outbound_host(url, allow_private_network=True))
+    return literal is not None and is_refused_address(literal)
+
+
+def is_refused_address(value: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Say whether the private-address rule refuses this address.
+
+    Refused: anything that is not a public unicast address, every IPv4-mapped
+    and IPv4-compatible IPv6 address, and local-use NAT64. A NAT64 or 6to4
+    address is judged by the IPv4 address it carries.
+    """
+    address = ipaddress.ip_address(value) if isinstance(value, str) else value
+    if isinstance(address, ipaddress.IPv4Address):
+        return _refused_ipv4(address)
+    if address.ipv4_mapped is not None or address in _IPV4_COMPATIBLE or address in _LOCAL_NAT64:
+        return True
+    if address.sixtofour is not None:
+        return _refused_ipv4(address.sixtofour)
+    if address in _NAT64:
+        return _refused_ipv4(ipaddress.IPv4Address(address.packed[-4:]))
+    return address.is_multicast or address.is_site_local or not address.is_global
+
+
+def _refused_ipv4(address: ipaddress.IPv4Address) -> bool:
+    # ipaddress counts multicast as global; nothing outbound may use it.
+    return address.is_multicast or not address.is_global
+
+
+def address_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Read a normalized host as an address, or None for a name. Refuses legacy numeric forms."""
+    if ":" in host:
+        if "%" in host:
+            raise ValueError("An address host cannot name a zone.")
+        return ipaddress.IPv6Address(host)
+    if not _NUMERIC_LABEL.fullmatch(host.removesuffix(".").rpartition(".")[2]):
+        return None
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ValueError as error:
+        raise ValueError("Write an IPv4 address host as four decimal numbers.") from error
+    if str(address) != host:
+        raise ValueError("Write an IPv4 address host as four decimal numbers.")
+    return address
+
+
+def _checked_socket(addr_info: aiohttp.AddrInfoType) -> socket.socket:
+    family, kind, protocol, _, address = addr_info
+    if is_refused_address(str(address[0])):
+        raise OutboundBlockedError(_BLOCKED)
+    return socket.socket(family=family, type=kind, proto=protocol)
+
+
 def _validate_base_url(value: str, allow_private_network: bool) -> SplitResult:
     parsed = urlsplit(value)
     if parsed.scheme not in ("http", "https"):
@@ -193,12 +300,7 @@ def _validate_base_url(value: str, allow_private_network: bool) -> SplitResult:
         raise ValueError("Provider address must contain a host and no user information.")
     if parsed.query or parsed.fragment:
         raise ValueError("Provider address must not contain a query or fragment.")
-    try:
-        literal = ipaddress.ip_address(parsed.hostname)
-    except ValueError:
-        literal = None
-    if literal is not None and not allow_private_network and _is_refused(str(literal)):
-        raise OutboundBlockedError("This server does not allow requests to private addresses.")
+    outbound_host(value, allow_private_network=allow_private_network)
     return parsed
 
 
@@ -227,17 +329,3 @@ async def _resolve(
         address, found_port = socket_address[:2]
         unique[(address, found_port, found_family)] = None
     return list(unique)
-
-
-def _is_refused(value: str) -> bool:
-    address = ipaddress.ip_address(value)
-    if isinstance(address, ipaddress.IPv6Address):
-        if address.ipv4_mapped is not None:
-            return True
-        if address.sixtofour is not None:
-            return not address.sixtofour.is_global
-        if address in ipaddress.IPv6Network("64:ff9b:1::/48"):
-            return True
-        if address in ipaddress.IPv6Network("64:ff9b::/96"):
-            return not ipaddress.IPv4Address(address.packed[-4:]).is_global
-    return not address.is_global

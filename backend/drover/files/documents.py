@@ -63,7 +63,18 @@ async def _parse(content: bytes) -> dict[str, object]:
     return result
 
 
-async def isolated(content: bytes, *arguments: str) -> dict[str, object]:
+_MAX_REPLY_BYTES = 14 * 1024 * 1024
+_DEADLINE_SECONDS = 10.0
+
+
+async def isolated(
+    content: bytes, *arguments: str, deadline: float = _DEADLINE_SECONDS
+) -> dict[str, object]:
+    """Run one parser process. The reply is counted as it arrives and the wait has its own end.
+
+    Callers keep their shorter waits. This deadline is the backstop for a caller that has none,
+    and the cap stops a parser that writes without end from filling this process's memory.
+    """
     worker = "reading_worker.py" if arguments else "pdf_worker.py"
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -76,9 +87,12 @@ async def isolated(content: bytes, *arguments: str) -> dict[str, object]:
         stderr=asyncio.subprocess.DEVNULL,
         env={},
     )
+    feed = asyncio.ensure_future(_feed(process, content))
     try:
-        output, _ = await process.communicate(content)
-        if process.returncode or len(output) > 14 * 1024 * 1024:
+        async with asyncio.timeout(deadline):
+            output = await _bounded(process, _MAX_REPLY_BYTES)
+            await process.wait()
+        if process.returncode:
             raise ValueError
         result = json.loads(output)
         if not isinstance(result, dict):
@@ -90,4 +104,33 @@ async def isolated(content: bytes, *arguments: str) -> dict[str, object]:
                 process.kill()
             except ProcessLookupError:
                 pass
-            await process.wait()
+        feed.cancel()
+        await asyncio.gather(feed, return_exceptions=True)
+        await process.wait()
+
+
+async def _feed(process: asyncio.subprocess.Process, content: bytes) -> None:
+    stdin = process.stdin
+    if stdin is None:
+        return
+    try:
+        stdin.write(content)
+        await stdin.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        stdin.close()
+
+
+async def _bounded(process: asyncio.subprocess.Process, limit: int) -> bytes:
+    stdout = process.stdout
+    if stdout is None:
+        raise OSError("The parser has no output")
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := await stdout.read(65536):
+        size += len(chunk)
+        if size > limit:
+            raise ValueError
+        chunks.append(chunk)
+    return b"".join(chunks)

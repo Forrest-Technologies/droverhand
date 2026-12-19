@@ -238,41 +238,59 @@ class Runs:
     async def event_page(
         self, space_id: UUID, user_id: UUID, root_run_id: UUID, after: int
     ) -> tuple[list[RunEvent], bool, int]:
+        events, ended, last_event = await self.tree_page(space_id, user_id, root_run_id, after)
+        return [event for event, _ in events], ended, last_event
+
+    async def tree_page(
+        self, space_id: UUID, user_id: UUID, root_run_id: UUID, after: int
+    ) -> tuple[list[tuple[RunEvent, UUID | None]], bool, int]:
+        """The events after ``after`` that this person may see, with who else may see each.
+
+        Each event carries None when everyone in the space may see it, or the one person
+        who may. The run's state and its events come from one statement, so one snapshot:
+        every event numbered up to the returned last sequence was committed when it was
+        taken. Once terminal, a short page exhausts the visible stream even when its final
+        sequence numbers are private.
+        """
         async with self._scope(space_id, user_id).begin() as work:
-            # Read terminal state first. Once terminal, a short page exhausts the
-            # visible stream even when its final sequence numbers are private.
-            run = await work.connection.fetchrow(
-                """
-                SELECT r.status, r.last_event_seq
-                  FROM runs r JOIN threads t ON t.id = r.thread_id WHERE r.id = $1
-                """,
-                root_run_id,
-            )
             records = await work.connection.fetch(
                 """
-                SELECT e.seq, e.run_id, e.type, e.data::text AS data, e.created_at
-                  FROM run_events e JOIN threads t ON t.id = e.thread_id
-                 WHERE e.root_run_id = $1 AND e.seq > $2
-                 ORDER BY e.seq LIMIT $3
+                SELECT r.status, r.last_event_seq, e.seq, e.run_id, e.type, e.data, e.created_at,
+                       e.audience
+                  FROM runs r JOIN threads t ON t.id = r.thread_id
+                  LEFT JOIN LATERAL (
+                        SELECT e.seq, e.run_id, e.type, e.data::text AS data, e.created_at,
+                               COALESCE(NULLIF(e.audience_user_id, sys.everyone()),
+                                        NULLIF(et.audience_user_id, sys.everyone())) AS audience
+                          FROM run_events e JOIN threads et ON et.id = e.thread_id
+                         WHERE e.root_run_id = r.id AND e.seq > $2
+                         ORDER BY e.seq LIMIT $3) e ON true
+                 WHERE r.id = $1
+                 ORDER BY e.seq
                 """,
                 root_run_id,
                 after,
                 EVENT_PAGE_SIZE,
             )
             await work.commit()
-        if run is None:
+        if not records:
             return [], True, 0
         events = [
-            RunEvent(
-                seq=row["seq"],
-                runId=row["run_id"],
-                type=row["type"],
-                data=row["data"],
-                createdAt=row["created_at"],
+            (
+                RunEvent(
+                    seq=row["seq"],
+                    runId=row["run_id"],
+                    type=row["type"],
+                    data=row["data"],
+                    createdAt=row["created_at"],
+                ),
+                row["audience"],
             )
             for row in records
+            if row["seq"] is not None
         ]
-        return events, run["status"] in TERMINAL, run["last_event_seq"]
+        head = records[0]
+        return events, head["status"] in TERMINAL, head["last_event_seq"]
 
     async def waiting(
         self,

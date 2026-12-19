@@ -34,6 +34,7 @@ from drover.runs.signals import notify_decision
 from drover.sandboxes.broker import SandboxBroker
 from drover.sandboxes.runtime import SandboxRefusal
 from drover.spaces import lock_membership, require_space
+from drover.throttle import Limit, RateLimits
 
 
 def connector_routes(
@@ -45,12 +46,14 @@ def connector_routes(
     previews: ScreenPreviews | None = None,
     broker: ConnectorBroker | None = None,
     screens: SandboxBroker | None = None,
+    output_limit: Limit | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
     pictures = previews or ScreenPreviews()
     service = Connectors(pool, policy)
     connector_auth = ConnectorAuthentication(pool, tickets)
     jobs = broker or ConnectorBroker(pool, pictures, policy)
+    output_windows = (output_limit or RateLimits().connector_output).windows()
 
     @router.get("/spaces/{space_id:uuid}/connectors")
     async def list_connectors(request: Request, space_id: UUID) -> list[object]:
@@ -149,10 +152,16 @@ def connector_routes(
             cancel=await jobs.heartbeat(identity, job_id, body.claimId)
         )
 
-    @router.post("/connector/jobs/{job_id:uuid}/output", status_code=204)
-    async def output_job(request: Request, job_id: UUID, body: ConnectorJobOutputRequest) -> None:
+    @router.post("/connector/jobs/{job_id:uuid}/output", status_code=204, response_model=None)
+    async def output_job(
+        request: Request, job_id: UUID, body: ConnectorJobOutputRequest
+    ) -> Response | None:
         identity = await connector_auth.require(request)
+        # Counted once the connector is known, so the limit is its own whatever address it uses.
+        if not output_windows.permit(identity.connector_id):
+            return Response(status_code=429)
         await jobs.output(identity, job_id, body)
+        return None
 
     @router.post("/connector/jobs/{job_id:uuid}/result", status_code=204)
     async def result_job(request: Request, job_id: UUID, body: ConnectorJobResultRequest) -> None:
