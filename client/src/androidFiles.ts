@@ -17,10 +17,9 @@ const portraitMaxBytes = 4 * 1024 * 1024
 
 export function createAndroidFileOperations(native: AndroidFilesNative | null | undefined): HostFileOperations {
     return {
-        async pick(request: { ticket?: number; purpose: 'attachment' | 'portrait' }) {
+        async pick(request) {
             if (!native) throw new Error(unavailable)
-            const purpose = request.purpose === 'portrait' ? 'portrait' : 'attachment'
-            const picked = await native.pick(pickRequest(purpose))
+            const picked = await native.pick(pickRequest(request.purpose))
             if (!picked) return null
             if (picked.problem) return { problem: picked.problem }
             return androidHandle(native, picked)
@@ -33,7 +32,7 @@ export function createAndroidFileOperations(native: AndroidFilesNative | null | 
     }
 }
 
-function pickRequest(purpose: 'attachment' | 'portrait'): PickFileRequest {
+function pickRequest(purpose: PickFileRequest['purpose']): PickFileRequest {
     if (purpose === 'portrait') {
         return {
             mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
@@ -41,7 +40,7 @@ function pickRequest(purpose: 'attachment' | 'portrait'): PickFileRequest {
             purpose: 'portrait',
         }
     }
-    return { mimeTypes: ['*/*'], purpose: 'attachment' }
+    return { mimeTypes: ['*/*'], purpose }
 }
 
 function androidHandle(native: AndroidFilesNative, picked: PickedAndroidFile): HostPickedFile {

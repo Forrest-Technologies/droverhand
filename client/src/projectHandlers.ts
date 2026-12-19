@@ -54,10 +54,6 @@ export const projectJsonActions = [
     'projectFiles',
 ] as const
 
-export type ProjectFileOperations = {
-    pick(request: { ticket?: number; purpose: 'project' }): Promise<HostPickResult>
-}
-
 export async function handleProjects(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'projects') {
         return readProjects(await call(http, 'GET', projectsPath(http)))
@@ -90,7 +86,7 @@ export async function handleProjects(http: ScopedHttp, action: string, args: Rec
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
 }
 
-export function createProjectFileHandlers(gateway: AttachmentGateway, files: ProjectFileOperations | undefined) {
+export function createProjectFileHandlers(gateway: AttachmentGateway, files: HostFileOperations | undefined) {
     const calls = new Set<AbortController>()
     const timeoutMs = gateway.timeoutMs ?? 100_000
     const stop = gateway.onReset(() => {
@@ -137,19 +133,8 @@ export function createProjectFileHandlers(gateway: AttachmentGateway, files: Pro
     }
 }
 
-export function asProjectFileOperations(
-    files: HostFileOperations | ProjectFileOperations | undefined,
-): ProjectFileOperations | undefined {
-    if (!files?.pick) return undefined
-    return {
-        pick(request) {
-            return (files as ProjectFileOperations).pick(request)
-        },
-    }
-}
-
 async function resolveProjectHandle(
-    files: ProjectFileOperations | undefined,
+    files: HostFileOperations | undefined,
     args: Record<string, unknown>,
 ): Promise<HostPickResult> {
     if (isFileHandle(args.handle)) return args.handle

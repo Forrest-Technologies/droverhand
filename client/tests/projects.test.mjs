@@ -17,7 +17,6 @@ import {
     readProjects,
 } from '../src/projects.ts'
 import {
-    asProjectFileOperations,
     createProjectFileHandlers,
     handleProjects,
     projectActions,
@@ -252,8 +251,8 @@ test('the transport maps ProjectView and list actions through the chosen space',
     for (const action of projectActions) {
         assert.ok(implementedActions.includes(action))
     }
-    assert.equal(implementedActions.includes('create'), false)
-    assert.equal(implementedActions.includes('move'), false)
+    assert.equal(implementedActions.includes('create'), true)
+    assert.equal(implementedActions.includes('move'), true)
     const scope = { account: 'owner@example.com', space: ids.space }
     const seen = []
     const request = await signedIn(async (url, init) => {
@@ -283,6 +282,14 @@ test('the transport maps ProjectView and list actions through the chosen space',
         if (path === `/api/spaces/${ids.space}/projects/${ids.project}/files` && init.method === 'GET') {
             return Response.json([fileEntry()])
         }
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/threads` && init.method === 'POST') {
+            assert.deepEqual(JSON.parse(init.body), { title: 'Notes', projectId: ids.project })
+            return Response.json(thread(), { status: 201 })
+        }
+        if (path === `/api/spaces/${ids.space}/threads/${ids.thread}/project` && init.method === 'PUT') {
+            assert.deepEqual(JSON.parse(init.body), { projectId: ids.otherProject })
+            return Response.json(thread({ projectId: ids.otherProject }))
+        }
         throw new Error(`unexpected ${init.method} ${path}`)
     })
     const listed = await request('projects', scope)
@@ -297,9 +304,11 @@ test('the transport maps ProjectView and list actions through the chosen space',
     assert.equal(edited.botIds, undefined)
     const files = await request('projectFiles', { ...scope, project: ids.project })
     assert.equal(files[0].uploadedAt, '2026-12-18T12:05:00Z')
+    const chat = await request('create', { ...scope, project: ids.project, bot: ids.bot, name: 'Notes' })
+    assert.equal(chat.projectId, ids.project)
+    const moved = await request('move', { ...scope, thread: chat.id, project: ids.otherProject })
+    assert.equal(moved.projectId, ids.otherProject)
     assert.ok(seen.every((entry) => !entry.includes(ids.otherSpace)))
-    await assert.rejects(request('create', { ...scope, bot: ids.bot, name: 'Notes' }), /no HTTP mapping/)
-    await assert.rejects(request('move', { ...scope, thread: ids.thread, project: ids.project }), /no HTTP mapping/)
 })
 
 test('tenant switching keeps projects inside the chosen space', async () => {
@@ -541,7 +550,7 @@ test('a project file upload stays bound to the space that picked it', async () =
     })
     const handlers = createProjectFileHandlers(
         gateway,
-        asProjectFileOperations({
+        {
             pick: async () =>
                 bytesHandle({
                     localId: 'held',
@@ -549,7 +558,7 @@ test('a project file upload stays bound to the space that picked it', async () =
                     bytes: new Uint8Array([9]),
                     contentType: 'text/plain',
                 }),
-        }),
+        },
     )
     const pending = handlers.upload({ project: ids.project })
     session.useSpace('owner@example.com', ids.otherSpace)

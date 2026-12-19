@@ -107,3 +107,9 @@ test('android files treat a cancelled picker as no file and fail closed without 
     const missing = createAndroidFileOperations(null)
     await assert.rejects(missing.pick({ purpose: 'attachment' }), /unavailable/)
 })
+
+test('Android forwards the project picker purpose to the host', async () => {
+    const native = nativeFor(new Uint8Array([1]), { cancel: true })
+    await createAndroidFileOperations(native).pick({ purpose: 'project' })
+    assert.deepEqual(native.picks, [{ mimeTypes: ['*/*'], purpose: 'project' }])
+})

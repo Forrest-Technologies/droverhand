@@ -21,7 +21,6 @@ import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
 import {
-    asProjectFileOperations,
     createProjectFileHandlers,
     handleProjects,
 } from './projectHandlers.ts'
@@ -106,7 +105,7 @@ export function createDroverClient(options: DroverClientOptions) {
     })
     const attachments = createAttachmentHandlers(filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
-    const projectFiles = createProjectFileHandlers(filesGateway, asProjectFileOperations(options.files))
+    const projectFiles = createProjectFileHandlers(filesGateway, options.files)
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
     session.onReset(() => {
