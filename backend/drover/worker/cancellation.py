@@ -11,7 +11,12 @@ from drover.worker.delivery import queue_next
 from drover.worker.ledger import Claim, notify, roll_up_usage
 
 
-async def request_cancel(pool: DatabasePool, work: TenantWork, run: asyncpg.Record) -> None:
+async def request_cancel(
+    pool: DatabasePool, work: TenantWork, run: asyncpg.Record, *, visible: bool = True
+) -> None:
+    """RunService.Cancel: the run and its branch are asked to stop. A queued or waiting root is
+    ended on the spot only when its thread can be read here (``visible``); otherwise its worker
+    ends it, as any run asked to stop."""
     if run["status"] in ("completed", "failed", "cancelled"):
         return
     db = work.connection
@@ -29,7 +34,7 @@ async def request_cancel(pool: DatabasePool, work: TenantWork, run: asyncpg.Reco
     )
     if run["parent_run_id"]:
         await expire(work, [r["id"] for r in affected if r["status"] == "waiting"], child=True)
-    elif run["status"] in ("queued", "waiting"):
+    elif run["status"] in ("queued", "waiting") and visible:
         await place_trigger(work, run)
         await finish_cancelled(pool, work, run, [r["id"] for r in affected])
     await db.execute("SELECT pg_notify('drover_runs','')")

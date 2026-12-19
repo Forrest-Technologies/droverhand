@@ -48,6 +48,27 @@ def test_tool_call_ids_match_the_reference_derivation() -> None:
     assert made.version == 8 and made.variant == "specified in RFC 4122"
 
 
+def test_tool_call_ids_match_vectors_worked_out_by_hand() -> None:
+    """ToolCallIds.For against vectors derived without this code: no .NET SDK was available, so
+    each is SHA-256 (coreutils sha256sum) of Guid.ToByteArray of the run (a2 f7 93 01 4e 1c 10
+    7d 9a 3b 5c 6d 7e 8f 9a 0b) and the call id's UTF-8 bytes. Of the first 16 bytes, byte 7
+    becomes (b & 0x0F) | 0x80 and byte 8 (b & 0x3F) | 0x80; new Guid(bytes).ToString() writes
+    bytes 3..0, 5..4 and 7..6 reversed, then 8..15 in order.
+
+    call_1: 59 0d 2c f7 a9 52 21 [11>81] [0b>8b] 89 e6 09 3a c9 5a 47
+    toolu_01A09q90qw90lq917835lq9: 7d 61 dc 59 b1 75 4a [9e>8e] [06>86] 0e a9 da 41 26 3c 9b
+    日本 (e6 97 a5 e6 9c ac): 10 ae 89 d4 c3 63 34 [61>81] [ad>ad] e5 6e 20 4d aa 55 b6
+    """
+    run = UUID("0193f7a2-1c4e-7d10-9a3b-5c6d7e8f9a0b")
+    assert run.bytes_le.hex() == "a2f793014e1c107d9a3b5c6d7e8f9a0b"
+    assert str(_tool_call_id(run, "call_1")) == "f72c0d59-52a9-8121-8b89-e6093ac95a47"
+    assert (
+        str(_tool_call_id(run, "toolu_01A09q90qw90lq917835lq9"))
+        == "59dc617d-75b1-8e4a-860e-a9da41263c9b"
+    )
+    assert str(_tool_call_id(run, "日本")) == "d489ae10-63c3-8134-ade5-6e204daa55b6"
+
+
 async def _governed(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> tuple[Claim, Governor, list[object]]:
@@ -278,7 +299,12 @@ async def test_a_running_child_stopped_with_its_parent_closes_what_it_left_open(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
     """RunSession.CloseOpenWork, as each child's own Finish writes it: the open step is discarded
-    and a call that started and never returned is cancelled, before the child's run.cancelled."""
+    and a call that started and never returned is cancelled, before the child's run.cancelled.
+
+    RunExecutor.Finish: a running child runs inside its parent's delegation call, so the stop
+    reaches it first and its own Finish comes before its parent's (cancelled_by_parent,
+    IsCancelledAbove). The parent then closes its own delegation call and ends, and only then
+    ThreadLine.EndOpenDescendants sweeps the runs that were not running."""
     seed = await seed_runs(database)
     root = seed.runs[0]
     await database.execute(
@@ -287,10 +313,14 @@ async def test_a_running_child_stopped_with_its_parent_closes_what_it_left_open(
         root,
     )
     child = await _child(database, seed, root, root, 1, "running")
+    grandchild = await _child(database, seed, child, root, 2, "running")
+    waiting = await _child(database, seed, root, root, 1, "waiting")
     step = json.dumps(
         {"step": 1, "messageId": str(uuid4()), "estimatedInputTokens": None, "shortened": False},
         separators=(",", ":"),
     )
+    for kind, call in (("tool.requested", "d"), ("tool.started", "d")):
+        await _log(database, root, root, kind, json.dumps({"toolCallId": call}))
     await _log(database, root, child, "step.started", step)
     for kind, call in (
         ("tool.requested", "a"),
@@ -305,27 +335,37 @@ async def test_a_running_child_stopped_with_its_parent_closes_what_it_left_open(
 
     await Runner(app_pool, scripted())._finish(claim, None, "cancelled", "cancelled_by_user")
 
-    found = [
-        (kind, data)
-        for kind, data in await events(database, root)
-        if kind in {"step.discarded", "tool.completed", "run.cancelled"}
+    rows = await database.fetch(
+        """SELECT run_id,type,data FROM run_events WHERE root_run_id=$1
+           AND type IN ('step.discarded','tool.completed','run.cancelled') ORDER BY seq""",
+        root,
+    )
+    found = [(row["run_id"], row["type"], json.loads(row["data"])) for row in rows]
+    assert [(run, kind) for run, kind, _ in found] == [
+        (child, "tool.completed"),
+        (grandchild, "run.cancelled"),
+        (child, "step.discarded"),
+        (child, "tool.completed"),
+        (child, "run.cancelled"),
+        (root, "tool.completed"),
+        (root, "run.cancelled"),
+        (waiting, "run.cancelled"),
     ]
-    assert [kind for kind, _ in found] == [
-        "tool.completed",
-        "run.cancelled",
-        "step.discarded",
-        "tool.completed",
-        "run.cancelled",
-    ]
-    assert found[2][1] == json.loads(step)
-    assert found[3][1] == {
+    assert found[2][2] == json.loads(step)
+    assert found[3][2] == {
         "toolCallId": "a",
         "outcome": "cancelled",
         "isError": True,
         "preview": "",
         "durationMs": 0,
     }
-    assert found[4][1]["reason"] == "cancelled_by_parent"
+    assert found[5][2]["toolCallId"] == "d"
+    assert [data["reason"] for _, kind, data in found if kind == "run.cancelled"] == [
+        "cancelled_by_parent",
+        "cancelled_by_parent",
+        "cancelled_by_user",
+        "cancelled_by_parent",
+    ]
 
 
 async def _claim(database: asyncpg.Connection, run: UUID) -> Claim:

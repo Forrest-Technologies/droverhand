@@ -42,6 +42,7 @@ from drover.worker.ledger import (
     LeaseLost,
     LeaseState,
     append,
+    carry,
     claim_next,
     notify,
     roll_up_usage,
@@ -615,6 +616,22 @@ class Runner:
                 status,
                 step.message_parts() if step and step.parts else None,
             )
+            swept: list[UUID] = []
+            if status in {"failed", "cancelled"} and not claim.root:
+                # RunExecutor.Finish: a running child runs inside its parent's delegation call,
+                # so the stop reaches it first and its own Finish (deepest first) is written
+                # before the root closes anything. The runs that were not running are swept
+                # after the root's end (ThreadLine.EndOpenDescendants).
+                children = await work.connection.fetch(
+                    """SELECT id,status FROM runs WHERE root_run_id=$1 AND id<>$1
+                       AND status IN ('queued','running','waiting') ORDER BY id FOR UPDATE""",
+                    claim.run,
+                )
+                running = [child["id"] for child in children if child["status"] == "running"]
+                swept = [child["id"] for child in children if child["status"] != "running"]
+                if running:
+                    await carry(work, claim)
+                    await finish_cancelled(self.pool, work, row, running)
             if step and step.parts:
                 if status == "completed" and not ending.discard_reply:
                     await self._persist(work, claim, step)
@@ -666,14 +683,7 @@ class Runner:
                 await expire(work, [claim.run])
                 if not claim.root:
                     await place_trigger(work, row)
-                    children = await work.connection.fetch(
-                        """SELECT id FROM runs WHERE root_run_id=$1 AND id<>$1
-                           AND status IN ('queued','running','waiting') ORDER BY id FOR UPDATE""",
-                        claim.run,
-                    )
-                    await finish_cancelled(
-                        self.pool, work, row, [child["id"] for child in children]
-                    )
+                    await finish_cancelled(self.pool, work, row, swept)
             await roll_up_usage(work, claim)
             if status != "waiting" and not claim.root:
                 await queue_next(self.pool, work, claim)

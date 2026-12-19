@@ -231,10 +231,12 @@ class AgentRuntime:
             tools=[*tools, *meta],
             middleware=[
                 *(_BeforeInference(check) for check in request.checks),
-                # Before the sanitizer: a tools_use call becomes the real call first, so the
-                # gate prepares, and every event names, the real tool.
-                *([shaper.resolver] if shaper is not None else []),
+                # Inside the sanitizer: stream hooks run innermost first (the framework applies
+                # them in reverse), so a tools_use call becomes the real call before the gate
+                # prepares it, and every event names the real tool (ToolLookupChatClient sits
+                # below AgentEventTranslator).
                 ToolCallSanitizer(gate),
+                *([shaper.resolver] if shaper is not None else []),
                 gate,
             ],
             # The shaper itself runs as provider middleware: after history is loaded for each call.
@@ -263,7 +265,7 @@ class AgentRuntime:
                                 event.call_id,
                                 event.tool_name,
                                 decision.reason or "Refused.",
-                                held=True,
+                                held=event,
                             )
                             continue
                         if decision is not None and decision.reuse_consent:

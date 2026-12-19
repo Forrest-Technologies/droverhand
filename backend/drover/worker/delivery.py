@@ -73,8 +73,24 @@ async def append_in_place(
 
 async def queue_next(pool: DatabasePool, work: TenantWork, claim: Claim) -> None:
     db = work.connection
+    # ThreadLine.RunEnded: a pending message a rule withheld joins the conversation where
+    # people read it and starts nothing (AppendMessages: the next positions, each the parent of
+    # the next, not steering). The oldest other pending message starts the next run. One
+    # statement: the placing is a side effect of the read.
     pending = await db.fetchrow(
-        """SELECT id,author_user_id FROM messages WHERE thread_id=$1 AND position IS NULL
+        """WITH last AS (
+             SELECT position,id FROM messages WHERE thread_id=$1 AND position IS NOT NULL
+               AND shelved_at IS NULL ORDER BY position DESC LIMIT 1
+           ), held AS (
+             SELECT id,row_number() OVER w AS n,lag(id) OVER w AS prior FROM messages
+             WHERE thread_id=$1 AND position IS NULL AND shelved_at IS NULL AND withheld
+             WINDOW w AS (ORDER BY created_at,id)
+           ), placed AS (
+             UPDATE messages m SET position=coalesce((SELECT position FROM last),0)+h.n,
+               parent_id=coalesce(h.prior,(SELECT id FROM last)),steers=false
+             FROM held h WHERE m.id=h.id RETURNING m.id
+           )
+           SELECT id,author_user_id FROM messages WHERE thread_id=$1 AND position IS NULL
            AND author_user_id IS NOT NULL AND shelved_at IS NULL AND NOT withheld
            ORDER BY created_at,id LIMIT 1""",
         claim.thread,

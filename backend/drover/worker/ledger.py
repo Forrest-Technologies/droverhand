@@ -198,10 +198,23 @@ async def claim_next(pool: DatabasePool) -> Claim | None:
 
 
 async def append(work: TenantWork, claim: Claim, kind: str, data: dict[str, object]) -> None:
-    """Add an event to the run's log. Model text still buffered for the tree is written first."""
+    """Add an event to the run's log. Model text still buffered for the tree is written first,
+    then the tool.requested of every call the model asked for since the last write: the
+    reference writes those as the model asks (AgentEventTranslator), so they come before
+    anything that happens after."""
+    await carry(work, claim)
+    await write_event(work, claim, kind, data)
+
+
+async def carry(work: TenantWork, claim: Claim) -> None:
+    """Write what the run has said and not logged yet: buffered model text, then the calls the
+    model asked for since the last write."""
     if claim.stream is not None:
         await claim.stream.carry(work, claim)
-    await write_event(work, claim, kind, data)
+    if claim.calls.asked:
+        asked, claim.calls.asked = claim.calls.asked, []
+        for requested in asked:
+            await write_event(work, claim, "tool.requested", requested)
 
 
 async def write_event(work: TenantWork, claim: Claim, kind: str, data: dict[str, object]) -> None:

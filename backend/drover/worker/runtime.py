@@ -462,7 +462,9 @@ class Runtime:
             refusals=(ProviderTooLong,),
             secrets=secrets,
         )
-        lookups = LookupCalls(self.pool, claim, secrets)
+        lookups = LookupCalls(
+            self.pool, claim, governor, frozenset(tool.name for tool in tools), secrets
+        )
         provider = (
             ProviderClientFactory.create(config)
             if config

@@ -15,7 +15,7 @@ from agent_framework import (
 )
 from pydantic import BaseModel
 
-from drover.agents.events import ApprovalRule
+from drover.agents.events import ApprovalRequested, ApprovalRule
 from drover.redaction import redact_json
 
 type JsonScalar = str | int | float | bool | None
@@ -75,7 +75,18 @@ class ToolGovernor(Protocol):
 class RefusalRecorder(Protocol):
     """A governor that writes the end of a call the gate refused (RunSession.CompleteTool)."""
 
-    async def refused(self, call: str, model_name: str, reason: str, *, held: bool) -> None: ...
+    async def refused(
+        self, call: str, model_name: str, reason: str, *, held: ApprovalRequested | None
+    ) -> None: ...
+
+
+@runtime_checkable
+class CallRecorder(Protocol):
+    """A governor that notes a call no gate decides as the model asks for it (a lookup tool or a
+    name no run tool has): AgentEventTranslator writes ToolCallRequested for every
+    FunctionCallContent, and RunSession.RequestTool says it once."""
+
+    def asked(self, call: str, model_name: str, arguments: Mapping[str, JsonValue]) -> None: ...
 
 
 class ToolGate(FunctionMiddleware):
@@ -96,6 +107,7 @@ class ToolGate(FunctionMiddleware):
         self._secrets = secrets
         self._definitions = {definition.name: definition for definition in definitions}
         self._governor = governor
+        self._recorder = governor if isinstance(governor, CallRecorder) else None
         # Lookup tools: they read only this run's own granted tools or its own stored results
         # and call nothing, so they pass without a grant (ToolGate.cs, MetaFunction). Known by
         # the function object itself, never by name.
@@ -110,13 +122,25 @@ class ToolGate(FunctionMiddleware):
         prepared = self._prepared.get(call_id)
         return None if prepared is None else prepared[1]
 
-    async def refused(self, call_id: str, tool_name: str, reason: str, *, held: bool) -> None:
+    async def refused(
+        self, call_id: str, tool_name: str, reason: str, *, held: ApprovalRequested | None
+    ) -> None:
+        """The end of a call the gate refused; ``held`` is the approval request of a held call
+        refused before a person was asked."""
         if isinstance(self._governor, RefusalRecorder):
             await self._governor.refused(call_id, tool_name, reason, held=held)
 
     async def prepare(self, call_id: str, tool_name: str, arguments: object) -> None:
         definition = self._definitions.get(tool_name)
         if definition is None:
+            # No gate decides it, but the model asked for it now: it is requested in order with
+            # the calls the gate does decide.
+            if self._recorder is not None:
+                self._recorder.asked(
+                    call_id,
+                    tool_name,
+                    _without_credentials(_arguments_object(arguments), self._secrets),
+                )
             return
         request = ToolCallRequest(
             run_id=self._run_id,
@@ -163,7 +187,7 @@ class ToolGate(FunctionMiddleware):
             self._effective_requests[call_id] = request
             context.result = _error(decision.reason or "Refused.")
             # RunGovernor.Decide marks the call refused, and its end says so.
-            await self.refused(call_id, definition.name, decision.reason or "Refused.", held=False)
+            await self.refused(call_id, definition.name, decision.reason or "Refused.", held=None)
             return
 
         if decision.arguments is not None:

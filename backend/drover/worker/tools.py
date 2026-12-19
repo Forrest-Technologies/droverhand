@@ -1,7 +1,7 @@
 """Resolve effective grants and bind each approval to one exact call and run."""
 
 import json
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
@@ -21,7 +21,7 @@ from drover.agents import (
 from drover.agents.events import ApprovalRule
 from drover.agents.governance import ChildWaiting, JsonValue
 from drover.agents.history import _tool_call_id
-from drover.agents.lookup import VIA
+from drover.agents.lookup import LOOKUP_NAMES, VIA
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
 from drover.connectors import consent
@@ -208,6 +208,9 @@ class Governor:
         # The tools the run was offered when it was prepared (RunSession's tools), which name a
         # call in tool.requested even once its grant is gone.
         self.offered: dict[str, Grant] = {}
+        # The arguments the model wrote for a call the gate refused, which the refusal leaves out
+        # of the call itself: a held call's row keeps them (RecordPendingApproval runs first).
+        self.refused_arguments: dict[str, Mapping[str, JsonValue]] = {}
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
@@ -445,6 +448,8 @@ class Governor:
             arguments = request.arguments
             if decision.verdict == "run" and decision.arguments is not None:
                 arguments = decision.arguments
+            elif decision.verdict == "refuse":
+                self.refused_arguments[request.call_id] = arguments
             self._ask(request.call_id, request.tool_name, arguments, grant)
         return decision
 
@@ -471,10 +476,21 @@ class Governor:
                 "title": tool.tool.title if tool else model_name,
                 # RunSession.RequestTool: redactor.Redact(arguments).GetRawText().
                 "arguments": dotnet_json(redact_json(arguments, self.secrets)),
-                "effect": tool.effect if tool else "deny",
+                # RunSession.Effect: a lookup tool is in no catalog and needs no grant; any
+                # other name no run tool has is denied.
+                "effect": tool.effect
+                if tool
+                else "allow"
+                if model_name in LOOKUP_NAMES
+                else "deny",
                 "via": via or (VIA if model_name in self.unlisted else None),
             }
         )
+
+    def asked(self, call: str, model_name: str, arguments: Mapping[str, JsonValue]) -> None:
+        """CallRecorder: a lookup call, or a call to a name no run tool has, is requested as the
+        model asks for it, as the gate's calls are (AgentEventTranslator)."""
+        self._ask(call, model_name, arguments)
 
     async def _say_asked(self, work: TenantWork) -> None:
         """Writes the tool.requested events waiting, in the order the calls were asked for."""
@@ -482,16 +498,23 @@ class Governor:
         for data in asked:
             await append(work, self.claim, "tool.requested", data)
 
-    async def refused(self, call: str, model_name: str, reason: str, *, held: bool) -> None:
+    async def refused(
+        self, call: str, model_name: str, reason: str, *, held: ApprovalRequested | None
+    ) -> None:
         """RunSession.CompleteTool for a call the gate refused (MarkRefused): "refused", with the
         refusal as its result and no time, since it never started. A held call refused before a
-        person is asked (RefusesBeforeAsking) ends as "failed", as the engine reports it."""
+        person is asked (RefusesBeforeAsking) ends as "failed", as the engine reports it, and
+        keeps the row the engine wrote as it was held (ToolCallLedger.RecordPendingApproval),
+        completed as failed with the refusal as its result (ToolCallLedger.RefuseHeld)."""
         self._ask(call, model_name, {})
         if call in self.claim.calls.completed:
             return
         self.claim.calls.completed.add(call)
         c = self.claim
+        grant = self.offered.get(model_name) if held is not None else None
         async with c.begin(self.pool) as work:
+            if held is not None and grant is not None:
+                await self._refuse_held(work, grant, held, reason)
             await self._say_asked(work)
             await append(
                 work,
@@ -506,6 +529,34 @@ class Governor:
                 },
             )
             await work.commit()
+
+    async def _refuse_held(
+        self, work: TenantWork, grant: Grant, held: ApprovalRequested, reason: str
+    ) -> None:
+        """The held call's row, ended before anyone is asked. A row the call id already has is
+        ended only while it still waits for a person, as RefuseHeld ends it."""
+        c = self.claim
+        await work.connection.execute(
+            """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
+               arguments,status,is_error,model_call_id,approval_request_id,tool_definition_hash,
+               result,started_at,finished_at)
+               VALUES($1,$2,$3,$4,$5,$6,$7,$8,'failed',true,$9,$10,$11,$12,now(),now())
+               ON CONFLICT (id) DO UPDATE SET status='failed',is_error=true,result=EXCLUDED.result,
+                 started_at=coalesce(tool_calls.started_at,now()),finished_at=now()
+               WHERE tool_calls.status='pending_approval'""",
+            _tool_call_id(c.run, held.call_id),
+            c.space,
+            c.audience,
+            c.run,
+            c.thread,
+            grant.id,
+            grant.tool.name,
+            dotnet_json(redact_json(self.refused_arguments.pop(held.call_id, {}), self.secrets)),
+            held.call_id,
+            held.request_id,
+            grant.tool.definitionHash,
+            json.dumps({"error": reason}),
+        )
 
     async def _resolve(
         self,

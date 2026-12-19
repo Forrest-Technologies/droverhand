@@ -374,19 +374,23 @@ async def test_quiet_stream_sends_comment_heartbeats_and_the_tree_is_released(
         async with asyncio.timeout(5):
             await stream.until(1)
             await _settle(lambda: stream.comments >= 2)
-            # A notification can be lost; the quiet tree still reads the table.
-            await database.execute(
-                "UPDATE runs SET status='completed', last_event_seq=2 WHERE id=$1", seed.run_id
-            )
-            await database.execute(
-                """INSERT INTO run_events
+            # A notification can be lost; the quiet tree still reads the table. The run's end and
+            # its last event commit together, as a worker writes them: the reader takes every
+            # number up to the run's last as committed, so two commits would let it end between.
+            async with database.transaction():
+                await database.execute(
+                    "UPDATE runs SET status='completed', last_event_seq=2 WHERE id=$1",
+                    seed.run_id,
+                )
+                await database.execute(
+                    """INSERT INTO run_events
                        (space_id, root_run_id, seq, run_id, thread_id, audience_user_id, type, data)
-                   VALUES ($1, $2, 2, $2, $3, $4, 'run.completed', '{}')""",
-                seed.space_id,
-                seed.run_id,
-                seed.thread_id,
-                seed.user_id,
-            )
+                       VALUES ($1, $2, 2, $2, $3, $4, 'run.completed', '{}')""",
+                    seed.space_id,
+                    seed.run_id,
+                    seed.thread_id,
+                    seed.user_id,
+                )
             await following
 
     assert stream.ids() == [1, 2]

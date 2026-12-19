@@ -7,6 +7,7 @@ tool calls, which have no tool_calls row and need no grant).
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import cast
 from uuid import UUID
 
 from drover.agents import ToolDefinition
@@ -17,10 +18,9 @@ from drover.agents.lookup import LOOKUP_NAMES, preferred, split
 from drover.data import DatabasePool, TenantWork
 from drover.ids import uuid7
 from drover.redaction import redact_json
-from drover.threads.handoff import dotnet_json
 from drover.worker.feed import spoken
 from drover.worker.ledger import Claim, append
-from drover.worker.tools import preview
+from drover.worker.tools import Governor, preview
 
 # RunOptions.cs and RunExecutor.cs.
 DIRECT_TOOL_LIMIT = 30
@@ -183,23 +183,35 @@ async def note_memory_unavailable(
 
 
 class LookupCalls:
-    """Records calls to tools_find, tools_use and tool_result_read, which no governor sees.
+    """Records the calls no governor sees: tools_find, tools_use and tool_result_read, and a call
+    to a name no run tool has (the framework answers it as not found).
 
-    They have no tool_calls row. Their activity is tool.requested (effect allow) and tool.completed,
-    under the id ToolCallIds.For gives, and the call and its result are kept as messages like any
-    other tool's, all in one transaction when the result arrives. The run's secrets are removed
-    from the requested arguments and the kept call (RunSession.RequestTool and the history's
-    WithRedactedArguments) and from the preview (RunSession.Preview).
+    They have no tool_calls row. Their tool.requested is noted as the model asks for them
+    (CallRecorder: "allow" for a lookup tool, "deny" for any other name, as RunSession.Effect
+    says), so it is written in order with the run's other calls. When the result arrives, the
+    call and its result are kept as messages like any other tool's, and tool.completed is
+    written, in one transaction. The run's secrets are removed from the kept call (the
+    history's WithRedactedArguments) and from the preview (RunSession.Preview).
     """
 
-    def __init__(self, pool: DatabasePool, claim: Claim, secrets: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        pool: DatabasePool,
+        claim: Claim,
+        governor: Governor,
+        governed: frozenset[str],
+        secrets: Sequence[str] = (),
+    ) -> None:
         self.pool = pool
         self.claim = claim
+        self.governor = governor
+        # The names the gate decides: their calls are the governor's to record.
+        self.governed = governed
         self.secrets = secrets
         self.pending: dict[str, tuple[str, str]] = {}
 
     def requested(self, call_id: str, name: str, arguments: str) -> bool:
-        if name not in LOOKUP_NAMES:
+        if name in self.governed and name not in LOOKUP_NAMES:
             return False
         self.pending[call_id] = (name, arguments)
         return True
@@ -213,21 +225,13 @@ class LookupCalls:
         tool_call = _tool_call_id(c.run, call_id)
         value: JsonValue = json.loads(result)
         redacted = redact_json(json.loads(arguments), self.secrets)
+        # Requested already, unless the model's stream never showed the call (asked is once).
+        self.governor.asked(call_id, name, cast("Mapping[str, JsonValue]", redacted))
+        # RunSession.CompleteTool: once a call.
+        completed = call_id not in c.calls.completed
+        c.calls.completed.add(call_id)
         async with c.begin(self.pool) as work:
             await c.lock(work)
-            await append(
-                work,
-                c,
-                "tool.requested",
-                {
-                    "toolCallId": tool_call,
-                    "toolName": name,
-                    "title": name,
-                    "arguments": dotnet_json(redacted),
-                    "effect": "allow",
-                    "via": None,
-                },
-            )
             for role, part in (
                 (
                     "assistant",
@@ -251,18 +255,19 @@ class LookupCalls:
                 ),
             ):
                 await _message(work, c, role, part)
-            await append(
-                work,
-                c,
-                "tool.completed",
-                {
-                    "toolCallId": tool_call,
-                    "outcome": "failed" if is_error else "completed",
-                    "isError": is_error,
-                    "preview": preview(value, self.secrets),
-                    "durationMs": 0,
-                },
-            )
+            if completed:
+                await append(
+                    work,
+                    c,
+                    "tool.completed",
+                    {
+                        "toolCallId": tool_call,
+                        "outcome": "failed" if is_error else "completed",
+                        "isError": is_error,
+                        "preview": preview(value, self.secrets, name),
+                        "durationMs": 0,
+                    },
+                )
             await work.commit()
         return True
 
