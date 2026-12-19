@@ -3,6 +3,7 @@ import { botDefinitionActions } from './botDefinitionHandlers.ts'
 import { botEditorActions } from './botEditorHandlers.ts'
 import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
+import { memoryActions } from './memoryHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient, type DroverClientOptions } from './api.ts'
@@ -14,6 +15,7 @@ export const implementedActions = [
     ...botEditorActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
+    ...memoryActions,
     ...spaceInstructionActions,
     'address',
     'appearance',
@@ -94,6 +96,7 @@ async function dispatch(
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
+    if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {
