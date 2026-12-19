@@ -63,8 +63,8 @@ Check conversation for newer replies before acting. Pillow 13.0.0 MIT-CMU and th
 - [x] Steven approved cffi 2.1.1 MIT-0 and development-only certifi 2026.11.20 and pathspec 1.1.1 MPL-2.0 on 2026-12-18. Recorded in `2b203bcd`.
 - [x] Steven chose reauthentication and re-pairing for legacy cookies and native and connector refresh on 2026-12-18. Announce it before cutover. Never silently invalidate existing access.
 - [x] PyAV is not used: its wheels bundle GPL x264 and x265. Steven required live avatars and a permissive result; OpenH264 (BSD-2-Clause) replaced it. The gate now inspects compiled parts in every wheel. On 2026-12-19 Steven gave blanket approval for exactly named, permissive, non-reciprocal parts; the 12 runtime and 2 development parts are recorded and listed on PR #1837.
-- [ ] certifi and pathspec are MPL-2.0 development tools while PR #1837 proposes excluding MPL without a development carve-out. Await a decision.
-- [ ] Sandbox hold state: server-side (recommended), a second uid, or current hardening only.
+- [x] Steven on 2026-12-19: MPL stays excluded from anything that ships; certifi and pathspec keep their development-only exception, enforced by the serving-image check. Recorded on PR #1837.
+- [ ] Sandbox hold state: Steven approved server-side state only if it adds no user-visible lag; otherwise keep the current hardening. Being measured.
 
 ## Reproduce checks
 
