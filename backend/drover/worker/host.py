@@ -17,6 +17,7 @@ from drover.sandboxes import SandboxBroker, SandboxSweeper
 from drover.sandboxes.host import sandbox_host
 from drover.schedules import InitiativeDispatcher, ScheduleDispatcher
 from drover.status import CHANNEL
+from drover.websearch.tool import configured as web_search_configured
 from drover.worker.feed import MemoryFeed
 from drover.worker.options import RunOptions
 from drover.worker.renewal import SignInRenewal
@@ -85,6 +86,8 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
         stopping = asyncio.Event()
         _stop_on_sigterm(stopping)
     runtime.options = RunOptions.load(os.environ)
+    # A malformed search address stops the worker here, as it stops the other server at start.
+    web_search_configured()
     cleanup = UploadCleanup(runtime.pool, FileSettings.from_environment())
     async with AsyncExitStack() as resources, asyncio.TaskGroup() as group:
         tasks = _Loops(group)
@@ -106,7 +109,7 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
                 periodic(renewal.renew_tools, renewal.tool_interval_seconds),
                 name="tool-sign-in-renewal",
             )
-        channel = Channel.load()
+        channel = Channel.load(runtime.vault)
         push = PushQueue(runtime.pool, channel) if channel else None
         if push:
             tasks.create_task(supervised(push.serve), name="push")
@@ -125,7 +128,9 @@ async def serve(runtime: Runtime, stopping: asyncio.Event | None = None) -> None
 
         tasks.create_task(periodic(dispatch, 30), name="schedules")
         if runtime.policy.enabled("AllowInitiative"):
-            initiative = InitiativeDispatcher(runtime.pool, runtime.policy)
+            initiative = InitiativeDispatcher(
+                runtime.pool, runtime.policy, vault=runtime.vault, push=push
+            )
             tasks.create_task(periodic(initiative.run_due, 30), name="initiative")
         # A loop that ends by failing cancels this wait and the other loops with it.
         await stopping.wait()

@@ -1,6 +1,7 @@
 """Compose the production model, framework checkpoint and durable tool governor."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
+from dataclasses import replace
 from uuid import UUID
 
 from drover.accounts.preferences import load_instructions
@@ -13,8 +14,15 @@ from drover.agents import (
     SessionKey,
     TextPart,
 )
-from drover.agents.attachments import hydrate_documents
-from drover.agents.events import ReasoningDelta, RunFinished, TextDelta, UsageRecorded
+from drover.agents.attachments import FileChecks, hydrate_documents
+from drover.agents.events import (
+    ReasoningDelta,
+    RunFinished,
+    TextDelta,
+    ToolCallFinished,
+    ToolCallRequested,
+    UsageRecorded,
+)
 from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user_images
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.service import Decisions
@@ -24,20 +32,46 @@ from drover.models.catalog import project
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
+from drover.providers.openai_compatible import ProviderTooLong
 from drover.push.jobs import PushQueue
 from drover.rules.runtime import RuleRuntime
 from drover.rules.suggestions import RuleSuggestions
 from drover.sandboxes import SandboxBroker
 from drover.signins import load_signed_in_provider
+from drover.signins.protocols import SignInEndedError, SignInUnreachableError
 from drover.vault import Vault
+from drover.voice.call_work import CARD_MODEL_NAME, CARD_RUN_GUIDANCE
+from drover.websearch.tool import configured as web_search_configured
+from drover.websearch.tool import ensure_search_tool
 from drover.worker.dispatch import Dispatcher
 from drover.worker.execute import Runner, StagedSession, Terminal
 from drover.worker.feed import MemoryFeed
-from drover.worker.guardrails import counters, enabled, guarded_history, safe_text
+from drover.worker.guardrails import (
+    arrived_at_start,
+    check_arrivals,
+    counters,
+    enabled,
+    safe_text,
+)
 from drover.worker.ledger import Claim
+from drover.worker.mentions import Mentions, mention_sources
 from drover.worker.meter import Meter, MeteredUsage, Refused
 from drover.worker.notes import recall
 from drover.worker.options import RunOptions
+from drover.worker.recall import recall as recall_plan
+from drover.worker.routines import is_review, run_instructions
+from drover.worker.shaping import (
+    DIRECT_TOOL_LIMIT,
+    TOOL_FIND_LIMIT,
+    LookupCalls,
+    applied,
+    fit_options,
+    note_memory_unavailable,
+    record_applied,
+    result_loader,
+    unlisted_tools,
+)
+from drover.worker.steering import Steering
 from drover.worker.summaries import ConversationSummarizer
 from drover.worker.tools import Governor
 
@@ -68,6 +102,36 @@ async def require_sign_in(
         raise Refused(
             "sign_in_ended", f"Your {connection} sign-in has ended. Sign in again to talk to {bot}."
         )
+
+
+def _sign_in_refusal(
+    failure: SignInEndedError | SignInUnreachableError, connection: str
+) -> Refused:
+    """RunExecutor.CodeFor: an ended sign-in and a provider that could not renew it now are the
+    run's error alone, with ModelCredentials' sentences; the status reason stays empty."""
+    if isinstance(failure, SignInEndedError):
+        return Refused("sign_in_ended", f"Your {connection} sign-in has ended. Sign in again.")
+    return Refused(
+        "unreachable", f"{connection} could not renew your sign-in just now. Try again shortly."
+    )
+
+
+async def signed_in[T](loading: Awaitable[T], connection: str) -> T:
+    """The person's own provider, or the run's error when renewing the sign-in failed."""
+    try:
+        return await loading
+    except (SignInEndedError, SignInUnreachableError) as failure:
+        raise _sign_in_refusal(failure, connection) from None
+
+
+async def signed_in_events[T](events: AsyncIterator[T], connection: str) -> AsyncIterator[T]:
+    """The run's events, with a sign-in that ends or cannot be renewed partway as the run's error
+    (RenewingChatClient renews before each model call and after a refused one)."""
+    try:
+        async for event in events:
+            yield event
+    except (SignInEndedError, SignInUnreachableError) as failure:
+        raise _sign_in_refusal(failure, connection) from None
 
 
 class Runtime:
@@ -101,7 +165,25 @@ class Runtime:
         governor = Governor(
             self.pool, claim, self.policy, service, self._run_child, sandbox=self.sandbox
         )
+        # A person's bot mentions run before the model turn, and before resume_children reads open calls.
+        mentions = Mentions(self.pool, claim, self.policy, self._run_child)
+        async with claim.begin(self.pool) as work:
+            rules = await RuleRuntime(self.policy).load(work, claim.bot)
+            arriving = enabled(rules, "message_arrives") and claim.placed != ()
+            counts = await counters(work, claim) if arriving else {}
+            arrived = await arrived_at_start(work, claim) if arriving else []
+            sources = await mention_sources(work, claim)
+            await work.commit()
+        # RunExecutor: the messages that started this run are checked before the model is given
+        # anything, and before their mentions run (CheckArrivals withholds and ends the run).
+        await check_arrivals(self.pool, claim, rules, arrived, counts, service)
+        mentioned = await mentions.run(sources)
         await governor.resume_children()
+        # Service memory is recalled before the run is loaded, so a failed recall is noted in the
+        # load transaction, ahead of instructions.applied as the engine orders them, at no cost.
+        recalled, unavailable = (
+            await self.memory.recall_or_reason(claim) if self.memory else ("", None)
+        )
         async with claim.begin(self.pool) as work:
             db = work.connection
             run = await claim.lock(work)
@@ -113,7 +195,8 @@ class Runtime:
                 raise ValueError("Unavailable run")
             row = await db.fetchrow(
                 """SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
-                b.name AS bot_name,
+                b.name AS bot_name,b.model_settings,b.memory_settings,b.memory_settings::text memory_settings_text,
+                t.origin AS thread_origin,b.initiative_allowed,t.audience_user_id thread_audience,
                 (SELECT instructions FROM projects WHERE id=t.project_id) project_instructions,
                 (SELECT text FROM user_output_styles WHERE user_id=$3) AS style
                 FROM threads t JOIN bots b ON b.id=t.bot_id AND b.status='active'
@@ -152,27 +235,80 @@ class Runtime:
                 isinstance(capabilities, dict) and capabilities.get("vision") is True
             )
             selected = Selection.create(row["id"], row["chosen_model"], price)
-            rules = await RuleRuntime(self.policy).load(work, claim.bot)
-            counts = await counters(work, claim) if enabled(rules, "message_arrives") else {}
             memory = await recall(work, claim)
+            routine_words = await run_instructions(work, run, row["thread_origin"])
+            # The plan and a planning pass's main-chat excerpt (PlanRecall, PlanningRecall).
+            planned = await recall_plan(
+                work,
+                self.policy,
+                run,
+                {
+                    "origin": row["thread_origin"],
+                    "audience_user_id": row["thread_audience"],
+                    "initiative_allowed": row["initiative_allowed"],
+                    "memory_settings": row["memory_settings_text"],
+                },
+            )
+            if not planned.notes:
+                memory = ""
+            given = [
+                b
+                for b in instructions.blocks or []
+                if b.enabled and b.text and not row["ignores_space_instructions"]
+            ]
+            if unavailable is not None:
+                await note_memory_unavailable(work, claim, "honcho", unavailable)
+            # A bot's request for advice and the daily review are not given the person's
+            # additions. Recorded in this transaction, so it costs no round trip of its own.
+            if not run["is_bot_request"] and not (
+                run["trigger"] == "schedule" and row["thread_origin"] == "daily_review"
+            ):
+                await record_applied(
+                    work,
+                    claim,
+                    applied([b.name for b in given], row["style"], instructions.defaultStyle),
+                )
+            if not (run["trigger"] == "schedule" and row["thread_origin"] == "daily_review"):
+                # RunExecutor: SyncBuiltinsIfChanged before the run's tools are read.
+                await ensure_search_tool(work, claim.space, web_search_configured())
             await work.commit()
-        prompt = [
-            b.text
-            for b in instructions.blocks or []
-            if b.enabled and b.text and not row["ignores_space_instructions"]
-        ]
+        prompt = [b.text for b in given]
         prompt.extend(
             [
                 row["instructions"],
+                routine_words or "",
                 memory,
                 row["project_instructions"] or "",
                 row["style"] or instructions.defaultStyle or "",
             ]
         )
         if self.memory:
-            prompt.append(await self.memory.recall(claim))
+            prompt.append(recalled)
+        if is_review(run["trigger"], row["thread_origin"]):
+            # DailyReview.Instructions replaces everything else the run would be told.
+            prompt = [routine_words or ""]
         key = SessionKey(str(claim.space), str(claim.user), str(claim.thread), str(claim.bot))
-        history = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
+        loaded = await PostgresCanonicalHistory(self.pool, key, str(claim.run)).load()
+        # The turn reads history as it was before this pass's mentions ran, with each mention's quoted
+        # answer added to the message that asked (AddMentionResults); a deferred message waits.
+        history = [
+            replace(
+                message,
+                parts=[
+                    *message.parts,
+                    *(TextPart(t) for t in mentioned.references.get(str(message.message_id), [])),
+                ],
+            )
+            for message in loaded
+            if str(message.message_id) not in mentioned.written | mentioned.deferred
+        ]
+        if mentioned.references or planned.tainted or any(message.untrusted for message in history):
+            # Text from outside this conversation is shown: the run is tainted before the model
+            # reads it, so its tools are gated as a tainted run's are.
+            async with claim.begin(self.pool) as work:
+                await claim.lock(work)
+                await work.connection.execute("UPDATE runs SET tainted=true WHERE id=$1", claim.run)
+                await work.commit()
         messages = [CanonicalMessage("system", [TextPart(part)]) for part in prompt if part]
         settings = FileSettings.from_environment().constrained(self.policy)
         budget = ImageBudget() if model_reads_images else None
@@ -185,12 +321,14 @@ class Runtime:
             thread=claim.thread,
             image_budget=budget,
         )
-        guarded_messages = await guarded_history(rules, opened, counts, service)
+        messages.extend(
+            CanonicalMessage("user", [TextPart(text)], reference=True) for text in planned.messages
+        )
         hydrated = await hydrate_user_images(
             self.pool,
             settings,
             self.policy,
-            guarded_messages,
+            opened,
             space_id=claim.space,
             user_id=claim.user,
             thread_id=claim.thread,
@@ -198,6 +336,7 @@ class Runtime:
             budget=budget,
         )
         messages.extend(hydrated)
+
         image_check = ImagePermissionCheck.for_messages(
             self.pool,
             space_id=claim.space,
@@ -208,7 +347,57 @@ class Runtime:
             model=row["chosen_model"],
             messages=hydrated,
         )
+        file_checks = FileChecks(document_check, image_check)
+
+        async def open_files(steered: list[CanonicalMessage]) -> list[CanonicalMessage]:
+            """OpenFiles for messages that steer the run, within the same call's image bounds.
+            Their files are checked again before each later call, as the run's first ones are."""
+            read, documents = await hydrate_documents(
+                self.pool,
+                settings,
+                steered,
+                space=claim.space,
+                user=claim.user,
+                thread=claim.thread,
+                image_budget=budget,
+            )
+            opened = await hydrate_user_images(
+                self.pool,
+                settings,
+                self.policy,
+                read,
+                space_id=claim.space,
+                user_id=claim.user,
+                thread_id=claim.thread,
+                model_reads_images=model_reads_images,
+                budget=budget,
+            )
+            file_checks.add(
+                documents,
+                ImagePermissionCheck.for_messages(
+                    self.pool,
+                    space_id=claim.space,
+                    user_id=claim.user,
+                    thread_id=claim.thread,
+                    bot_id=claim.bot,
+                    connection_id=row["id"],
+                    model=row["chosen_model"],
+                    messages=opened,
+                ),
+            )
+            return opened
+
         tools, approvals = await governor.prepare()
+        if any(tool.name == CARD_MODEL_NAME and not tool.defined_by_server for tool in tools):
+            # RunExecutor: a run that can show a card is told how (ConversationCards.RunGuidance).
+            at = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+            messages.insert(at, CanonicalMessage("system", [TextPart(CARD_RUN_GUIDANCE)]))
+        if len(tools) > DIRECT_TOOL_LIMIT:
+            async with claim.begin(self.pool) as work:
+                governor.unlisted = await unlisted_tools(
+                    work, claim, tools, run["trigger_message_id"]
+                )
+        meter = Meter(self.pool, claim, self.policy, selected)
         request = RunRequest(
             str(claim.run),
             key,
@@ -216,22 +405,33 @@ class Runtime:
             tools,
             approvals,
             [
-                *(check for check in [image_check] if check is not None),
-                *(check for check in [document_check] if check is not None),
-                Meter(self.pool, claim, self.policy, selected),
+                file_checks,
+                meter,
+                Steering(self.pool, claim, meter, mentions, rules, service, open_files),
             ],
+            unlisted=governor.unlisted,
+            find_limit=TOOL_FIND_LIMIT,
+            fit=fit_options(claim.run, capabilities, row["model_settings"], row["memory_settings"]),
+            model=str(row["chosen_model"]),
+            read_result=result_loader(self.pool, claim),
+            too_long=lambda message: Refused("context_too_long", message),
+            refusals=(ProviderTooLong,),
         )
+        lookups = LookupCalls(self.pool, claim)
         provider = (
             ProviderClientFactory.create(config)
             if config
-            else await load_signed_in_provider(
-                self.pool,
-                self.vault,
-                self.policy,
-                claim.space,
-                claim.user,
-                row["id"],
-                row["chosen_model"],
+            else await signed_in(
+                load_signed_in_provider(
+                    self.pool,
+                    self.vault,
+                    self.policy,
+                    claim.space,
+                    claim.user,
+                    row["id"],
+                    row["chosen_model"],
+                ),
+                row["name"],
             )
         )
         sessions = StagedSession(self.pool, fence=claim.lock)
@@ -239,7 +439,17 @@ class Runtime:
         buffered: list[str] = []
         size = 0
         async with provider as client:
-            async for event in AgentRuntime().execute(request, client, governor, sessions):
+            async for event in signed_in_events(
+                AgentRuntime().execute(request, client, governor, sessions), row["name"]
+            ):
+                if isinstance(event, ToolCallRequested) and lookups.requested(
+                    event.call_id, event.tool_name, event.arguments
+                ):
+                    continue
+                if isinstance(event, ToolCallFinished) and await lookups.finished(
+                    event.call_id, event.is_error, event.result
+                ):
+                    continue
                 if guarded and isinstance(event, (ReasoningDelta, TextDelta)):
                     if isinstance(event, TextDelta):
                         size += len(event.text)

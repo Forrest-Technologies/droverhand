@@ -16,6 +16,7 @@ from drover.agents.events import (
     ApprovalRequested,
     ReasoningDelta,
     RunFinished,
+    StepEstimated,
     TextDelta,
     ToolCallFinished,
     ToolCallRequested,
@@ -26,8 +27,11 @@ from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.data import DatabasePool, TenantWork
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
+from drover.providers.failures import ProviderFailure
 from drover.push.jobs import PushQueue
 from drover.sandboxes import SandboxBroker
+from drover.schedules.dispatch import push_outreach
+from drover.threads.handoff import append_note
 from drover.threads.service import message_view
 from drover.worker.cancellation import expire, finish_cancelled, place_trigger
 from drover.worker.delivery import place, queue_next
@@ -50,6 +54,7 @@ from drover.worker.meter import (
 )
 from drover.worker.options import LEASE_SECONDS, RunOptions
 from drover.worker.replies import selected_quote
+from drover.worker.routines import is_quiet, settle_end
 from drover.worker.stream import RunStream, Sleep
 from drover.worker.tools import Governor
 
@@ -87,6 +92,11 @@ class Step:
     # copies it for every model piece.
     parts: list[tuple[str, list[str]]] = field(default_factory=list)
     length: int = 0
+    # What the step's first model call was estimated to read, and whether it was shortened.
+    estimated: int | None = None
+    shortened: bool = False
+    # A quiet routine or planning pass publishes complete replies only (RunSession.Delta).
+    silent: bool = False
 
     def message_parts(self) -> list[dict[str, str]]:
         return [{"type": kind, "text": "".join(pieces)} for kind, pieces in self.parts]
@@ -96,8 +106,8 @@ class Step:
         return {
             "step": self.number,
             "messageId": str(self.id),
-            "estimatedInputTokens": None,
-            "shortened": False,
+            "estimatedInputTokens": self.estimated,
+            "shortened": self.shortened,
         }
 
 
@@ -235,7 +245,7 @@ class Runner:
     async def _execute(self, claim: Claim) -> None:
         step = Step()
         async with claim.begin(self.pool) as work:
-            await place(work, claim)
+            placed = await place(work, claim)
             row = await claim.lock(work)
             allowed = await work.connection.fetchval(
                 "SELECT true FROM memberships WHERE space_id=$1 AND user_id=$2",
@@ -253,6 +263,12 @@ class Runner:
             cancelled = row["cancel_requested_at"] is not None
             active = await work.connection.fetchval(
                 "SELECT status='active' FROM bots WHERE id=$1", claim.bot
+            )
+            step.silent = row["trigger"] == "initiative" or is_quiet(
+                row["trigger"],
+                await work.connection.fetchval(
+                    "SELECT origin FROM threads WHERE id=$1", claim.thread
+                ),
             )
             await append(
                 work,
@@ -279,6 +295,8 @@ class Runner:
                 "SELECT count(*) FROM run_events WHERE run_id=$1 AND type='step.started'", claim.run
             )
             await work.commit()
+        if step.number > 1:
+            claim = replace(claim, placed=placed)
         if cancelled:
             await self._finish(claim, None, "cancelled", "cancelled_by_user")
             return
@@ -311,6 +329,10 @@ class Runner:
                         await Governor(self.pool, claim, self.policy, sandbox=self.sandbox).wait(
                             event
                         )
+                    case StepEstimated(estimated_input_tokens=tokens, shortened=shortened):
+                        # step.started is written once, at the step's first words.
+                        if not step.parts:
+                            step.estimated, step.shortened = tokens, shortened
                     case ToolCallRequested() | ToolCallFinished():
                         # The governor commits these events in the transaction that handles the call.
                         continue
@@ -323,9 +345,9 @@ class Runner:
             await self._refuse(claim, step, refused)
         except RunLimit as error:
             await self._finish(claim, step, "failed", str(error))
-        except (ValueError, RuntimeError, OSError):
+        except (ValueError, RuntimeError, OSError) as error:
             # A refusal is the run's error alone: its status reason stays empty.
-            await self._refuse(claim, step, Refused(*MODEL_UNAVAILABLE))
+            await self._refuse(claim, step, _refusal(error))
 
     async def _delta(self, claim: Claim, step: Step, event: TextDelta | ReasoningDelta) -> None:
         kind = "text" if isinstance(event, TextDelta) else "reasoning"
@@ -341,7 +363,8 @@ class Runner:
         if not step.parts or step.parts[-1][0] != kind:
             step.parts.append((kind, []))
         step.parts[-1][1].append(event.text)
-        await claim.stream.delta(claim, step.id, len(step.parts) - 1, kind, event.text)
+        if not step.silent:
+            await claim.stream.delta(claim, step.id, len(step.parts) - 1, kind, event.text)
 
     async def _usage(self, claim: Claim, step: Step, event: UsageRecorded) -> None:
         async with claim.begin(self.pool) as work:
@@ -462,8 +485,16 @@ class Runner:
                 claim.run,
             ):
                 reason = "awaiting_takeover"
+            ending = await settle_end(
+                work,
+                self.policy,
+                row,
+                claim.thread,
+                status,
+                step.message_parts() if step and step.parts else None,
+            )
             if step and step.parts:
-                if status == "completed":
+                if status == "completed" and not ending.discard_reply:
                     await self._persist(work, claim, step)
                 else:
                     await append(work, claim, "step.discarded", step.data)
@@ -503,6 +534,8 @@ class Runner:
             await work.connection.execute(
                 "UPDATE threads SET last_activity_at=now() WHERE id=$1", claim.thread
             )
+            if row["parent_run_id"] and status != "waiting":
+                await append_note(work, claim.run)
             if status in {"failed", "cancelled"}:
                 await expire(work, [claim.run])
                 if not claim.root:
@@ -520,6 +553,25 @@ class Runner:
                 await queue_next(self.pool, work, claim)
             await notify(work, claim, "approval.waiting" if status == "waiting" else "run.finished")
             await work.commit()
+        push_outreach(self.push, ending.delivery)
         if self.push and not row["parent_run_id"] and row["trigger"] != "initiative":
             # The queue outlives the run, so it gets the claim without the run's stream.
             self.push.submit(replace(claim, stream=None), status)
+
+
+def _refusal(error: BaseException) -> Refused:
+    """RunExecutor: a provider failure anywhere in the chain is the run's error, in the engine's codes."""
+    seen: BaseException | None = error
+    for _ in range(8):
+        if seen is None:
+            break
+        if isinstance(seen, ProviderFailure):
+            _LOG.warning(
+                "Run failed at the model provider: %s (HTTP %s) %s",
+                seen.kind,
+                seen.status,
+                seen.reason,
+            )
+            return Refused(seen.code, seen.message)
+        seen = seen.__cause__ or seen.__context__
+    return Refused(*MODEL_UNAVAILABLE)

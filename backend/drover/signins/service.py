@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import secrets
@@ -14,12 +15,11 @@ from uuid import UUID, uuid4
 import aiohttp
 import asyncpg
 
+from drover.agents.renewing import RenewingCompatibleClient, RenewingResponsesClient
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import Policy
 from drover.providers import (
     OpenAIResponsesClient,
-    ProviderClientFactory,
-    ProviderConfig,
     ProviderError,
 )
 from drover.providers.openai_compatible import OpenAICompatibleChatClient
@@ -28,6 +28,7 @@ from drover.signins.protocols import (
     OAuthTokens,
     PollPending,
     ProtocolAttempt,
+    SignInEndedError,
     begin_protocol,
     finish_protocol,
     refresh_protocol,
@@ -478,15 +479,21 @@ async def load_signed_in_provider(
     scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
     async with scope.begin() as work:
         row = await work.connection.fetchrow(
-            """SELECT c.kind,s.id credential_id,s.secret_id
+            """SELECT c.kind,s.id credential_id,s.secret_id,s.status,s.account_label
                  FROM model_connections c
                  JOIN model_connection_credentials s ON s.model_connection_id=c.id
                 WHERE c.id=$1 AND c.auth_kind='sign_in' AND c.status='ready'
-                  AND s.audience_user_id=$2 AND s.status='active'""",
+                  AND s.audience_user_id=$2""",
             connection_id,
             user_id,
         )
-        if row is None:
+        if row is None or (row["status"] == "needs_sign_in" and row["account_label"] is None):
+            # A row kept after a sign-out holds no account label: the person is not signed in.
+            raise ProviderError("The model sign-in is unavailable.")
+        if row["status"] == "needs_sign_in":
+            # ModelCredentials.Get: the row is kept and says so, and nothing is sent again.
+            raise SignInEndedError
+        if row["status"] != "active":
             raise ProviderError("The model sign-in is unavailable.")
         if (
             row["kind"]
@@ -517,63 +524,69 @@ async def load_signed_in_provider(
         and current.expires_at <= datetime.now(UTC)
         and not current.refresh_token
     ):
-        raise ProviderError("The model sign-in has ended.")
-    if kind in ("openai_signin", "xai_signin", "copilot_signin") and (
-        current.expires_at is not None
-        and current.expires_at <= datetime.now(UTC) + timedelta(minutes=5)
-    ):
-        current, _ = await _refresh_tokens(
+        await _mark_ended(
             pool,
-            vault,
             space_id,
             user_id,
             cast("UUID", row["credential_id"]),
-            cast("OAuthSignInKind", kind),
+            cast("UUID", row["secret_id"]),
         )
-    access_token = current.access_token
+        raise SignInEndedError
+    token = RunToken(
+        pool,
+        vault,
+        space_id,
+        user_id,
+        cast("UUID", row["credential_id"]),
+        cast("UUID", row["secret_id"]),
+        kind,
+        current,
+    )
+    if kind != "anthropic_signin":
+        await token.ready()
+        current = token.tokens
     if kind == "openrouter_signin":
-        return cast(
-            "OpenAICompatibleChatClient",
-            ProviderClientFactory.create(
-                ProviderConfig(
-                    "openai_compatible",
-                    model,
-                    "https://openrouter.ai/api/v1",
-                    access_token,
-                )
-            ),
+        return RenewingCompatibleClient(
+            token,
+            SecureTransport("https://openrouter.ai/api/v1", allow_private_network=False),
+            model,
+            current.access_token,
         )
     if kind == "poe_signin":
-        return OpenAICompatibleChatClient(
+        return RenewingCompatibleClient(
+            token,
             SecureTransport("https://api.poe.com/v1", allow_private_network=False),
             model,
-            access_token,
+            current.access_token,
         )
     if kind == "copilot_signin":
-        return OpenAICompatibleChatClient(
+        return RenewingCompatibleClient(
+            token,
             SecureTransport(
                 "https://api.individual.githubcopilot.com", allow_private_network=False
             ),
             model,
-            access_token,
+            current.access_token,
             extra_headers={"User-Agent": "DroverHand"},
             close_tool_objects=True,
         )
     if kind == "xai_signin":
-        return OpenAIResponsesClient(
+        return RenewingResponsesClient(
+            token,
             SecureTransport("https://api.x.ai/v1", allow_private_network=False),
             model,
-            access_token,
+            current.access_token,
         )
     if kind == "openai_signin":
         if current.details.get("flow") == "code":
             account = current.details.get("account_id")
             if account is None:
                 raise ProviderError("The ChatGPT sign-in has no account.")
-            return OpenAIResponsesClient(
+            return RenewingResponsesClient(
+                token,
                 SecureTransport("https://chatgpt.com/backend-api", allow_private_network=False),
                 model,
-                access_token,
+                current.access_token,
                 responses_path="/codex/responses",
                 models_path="/codex/models",
                 extra_headers={
@@ -582,10 +595,11 @@ async def load_signed_in_provider(
                     "OpenAI-Beta": "responses=experimental",
                 },
             )
-        return OpenAIResponsesClient(
+        return RenewingResponsesClient(
+            token,
             SecureTransport("https://api.openai.com/v1", allow_private_network=False),
             model,
-            access_token,
+            current.access_token,
         )
     if kind == "anthropic_signin":
         settings = _runner_settings()
@@ -599,6 +613,92 @@ async def load_signed_in_provider(
             settings[1],
         )
     raise ProviderError("That model sign-in kind is not implemented.")
+
+
+# ModelCredentials.RefreshLead: an access token that runs out sooner than this is renewed first.
+REFRESH_LEAD = timedelta(minutes=5)
+# The kinds whose access token this server renews (each has a refresh protocol).
+_RENEWED = frozenset({"openai_signin", "xai_signin", "copilot_signin"})
+
+
+class RunToken:
+    """One person's sign-in for the calls of one run (ModelCredential with its SignIn handle).
+
+    ready() answers from memory while the token is far from its end: no lock, no database read.
+    Only a token within REFRESH_LEAD of its end goes to the locked renewal, which reads the row
+    again (another run may have renewed it) before it asks the provider.
+    """
+
+    def __init__(
+        self,
+        pool: DatabasePool,
+        vault: Vault,
+        space_id: UUID,
+        user_id: UUID,
+        credential_id: UUID,
+        secret_id: UUID,
+        kind: str,
+        tokens: OAuthTokens,
+    ) -> None:
+        self._pool = pool
+        self._vault = vault
+        self._space_id = space_id
+        self._user_id = user_id
+        self._credential_id = credential_id
+        self._secret_id = secret_id
+        self._kind = kind
+        self._gate = asyncio.Lock()
+        self.tokens = tokens
+
+    @property
+    def ends(self) -> bool:
+        return self.tokens.expires_at is not None
+
+    def _runs_out_soon(self) -> bool:
+        ends = self.tokens.expires_at
+        return ends is not None and ends <= datetime.now(UTC) + REFRESH_LEAD
+
+    async def ready(self) -> str:
+        """ModelCredentials.Ready: one caller renews at a time, so parallel calls share it."""
+        if self._kind not in _RENEWED or not self._runs_out_soon():
+            return self.tokens.access_token
+        async with self._gate:
+            if self._runs_out_soon():
+                self.tokens, _ = await _refresh_tokens(
+                    self._pool,
+                    self._vault,
+                    self._space_id,
+                    self._user_id,
+                    self._credential_id,
+                    cast("OAuthSignInKind", self._kind),
+                )
+        return self.tokens.access_token
+
+    async def recover(self, rejected: str) -> str | None:
+        """RenewingChatClient.Recover, with ModelCredentials.EndAfterRejection."""
+        async with self._gate:
+            if self.tokens.expires_at is None:
+                # A key the provider made has no end: its refusal is the sign-in being over.
+                await _mark_ended(
+                    self._pool, self._space_id, self._user_id, self._credential_id, self._secret_id
+                )
+                raise SignInEndedError
+            if self._kind not in _RENEWED:
+                return None
+            if self.tokens.access_token != rejected:
+                return self.tokens.access_token
+            self.tokens, _ = await _refresh_tokens(
+                self._pool,
+                self._vault,
+                self._space_id,
+                self._user_id,
+                self._credential_id,
+                cast("OAuthSignInKind", self._kind),
+                force=True,
+                rejected=rejected,
+            )
+            value = self.tokens.access_token
+            return None if value == rejected else value
 
 
 def _protocol_attempt(attempt: _Attempt) -> ProtocolAttempt:
@@ -692,6 +792,7 @@ async def _refresh_tokens(
     *,
     force: bool = False,
     not_renewed_since: datetime | None = None,
+    rejected: str | None = None,
 ) -> tuple[OAuthTokens, bool]:
     lock_key = int.from_bytes(credential_id.bytes[:8], "big", signed=True)
     async with pool.acquire() as connection:
@@ -702,10 +803,11 @@ async def _refresh_tokens(
             try:
                 await _set_tenant(connection, space_id, user_id)
                 row = await connection.fetchrow(
-                    """SELECT c.secret_id,c.renewed_at,s.ciphertext
+                    """SELECT c.secret_id,c.renewed_at,c.status,s.ciphertext
                          FROM model_connection_credentials c
                          JOIN secrets s ON s.id=c.secret_id
-                        WHERE c.id=$1 AND c.audience_user_id=$2 AND c.status='active'""",
+                        WHERE c.id=$1 AND c.audience_user_id=$2
+                          AND c.status IN ('active','needs_sign_in')""",
                     credential_id,
                     user_id,
                 )
@@ -713,6 +815,9 @@ async def _refresh_tokens(
                 await transaction.rollback()
             if row is None:
                 raise ProviderError("The model sign-in is unavailable.")
+            if row["status"] == "needs_sign_in":
+                # Another call found it over while this one waited for the lock.
+                raise SignInEndedError
             old_secret_id = cast("UUID", row["secret_id"])
             try:
                 raw = vault.open(
@@ -731,15 +836,24 @@ async def _refresh_tokens(
                 and row["renewed_at"] >= not_renewed_since
             ):
                 return current, False
+            if rejected is not None and current.access_token != rejected:
+                # RenewingChatClient.Recover: another call renewed the refused token already.
+                return current, False
             if not force and (
-                current.expires_at is None
-                or current.expires_at > datetime.now(UTC) + timedelta(minutes=5)
+                current.expires_at is None or current.expires_at > datetime.now(UTC) + REFRESH_LEAD
             ):
                 return current, False
 
             # The cross-process advisory lock stays held, but no database transaction is open
             # while the provider rotates the refresh token.
-            value = await refresh_protocol(kind, current)
+            try:
+                value = await refresh_protocol(kind, current)
+            except SignInEndedError:
+                # On the connection that holds the lock: no second pool connection is taken.
+                async with connection.transaction():
+                    await _set_tenant(connection, space_id, user_id)
+                    await connection.execute(_MARK_ENDED, credential_id, old_secret_id, user_id)
+                raise
             secret_id = uuid4()
             transaction = connection.transaction()
             await transaction.start()
@@ -784,6 +898,21 @@ async def _refresh_tokens(
             return value, True
         finally:
             await connection.execute("SELECT pg_advisory_unlock($1)", lock_key)
+
+
+_MARK_ENDED = """UPDATE model_connection_credentials SET status='needs_sign_in'
+    WHERE id=$1 AND secret_id=$2 AND audience_user_id=$3 AND status='active'"""
+
+
+async def _mark_ended(
+    pool: DatabasePool, space_id: UUID, user_id: UUID, credential_id: UUID, secret_id: UUID
+) -> None:
+    """ModelCredentials.MarkEnded: the provider said the sign-in is over. A sign-in made again
+    while the provider answered holds a new secret and is not the one that ended."""
+    scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
+    async with scope.begin() as work:
+        await work.connection.execute(_MARK_ENDED, credential_id, secret_id, user_id)
+        await work.commit()
 
 
 async def renew_model_credential(

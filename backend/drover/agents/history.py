@@ -10,9 +10,11 @@ from uuid import UUID, uuid4
 
 from agent_framework import Content, HistoryProvider, Message
 
+from drover.agents.fitting import REFERENCE_PROPERTY, RUN_PROPERTY
 from drover.agents.governance import JsonValue
 from drover.agents.sessions import SessionKey
 from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.threads.handoff import reference_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +65,29 @@ class CanonicalMessage:
     parts: Sequence[CanonicalPart]
     message_id: str | None = None
     created_at: datetime | None = None
+    # The run that wrote a stored message: an earlier run's long tool results are shortened.
+    run_id: str | None = None
+    # Reference material (a summary), never pinned as the person's own message when fitting.
+    reference: bool = False
+    # Text from outside the conversation (a referenced conversation, a handoff, a call's body, a
+    # mention's answer, or a tainted pass's outreach): the run that reads it is tainted.
+    untrusted: bool = False
+
+
+_UNTRUSTED_PARTS = frozenset({"thread_reference", "handoff", "call_body"})
+
+
+def untrusted_parts(parts: Sequence[object]) -> bool:
+    """Whether stored parts carry text from outside the conversation (PostgresChatHistoryProvider)."""
+    return any(
+        isinstance(part, dict)
+        and (
+            part.get("type") in _UNTRUSTED_PARTS
+            or part.get("type") == "tool_call"
+            and str(part.get("call_id", "")).startswith("mention-")
+        )
+        for part in parts
+    )
 
 
 class CanonicalHistory(Protocol):
@@ -122,7 +147,8 @@ class PostgresCanonicalHistory:
                 thread["summary_through_position"] or 0 if summary is not None else 0,
             )
             rows = await work.connection.fetch(
-                """SELECT m.id,m.role,m.parts::text AS parts,m.created_at
+                """SELECT m.id,m.role,m.parts::text AS parts,m.created_at,m.run_id,
+                          m.mark='initiative' AND m.tainted AS tainted_outreach
                      FROM messages AS m
                     WHERE m.thread_id=$1 AND m.position IS NOT NULL
                       AND m.position > $2
@@ -151,10 +177,18 @@ class PostgresCanonicalHistory:
             )
         messages = [
             CanonicalMessage(
-                role=cast("Literal['system', 'user', 'assistant', 'tool']", row["role"]),
+                # A handoff note is a user-role turn of quoted reference data (MessageParts.CarriesHandoff).
+                role=cast(
+                    "Literal['system', 'user', 'assistant', 'tool']",
+                    "user"
+                    if any(isinstance(p, dict) and p.get("type") == "handoff" for p in parts)
+                    else row["role"],
+                ),
                 parts=_parts(parts, visible, include_images=row["role"] != "assistant"),
                 message_id=str(row["id"]),
                 created_at=row["created_at"],
+                run_id=str(row["run_id"]) if row["run_id"] is not None else None,
+                untrusted=bool(row["tainted_outreach"]) or untrusted_parts(parts),
             )
             for row, parts in decoded
         ]
@@ -171,6 +205,7 @@ class PostgresCanonicalHistory:
                             + summary
                         )
                     ],
+                    reference=True,
                 ),
             )
         return messages
@@ -298,10 +333,16 @@ def _to_framework(message: CanonicalMessage) -> Message:
                     result={"value": part.result, "is_error": part.is_error},
                 )
             )
+    properties: dict[str, object] = {}
+    if message.run_id is not None:
+        properties[RUN_PROPERTY] = message.run_id
+    if message.reference:
+        properties[REFERENCE_PROPERTY] = True
     return Message(
         role=message.role,
         contents=contents,
         message_id=message.message_id,
+        additional_properties=properties or None,
     )
 
 
@@ -361,6 +402,8 @@ def _parts(
             )
         elif kind == "bot_mention":
             parts.append(TextPart("@" + str(value["bot_name"])))
+        elif kind == "handoff":
+            parts.append(TextPart(reference_text(value)))
         elif kind == "quote":
             parts.append(
                 TextPart(

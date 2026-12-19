@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol, cast
+from typing import Any, Protocol, cast, runtime_checkable
 
 from agent_framework import (
     Agent,
@@ -12,8 +12,11 @@ from agent_framework import (
     ChatContext,
     ChatMiddleware,
     ChatOptions,
+    ChatResponse,
     Content,
+    FunctionTool,
     Message,
+    ResponseStream,
     SupportsChatGetResponse,
 )
 
@@ -22,11 +25,13 @@ from drover.agents.events import (
     ApprovalRequested,
     ReasoningDelta,
     RunFinished,
+    StepEstimated,
     TextDelta,
     ToolCallFinished,
     ToolCallRequested,
     UsageRecorded,
 )
+from drover.agents.fitting import FitOptions, RequestShaper, ShaperProvider
 from drover.agents.governance import (
     ToolCallRequest,
     ToolCallSanitizer,
@@ -34,6 +39,7 @@ from drover.agents.governance import (
     ToolGate,
     ToolGovernor,
     build_tools,
+    encode_outcome,
 )
 from drover.agents.history import (
     CanonicalHistory,
@@ -41,6 +47,20 @@ from drover.agents.history import (
     FrameworkHistoryProvider,
     MemoryCanonicalHistory,
     to_framework_messages,
+)
+from drover.agents.lookup import (
+    FIND_NAME,
+    FIND_SCHEMA,
+    READ_DESCRIPTION,
+    READ_RESULT_NAME,
+    READ_SCHEMA,
+    USE_DESCRIPTION,
+    USE_NAME,
+    USE_SCHEMA,
+    VIA,
+    LoadResult,
+    ToolLookup,
+    read_result,
 )
 from drover.agents.sessions import SessionKey, SessionStore
 
@@ -52,7 +72,14 @@ class ApprovalResponse:
 
 
 class InferenceCheck(Protocol):
-    async def before_inference(self) -> None: ...
+    async def before_inference(self) -> Sequence[CanonicalMessage] | None: ...
+
+
+@runtime_checkable
+class JoinedMessages(Protocol):
+    """A check whose joined messages are stored once the call that read them returns."""
+
+    async def after_inference(self) -> None: ...
 
 
 class _BeforeInference(ChatMiddleware):
@@ -60,8 +87,27 @@ class _BeforeInference(ChatMiddleware):
         self.check = check
 
     async def process(self, context: ChatContext, call_next: Callable[[], Awaitable[None]]) -> None:
-        await self.check.before_inference()
+        # A check may hand the call messages that joined the run since the last one (a person
+        # steering it). They go after the request's own messages, so after any tool results, and
+        # the function loop keeps them for every later call of the run.
+        joined = await self.check.before_inference()
+        if joined:
+            if not isinstance(context.messages, list):
+                raise TypeError("The framework's request messages are not a list.")
+            context.messages.extend(to_framework_messages(joined))
         await call_next()
+        if joined and isinstance(self.check, JoinedMessages):
+            # StoreChatHistoryAsync: they are stored only when the call returns whole. A streamed
+            # call returns when its final response is read, before any tool it asked for runs.
+            stored = self.check.after_inference
+            if context.stream and isinstance(context.result, ResponseStream):
+
+                async def returned(_: ChatResponse[Any]) -> None:
+                    await stored()
+
+                context.stream_result_hooks.append(returned)
+            else:
+                await stored()
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +118,74 @@ class RunRequest:
     tools: Sequence[ToolDefinition] = ()
     approvals: Sequence[ApprovalResponse] = ()
     checks: Sequence[InferenceCheck] = ()
+    # The tools reached through tools_find and tools_use instead of being listed (see lookup.split).
+    unlisted: frozenset[str] = frozenset()
+    find_limit: int = 10
+    # How each model call's outgoing copy is shortened and fitted. None sends it as it is.
+    fit: FitOptions | None = None
+    model: str = ""
+    # Reads a stored result of this run's own tools for tool_result_read.
+    read_result: LoadResult | None = None
+    too_long: Callable[[str], Exception] | None = None
+    # What the provider raises when it says the request is too long; retried once, shorter.
+    refusals: tuple[type[BaseException], ...] = ()
+
+
+def lookup_tools(
+    request: RunRequest,
+) -> tuple[ToolLookup | None, list[FunctionTool]]:
+    """The lookup over the run's unlisted tools, and the meta tools offered beside the catalog."""
+    lookup = (
+        ToolLookup(
+            [tool for tool in request.tools if tool.name in request.unlisted],
+            [tool.name for tool in request.tools if tool.name not in request.unlisted],
+            request.find_limit,
+        )
+        if request.unlisted
+        else None
+    )
+    meta: list[FunctionTool] = []
+    if lookup is not None:
+        found = lookup
+
+        async def find(**arguments: object) -> str:
+            return encode_outcome(found.find(arguments))
+
+        async def use(**arguments: object) -> str:
+            return encode_outcome(found.use(arguments))
+
+        meta.append(_meta(FIND_NAME, lookup.find_description, FIND_SCHEMA, find))
+        meta.append(_meta(USE_NAME, USE_DESCRIPTION, USE_SCHEMA, use))
+    load = request.read_result
+    # A run with no tools has no results to read, and is offered nothing.
+    if (
+        load is not None
+        and request.fit is not None
+        and request.fit.spill_characters > 0
+        and request.tools
+    ):
+        reader = load
+
+        async def read(**arguments: object) -> str:
+            return encode_outcome(await read_result(arguments, reader))
+
+        meta.append(_meta(READ_RESULT_NAME, READ_DESCRIPTION, READ_SCHEMA, read))
+    return lookup, meta
+
+
+def _meta(
+    name: str,
+    description: str,
+    schema: object,
+    func: Callable[..., Awaitable[str]],
+) -> FunctionTool:
+    return FunctionTool(
+        name=name,
+        description=description,
+        input_model=cast("dict[str, object]", schema),
+        approval_mode="never_require",
+        func=func,
+    )
 
 
 class AgentRuntime:
@@ -93,16 +207,38 @@ class AgentRuntime:
             else to_framework_messages(request.messages)
         )
 
-        gate = ToolGate(request.run_id, request.tools, governor)
+        lookup, meta = lookup_tools(request)
+        tools = build_tools(request.tools)
+        _reject_duplicates([*(t.name for t in tools), *(t.name for t in meta)])
+        gate = ToolGate(request.run_id, request.tools, governor, meta)
+        shaper = (
+            RequestShaper(
+                request.fit or FitOptions(request.run_id, 0, 0),
+                model=request.model,
+                lookup=lookup,
+                too_long=request.too_long,
+                refusals=request.refusals,
+            )
+            if request.fit is not None or lookup is not None
+            else None
+        )
+        estimated = 0
         agent = Agent(
             client=client,
-            tools=build_tools(request.tools),
+            tools=[*tools, *meta],
             middleware=[
                 *(_BeforeInference(check) for check in request.checks),
+                # Before the sanitizer: a tools_use call becomes the real call first, so the
+                # gate prepares, and every event names, the real tool.
+                *([shaper.resolver] if shaper is not None else []),
                 ToolCallSanitizer(gate),
                 gate,
             ],
-            context_providers=[FrameworkHistoryProvider(canonical)],
+            # The shaper itself runs as provider middleware: after history is loaded for each call.
+            context_providers=[
+                FrameworkHistoryProvider(canonical),
+                *([ShaperProvider(shaper)] if shaper is not None else []),
+            ],
             require_per_service_call_history_persistence=True,
         )
         waiting: dict[str, ApprovalRequested] = {}
@@ -110,7 +246,11 @@ class AgentRuntime:
         while True:
             automatic: list[ApprovalResponse] = []
             async for update in agent.run(inputs, session=session, stream=True):
-                for event in self._translate(update, gate, pending_calls):
+                if shaper is not None:
+                    for step in shaper.estimates[estimated:]:
+                        yield StepEstimated(step.tokens, step.shortened)
+                    estimated = len(shaper.estimates)
+                for event in self._translate(update, gate, pending_calls, lookup):
                     if isinstance(event, ApprovalRequested):
                         decision = gate.prepared_decision(event.call_id)
                         if decision is not None and decision.verdict == "refuse":
@@ -175,6 +315,7 @@ class AgentRuntime:
         update: AgentResponseUpdate,
         gate: ToolGate,
         pending_calls: dict[str, Content],
+        lookup: ToolLookup | None = None,
     ) -> list[AgentEvent]:
         events: list[AgentEvent] = []
         for content in update.contents:
@@ -210,6 +351,7 @@ class AgentRuntime:
                         call_id,
                         _required(call.name, "approval function name"),
                         _json(call.arguments),
+                        via=VIA if lookup is not None and lookup.holds(call.name) else None,
                     )
                 )
             elif content.type == "usage" and content.usage_details is not None:
@@ -224,6 +366,17 @@ class AgentRuntime:
                     )
                 )
         return events
+
+
+def _reject_duplicates(names: Sequence[str]) -> None:
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            raise ValueError(
+                f"Two tools in this run are named {name}. Tool names must be unique, because the "
+                "model calls tools by name."
+            )
+        seen.add(name)
 
 
 def _pending_approvals(session: AgentSession) -> dict[str, Content]:

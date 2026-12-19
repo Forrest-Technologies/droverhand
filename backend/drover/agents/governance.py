@@ -29,6 +29,11 @@ class ToolDefinition:
     description: str
     input_schema: Mapping[str, object]
     requires_approval: bool = False
+    # A tool server's tool, as opposed to a built-in one. Past the run's direct limit only these
+    # are left out of what the model is sent, and reached through tools_find and tools_use.
+    defined_by_server: bool = False
+    # The tool connection a server's tool comes from, as tools_find names it to the model.
+    group: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,10 +79,15 @@ class ToolGate(FunctionMiddleware):
         run_id: str,
         definitions: Sequence[ToolDefinition],
         governor: ToolGovernor,
+        meta: Sequence[FunctionTool] = (),
     ) -> None:
         self._run_id = run_id
         self._definitions = {definition.name: definition for definition in definitions}
         self._governor = governor
+        # Lookup tools: they read only this run's own granted tools or its own stored results
+        # and call nothing, so they pass without a grant (ToolGate.cs, MetaFunction). Known by
+        # the function object itself, never by name.
+        self._meta = frozenset(id(tool) for tool in meta)
         self._effective_requests: dict[str, ToolCallRequest] = {}
         self._prepared: dict[str, tuple[ToolCallRequest, ToolCallDecision]] = {}
 
@@ -111,7 +121,9 @@ class ToolGate(FunctionMiddleware):
         context: FunctionInvocationContext,
         call_next: Callable[[], Awaitable[None]],
     ) -> None:
-        del call_next
+        if id(context.function) in self._meta:
+            await call_next()
+            return
         definition = self._definitions.get(context.function.name)
         call_id = context.metadata.get("call_id")
         if definition is None or not isinstance(call_id, str) or not call_id:
@@ -234,6 +246,11 @@ def _with_arguments(
         arguments=arguments,
         approved=request.approved,
     )
+
+
+def encode_outcome(outcome: ToolOutcome) -> str:
+    """A tool's outcome as the framework carries it to the model and back to the runtime."""
+    return _result(outcome)
 
 
 def _result(outcome: ToolOutcome) -> str:

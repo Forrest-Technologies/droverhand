@@ -54,8 +54,9 @@ from drover.runs.routes import run_routes
 from drover.runs.usage import usage_routes
 from drover.sandbox_secrets import sandbox_secret_routes
 from drover.sandboxes import SandboxBroker, SandboxProvider, sandbox_routes
+from drover.sandboxes.protocol import SandboxReadiness
 from drover.schedules import schedule_routes
-from drover.schema import MIGRATION_IDS
+from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 from drover.signins import signin_routes
 from drover.spaces import space_routes
 from drover.status import CHANNEL, SchedulerStatus, status_routes
@@ -196,7 +197,9 @@ def create_app(
     async def ready() -> Response:
         try:
             async with asyncio.timeout(5), pool.acquire() as connection:
-                state = await read_migration_state(connection, MIGRATION_IDS[-1])
+                state = await read_migration_state(
+                    connection, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS
+                )
                 if state.verdict is MigrationVerdict.UP_TO_DATE:
                     return PlainTextResponse("Healthy")
         except (asyncpg.PostgresError, OSError, TimeoutError):
@@ -213,6 +216,9 @@ def create_app(
             sandbox=sandbox_provider is not None,
             keys=vault is not None,
             push=push is not None,
+            sandbox_problem=(
+                sandbox_provider.problem if isinstance(sandbox_provider, SandboxReadiness) else None
+            ),
         )
     )
     app.include_router(push_routes(auth, pool, policy, push))

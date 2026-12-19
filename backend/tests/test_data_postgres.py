@@ -21,7 +21,7 @@ from drover.data import (
     require_safe_runtime_role,
     tenant_scope_is_open,
 )
-from drover.schema import MIGRATION_IDS
+from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 
 
 def _database_url(database_name: str) -> str:
@@ -105,7 +105,7 @@ async def test_role_and_migration_readiness_use_the_application_role(
     async with _application_pool(database) as pool, pool.acquire() as connection:
         role = await inspect_database_role(connection)
         require_safe_runtime_role(role)
-        state = await read_migration_state(connection, MIGRATION_IDS[-1])
+        state = await read_migration_state(connection, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS)
 
     assert role.name == APPLICATION_ROLE
     assert state.verdict is MigrationVerdict.UP_TO_DATE

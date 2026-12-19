@@ -46,6 +46,9 @@ class Claim:
     root: UUID | None = None
     # The tree's event writer while a runner executes it. Not part of the claim's identity.
     stream: "RunStream | None" = field(default=None, compare=False, repr=False)
+    # RunExecutor.Arrived: once the run has taken a step, only the messages this execution
+    # placed are new, so only they are checked on arrival. None until the first step.
+    placed: tuple[UUID, ...] | None = field(default=None, compare=False, repr=False)
 
     def scope(self, pool: DatabasePool) -> TenantScope:
         context = TenantContext(self.space, self.user)

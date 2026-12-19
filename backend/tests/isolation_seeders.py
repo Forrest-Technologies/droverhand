@@ -757,6 +757,15 @@ SEEDERS: Mapping[str, Seeder] = {
             "paused_by_person_at": now(),
         },
     ),
+    "sandbox_pointer_holds": Seeder(
+        S,
+        lambda seed: {
+            "sandbox_id": seed.parent("sandboxes"),
+            "button": "left",
+            "user_id": seed.user,
+            "session_id": uuid7(),
+        },
+    ),
     "files": Seeder(A, _stored_file),
     "file_byte_reservations": Seeder(S, lambda seed: {"id": uuid7(), "bytes": 1}),
     "pending_file_deletions": Seeder(S, _pending_file_deletion),

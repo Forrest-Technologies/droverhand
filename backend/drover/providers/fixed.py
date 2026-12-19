@@ -1,6 +1,7 @@
 """Fixed-origin OpenAI, Venice, Anthropic, and Gemini clients."""
 
 import json
+import time
 from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from typing import Any, Self, cast
@@ -21,6 +22,30 @@ from agent_framework import (
 )
 from agent_framework.observability import ChatTelemetryLayer
 
+from drover.providers.failures import (
+    AnthropicError,
+    ProviderFailure,
+    Retries,
+    Rule,
+    anthropic_failure,
+    anthropic_retry_after,
+    anthropic_rule,
+    compatible_failure,
+    compatible_retry_after,
+    compatible_rule,
+    cut_short,
+    failure_for,
+    from_limit,
+    from_malformed,
+    gemini_failure,
+    gemini_rule,
+    gemini_stream_failure,
+    read_json,
+    respond,
+    transport_failure,
+    venice_retry_after,
+    venice_rule,
+)
 from drover.providers.multimodal import InlineImage, ModelInputError, inline_image
 from drover.providers.openai_compatible import (
     ConnectionTest,
@@ -28,7 +53,8 @@ from drover.providers.openai_compatible import (
     OpenAICompatibleChatClient,
     ProviderError,
 )
-from drover.providers.transport import JsonResponse, SecureTransport
+from drover.providers.resilience import CircuitBreaker, breaker_for
+from drover.providers.transport import SecureTransport
 
 
 class FixedProviderClient(
@@ -36,13 +62,68 @@ class FixedProviderClient(
 ):
     OTEL_PROVIDER_NAME = "drover-fixed-provider"
 
-    def __init__(self, transport: SecureTransport, model: str, api_key: str) -> None:
+    # A JSON fault is a malformed answer to the Anthropic and Gemini adapters and a network fault to the rest.
+    MALFORMED_IS_REJECTED = False
+    # The named client whose circuit breaker this adapter shares, one per authority (SelectPipelineByAuthority),
+    # and the statuses that never count against it (RetryRules.CountsAgainstCircuit).
+    PIPELINE = "fixed"
+    SPARED: tuple[int, ...] = (429,)
+
+    def __init__(
+        self,
+        transport: SecureTransport,
+        model: str,
+        api_key: str,
+        *,
+        retries: Retries | None = None,
+        breaker: CircuitBreaker | None = None,
+    ) -> None:
         super().__init__()
         if not api_key:
             raise ValueError("Provider key is required.")
         self.transport = transport
         self.model = model
         self.api_key = api_key
+        self.retries = Retries() if retries is None else retries
+        self.breaker = breaker or breaker_for(self.PIPELINE, transport.url("/"), time.monotonic)
+
+    def _headers(self) -> dict[str, str]:
+        raise NotImplementedError
+
+    def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
+        raise NotImplementedError
+
+    def _rule(self) -> Rule:
+        raise NotImplementedError
+
+    def _send(self, method: str, path: str, body: object | None) -> Any:
+        return respond(
+            self.transport,
+            method,
+            path,
+            headers=self._headers(),
+            body=body,
+            describe=self._failure,
+            rule=self._rule(),
+            retries=self.retries,
+            malformed=self.MALFORMED_IS_REJECTED,
+            breaker=self.breaker,
+            spared=self.SPARED,
+        )
+
+    async def _json(self, method: str, path: str, body: object | None) -> object:
+        try:
+            async with self._send(method, path, body) as response:
+                return await read_json(response)
+        except CancelledError:
+            raise
+        except ProviderError:
+            raise
+        except _EXPECTED_FAILURES as error:
+            raise self._broken(error) from None
+
+    def _broken(self, error: BaseException) -> ProviderFailure:
+        return transport_failure(error, malformed=self.MALFORMED_IS_REJECTED)
 
     def _inner_get_response(
         self,
@@ -89,6 +170,7 @@ class FixedProviderClient(
 
 class OpenAIResponsesClient(FixedProviderClient):
     OTEL_PROVIDER_NAME = "drover-openai"
+    PIPELINE = "openai"
 
     def __init__(
         self,
@@ -99,40 +181,51 @@ class OpenAIResponsesClient(FixedProviderClient):
         responses_path: str = "/responses",
         models_path: str = "/models",
         extra_headers: Mapping[str, str] | None = None,
+        retries: Retries | None = None,
+        retry_rate_limits: bool = True,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
-        super().__init__(transport, model, api_key)
+        if breaker is None and not retry_rate_limits:
+            breaker = breaker_for("openai-plan", transport.url("/"), time.monotonic)
+        super().__init__(transport, model, api_key, retries=retries, breaker=breaker)
         self._responses_path = responses_path
         self._models_path = models_path
         self._extra_headers = dict(extra_headers or {})
+        self._retry_rate_limits = retry_rate_limits
 
     def _headers(self) -> dict[str, str]:
         return {**_bearer(self.api_key), **self._extra_headers}
 
+    def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
+        return compatible_failure(status, body, headers, compatible_retry_after(headers))
+
+    def _rule(self) -> Rule:
+        return compatible_rule(rate_limits=self._retry_rate_limits)
+
     async def _complete(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> ChatResponse[Any]:
-        response = await _json_request(
-            self.transport,
-            "POST",
-            self._responses_path,
-            self._headers(),
-            _responses_body(self.model, messages, options, stream=False),
+        answer = _object(
+            await self._json(
+                "POST",
+                self._responses_path,
+                _responses_body(self.model, messages, options, stream=False),
+            )
         )
-        _success(response)
-        return ChatResponse.from_updates([_responses_update(_object(response.body))])
+        if answer.get("status") == "failed":
+            raise failure_for(_object(answer.get("error")).get("code"))
+        return ChatResponse.from_updates([_responses_update(answer)])
 
     async def _stream(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> AsyncIterator[ChatResponseUpdate]:
         completed = False
         try:
-            async with self.transport.stream(
+            async with self._send(
                 "POST",
                 self._responses_path,
-                headers=self._headers(),
-                body=_responses_body(self.model, messages, options, stream=True),
+                _responses_body(self.model, messages, options, stream=True),
             ) as response:
-                _stream_status(response)
                 async for data in _sse(response):
                     event = _object(json.loads(data))
                     kind = event.get("type")
@@ -161,38 +254,60 @@ class OpenAIResponsesClient(FixedProviderClient):
                             contents=[] if usage is None else [usage],
                             finish_reason="stop",
                         )
-                    elif kind in ("response.failed", "error"):
-                        raise ProviderError("Provider reported that the response failed.")
+                    elif kind == "response.failed":
+                        failed = _object(event.get("response"))
+                        raise failure_for(_object(failed.get("error")).get("code"))
+                    elif kind == "error":
+                        raise failure_for(event.get("code"))
         except CancelledError:
             raise
         except ProviderError:
             raise
-        except _EXPECTED_FAILURES:
-            raise ProviderError("Provider stream could not be completed.") from None
+        except _EXPECTED_FAILURES as error:
+            raise self._broken(error) from None
         if not completed:
-            raise ProviderError("Provider stream ended before completion.")
+            raise cut_short()
 
     async def list_models(self) -> Sequence[ModelInfo]:
-        response = await _json_request(
-            self.transport, "GET", self._models_path, self._headers(), None
-        )
-        _success(response)
-        return _model_list(response.body)
+        return _model_list(await self._json("GET", self._models_path, None))
 
 
 class VeniceClient(OpenAICompatibleChatClient):
+    PIPELINE = "venice"
+
+    def _rule(self) -> Rule:
+        return venice_rule
+
+    def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
+        return compatible_failure(status, body, headers, venice_retry_after(headers))
+
+    async def _venice_json(self, path: str, headers: dict[str, str]) -> object:
+        try:
+            async with respond(
+                self._transport,
+                "GET",
+                path,
+                headers=headers,
+                body=None,
+                describe=self._failure,
+                rule=self._rule(),
+                retries=self._retries,
+                malformed=False,
+                breaker=self._breaker,
+            ) as response:
+                return await read_json(response)
+        except CancelledError:
+            raise
+        except ProviderError:
+            raise
+        except _EXPECTED_FAILURES as error:
+            raise transport_failure(error, malformed=False) from None
+
     async def list_models(self) -> Sequence[ModelInfo]:
         found: dict[str, ModelInfo] = {}
         for kind in ("text", "image"):
-            response = await _json_request(
-                self._transport,
-                "GET",
-                f"/models?type={kind}",
-                {"Accept": "application/json"},
-                None,
-            )
-            _success(response)
-            for model in _model_list(response.body):
+            answer = await self._venice_json(f"/models?type={kind}", {"Accept": "application/json"})
+            for model in _model_list(answer):
                 found[model.model_id] = model
         return list(found.values())
 
@@ -200,17 +315,10 @@ class VeniceClient(OpenAICompatibleChatClient):
         if not self._api_key:
             return ConnectionTest(False, "Paste a Venice inference key to finish setup.")
         try:
-            response = await _json_request(
-                self._transport,
-                "GET",
-                "/api_keys/rate_limits",
-                self._headers(),
-                None,
-            )
-            _success(response)
-            data = _object(response.body).get("data")
+            answer = await self._venice_json("/api_keys/rate_limits", self._headers())
+            data = _object(answer).get("data")
             if not isinstance(data, dict):
-                raise ProviderError("Provider connection answer is malformed.")
+                raise from_malformed()
             if data.get("accessPermitted") is False:
                 return ConnectionTest(
                     False,
@@ -223,6 +331,15 @@ class VeniceClient(OpenAICompatibleChatClient):
 
 class AnthropicClient(FixedProviderClient):
     OTEL_PROVIDER_NAME = "drover-anthropic"
+    MALFORMED_IS_REJECTED = True
+    PIPELINE = "anthropic"
+    SPARED = (429, 529)
+
+    def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
+        return anthropic_failure(status, AnthropicError.of(body), anthropic_retry_after(headers))
+
+    def _rule(self) -> Rule:
+        return anthropic_rule
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -233,15 +350,10 @@ class AnthropicClient(FixedProviderClient):
     async def _complete(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> ChatResponse[Any]:
-        response = await _json_request(
-            self.transport,
-            "POST",
-            "/v1/messages",
-            self._headers(),
-            _anthropic_body(self.model, messages, options, stream=False),
+        answer = await self._json(
+            "POST", "/v1/messages", _anthropic_body(self.model, messages, options, stream=False)
         )
-        _success(response)
-        return ChatResponse.from_updates([_anthropic_update(_object(response.body))])
+        return ChatResponse.from_updates([_anthropic_update(_object(answer))])
 
     async def _stream(
         self, messages: Sequence[Message], options: Mapping[str, Any]
@@ -249,13 +361,9 @@ class AnthropicClient(FixedProviderClient):
         calls: dict[int, dict[str, str]] = {}
         completed = False
         try:
-            async with self.transport.stream(
-                "POST",
-                "/v1/messages",
-                headers=self._headers(),
-                body=_anthropic_body(self.model, messages, options, stream=True),
+            async with self._send(
+                "POST", "/v1/messages", _anthropic_body(self.model, messages, options, stream=True)
             ) as response:
-                _stream_status(response)
                 async for data in _sse(response):
                     event = _object(json.loads(data))
                     kind = event.get("type")
@@ -312,15 +420,15 @@ class AnthropicClient(FixedProviderClient):
                     elif kind == "message_stop":
                         completed = True
                     elif kind == "error":
-                        raise ProviderError("Provider reported that the response failed.")
+                        raise anthropic_failure(None, AnthropicError.of(event), None)
         except CancelledError:
             raise
         except ProviderError:
             raise
-        except _EXPECTED_FAILURES:
-            raise ProviderError("Provider stream could not be completed.") from None
+        except _EXPECTED_FAILURES as error:
+            raise self._broken(error) from None
         if not completed:
-            raise ProviderError("Provider stream ended before completion.")
+            raise cut_short()
 
     async def list_models(self) -> Sequence[ModelInfo]:
         models: list[ModelInfo] = []
@@ -329,21 +437,28 @@ class AnthropicClient(FixedProviderClient):
             path = "/v1/models?limit=1000"
             if after is not None:
                 path = f"{path}&after_id={quote(after, safe='')}"
-            response = await _json_request(self.transport, "GET", path, self._headers(), None)
-            _success(response)
-            root = _object(response.body)
+            root = _object(await self._json("GET", path, None))
             models.extend(_model_list(root))
             if len(models) > 10_000:
-                raise ProviderError("Provider model list exceeds the model limit.")
+                raise from_limit("model list")
             last = root.get("last_id")
             if root.get("has_more") is not True or not isinstance(last, str) or last == after:
                 return models
             after = last
-        raise ProviderError("Provider model list has too many pages.")
+        raise from_limit("model list")
 
 
 class GeminiClient(FixedProviderClient):
     OTEL_PROVIDER_NAME = "drover-gemini"
+    MALFORMED_IS_REJECTED = True
+    PIPELINE = "gemini"
+
+    def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
+        del headers
+        return gemini_failure(status, body)
+
+    def _rule(self) -> Rule:
+        return gemini_rule
 
     def _headers(self) -> dict[str, str]:
         return {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
@@ -355,32 +470,21 @@ class GeminiClient(FixedProviderClient):
     async def _complete(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> ChatResponse[Any]:
-        response = await _json_request(
-            self.transport,
-            "POST",
-            self._path(False),
-            self._headers(),
-            _gemini_body(messages, options),
-        )
-        _success(response)
-        return ChatResponse.from_updates([_gemini_update(_object(response.body))])
+        answer = await self._json("POST", self._path(False), _gemini_body(messages, options))
+        return ChatResponse.from_updates([_gemini_update(_object(answer))])
 
     async def _stream(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> AsyncIterator[ChatResponseUpdate]:
         completed = False
         try:
-            async with self.transport.stream(
-                "POST",
-                self._path(True),
-                headers=self._headers(),
-                body=_gemini_body(messages, options),
+            async with self._send(
+                "POST", self._path(True), _gemini_body(messages, options)
             ) as response:
-                _stream_status(response)
                 async for data in _sse(response):
                     event = _object(json.loads(data))
                     if "error" in event:
-                        raise ProviderError("Provider reported that the response failed.")
+                        raise gemini_stream_failure(event.get("error"))
                     update = _gemini_update(event)
                     completed |= update.finish_reason is not None
                     yield update
@@ -388,10 +492,10 @@ class GeminiClient(FixedProviderClient):
             raise
         except ProviderError:
             raise
-        except _EXPECTED_FAILURES:
-            raise ProviderError("Provider stream could not be completed.") from None
+        except _EXPECTED_FAILURES as error:
+            raise self._broken(error) from None
         if not completed:
-            raise ProviderError("Provider stream ended before completion.")
+            raise cut_short()
 
     async def list_models(self) -> Sequence[ModelInfo]:
         models: list[ModelInfo] = []
@@ -400,12 +504,10 @@ class GeminiClient(FixedProviderClient):
             path = "/v1beta/models?pageSize=1000"
             if token is not None:
                 path = f"{path}&pageToken={quote(token, safe='')}"
-            response = await _json_request(self.transport, "GET", path, self._headers(), None)
-            _success(response)
-            root = _object(response.body)
+            root = _object(await self._json("GET", path, None))
             data = root.get("models")
             if data is not None and not isinstance(data, list):
-                raise ProviderError("Provider model list is malformed.")
+                raise from_malformed()
             if isinstance(data, list):
                 models.extend(
                     ModelInfo(item["name"].removeprefix("models/"))
@@ -413,27 +515,12 @@ class GeminiClient(FixedProviderClient):
                     if isinstance(raw, dict) and isinstance((item := _object(raw)).get("name"), str)
                 )
             if len(models) > 10_000:
-                raise ProviderError("Provider model list exceeds the model limit.")
+                raise from_limit("model list")
             next_token = root.get("nextPageToken")
             if not isinstance(next_token, str) or not next_token or next_token == token:
                 return models
             token = next_token
-        raise ProviderError("Provider model list has too many pages.")
-
-
-async def _json_request(
-    transport: SecureTransport,
-    method: str,
-    path: str,
-    headers: dict[str, str],
-    body: object | None,
-) -> JsonResponse:
-    try:
-        return await transport.request_json(method, path, headers=headers, body=body)
-    except CancelledError:
-        raise
-    except _EXPECTED_FAILURES:
-        raise ProviderError("Provider request could not be completed.") from None
+        raise from_limit("model list")
 
 
 async def _sse(response: aiohttp.ClientResponse) -> AsyncIterator[str]:
@@ -441,7 +528,7 @@ async def _sse(response: aiohttp.ClientResponse) -> AsyncIterator[str]:
     async for line in response.content:
         total += len(line)
         if len(line) > 1024 * 1024 or total > 16 * 1024 * 1024:
-            raise ProviderError("Provider stream exceeds its size limit.")
+            raise from_limit("answer")
         text = line.decode("utf-8").strip()
         if text.startswith("data:"):
             data = text[5:].strip()
@@ -788,7 +875,7 @@ def _system_text(messages: Sequence[Message]) -> str:
 def _model_list(body: object) -> Sequence[ModelInfo]:
     data = _object(body).get("data")
     if not isinstance(data, list):
-        raise ProviderError("Provider model list is malformed.")
+        raise from_malformed()
     return [
         ModelInfo(item["id"], item.get("owned_by"))
         for raw in data
@@ -881,16 +968,6 @@ def _integer(value: object) -> int:
 
 def _object(value: object) -> dict[str, Any]:
     return cast("dict[str, Any]", value) if isinstance(value, dict) else {}
-
-
-def _success(response: JsonResponse) -> None:
-    if response.status >= 400 or 300 <= response.status < 400:
-        raise ProviderError(f"Provider request failed with HTTP {response.status}.")
-
-
-def _stream_status(response: aiohttp.ClientResponse) -> None:
-    if response.status >= 400 or 300 <= response.status < 400:
-        raise ProviderError(f"Provider request failed with HTTP {response.status}.")
 
 
 _EXPECTED_FAILURES = (

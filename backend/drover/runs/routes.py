@@ -14,7 +14,9 @@ from starlette.responses import Response, StreamingResponse
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.http import Problem
-from drover.runs.contracts import RunPage, RunSummary, WaitingPage
+from drover.runs import feed
+from drover.runs.contracts import RunPage, RunSummary, UserSignal, WaitingPage
+from drover.runs.feed import Guard, RunFeeds, frame
 from drover.runs.repository import EVENT_PAGE_SIZE, Runs, parse_waiting_cursor
 from drover.runs.signals import Notifications
 from drover.spaces import require_space
@@ -24,6 +26,7 @@ _TRIGGERS = frozenset({"message", "schedule", "delegation", "initiative"})
 _CURSOR = re.compile(r"[0-9]+")
 _MAX_INT64 = 9_223_372_036_854_775_807
 _HEARTBEAT_SECONDS = 15.0
+_KEEP_ALIVE = b": keep-alive\n\n"
 
 
 def _sse(event: str, data: object, identifier: int | None = None) -> bytes:
@@ -89,6 +92,7 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
     runs = Runs(pool)
     notifications = Notifications(pool)
+    feeds = RunFeeds(runs, notifications, poll_seconds=feed.HEARTBEAT_SECONDS)
 
     async def access(request: Request, space_id: UUID) -> tuple[UUID, bool]:
         identity = await auth.require(request)
@@ -159,31 +163,58 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         if not await runs.can_watch(space_id, user_id, run_id):
             raise Problem(404, "Not Found")
 
+        guard = Guard(
+            lambda: _still_allowed(request, auth, pool, space_id),
+            interval=feed.CHECK_SECONDS,
+        )
+
         async def stream() -> AsyncIterator[bytes]:
-            last = cursor
-            async with notifications.run(run_id) as wake:
-                while not await request.is_disconnected():
-                    if not await _still_allowed(request, auth, pool, space_id):
+            async with (
+                feeds.join(space_id, user_id, run_id) as watcher,
+                notifications.sessions_ended(user_id, lambda: guard.hear(watcher.wake)),
+            ):
+                watcher.seen = cursor
+                reading = True
+                while True:
+                    if guard.heard and not await guard.check():
                         return
-                    events, ended, last_event = await runs.event_page(
-                        space_id, user_id, run_id, last
-                    )
-                    for stored in events:
-                        last = stored.seq
-                        yield _sse(
-                            stored.type,
-                            stored.model_dump(mode="json"),
-                            stored.seq,
+                    if watcher.failure is not None:
+                        raise watcher.failure
+                    if reading:
+                        # Replay, and catching up when the shared feed cannot answer for us,
+                        # read the table in pages, each in a short tenant transaction.
+                        events, ended, last_event = await runs.event_page(
+                            space_id, user_id, run_id, watcher.seen
                         )
-                    if ended and (len(events) < EVENT_PAGE_SIZE or last >= last_event):
-                        return
-                    if len(events) == EVENT_PAGE_SIZE:
+                        short = len(events) < EVENT_PAGE_SIZE
+                        if events:
+                            if not await guard.may_write():
+                                return
+                            watcher.seen = events[-1].seq
+                            yield b"".join(frame(stored) for stored in events)
+                        if ended and (short or watcher.seen >= last_event):
+                            return
+                        if not short:
+                            continue
+                        watcher.live(last_event)
+                        reading = False
+                    watcher.signal.clear()
+                    frames = watcher.take()
+                    if frames is None:
+                        reading = True
                         continue
+                    if frames:
+                        if not await guard.may_write():
+                            return
+                        yield b"".join(frames)
+                    if watcher.ended:
+                        return
                     try:
-                        await asyncio.wait_for(wake.wait(), _HEARTBEAT_SECONDS)
-                        wake.clear()
+                        await asyncio.wait_for(watcher.signal.wait(), feed.HEARTBEAT_SECONDS)
                     except TimeoutError:
-                        yield b": keep-alive\n\n"
+                        if not await guard.may_write():
+                            return
+                        yield _KEEP_ALIVE
 
         return StreamingResponse(
             stream(),
@@ -196,20 +227,53 @@ def run_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         identity = await auth.require(request)
         await require_space(pool, identity, space_id)
 
+        guard = Guard(
+            lambda: _still_allowed(request, auth, pool, space_id),
+            interval=feed.CHECK_SECONDS,
+        )
+
         async def stream() -> AsyncIterator[bytes]:
-            async with notifications.user(space_id, identity.user_id) as queue:
-                while not await request.is_disconnected():
-                    try:
-                        signal = await asyncio.wait_for(queue.get(), _HEARTBEAT_SECONDS)
-                    except TimeoutError:
+            heard = asyncio.Event()
+            getting: asyncio.Task[UserSignal] | None = None
+            async with (
+                notifications.user(space_id, identity.user_id) as queue,
+                notifications.sessions_ended(identity.user_id, lambda: guard.hear(heard.set)),
+            ):
+                try:
+                    while True:
+                        # The pending read survives a wake for an ended session, so no signal
+                        # is lost while the session is checked.
+                        getting = getting or asyncio.ensure_future(queue.get())
+                        hearing = asyncio.ensure_future(heard.wait())
+                        try:
+                            await asyncio.wait(
+                                (getting, hearing),
+                                timeout=_HEARTBEAT_SECONDS,
+                                return_when=asyncio.FIRST_COMPLETED,
+                            )
+                        finally:
+                            hearing.cancel()
+                        heard.clear()
                         signal = None
-                    # Access may have changed while the listener was idle.
-                    if not await _still_allowed(request, auth, pool, space_id):
-                        return
-                    if signal is None:
-                        yield b": keep-alive\n\n"
-                    else:
+                        if getting.done():
+                            signal = getting.result()
+                            getting = None
+                        elif not guard.heard:
+                            # Quiet for a heartbeat interval.
+                            if not await guard.may_write():
+                                return
+                            yield _KEEP_ALIVE
+                            continue
+                        if guard.heard and not await guard.check():
+                            return
+                        if signal is None:
+                            continue
+                        if not await guard.may_write():
+                            return
                         yield _sse(signal.kind, signal.model_dump(mode="json", exclude_none=True))
+                finally:
+                    if getting is not None:
+                        getting.cancel()
 
         return StreamingResponse(
             stream(),

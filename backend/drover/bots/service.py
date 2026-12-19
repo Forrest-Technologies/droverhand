@@ -42,6 +42,8 @@ from drover.sandboxes import (
     retire_live_for_owners,
     sandbox_tools,
 )
+from drover.websearch.tool import configured as web_search_configured
+from drover.websearch.tool import ensure_search_tool, search_tools
 
 _TREE_LOCK_SEED = 0x44524F5645520005
 _HANDLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?")
@@ -944,6 +946,7 @@ class Bots:
                 return None
             if self.sandbox:
                 await ensure_sandbox_tools(work, access.space_id, self.sandbox, self.policy)
+            await ensure_search_tool(work, access.space_id, web_search_configured())
             tools = await self._tool_rows(work.connection, bot_id, bot["parent_bot_id"])
             await work.commit()
         return [self._tool(row) for row in tools]
@@ -1247,6 +1250,7 @@ class Bots:
     def _tool(self, row: _ViewRecord) -> BotToolEntry:
         metadata = {item.name: item for item in builtins()}
         metadata.update({t.name: t for t in sandbox_tools(self.sandbox, self.policy)})
+        metadata.update({t.name: t for t in search_tools(web_search_configured())})
         reviewed = _json(row["reviewed_text"])
         snapshot = None
         if reviewed:

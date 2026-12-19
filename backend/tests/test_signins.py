@@ -7,10 +7,12 @@ import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import pytest
 from agent_framework import Content, Message, ResponseStream
 from aiohttp import web
 from cryptography.hazmat.primitives import hashes
@@ -18,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from drover.data import DatabasePool
 from drover.policy import DEFAULT
-from drover.providers.transport import SecureTransport
+from drover.providers.transport import JsonResponse, SecureTransport
 from drover.signins import protocols
 from drover.signins.protocols import (
     OAuthTokens,
@@ -393,3 +395,60 @@ async def test_offline_oauth_protocols_keep_provider_contracts(
     assert first_xai["grant_type"] == "urn:ietf:params:oauth:grant-type:device_code"
     assert requests["/login/oauth/access_token"]["device_code"] == "gh-device"
     assert requests["/oauth/token"]["redirect_uri"].endswith("/deviceauth/callback")
+
+
+# Ports of the refresh rules in OpenAIPlanSignIn.PostToken, XaiPlanSignIn.Refresh and
+# CopilotPlanSignIn.Failure, and of RunExecutor.CodeFor for a sign-in lost while loading.
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "body", "ended"),
+    [
+        ("openai_signin", 400, {"error": "invalid_grant"}, True),
+        ("openai_signin", 401, {"error": {"code": "refresh_token_reused"}}, True),
+        ("openai_signin", 400, {"error_code": "token_expired"}, True),
+        ("openai_signin", 400, {"error": "invalid_request"}, False),
+        ("openai_signin", 500, {"error": "invalid_grant"}, False),
+        ("xai_signin", 400, {"error": "invalid_grant"}, True),
+        ("xai_signin", 403, {"error": "refresh_token_expired"}, True),
+        ("xai_signin", 401, {"error": "unauthorized_client"}, False),
+        ("copilot_signin", 400, {"error": "bad_refresh_token"}, True),
+        ("copilot_signin", 401, {}, True),
+        ("copilot_signin", 400, {"error": "incorrect_client_credentials"}, False),
+        ("copilot_signin", 200, {"error": "bad_refresh_token"}, False),
+    ],
+)
+def test_a_refused_refresh_ends_the_sign_in_only_where_the_provider_says_so(
+    kind: protocols.SignInKind, status: int, body: dict[str, object], ended: bool
+) -> None:
+    assert protocols._refresh_ended(kind, JsonResponse(status, body)) is ended
+
+
+async def test_a_refresh_with_no_token_left_and_an_end_passed_has_ended() -> None:
+    lapsed = protocols.OAuthTokens("a", None, datetime.now(UTC) - timedelta(seconds=1))
+    with pytest.raises(protocols.SignInEndedError):
+        await protocols.refresh_protocol("poe_signin", lapsed)
+    lasting = protocols.OAuthTokens("a", None, None)
+    assert await protocols.refresh_protocol("poe_signin", lasting) is lasting
+
+
+async def test_a_lost_sign_in_is_the_runs_error_alone_with_the_other_servers_sentences() -> None:
+    from drover.worker.meter import Refused
+    from drover.worker.runtime import signed_in
+
+    async def fail(error: Exception) -> None:
+        raise error
+
+    with pytest.raises(Refused) as ended:
+        await signed_in(fail(protocols.SignInEndedError()), "ChatGPT")
+    assert (ended.value.code, ended.value.message, ended.value.status_reason) == (
+        "sign_in_ended",
+        "Your ChatGPT sign-in has ended. Sign in again.",
+        None,
+    )
+    with pytest.raises(Refused) as unreachable:
+        await signed_in(fail(protocols.SignInUnreachableError()), "ChatGPT")
+    assert (unreachable.value.code, unreachable.value.message) == (
+        "unreachable",
+        "ChatGPT could not renew your sign-in just now. Try again shortly.",
+    )

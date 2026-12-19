@@ -45,6 +45,8 @@ class ApprovalRequested:
     tool_name: str
     arguments: str
     rule: ApprovalRule | None = None
+    # "tools.use" when the model reached the tool through tools_use, as the engine's event says.
+    via: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +62,14 @@ class UsageRecorded:
     reasoning_tokens: int
 
 
+@dataclass(frozen=True, slots=True)
+class StepEstimated:
+    """What a model call was estimated to read, and whether its request was shortened to fit."""
+
+    estimated_input_tokens: int
+    shortened: bool
+
+
 type AgentEvent = (
     TextDelta
     | ReasoningDelta
@@ -67,5 +77,6 @@ type AgentEvent = (
     | ToolCallFinished
     | ApprovalRequested
     | UsageRecorded
+    | StepEstimated
     | RunFinished
 )

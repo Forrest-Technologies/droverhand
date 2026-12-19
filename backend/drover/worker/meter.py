@@ -69,6 +69,7 @@ class Meter:
         self.claim = claim
         self.policy = policy
         self.selected = selected
+        self.steering = False
 
     async def before_inference(self) -> None:
         c = self.claim
@@ -81,7 +82,10 @@ class Meter:
                   m.user_id IS NOT NULL AND t.id IS NOT NULL AS visible,
                   mc.id IS NOT DISTINCT FROM $4 AND coalesce(t.model,b.model)=$5 AS model_kept,
                   (SELECT coalesce(sum((r.usage->>'cost')::numeric),0) FROM runs r
-                    WHERE r.space_id=b.space_id AND r.root_run_id=$6) AS tree_cost
+                    WHERE r.space_id=b.space_id AND r.root_run_id=$6) AS tree_cost,
+                  EXISTS(SELECT FROM messages p WHERE p.space_id=b.space_id AND p.thread_id=$3
+                    AND p.position IS NULL AND p.shelved_at IS NULL AND p.steers
+                    AND p.author_user_id=$2 AND NOT p.withheld) AS steering
                 FROM bots b JOIN spaces s ON b.space_id=s.id
                 LEFT JOIN memberships m ON s.id=m.space_id AND m.user_id=$2
                 LEFT JOIN threads t ON t.id=$3 AND t.bot_id=b.id
@@ -158,6 +162,10 @@ class Meter:
                     used=int(tree_cost * 100),
                     cap=limits.cents,
                 )
+            # Whether the person sent a message to steer the run, picked up before this call
+            # (PostgresChatHistoryProvider.ListSteering). It rides on the read above through
+            # ix_messages_space_id_thread_id_position, where waiting messages have no position.
+            self.steering = bool(row["steering"])
             await db.execute(
                 "UPDATE runs SET usage=usage||jsonb_build_object('model_calls',$2::int) WHERE id=$1",
                 c.run,

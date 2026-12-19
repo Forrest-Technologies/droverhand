@@ -20,6 +20,7 @@ from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory, ProviderConfig
 from drover.signins import load_signed_in_provider
+from drover.threads.handoff import reference_text
 from drover.vault import Vault
 from drover.worker.ledger import Claim, roll_up_usage
 
@@ -425,8 +426,7 @@ def _lines(message: SummaryMessage) -> list[str]:
         elif kind == "bot_mention":
             said.append("@" + str(part.get("bot_name") or ""))
         elif kind == "handoff":
-            target = part.get("bot_name") or part.get("bot") or "another bot"
-            output.append(f"{speaker}: {_escape(_cut(f'[Handed the conversation to {target}.]'))}")
+            output.append(f"{speaker}: {_escape(reference_text(part))}")
         elif kind == "thread_reference":
             output.append(
                 f"{speaker}: [Referenced the conversation {_escape(_cut(str(part.get('title') or '')))}.]"

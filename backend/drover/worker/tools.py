@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
 from uuid import UUID
@@ -20,6 +20,7 @@ from drover.agents import (
 )
 from drover.agents.events import ApprovalRule
 from drover.agents.governance import ChildWaiting, JsonValue
+from drover.agents.lookup import VIA
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
 from drover.connectors import consent
@@ -43,7 +44,11 @@ from drover.sandboxes import (
     SandboxRunContext,
     sandbox_tools,
 )
+from drover.schedules.initiative import Gate, find_gate
+from drover.threads.handoff import find_note
 from drover.voice.tools import PhoneToolError
+from drover.websearch.tool import configured as web_search_configured
+from drover.websearch.tool import search_tools
 from drover.worker import delegation
 from drover.worker.conversations import conversation
 from drover.worker.crew import crew_change
@@ -75,6 +80,35 @@ ENABLED = (
     }
 )
 _CATALOG = {t.name: t for t in builtins() if t.name in ENABLED}
+_SANDBOX_MODEL_NAMES = frozenset(name.replace(".", "_") for name in ALL_SANDBOX_NAMES)
+# RunOptions.MaxToolOutputCharacters: what one call's output may add to the run's log.
+MAX_TOOL_OUTPUT_CHARACTERS = 200_000
+
+
+async def _output(work: TenantWork, c: Claim, call: UUID, result: object) -> None:
+    """tool.output for a command's stdout and stderr, at most MAX_TOOL_OUTPUT_CHARACTERS a call.
+
+    The sandbox hands its output back when the command ends, so it is written then, one event per
+    stream, just before tool.completed (RunSession.ToolOutput streams it as it comes).
+    """
+    if not isinstance(result, dict):
+        return
+    room = MAX_TOOL_OUTPUT_CHARACTERS
+    for stream in ("stdout", "stderr"):
+        text = result.get(stream)
+        if not isinstance(text, str) or not text:
+            continue
+        if room <= 0:
+            break
+        # As TakeOutput: output that reaches the limit exactly is also marked as cut.
+        shown = text[:room]
+        room -= len(shown)
+        if room == 0:
+            shown += (
+                "\n[The rest of the output is not shown here: a call shows at most "
+                f"{MAX_TOOL_OUTPUT_CHARACTERS} characters.]\n"
+            )
+        await append(work, c, "tool.output", {"toolCallId": call, "stream": stream, "text": shown})
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +117,11 @@ class Grant:
     tool: Builtin
     effect: str
     remote_name: str | None = None
+    # The tool connection's display name, as tools_find groups a server's tools.
+    connection: str | None = None
+    # A planning pass's call that runs on its grant now but would ask once the pass reads
+    # untrusted text: built as one that can be held, and cleared without a person until then.
+    later: bool = False
 
     @property
     def model_name(self) -> str:
@@ -125,15 +164,21 @@ class Governor:
         sandbox: SandboxBroker | None = None,
     ) -> None:
         self.sandbox = sandbox
-        self.catalog = _CATALOG | {
-            t.name: t for t in sandbox_tools(sandbox.provider if sandbox else None, policy)
-        }
+        self.catalog = (
+            _CATALOG
+            | {t.name: t for t in sandbox_tools(sandbox.provider if sandbox else None, policy)}
+            | {t.name: t for t in search_tools(web_search_configured())}
+        )
         self.service = service
         self.run_child = run_child
         self.scores: dict[str, tuple[str, str, tuple[Rule, ...], dict[UUID, float | None]]] = {}
         self.pool = pool
         self.claim = claim
         self.policy = policy
+        # The tool servers' tools this execution does not list: their calls come through tools_use.
+        self.unlisted: frozenset[str] = frozenset()
+        # Calls whose output went to the log as it came, so it is not written again at the end.
+        self.streamed: set[UUID] = set()
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
@@ -141,6 +186,16 @@ class Governor:
         if run["cancel_requested_at"]:
             return {}
         level = await bot_limit(work, c.bot, self.policy)
+        if run["trigger"] == "schedule" and await work.connection.fetchval(
+            "SELECT origin='daily_review' FROM threads WHERE id=$1", c.thread
+        ):
+            # RunExecutor: a daily review is given no tools (reviewsConversation).
+            return {}
+        gate = None
+        if run["trigger"] == "initiative":
+            gate = await self._gate(work, run)
+            if gate is None:
+                return {}
         rows = await work.connection.fetch(
             """SELECT t.id,t.name,t.definition_hash,g.effect,m.role,b.sandbox_policy,
             b.sandbox_settings->'desktop'='true'::jsonb as desktop,
@@ -212,7 +267,7 @@ class Governor:
                 continue
             if tool.name in SCREEN and not self.policy.enabled("AllowLocalScreen"):
                 continue
-            if tool.name == "web.fetch" and not self.policy.enabled("AllowWebTools"):
+            if tool.name.startswith("web.") and not self.policy.enabled("AllowWebTools"):
                 continue
             if tool.name.startswith("crew.") and not self.policy.enabled("AllowBotsBuildingBots"):
                 continue
@@ -220,20 +275,33 @@ class Governor:
                 continue
             if c.root and tool.name in {"conversation.reply_to", "conversation.show"}:
                 continue
+            if gate is not None and not gate.offers(tool.name, tool.sensitivity):
+                continue
             current = effect(
                 tool,
                 row["effect"],
                 level,
                 reviewed=row["reviewed"],
-                force=run["requires_call_approval"]
-                or run["tainted"]
-                or run["trigger"] == "initiative",
+                force=run["requires_call_approval"] or run["tainted"],
             )
             if tool.name in ALL_SANDBOX_NAMES and (
                 row["effect"] == "ask" or run["requires_call_approval"] or tool.holdsForAPerson
             ):
                 current = "ask"
-            grant = Grant(row["id"], tool, "ask" if ask or tool.name == "crew.change" else current)
+            later = False
+            if gate is not None:
+                current = gate.effect_for(
+                    tool.name, tool.sensitivity, current, tainted=run["tainted"], connected=False
+                )
+                if current == "deny":
+                    continue
+                later = gate.may_ask_later(tool.name, tool.sensitivity)
+            grant = Grant(
+                row["id"],
+                tool,
+                "ask" if ask or tool.name == "crew.change" else current,
+                later=later,
+            )
             grants[grant.model_name] = grant
         # The internal pilot follows the live read-screen grant, including its approval level.
         if "local_pilot" in grants:
@@ -242,16 +310,33 @@ class Governor:
             if look is None or look.effect != "allow" or pilot.effect != "allow":
                 del grants["local_pilot"]
         if self.policy.enabled("AllowToolConnections"):
-            for key, label, tool, granted in await connected(work, c):
+            for key, label, tool, granted, connection in await connected(work, c):
                 force = (
-                    run["requires_call_approval"]
-                    or (run["tainted"] or run["trigger"] == "initiative")
-                    and tool.sensitivity != "Read"
+                    run["requires_call_approval"] or run["tainted"] and tool.sensitivity != "Read"
                 )
+                current = "ask" if force or ask else granted
+                later = False
+                if gate is not None:
+                    current = gate.effect_for(
+                        tool.name, tool.sensitivity, current, tainted=run["tainted"], connected=True
+                    )
+                    if current == "deny":
+                        continue
+                    later = gate.may_ask_later(tool.name, tool.sensitivity)
                 if label in grants:
                     raise ValueError("Duplicate model tool name")
-                grants[label] = Grant(key, tool, "ask" if force or ask else granted, label)
+                grants[label] = Grant(key, tool, current, label, connection, later)
         return grants
+
+    async def _gate(self, work: TenantWork, run: asyncpg.Record) -> Gate | None:
+        """A planning pass's gate (InitiativeService.FindGate), or None when no pass may run."""
+        return await find_gate(
+            work.connection,
+            self.policy.enabled("AllowInitiative"),
+            self.claim.bot,
+            run["principal_user_id"],
+            run["thread_id"],
+        )
 
     async def prepare(self) -> tuple[list[ToolDefinition], list[ApprovalResponse]]:
         async with self.claim.begin(self.pool) as work:
@@ -269,7 +354,9 @@ class Governor:
                     g.model_name,
                     g.tool.description,
                     g.tool.inputSchema,
-                    g.effect == "ask" or consent.scope_of(g.tool.name) is not None,
+                    g.effect == "ask" or g.later or consent.scope_of(g.tool.name) is not None,
+                    defined_by_server=g.remote_name is not None,
+                    group=g.connection,
                 )
                 for g in grants.values()
             ]
@@ -323,6 +410,15 @@ class Governor:
         decision: RuleDecision | None,
     ) -> ToolCallDecision:
         verdict = self.verdict(decision)
+        if (
+            grant.later
+            and grant.effect == "allow"
+            and verdict.verdict == "run"
+            and verdict.rule is None
+            and not consent.scope_of(grant.tool.name)
+        ):
+            # Held only because it may ask later (ClearsWithoutAPerson): nothing untrusted read yet.
+            return replace(verdict, reuse_consent=True)
         if grant.remote_name or not consent.scope_of(grant.tool.name) or verdict.verdict != "run":
             return verdict
         args = dict(request.arguments if verdict.arguments is None else verdict.arguments)
@@ -352,7 +448,13 @@ class Governor:
         return ToolCallDecision("refuse", "Stopped by a rule.", {})
 
     async def _record(
-        self, work: TenantWork, grant: Grant, call: str, args: str, approval: str | None
+        self,
+        work: TenantWork,
+        grant: Grant,
+        call: str,
+        args: str,
+        approval: str | None,
+        via: str | None = None,
     ) -> asyncpg.Record:
         c = self.claim
         if (
@@ -390,7 +492,7 @@ class Governor:
                 "title": grant.tool.title,
                 "arguments": args,
                 "effect": grant.effect,
-                "via": None,
+                "via": via or (VIA if grant.model_name in self.unlisted else None),
             },
         )
         return row
@@ -418,7 +520,9 @@ class Governor:
                 event.request_id,
             ):
                 raise ValueError("Duplicate tool request")
-            row = await self._record(work, grant, event.call_id, event.arguments, event.request_id)
+            row = await self._record(
+                work, grant, event.call_id, event.arguments, event.request_id, event.via
+            )
             if event.rule:
                 await append(
                     work,
@@ -539,7 +643,8 @@ class Governor:
                 ):
                     return refused
             elif grant.effect == "allow" and (
-                not request.approved or (local and not (decision and decision.effect == "ask"))
+                not request.approved
+                or ((local or grant.later) and not (decision and decision.effect == "ask"))
             ):
                 row = await self._record(work, grant, request.call_id, args, None)
             else:
@@ -572,6 +677,10 @@ class Governor:
                     self.policy,
                     self.service.vault if self.service else None,
                     self.sandbox,
+                )
+                # Output is shown as it comes unless a rule may still change the result.
+                remote.live = not any(
+                    rule.enabled and rule.checkpoint == "after_tool" for rule in rules.rules
                 )
 
                 # The MCP bridge verifies the approval state before marking it dispatched.
@@ -609,6 +718,8 @@ class Governor:
                 await work.commit()
                 await work.close()
                 answer = await operation()
+                if remote.streamed:
+                    self.streamed.add(row["id"])
                 if isinstance(answer, PendingFile):
                     try:
                         return await self._external(
@@ -847,7 +958,7 @@ class Governor:
                         "childBotId": child.bot,
                         "outcome": child_status,
                         "summary": str(result.result)[:500],
-                        "handoffMessageId": None,
+                        "handoffMessageId": await find_note(work, child.run),
                     },
                 )
             return await self._complete(work, call, request, result)
@@ -868,6 +979,8 @@ class Governor:
                 "result": result.result,
             },
         )
+        if request.tool_name in _SANDBOX_MODEL_NAMES and call not in self.streamed:
+            await _output(work, c, call, result.result)
         encoded = json.dumps(result.result)
         await db.execute(
             """UPDATE tool_calls SET status='completed',started_at=coalesce(started_at,now()),

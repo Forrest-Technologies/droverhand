@@ -6,6 +6,7 @@ import asyncpg
 
 from drover.data import DatabasePool, TenantWork
 from drover.runs.signals import RUN_CHANNEL
+from drover.threads.handoff import append_note
 from drover.worker.delivery import queue_next
 from drover.worker.ledger import Claim, notify, roll_up_usage
 
@@ -127,6 +128,7 @@ async def finish_cancelled(
             root if item["id"] != root else None,
         )
         await roll_up_usage(work, ref)
+        await append_note(work, item["id"])
         if ref.root is None:
             await queue_next(pool, work, ref)
             await notify(work, ref, "run.finished")

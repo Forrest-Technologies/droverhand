@@ -115,7 +115,8 @@ class ImagePermissionCheck:
                    JOIN files f ON f.id=wanted.file_id AND f.message_id=wanted.message_id
                    JOIN messages m ON m.id=f.message_id AND m.thread_id=$3 AND m.role='user'
                    JOIN threads t ON t.id=m.thread_id
-                       AND m.position>coalesce(t.context_from_position,0)
+                       AND (m.position>coalesce(t.context_from_position,0)
+                            OR (m.position IS NULL AND m.steers))
                        AND m.shelved_at IS NULL AND m.deleted_at IS NULL AND NOT m.withheld
                   WHERE f.thread_id=$3 AND f.project_id IS NULL AND f.bot_id IS NULL
                     AND f.created_by_user_id IS NOT NULL AND f.created_by_bot_id IS NULL
