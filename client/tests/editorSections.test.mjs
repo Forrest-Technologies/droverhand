@@ -6,14 +6,24 @@ const summaries = Object.fromEntries(Object.keys(sections).map((key) => [key, ''
 test('the unfiltered profile exposes every section and supports finding hidden fields by name', () => {
     assert.deepEqual(findSections(' ', summaries), Object.keys(sections))
     assert.deepEqual(findSections('live calls', summaries), ['voice', 'avatar'])
+    assert.deepEqual(findSections('character', summaries), ['look', 'behavior'])
     for (const [term, key] of Object.entries({
         'Bot handle': 'profile',
         'shared instructions': 'instructions',
-        character: 'look',
+        'picture character': 'look',
         'read aloud': 'voice',
         video: 'avatar',
         connection: 'model',
         'MAX tokens': 'limits',
+        'recent messages': 'compaction',
+        'sliding window': 'compaction',
+        'percent threshold': 'compaction',
+        'note characters': 'behavior',
+        'judged checks': 'runs',
+        'model calls': 'runs',
+        'run tokens': 'runs',
+        'build limits': 'team',
+        'levels beneath': 'team',
         'suggest rules': 'behavior',
         risky: 'approvals',
         grants: 'tools',

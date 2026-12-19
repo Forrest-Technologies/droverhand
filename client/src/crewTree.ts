@@ -41,6 +41,7 @@ export type Definition = Behavior &
     ModelLimits & {
         id: string
         handle: string
+        runCeilings?: import('./botDefinition.ts').RunLimitCeilings
         locks?: import('./botDefinition.ts').DefinitionLocks
         saved?: import('./botDefinition.ts').BotDefinition
         handleChosen: boolean

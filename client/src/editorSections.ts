@@ -8,13 +8,15 @@ export const sections = {
     avatar: ['Live avatar', 'face video calls simli talking still'],
     model: ['Model', 'connection identifier provider reasoning effort built-in web search structured output screen reader vision space default'],
     limits: ['Response limits', 'temperature maximum output tokens length model defaults'],
-    behavior: ['Memory and initiative', 'personal notes requests other bots suggest rules behavior'],
+    behavior: ['Memory and initiative', "personal notes characters in one person's limits remember across conversations requests other bots suggest rules behavior"],
+    compaction: ['Compaction', 'conversation memory context summarization summarize sliding window drops oldest messages start at this many threshold percent tokens always keep the recent newest available of'],
+    runs: ['Run limits', 'model calls steps tokens handoffs delegations judged rule checks space cap'],
     approvals: ['Approvals', 'ask writes risky actions follow space policy'],
     tools: ['Tool permissions', 'grants access'],
     rules: ['Rules', 'inherited checks enable disable locked trial try sentence conditions block redact'],
     routines: ['Routines', 'schedule automation trigger pause daily review weekdays cron time zone run once'],
     sandbox: ['Sandbox', 'policy private team sharing chosen bots network allowed hosts allowlist internet idle timeout minutes desktop screen access'],
-    team: ['Team and availability', 'reports to parent pause resume duplicate copy remove delete'],
+    team: ['Team and availability', 'build limits children bots it may levels depth beneath reports to parent pause resume duplicate copy remove delete'],
 } as const
 
 export type Section = keyof typeof sections
