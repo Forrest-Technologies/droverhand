@@ -1,11 +1,20 @@
 """Generate one bounded inline image without following provider-supplied URLs."""
 
 import base64
+import json
 from urllib.parse import quote
 
 import aiohttp
 
 from drover.providers import ProviderConfig, ProviderError
+from drover.providers.failures import (
+    ProviderFailure,
+    from_limit,
+    from_malformed,
+    from_refusal,
+    from_status,
+    transport_failure,
+)
 from drover.providers.transport import SecureTransport
 
 PROVIDERS = {
@@ -19,22 +28,49 @@ _FIXED = {
     "venice": "https://api.venice.ai/api/v1",
     "gemini": "https://generativelanguage.googleapis.com",
 }
+_PNG = b"\x89PNG\r\n\x1a\n"
+# OpenAIProvider.SupportsTransparentBackground: the models whose own background can be left clear.
+_TRANSPARENT = frozenset(
+    {
+        "gpt-image-1",
+        "gpt-image-1-mini",
+        "gpt-image-1.5",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-sunburst-2026-09-08",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-flare-2026-09-08",
+    }
+)
+_NOT_ONE = "The provider did not return one picture. Try another description."
 
 
 def _inline(value: object, gemini: bool) -> str:
-    if isinstance(value, dict):
-        if gemini:
-            for candidate in value.get("candidates", []):
-                for part in candidate["content"]["parts"]:
-                    if "inlineData" in part:
-                        data = part["inlineData"]["data"]
-                        if isinstance(data, str):
-                            return data
-        else:
-            encoded = value["data"][0]["b64_json"]
-            if isinstance(encoded, str):
-                return encoded
-    raise ProviderError("The provider did not return an inline picture.")
+    """The one picture of the answer, base64 (ProtocolImageGenerator.Read, GeminiImageGenerator.Read):
+    exactly one, and for Gemini exactly one that is not a thought, in a picture format."""
+    if not isinstance(value, dict):
+        raise from_malformed()
+    if gemini:
+        candidates = value["candidates"]
+        if len(candidates) != 1:
+            raise from_refusal(_NOT_ONE)
+        images = [
+            part["inlineData"]
+            for part in candidates[0]["content"]["parts"]
+            if "inlineData" in part and part.get("thought") is not True
+        ]
+        if len(images) != 1:
+            raise from_refusal(_NOT_ONE)
+        if images[0]["mimeType"] not in ("image/png", "image/jpeg", "image/webp"):
+            raise from_malformed()
+        encoded = images[0]["data"]
+    else:
+        data = value["data"]
+        if not isinstance(data, list) or len(data) != 1:
+            raise from_malformed()
+        encoded = data[0]["b64_json"]
+    if not isinstance(encoded, str):
+        raise from_malformed()
+    return encoded
 
 
 async def generate(
@@ -85,19 +121,39 @@ async def generate(
                 body["response_format"] = "b64_json"
             else:
                 body["output_format"] = "png"
-        if transparent and kind == "openai":
+        if transparent and kind == "openai" and config.model.casefold() in _TRANSPARENT:
             body["background"] = "transparent"
+    # Base64 of the largest accepted picture, and room for the rest of the answer.
+    wire_limit = limit * 2 + 4096
     try:
-        async with SecureTransport(
-            address,
-            allow_private_network=kind == "openai_compatible" and config.allow_private_network,
-        ) as client:
-            response = await client.request_json("POST", path, headers=headers, body=body)
-        if response.status != 200:
-            raise ProviderError("Picture generation failed.")
-        result = base64.b64decode(_inline(response.body, kind == "gemini"), validate=True)
-        if not 0 < len(result) <= limit:
-            raise ProviderError("The generated picture exceeds the file limit.")
-        return result
-    except (TimeoutError, aiohttp.ClientError, KeyError, IndexError, TypeError, ValueError) as exc:
-        raise ProviderError("The picture provider returned no usable image.") from exc
+        async with (
+            SecureTransport(
+                address,
+                allow_private_network=kind == "openai_compatible" and config.allow_private_network,
+            ) as client,
+            client.stream("POST", path, headers=headers, body=body) as response,
+        ):
+            if response.status != 200:
+                raise from_status(response.status)
+            raw = bytearray()
+            async for chunk in response.content.iter_chunked(64 * 1024):
+                if len(raw) + len(chunk) > wire_limit:
+                    raise from_limit("image answer")
+                raw.extend(chunk)
+        result = base64.b64decode(_inline(json.loads(raw), kind == "gemini"), validate=True)
+    except ProviderFailure:
+        raise
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise from_malformed() from exc
+    except (TimeoutError, aiohttp.ClientError, OSError) as exc:
+        raise transport_failure(exc, malformed=False) from exc
+    if not 0 < len(result) <= limit:
+        raise from_limit("image answer")
+    jpeg = (
+        kind != "gemini"
+        and config.model.casefold().startswith("grok-")
+        and result[:3] == b"\xff\xd8\xff"
+    )
+    if kind != "gemini" and not jpeg and not result.startswith(_PNG):
+        raise from_malformed()
+    return result

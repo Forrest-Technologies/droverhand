@@ -4,8 +4,9 @@ import json
 import time
 from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
-from typing import Any, Self, cast
+from typing import Any, Literal, Self, cast
 from urllib.parse import quote
+from uuid import uuid4
 
 import aiohttp
 from agent_framework import (
@@ -37,6 +38,7 @@ from drover.providers.failures import (
     failure_for,
     from_limit,
     from_malformed,
+    from_refusal,
     gemini_failure,
     gemini_rule,
     gemini_stream_failure,
@@ -46,7 +48,7 @@ from drover.providers.failures import (
     venice_retry_after,
     venice_rule,
 )
-from drover.providers.multimodal import InlineImage, ModelInputError, inline_image
+from drover.providers.multimodal import InlineImage, ModelInputError, inline_image, inline_pdf
 from drover.providers.openai_compatible import (
     ConnectionTest,
     ModelInfo,
@@ -55,6 +57,9 @@ from drover.providers.openai_compatible import (
 )
 from drover.providers.resilience import CircuitBreaker, breaker_for
 from drover.providers.transport import SecureTransport
+
+# ResponsesRules.Plan and PlanByCode: a ChatGPT plan signed in in the browser, or by code.
+type Plan = Literal["browser", "code"]
 
 
 class FixedProviderClient(
@@ -184,6 +189,7 @@ class OpenAIResponsesClient(FixedProviderClient):
         retries: Retries | None = None,
         retry_rate_limits: bool = True,
         breaker: CircuitBreaker | None = None,
+        plan: Plan | None = None,
     ) -> None:
         if breaker is None and not retry_rate_limits:
             breaker = breaker_for("openai-plan", transport.url("/"), time.monotonic)
@@ -192,26 +198,54 @@ class OpenAIResponsesClient(FixedProviderClient):
         self._models_path = models_path
         self._extra_headers = dict(extra_headers or {})
         self._retry_rate_limits = retry_rate_limits
+        # ResponsesRules: None is a key's whole wire; a plan streams every call and is shaped as it requires.
+        self._plan = plan
+        # ResponsesChatClient.summaryRefused: once the provider refuses the reasoning summary, this client's later
+        # calls (a run's) leave it out, so the refusal is paid once per client.
+        self._summary_refused = False
 
     def _headers(self) -> dict[str, str]:
         return {**_bearer(self.api_key), **self._extra_headers}
 
     def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
-        return compatible_failure(status, body, headers, compatible_retry_after(headers))
+        failure = compatible_failure(status, body, headers, compatible_retry_after(headers))
+        if status == 400 and _names_the_summary(body):
+            return _SummaryRefused(failure)
+        return failure
 
     def _rule(self) -> Rule:
         return compatible_rule(rate_limits=self._retry_rate_limits)
 
+    def _body(
+        self, messages: Sequence[Message], options: Mapping[str, Any], *, stream: bool
+    ) -> dict[str, object]:
+        body = _responses_body(
+            self.model, messages, options, stream=stream, summary=not self._summary_refused
+        )
+        return body if self._plan is None else _plan_body(body, self._plan)
+
     async def _complete(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> ChatResponse[Any]:
-        answer = _object(
-            await self._json(
-                "POST",
-                self._responses_path,
-                _responses_body(self.model, messages, options, stream=False),
+        if self._plan is not None:
+            # ResponsesChatClient.GatherStream: a plan only streams, so a whole answer is the stream gathered.
+            return ChatResponse.from_updates(
+                [update async for update in self._stream(messages, options)]
             )
-        )
+        asked = not self._summary_refused
+        try:
+            answer = await self._json(
+                "POST", self._responses_path, self._body(messages, options, stream=False)
+            )
+        except _SummaryRefused as refused:
+            if not asked:
+                raise refused.failure from None
+            # The provider refused only the summary; the call is made once without it, and its own failure stands.
+            self._summary_refused = True
+            answer = await self._json(
+                "POST", self._responses_path, self._body(messages, options, stream=False)
+            )
+        answer = _object(answer)
         if answer.get("status") == "failed":
             raise failure_for(_object(answer.get("error")).get("code"))
         return ChatResponse.from_updates([_responses_update(answer)])
@@ -219,12 +253,24 @@ class OpenAIResponsesClient(FixedProviderClient):
     async def _stream(
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> AsyncIterator[ChatResponseUpdate]:
+        try:
+            async for update in self._stream_once(messages, options):
+                yield update
+        except _SummaryRefused as refused:
+            if self._summary_refused:
+                raise refused.failure from None
+            # Nothing was shown yet (the refusal is the answer's status), so the call is made again once without it.
+            self._summary_refused = True
+            async for update in self._stream_once(messages, options):
+                yield update
+
+    async def _stream_once(
+        self, messages: Sequence[Message], options: Mapping[str, Any]
+    ) -> AsyncIterator[ChatResponseUpdate]:
         completed = False
         try:
             async with self._send(
-                "POST",
-                self._responses_path,
-                _responses_body(self.model, messages, options, stream=True),
+                "POST", self._responses_path, self._body(messages, options, stream=True)
             ) as response:
                 async for data in _sse(response):
                     event = _object(json.loads(data))
@@ -245,6 +291,13 @@ class OpenAIResponsesClient(FixedProviderClient):
                         call = _response_call(item)
                         if call is not None:
                             yield ChatResponseUpdate(role="assistant", contents=[call])
+                        sealed = item.get("encrypted_content")
+                        if item.get("type") == "reasoning" and isinstance(sealed, str):
+                            # The summary's words came as deltas; the sealed reasoning comes whole at the item's end.
+                            yield ChatResponseUpdate(
+                                role="assistant",
+                                contents=[Content(type="text_reasoning", protected_data=sealed)],
+                            )
                     elif kind == "response.completed":
                         completed = True
                         answer = _object(event.get("response"))
@@ -269,7 +322,8 @@ class OpenAIResponsesClient(FixedProviderClient):
             raise cut_short()
 
     async def list_models(self) -> Sequence[ModelInfo]:
-        return _model_list(await self._json("GET", self._models_path, None))
+        answer = await self._json("GET", self._models_path, None)
+        return _model_list(answer) if self._plan is None else _plan_models(answer)
 
 
 class VeniceClient(OpenAICompatibleChatClient):
@@ -359,6 +413,7 @@ class AnthropicClient(FixedProviderClient):
         self, messages: Sequence[Message], options: Mapping[str, Any]
     ) -> AsyncIterator[ChatResponseUpdate]:
         calls: dict[int, dict[str, str]] = {}
+        counted: dict[str, int] = {}
         completed = False
         try:
             async with self._send(
@@ -367,7 +422,10 @@ class AnthropicClient(FixedProviderClient):
                 async for data in _sse(response):
                     event = _object(json.loads(data))
                     kind = event.get("type")
-                    if kind == "content_block_start":
+                    if kind == "message_start":
+                        # The input counts come at the start and the output at the end; each is the larger seen.
+                        _count(counted, _object(event.get("message")).get("usage"))
+                    elif kind == "content_block_start":
                         index = event.get("index")
                         block = _object(event.get("content_block"))
                         if isinstance(index, int) and block.get("type") == "tool_use":
@@ -376,6 +434,10 @@ class AnthropicClient(FixedProviderClient):
                                 "name": str(block.get("name") or ""),
                                 "arguments": "",
                             }
+                        elif block.get("type") == "redacted_thinking":
+                            redacted = _anthropic_reasoning(block)
+                            if redacted is not None:
+                                yield ChatResponseUpdate(role="assistant", contents=[redacted])
                     elif kind == "content_block_delta":
                         index = event.get("index")
                         delta = _object(event.get("delta"))
@@ -389,6 +451,18 @@ class AnthropicClient(FixedProviderClient):
                             yield ChatResponseUpdate(
                                 role="assistant",
                                 contents=[Content(type="text_reasoning", text=delta["thinking"])],
+                            )
+                        elif delta.get("type") == "signature_delta" and isinstance(
+                            delta.get("signature"), str
+                        ):
+                            # A streamed thinking block opens with an empty signature and gets its own at its end.
+                            yield ChatResponseUpdate(
+                                role="assistant",
+                                contents=[
+                                    Content(
+                                        type="text_reasoning", protected_data=delta["signature"]
+                                    )
+                                ],
                             )
                         elif (
                             isinstance(index, int)
@@ -410,7 +484,8 @@ class AnthropicClient(FixedProviderClient):
                                 ],
                             )
                     elif kind == "message_delta":
-                        usage = _anthropic_usage(event.get("usage"))
+                        _count(counted, event.get("usage"))
+                        usage = _anthropic_usage(counted) if counted else None
                         delta = _object(event.get("delta"))
                         yield ChatResponseUpdate(
                             role="assistant",
@@ -542,6 +617,7 @@ def _responses_body(
     options: Mapping[str, Any],
     *,
     stream: bool,
+    summary: bool = True,
 ) -> dict[str, object]:
     body: dict[str, object] = {
         "model": options.get("model") or model,
@@ -553,12 +629,47 @@ def _responses_body(
         body["max_output_tokens"] = options["max_tokens"]
     tools = _function_tools(options)
     if tools:
-        body["tools"] = [tool["function"] for tool in tools]
+        body["tools"] = [{"type": "function", **tool["function"]} for tool in tools]
+    form = _responses_format(options.get("response_format"))
+    if form is not None:
+        body["text"] = {"format": form}
+    if summary:
+        # ResponsesChatClient.ShapeRequest: a summary is asked for so reasoning has words; a model that does not
+        # reason ignores it. No include: with store false each reasoning item carries encrypted_content by default.
+        body["reasoning"] = {"summary": "auto"}
     return body
 
 
+def _responses_format(raw: object) -> dict[str, object] | None:
+    """The chat-completions shaped response_format as the Responses wire's text.format."""
+    form = _object(raw)
+    if form.get("type") == "json_object":
+        return {"type": "json_object"}
+    if form.get("type") != "json_schema":
+        return None
+    schema = _object(form.get("json_schema"))
+    value: dict[str, object] = {
+        "type": "json_schema",
+        "name": schema.get("name") or "response",
+        "schema": schema.get("schema") or {},
+    }
+    if isinstance(schema.get("strict"), bool):
+        value["strict"] = schema["strict"]
+    return value
+
+
 def _responses_input(message: Message) -> list[dict[str, object]]:
-    values: list[dict[str, object]] = []
+    # Reasoning goes back only as the provider sealed it, ahead of the items it led to (ResponsesChatClient
+    # .ToChatMessages): words with nothing sealed are for people, and with store false nothing matches them.
+    values: list[dict[str, object]] = [
+        {
+            "type": "reasoning",
+            "summary": [{"type": "summary_text", "text": content.text}] if content.text else [],
+            "encrypted_content": content.protected_data,
+        }
+        for content in message.contents
+        if content.type == "text_reasoning" and content.protected_data is not None
+    ]
     message_content = _responses_message_content(message)
     if message_content:
         values.append({"role": message.role, "content": message_content})
@@ -607,6 +718,11 @@ def _responses_update(body: dict[str, Any]) -> ChatResponseUpdate:
     if isinstance(output, list):
         for raw in output:
             item = _object(raw)
+            if item.get("type") == "reasoning":
+                reasoning = _response_reasoning(item)
+                if reasoning is not None:
+                    contents.append(reasoning)
+                continue
             call = _response_call(item)
             if call is not None:
                 contents.append(call)
@@ -620,6 +736,152 @@ def _responses_update(body: dict[str, Any]) -> ChatResponseUpdate:
     if usage is not None:
         contents.append(usage)
     return ChatResponseUpdate(role="assistant", contents=contents, finish_reason="stop")
+
+
+def _response_reasoning(item: dict[str, Any]) -> Content | None:
+    """A reasoning item: its summary's words, and the sealed reasoning that goes back unchanged."""
+    summary = item.get("summary")
+    words = (
+        "".join(
+            part["text"]
+            for part in summary
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+        if isinstance(summary, list)
+        else ""
+    )
+    sealed = item.get("encrypted_content")
+    if not words and not isinstance(sealed, str):
+        return None
+    return Content(
+        type="text_reasoning",
+        text=words or None,
+        protected_data=sealed if isinstance(sealed, str) else None,
+    )
+
+
+# PlanRequestShaping.refusedFields: "Unsupported fields: Omit ..." and the conversation link the plan also forbids.
+_PLAN_REFUSED = (
+    "background",
+    "conversation",
+    "max_output_tokens",
+    "max_tool_calls",
+    "metadata",
+    "moderation",
+    "multi_agent",
+    "prompt",
+    "prompt_cache_retention",
+    "safety_identifier",
+    "temperature",
+    "top_logprobs",
+    "top_p",
+    "truncation",
+    "user",
+    "previous_response_id",
+)
+# PlanRequestShaping.ToolNamespace: the namespace a browser plan's function tools are offered in.
+_PLAN_NAMESPACE = "drover"
+
+
+def _plan_body(body: dict[str, object], plan: Plan) -> dict[str, object]:
+    """PlanRequestShaping.ShapeBody: the request as a person's ChatGPT plan takes it."""
+    for field in _PLAN_REFUSED:
+        body.pop(field, None)
+    body["store"] = False
+    body["stream"] = True
+    items = body.get("input")
+    if isinstance(items, list):
+        instructions = body.get("instructions")
+        words: list[str] = [instructions] if isinstance(instructions, str) else []
+        kept: list[object] = []
+        for item in items:
+            if isinstance(item, dict) and item.get("role") == "system" and "type" not in item:
+                words.append(_plan_text(item.get("content")))
+            else:
+                kept.append(item)
+        body["input"] = kept
+        items = kept
+        joined = "\n\n".join(word for word in words if word)
+        if joined:
+            body["instructions"] = joined
+    if plan == "code":
+        body.setdefault("instructions", "")
+        body["include"] = ["reasoning.encrypted_content"]
+        return body
+    tools = body.get("tools")
+    if isinstance(tools, list):
+        functions = [tool for tool in tools if _object(tool).get("type") in ("function", "custom")]
+        if functions:
+            body["tools"] = [
+                {
+                    "type": "namespace",
+                    "name": _PLAN_NAMESPACE,
+                    "description": "The tools this bot may use.",
+                    "tools": functions,
+                },
+                *(tool for tool in tools if tool not in functions),
+            ]
+            names = {_object(tool).get("name") for tool in functions}
+            for item in items if isinstance(items, list) else []:
+                call = _object(item)
+                if call.get("type") == "function_call" and call.get("name") in names:
+                    call["namespace"] = _PLAN_NAMESPACE
+    return body
+
+
+def _plan_text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            part["text"]
+            for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+    return ""
+
+
+def _plan_models(body: object) -> Sequence[ModelInfo]:
+    """OpenAIPlanProvider.ParseModels: the entries meant for a picker, in the provider's order."""
+    models = _object(body).get("models")
+    if not isinstance(models, list):
+        raise from_malformed()
+    seen: set[str] = set()
+    listed: list[ModelInfo] = []
+    for raw in models:
+        model = _object(raw)
+        slug = model.get("slug")
+        if model.get("visibility") != "list" or not isinstance(slug, str) or not slug:
+            continue
+        if slug not in seen:
+            seen.add(slug)
+            listed.append(ModelInfo(slug))
+    return listed
+
+
+class _SummaryRefused(ProviderFailure):
+    """A 400 that names the reasoning summary (ResponsesChatClient.RefusesTheSummary): the call is made once without it."""
+
+    def __init__(self, failure: ProviderFailure) -> None:
+        super().__init__(
+            failure.kind,
+            failure.message,
+            retry_after=failure.retry_after,
+            status=failure.status,
+            reason=failure.reason,
+        )
+        self.failure = failure
+
+
+def _names_the_summary(body: object) -> bool:
+    """Only the error's param and message are read, and neither is kept."""
+    error = _object(_object(body).get("error"))
+    param = error.get("param")
+    message = error.get("message")
+    said = message.lower() if isinstance(message, str) else ""
+    return (
+        param == "reasoning.summary" or "reasoning.summary" in said or "reasoning summaries" in said
+    )
 
 
 def _response_call(item: dict[str, Any]) -> Content | None:
@@ -641,6 +903,12 @@ def _anthropic_body(
     *,
     stream: bool,
 ) -> dict[str, object]:
+    form = _object(options.get("response_format"))
+    if form.get("type") == "json_object":
+        # AnthropicChatClient.RefuseWhatTheProviderCannotTake: JSON is given only to a schema.
+        raise from_refusal(
+            "This provider answers in JSON only to a schema. Turn off the JSON-only reply for this bot."
+        )
     system = _system_text(messages)
     body: dict[str, object] = {
         "model": options.get("model") or model,
@@ -655,6 +923,10 @@ def _anthropic_body(
     }
     if system:
         body["system"] = system
+    if form.get("type") == "json_schema":
+        # The provider's schema request has no name: output_config.format with the schema alone.
+        schema = _object(form.get("json_schema")).get("schema") or {}
+        body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
     tools = _function_tools(options)
     if tools:
         body["tools"] = [
@@ -674,6 +946,28 @@ def _anthropic_message(message: Message) -> list[dict[str, object]]:
     for content in message.contents:
         if content.type == "text" and content.text:
             blocks.append({"type": "text", "text": content.text})
+        elif content.type == "text_reasoning":
+            # Every thinking block goes back as it came; reasoning with no signature (words kept in a thread's
+            # history) is left out, because the provider refuses an unsigned block.
+            if message.role == "assistant" and content.protected_data:
+                blocks.append(
+                    {"type": "redacted_thinking", "data": content.protected_data}
+                    if (content.additional_properties or {}).get(_REDACTED)
+                    else {
+                        "type": "thinking",
+                        "thinking": content.text or "",
+                        "signature": content.protected_data,
+                    }
+                )
+        elif (pdf := _provider_pdf(content)) is not None:
+            if message.role != "user":
+                raise ProviderError("Files are accepted in user messages only.")
+            blocks.append(
+                {
+                    "type": "document",
+                    "source": {"type": "base64", "media_type": "application/pdf", "data": pdf},
+                }
+            )
         elif (image := _provider_image(content)) is not None:
             if message.role != "user":
                 raise ProviderError("Inline images are accepted in user messages only.")
@@ -715,8 +1009,10 @@ def _anthropic_update(body: dict[str, Any]) -> ChatResponseUpdate:
             block = _object(raw)
             if block.get("type") == "text" and isinstance(block.get("text"), str):
                 contents.append(Content.from_text(block["text"]))
-            elif block.get("type") == "thinking" and isinstance(block.get("thinking"), str):
-                contents.append(Content(type="text_reasoning", text=block["thinking"]))
+            elif block.get("type") in ("thinking", "redacted_thinking"):
+                reasoning = _anthropic_reasoning(block)
+                if reasoning is not None:
+                    contents.append(reasoning)
             elif (
                 block.get("type") == "tool_use"
                 and isinstance(block.get("id"), str)
@@ -738,14 +1034,23 @@ def _anthropic_update(body: dict[str, Any]) -> ChatResponseUpdate:
 
 
 def _gemini_body(messages: Sequence[Message], options: Mapping[str, Any]) -> dict[str, object]:
-    body: dict[str, object] = {
-        "contents": [
-            value
-            for message in messages
-            if message.role != "system"
-            for value in _gemini_message(message)
-        ]
+    # GeminiRequest.Contents: each response names the call it answers, and turns of one role are one turn.
+    names = {
+        content.call_id: content.name
+        for message in messages
+        for content in message.contents
+        if content.type == "function_call" and content.call_id and content.name
     }
+    turns: list[dict[str, Any]] = []
+    for message in messages:
+        if message.role == "system":
+            continue
+        for value in _gemini_message(message, names):
+            if turns and turns[-1]["role"] == value["role"]:
+                turns[-1]["parts"].extend(value["parts"])
+            else:
+                turns.append(value)
+    body: dict[str, object] = {"contents": turns}
     system = _system_text(messages)
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -754,6 +1059,12 @@ def _gemini_body(messages: Sequence[Message], options: Mapping[str, Any]) -> dic
         generation["temperature"] = options["temperature"]
     if options.get("max_tokens") is not None:
         generation["maxOutputTokens"] = options["max_tokens"]
+    form = _object(options.get("response_format"))
+    if form.get("type") in ("json_object", "json_schema"):
+        generation["responseMimeType"] = "application/json"
+    if form.get("type") == "json_schema":
+        # The provider's schema request has no name.
+        generation["responseJsonSchema"] = _object(form.get("json_schema")).get("schema") or {}
     if generation:
         body["generationConfig"] = generation
     tools = _function_tools(options)
@@ -773,33 +1084,47 @@ def _gemini_body(messages: Sequence[Message], options: Mapping[str, Any]) -> dic
     return body
 
 
-def _gemini_message(message: Message) -> list[dict[str, object]]:
+# GeminiReply.MadeUpPrefix: the id made here for a call the provider gave none, never sent back.
+_MADE_UP = "gemini-call-"
+
+
+def _gemini_message(message: Message, names: Mapping[str, str]) -> list[dict[str, Any]]:
     parts: list[dict[str, object]] = []
+    # GeminiRequest.ModelParts: a thought signature goes back on the part it came before, unchanged and in order.
+    signature: str | None = None
     for content in message.contents:
+        part: dict[str, object] | None = None
+        if content.type == "text_reasoning":
+            if message.role == "assistant" and content.protected_data:
+                signature = content.protected_data
+            continue
         if content.type == "text" and content.text:
-            parts.append({"text": content.text})
+            part = {"text": content.text}
         elif (image := _provider_image(content)) is not None:
             if message.role != "user":
                 raise ProviderError("Inline images are accepted in user messages only.")
-            parts.append(
-                {
-                    "inlineData": {
-                        "mimeType": image.media_type,
-                        "data": image.encoded,
-                    }
-                }
-            )
+            part = {"inlineData": {"mimeType": image.media_type, "data": image.encoded}}
         elif content.type == "function_call":
-            parts.append({"functionCall": {"name": content.name, "args": content.arguments}})
+            call: dict[str, object] = {"name": content.name, "args": content.arguments}
+            if content.call_id and not content.call_id.startswith(_MADE_UP):
+                call["id"] = content.call_id
+            part = {"functionCall": call}
         elif content.type == "function_result":
-            parts.append(
-                {
-                    "functionResponse": {
-                        "name": content.name or "tool",
-                        "response": {"result": content.result},
-                    }
-                }
-            )
+            answer: dict[str, object] = {
+                "name": content.name or names.get(content.call_id or "", "tool"),
+                "response": content.result
+                if isinstance(content.result, dict)
+                else {"result": content.result},
+            }
+            if content.call_id and not content.call_id.startswith(_MADE_UP):
+                answer["id"] = content.call_id
+            part = {"functionResponse": answer}
+        if part is None:
+            continue
+        if signature is not None and message.role == "assistant":
+            part["thoughtSignature"] = signature
+            signature = None
+        parts.append(part)
     role = "model" if message.role == "assistant" else "user"
     return [] if not parts else [{"role": role, "parts": parts}]
 
@@ -815,20 +1140,35 @@ def _gemini_update(body: dict[str, Any]) -> ChatResponseUpdate:
         if isinstance(parts, list):
             for raw in parts:
                 part = _object(raw)
-                if isinstance(part.get("text"), str):
+                signature = part.get("thoughtSignature")
+                sealed = signature if isinstance(signature, str) and signature else None
+                text = part.get("text")
+                if part.get("thought") is True:
                     contents.append(
-                        Content(type="text_reasoning", text=part["text"])
-                        if part.get("thought") is True
-                        else Content.from_text(part["text"])
-                    )
-                call = _object(part.get("functionCall"))
-                if isinstance(call.get("name"), str):
-                    call_id = str(call.get("id") or f"gemini-{len(contents)}")
-                    contents.append(
-                        Content.from_function_call(
-                            call_id, call["name"], arguments=_arguments(call.get("args"))
+                        Content(
+                            type="text_reasoning",
+                            text=text if isinstance(text, str) else None,
+                            protected_data=sealed,
                         )
                     )
+                    continue
+                if sealed is not None:
+                    # GeminiReply.AddPart: the signature comes directly before the content of its part.
+                    contents.append(Content(type="text_reasoning", protected_data=sealed))
+                call = _object(part.get("functionCall"))
+                if isinstance(call.get("name"), str):
+                    call_id = call.get("id")
+                    contents.append(
+                        Content.from_function_call(
+                            call_id
+                            if isinstance(call_id, str) and call_id
+                            else f"{_MADE_UP}{uuid4().hex}",
+                            call["name"],
+                            arguments=_arguments(call.get("args")),
+                        )
+                    )
+                elif isinstance(text, str) and text:
+                    contents.append(Content.from_text(text))
     usage = _gemini_usage(body.get("usageMetadata"))
     if usage is not None:
         contents.append(usage)
@@ -851,6 +1191,13 @@ def _function_tools(options: Mapping[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return values
+
+
+def _provider_pdf(content: Content) -> str | None:
+    try:
+        return inline_pdf(content.type, content.uri, content.media_type)
+    except ModelInputError as failure:
+        raise ProviderError(str(failure)) from None
 
 
 def _provider_image(content: Content) -> InlineImage | None:
@@ -904,14 +1251,49 @@ def _openai_usage(raw: object) -> Content | None:
     )
 
 
+# Marks reasoning whose words the provider withheld, so it goes back as redacted_thinking.
+_REDACTED = "reasoning_not_available"
+
+
+def _anthropic_reasoning(block: dict[str, Any]) -> Content | None:
+    """A thinking block with its signature, or a redacted one with its data, to send back unchanged."""
+    if block.get("type") == "redacted_thinking":
+        data = block.get("data")
+        if not isinstance(data, str) or not data:
+            return None
+        return Content(
+            type="text_reasoning", protected_data=data, additional_properties={_REDACTED: True}
+        )
+    words = block.get("thinking")
+    signature = block.get("signature")
+    if not isinstance(words, str):
+        return None
+    return Content(
+        type="text_reasoning",
+        text=words,
+        protected_data=signature if isinstance(signature, str) and signature else None,
+    )
+
+
+def _count(counted: dict[str, int], raw: object) -> None:
+    """AnthropicChatClient.Merge: each count is the larger of what the stream has said."""
+    for name, value in _object(raw).items():
+        if isinstance(value, int) and not isinstance(value, bool):
+            counted[name] = max(value, counted.get(name, 0))
+
+
 def _anthropic_usage(raw: object) -> Content | None:
+    """Usage in DroverHand's meaning: input is every input token, cache reads and writes included, and the cache
+    reads are the cached input (AnthropicChatClient.RenameCacheWrites)."""
     if not isinstance(raw, dict):
         return None
     usage = _object(raw)
+    read = _integer(usage.get("cache_read_input_tokens"))
+    written = _integer(usage.get("cache_creation_input_tokens"))
     return Content(
         type="usage",
         usage_details={
-            "input_token_count": _integer(usage.get("input_tokens")),
+            "input_token_count": _integer(usage.get("input_tokens")) + read + written,
             "output_token_count": _integer(usage.get("output_tokens")),
             "cache_read_input_token_count": _integer(usage.get("cache_read_input_tokens")),
             "cache_creation_input_token_count": _integer(usage.get("cache_creation_input_tokens")),

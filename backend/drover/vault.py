@@ -15,6 +15,28 @@ _SHARED = UUID(int=0)
 _VERSION = b"DHV1"
 
 
+class SecretNotFound(ValueError):
+    """No secret has that id, kind and audience in the caller's space, or the caller cannot see it
+    (ISecretVault's KeyNotFoundException).
+
+    A ``ValueError``, not a ``LookupError``: callers already turn a vault ``ValueError`` into
+    their own refusal, and a ``LookupError`` is read as a missing resource (404) by the routes.
+    The message never names the secret or its value.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Secret unavailable")
+
+
+class SecretUnreadable(ValueError):
+    """A stored ciphertext that does not open for this space, secret, audience and kind: copied from
+    another row, written under a key no longer in the ring, or not yet converted
+    (ISecretVault's CryptographicException). The message never carries what was read."""
+
+    def __init__(self) -> None:
+        super().__init__("Secret unavailable or requires conversion")
+
+
 class Vault:
     def __init__(self, keys: list[bytes]) -> None:
         if not 1 <= len(keys) <= 8 or any(len(k) != 32 for k in keys):
@@ -50,7 +72,7 @@ class Vault:
                     return key.decrypt(value[4:16], value[16:], context).decode()
                 except InvalidTag:
                     continue
-        raise ValueError("Secret unavailable or requires conversion")
+        raise SecretUnreadable
 
     async def store(
         self,
@@ -77,9 +99,38 @@ class Vault:
         )
         return secret
 
+    async def replace(
+        self,
+        work: TenantWork,
+        space: UUID,
+        secret: UUID,
+        kind: str,
+        value: str,
+        *,
+        audience: UUID = _SHARED,
+    ) -> None:
+        """Seals ``value`` in place of the secret's, keeping its id (ISecretVault.Replace)."""
+        replaced = await work.connection.fetchval(
+            """UPDATE secrets SET ciphertext=$5 WHERE
+            id=$1 AND space_id=$2 AND kind=$3 AND audience_user_id=$4 RETURNING true""",
+            secret,
+            space,
+            kind,
+            audience,
+            self.seal(space, secret, audience, kind, value),
+        )
+        if replaced is None:
+            raise SecretNotFound
+
     async def reveal(
         self, work: TenantWork, space: UUID, secret: UUID, kind: str, *, audience: UUID = _SHARED
     ) -> str:
+        """The secret's value (ISecretVault.Reveal).
+
+        The caller names the kind and audience it expects: a secret id of another kind (a model key
+        handed where a tool header is read) is not found, and both are bound into the ciphertext,
+        so a row whose kind or audience was rewritten does not open.
+        """
         value = await work.connection.fetchval(
             """SELECT ciphertext FROM secrets WHERE
             id=$1 AND space_id=$2 AND kind=$3 AND audience_user_id=$4""",
@@ -89,5 +140,20 @@ class Vault:
             audience,
         )
         if value is None:
-            raise ValueError("Secret unavailable")
+            raise SecretNotFound
         return self.open(space, secret, audience, kind, value)
+
+    async def delete(
+        self, work: TenantWork, space: UUID, secret: UUID, kind: str, *, audience: UUID = _SHARED
+    ) -> None:
+        """Removes the secret (ISecretVault.Delete)."""
+        removed = await work.connection.fetchval(
+            """DELETE FROM secrets WHERE
+            id=$1 AND space_id=$2 AND kind=$3 AND audience_user_id=$4 RETURNING true""",
+            secret,
+            space,
+            kind,
+            audience,
+        )
+        if removed is None:
+            raise SecretNotFound

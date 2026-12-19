@@ -154,15 +154,13 @@ class ModelSignIns:
             attempt.kept.update(await self._earlier_details(space_id, user_id, checked_kind))
             attempt.kept.setdefault("host_id", f"urn:uuid:{uuid4()}")
         code: str | None = None
+        if not accepts_return(checked_kind, redirect_uri, server_return=_server_return(attempt_id)):
+            raise ProviderError("Use an allowed return address without a query or fragment.")
         if kind == "anthropic_signin":
             profile, address = await _runner_begin()
             attempt.kept["profile"] = profile
             attempt.address = address
         else:
-            if redirect_uri is not None and not _safe_return(
-                redirect_uri, server_return=_server_return(attempt_id)
-            ):
-                raise ProviderError("Use an allowed return address without a query or fragment.")
             step = await begin_protocol(_protocol_attempt(attempt))
             attempt.address = step.address
             attempt.wait = step.wait
@@ -603,12 +601,14 @@ async def load_signed_in_provider(
                     "originator": "drover",
                     "OpenAI-Beta": "responses=experimental",
                 },
+                plan="code",
             )
         return RenewingResponsesClient(
             token,
             SecureTransport("https://api.openai.com/v1", allow_private_network=False),
             model,
             current.access_token,
+            plan="browser",
         )
     if kind == "anthropic_signin":
         settings = _runner_settings()
@@ -1047,23 +1047,39 @@ def _runner_headers(secret: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
 
 
-def _safe_return(value: str, *, server_return: str | None) -> bool:
+# The path the device's listener serves (DesktopModelSignInListener.ReturnPath).
+_LISTENER_PATH = "/auth/callback"
+
+
+def accepts_return(kind: SignInKind, value: str | None, *, server_return: str | None) -> bool:
+    """AcceptsRedirect of each .NET sign-in. A listener is plain http on a loopback host with no
+    user, query or fragment, on any port. ChatGPT takes 127.0.0.1 at the listener's path,
+    OpenRouter and Poe any loopback host at that path, Copilot the same or no listener, Grok any
+    loopback path or no listener, and Claude (its client makes the page) any listener or none.
+    OpenRouter also takes this server's own return address, and needs one of the two."""
+    if value is None:
+        return kind in ("openai_signin", "xai_signin", "copilot_signin", "anthropic_signin")
+    if kind == "openrouter_signin" and server_return is not None and value == server_return:
+        return True
     try:
         parsed = urlsplit(value)
-        loopback = (
-            parsed.scheme == "http"
-            and parsed.hostname in ("localhost", "127.0.0.1", "::1")
-            and parsed.port is not None
-        )
-        server = server_return is not None and value == server_return
-        return (
-            (loopback or server)
-            and parsed.username is None
-            and not parsed.query
-            and not parsed.fragment
-        )
+        host = parsed.hostname
+        parsed.port  # noqa: B018 - a port that is not a number raises here
     except ValueError:
         return False
+    if (
+        parsed.scheme != "http"
+        or host not in ("localhost", "127.0.0.1", "::1")
+        or parsed.username is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        return False
+    if kind == "openai_signin":
+        return host == "127.0.0.1" and parsed.path == _LISTENER_PATH
+    if kind in ("openrouter_signin", "poe_signin", "copilot_signin"):
+        return parsed.path == _LISTENER_PATH
+    return kind in ("xai_signin", "anthropic_signin")
 
 
 def _profile(value: str) -> bool:

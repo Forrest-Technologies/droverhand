@@ -9,7 +9,7 @@ import asyncpg
 from pydantic import BaseModel, Field
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
-from drover.decisions.client import KINDS, Client, Failure, probability
+from drover.decisions.client import KINDS, Client, Failure, test_connection
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import Policy
@@ -259,22 +259,9 @@ class Decisions:
         if not snapshot:
             raise Problem(404)
         row, client = snapshot
-        failure = None
-        try:
-            answers = await client.ask(
-                {"text": "The sky on a clear day is blue."},
-                [
-                    {
-                        "type": "noul",
-                        "instructions": "Does the text say that the sky on a clear day is blue?",
-                    }
-                ],
-            )
-            if (probability(answers.get("q1")) or 0) < 0.5:
-                raise Failure("rejected")
-        except Failure as exc:
-            failure = str(exc)
-        message = "Connected." if not failure else "The decision model did not pass the test."
+        # SystemOneProvider.TestConnection: the result's own words are stored and returned.
+        result = await test_connection(client)
+        failure, message = result.failure, result.message
         async with self.scope.begin() as work:
             await self.settings(work, admin=True)
             saved = await work.connection.fetchrow(

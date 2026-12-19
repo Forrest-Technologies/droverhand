@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,10 +16,20 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from drover.git.command import GitCredential
-from drover.git.hosts import GitHostError, HostAccount, Repository, SignInPoll, SignInStep
+from drover.git.hosts import (
+    GitHostError,
+    GitHostFailure,
+    HostAccount,
+    Repository,
+    SignInPoll,
+    SignInStep,
+)
 from drover.providers.transport import guarded_connector, outbound_host
 
 _MAX_ANSWER = 1024 * 1024
+_LOGIN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38})")
+_UNREADABLE = "GitHub answered in a way this server does not read."
+_UNREACHABLE = "GitHub could not be reached just now. Try again shortly."
 _PAGE_SIZE = 100
 _MAX_PAGES = 10
 
@@ -104,7 +115,7 @@ class GitHubHost:
             or not isinstance(interval, int)
             or urlsplit(address).scheme != "https"
         ):
-            raise GitHostError("GitHub answered in a way this server does not read.")
+            raise _malformed()
         return SignInStep(
             address,
             user,
@@ -136,25 +147,27 @@ class GitHubHost:
             return SignInPoll("refused")
         token = self._text(value, "access_token")
         if not token:
-            raise GitHostError("GitHub answered in a way this server does not read.")
+            raise _malformed()
         accounts = await self._installations(token)
         return SignInPoll("done", accounts)
 
     async def list_token_accounts(self, token: str) -> tuple[HostAccount, ...]:
-        me = await self._request("GET", self._api("user"), token=token)
+        me = await self._request("GET", self._api("user"), token=token, by_token=True)
         own = self._login(me.get("login"))
         if own is None:
-            raise GitHostError("GitHub answered in a way this server does not read.")
+            raise _malformed()
         accounts: dict[str, Literal["user", "organization"]] = {own: "user"}
         try:
-            for item in await self._pages("user/orgs", token):
+            for item in await self._pages("user/orgs", token, by_token=True):
                 login = self._login(item.get("login"))
                 if login:
                     accounts[login] = "organization"
         except GitHostError as error:
-            if error.unavailable:
+            # A token that may not list organizations (a fine-grained one) still reaches the
+            # owners of the repositories it was given, read next.
+            if error.failure is not GitHostFailure.REFUSED:
                 raise
-        for item in await self._pages("user/repos", token):
+        for item in await self._pages("user/repos", token, by_token=True):
             owner = item.get("owner")
             login = self._login(owner.get("login")) if isinstance(owner, dict) else None
             if login:
@@ -167,7 +180,7 @@ class GitHubHost:
     async def list_repositories(self, account_id: str, token: str | None) -> tuple[Repository, ...]:
         if token is not None:
             login = account_id.removeprefix("token:")
-            items = await self._pages("user/repos", token)
+            items = await self._pages("user/repos", token, by_token=True)
             return self._repositories(items, login)
         credential = await self._installation_token(account_id)
         items = await self._pages("installation/repositories", credential, member="repositories")
@@ -209,7 +222,9 @@ class GitHubHost:
     ) -> GitCredential:
         self._ready()
         if not account_id.isascii() or not account_id.isdigit():
-            raise GitHostError("That account is not one this server connected.")
+            raise GitHostError(
+                "That account is not one this server connected.", failure=GitHostFailure.REFUSED
+            )
         value = await self._request(
             "POST",
             self._api(f"app/installations/{int(account_id)}/access_tokens"),
@@ -222,23 +237,26 @@ class GitHubHost:
         except ValueError:
             expires = None
         if not token or expires is None:
-            raise GitHostError("GitHub answered in a way this server does not read.")
+            raise _malformed()
         if expires.tzinfo is None:
             expires = expires.replace(tzinfo=UTC)
         return GitCredential("x-access-token", token, expires.timestamp())
 
     async def _pages(
-        self, path: str, token: str, *, member: str | None = None
+        self, path: str, token: str, *, member: str | None = None, by_token: bool = False
     ) -> list[dict[str, object]]:
         found: list[dict[str, object]] = []
         separator = "&" if "?" in path else "?"
         for page in range(1, _MAX_PAGES + 1):
             value = await self._request(
-                "GET", self._api(f"{path}{separator}per_page={_PAGE_SIZE}&page={page}"), token=token
+                "GET",
+                self._api(f"{path}{separator}per_page={_PAGE_SIZE}&page={page}"),
+                token=token,
+                by_token=by_token,
             )
             raw = value.get(member) if member else value.get("__array__")
             if not isinstance(raw, list):
-                raise GitHostError("GitHub answered in a way this server does not read.")
+                raise _malformed()
             items = [item for item in raw if isinstance(item, dict)]
             found.extend(items)
             if len(raw) < _PAGE_SIZE:
@@ -253,6 +271,7 @@ class GitHubHost:
         token: str | None = None,
         form: dict[str, str] | None = None,
         payload: dict[str, object] | None = None,
+        by_token: bool = False,
     ) -> dict[str, object]:
         headers = {
             "Accept": "application/json",
@@ -275,27 +294,22 @@ class GitHubHost:
                     method, address, data=form, json=payload, allow_redirects=False
                 ) as response,
             ):
+                failure = _status_failure(response.status, by_token)
+                if failure is not None:
+                    raise failure
                 body = await response.content.read(_MAX_ANSWER + 1)
                 if len(body) > _MAX_ANSWER:
-                    raise GitHostError("GitHub answered with too much data.")
-                if response.status >= 500:
-                    raise GitHostError(
-                        "GitHub could not be reached just now. Try again shortly.", unavailable=True
-                    )
-                if response.status >= 400:
-                    raise GitHostError("GitHub refused that request.")
+                    raise _malformed()
         except (aiohttp.ClientError, TimeoutError) as error:
-            raise GitHostError(
-                "GitHub could not be reached just now. Try again shortly.", unavailable=True
-            ) from error
+            raise GitHostError(_UNREACHABLE, failure=GitHostFailure.UNAVAILABLE) from error
         try:
             parsed = json.loads(body)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise GitHostError("GitHub answered in a way this server does not read.") from error
+            raise _malformed() from error
         if isinstance(parsed, list):
             return {"__array__": parsed}
         if not isinstance(parsed, dict):
-            raise GitHostError("GitHub answered in a way this server does not read.")
+            raise _malformed()
         return parsed
 
     def _app_jwt(self) -> str:
@@ -319,12 +333,15 @@ class GitHubHost:
                 raise TypeError("not RSA")
             signature = key.sign(signed, padding.PKCS1v15(), hashes.SHA256())
         except (TypeError, ValueError) as error:
-            raise GitHostError("This server's GitHub app private key is invalid.") from error
+            raise GitHostError(
+                "This server's GitHub app key cannot be read. Its operator sets the key again.",
+                failure=GitHostFailure.NOT_SET_UP,
+            ) from error
         return f"{signed.decode()}.{self._b64(signature)}"
 
     def _ready(self) -> None:
         if self.setup_problem:
-            raise GitHostError(self.setup_problem)
+            raise GitHostError(self.setup_problem, failure=GitHostFailure.NOT_SET_UP)
 
     def _api(self, path: str) -> str:
         return urljoin(self._settings.api_address, path)
@@ -351,16 +368,7 @@ class GitHubHost:
         if not isinstance(value, str):
             return None
         lowered = value.lower()
-        return (
-            lowered
-            if lowered
-            and len(lowered) <= 39
-            and all(
-                char.isascii() and (char.islower() or char.isdigit() or char == "-")
-                for char in lowered
-            )
-            else None
-        )
+        return lowered if _LOGIN.fullmatch(lowered) else None
 
     @staticmethod
     def _repositories(items: list[dict[str, object]], login: str | None) -> tuple[Repository, ...]:
@@ -374,3 +382,34 @@ class GitHubHost:
             ):
                 found.append(Repository(name.lower(), item.get("private") is True))
         return tuple(sorted(found, key=lambda item: item.name))
+
+
+def _malformed() -> GitHostError:
+    return GitHostError(_UNREADABLE, failure=GitHostFailure.MALFORMED)
+
+
+def _status_failure(status: int, by_token: bool) -> GitHostError | None:
+    """GitHubHost.Failure: what an answer's status means. Never carries the answer's text."""
+    if 200 <= status < 300:
+        return None
+    if status in (401, 403, 404) and by_token:
+        return GitHostError(
+            "GitHub did not accept that token. It may be wrong, expired or revoked, "
+            "or may not reach what was asked for.",
+            failure=GitHostFailure.REFUSED,
+        )
+    if status in (401, 403, 404):
+        return GitHostError(
+            "GitHub refused. The app may have been removed from this account, "
+            "or no longer reaches that repository.",
+            failure=GitHostFailure.REFUSED,
+        )
+    if status == 422:
+        return GitHostError(
+            "GitHub refused the repositories or access asked for. Check that the app reaches "
+            "each repository and has the permissions the self-hosting guide lists.",
+            failure=GitHostFailure.REFUSED,
+        )
+    if status == 429 or status >= 500:
+        return GitHostError(_UNREACHABLE, failure=GitHostFailure.UNAVAILABLE)
+    return GitHostError("GitHub refused the request.", failure=GitHostFailure.REFUSED)

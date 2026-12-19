@@ -14,6 +14,7 @@ from uuid import UUID
 import aiohttp
 
 from drover.providers import ProviderConfig
+from drover.providers.failures import Kind, from_status
 from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
 from drover.voice.call_faces import PeerFactory
 from drover.voice.protocols import (
@@ -79,9 +80,13 @@ _GROK = ("eve", "ara", "leo", "rex", "sal")
 
 
 class VoiceProviderError(RuntimeError):
-    def __init__(self, message: str, *, status: int = 502) -> None:
+    """A speech or voice provider call failed. ``failure`` is ModelProviderException.Failure: why,
+    in Drover's own terms; the message never repeats the provider's text."""
+
+    def __init__(self, message: str, *, status: int = 502, failure: Kind = "rejected") -> None:
         super().__init__(message)
         self.status = status
+        self.failure: Kind = failure
 
 
 class _Http:
@@ -127,7 +132,9 @@ class _Http:
                 body = await _bounded(response, _MAX_JSON)
                 status = response.status
         except (aiohttp.ClientError, OSError, TimeoutError) as error:
-            raise VoiceProviderError("The voice provider could not be reached.") from error
+            raise VoiceProviderError(
+                "The voice provider could not be reached.", failure="unreachable"
+            ) from error
         try:
             return status, json.loads(body)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -181,9 +188,11 @@ class OperatorSpeechProvider:
         return self._transcription is not None
 
     async def voices(self, model: str) -> tuple[VoiceOption, ...]:
-        if model != self.speech_model:
+        # OperatorSpeech.ListVoices: the server's own speech service lists its voices, or the
+        # voices known for the model where it has no list.
+        if self._speech is None or self.speech_address is None or model != self.speech_model:
             return ()
-        return (VoiceOption(self.speech_voice, self.speech_voice),)
+        return await _list_voices(self._speech, None, self.speech_address, model)
 
     async def transcribe(self, audio: bytes, media_type: str, model: str) -> str:
         if self._transcription is None or model != self.transcription_model:
@@ -193,7 +202,7 @@ class OperatorSpeechProvider:
         form.add_field("file", audio, filename="recording", content_type=media_type)
         status, value = await self._transcription.json("POST", "audio/transcriptions", data=form)
         if status >= 400:
-            raise VoiceProviderError("The transcription provider refused the recording.")
+            raise _provider_status(status)
         text = value.get("text") if isinstance(value, dict) else None
         if not isinstance(text, str) or len(text) > 1_000_000:
             raise VoiceProviderError("The transcription provider returned an invalid answer.")
@@ -213,14 +222,18 @@ class OperatorSpeechProvider:
             async with self._speech.open("POST", "audio/speech", json_body=body) as response:
                 if response.status >= 400:
                     await _bounded(response, _MAX_JSON)
-                    raise VoiceProviderError("The speech provider refused the request.")
+                    raise _provider_status(response.status)
                 async for chunk in response.content.iter_chunked(64 * 1024):
                     total += len(chunk)
                     if total > _MAX_AUDIO:
                         raise VoiceProviderError("The speech provider returned too much audio.")
                     yield chunk
+        except VoiceProviderError:
+            raise
         except (aiohttp.ClientError, OSError, TimeoutError) as error:
-            raise VoiceProviderError("The speech provider could not be reached.") from error
+            raise VoiceProviderError(
+                "The speech provider could not be reached.", failure="unreachable"
+            ) from error
 
     async def live_sample(self, model: str, voice: str | None) -> bytes:
         del model, voice
@@ -246,25 +259,7 @@ class ConnectionSpeechProvider:
         self._address = address
 
     async def voices(self, model: str) -> tuple[VoiceOption, ...]:
-        headers = _provider_headers(self._key)
-        try:
-            async with self._http.open("GET", "audio/voices", headers=headers) as response:
-                if response.status in {404, 405, 501}:
-                    await _bounded(response, _MAX_JSON)
-                    return _known_speech_voices(self._address, model)
-                body = await _bounded(response, 1024 * 1024)
-                if response.status >= 400:
-                    raise _provider_status(response.status)
-        except VoiceProviderError:
-            raise
-        except (aiohttp.ClientError, OSError, TimeoutError) as error:
-            raise VoiceProviderError("The voice provider could not be reached.") from error
-        try:
-            value = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise VoiceProviderError("The voice provider returned an invalid answer.") from error
-        listed = _read_voices(value)
-        return listed or _known_speech_voices(self._address, model)
+        return await _list_voices(self._http, self._key, self._address, model)
 
     async def transcribe(self, audio: bytes, media_type: str, model: str) -> str:
         form = aiohttp.FormData()
@@ -309,7 +304,9 @@ class ConnectionSpeechProvider:
         except VoiceProviderError:
             raise
         except (aiohttp.ClientError, OSError, TimeoutError) as error:
-            raise VoiceProviderError("The speech provider could not be reached.") from error
+            raise VoiceProviderError(
+                "The speech provider could not be reached.", failure="unreachable"
+            ) from error
 
     async def live_sample(self, model: str, voice: str | None) -> bytes:
         del model, voice
@@ -577,12 +574,37 @@ def _provider_headers(key: str | None) -> dict[str, str] | None:
     return {"Authorization": f"Bearer {key}"} if key else None
 
 
+async def _list_voices(
+    http: _Http, key: str | None, address: str, model: str
+) -> tuple[VoiceOption, ...]:
+    """ProtocolSpeech.ListVoices: the voices the server lists at ``audio/voices``; a server
+    without the list (404, 405, 501) or with an empty one gives the voices known for the model."""
+    try:
+        async with http.open("GET", "audio/voices", headers=_provider_headers(key)) as response:
+            if response.status in {404, 405, 501}:
+                await _bounded(response, _MAX_JSON)
+                return _known_speech_voices(address, model)
+            body = await _bounded(response, 1024 * 1024)
+            if response.status >= 400:
+                raise _provider_status(response.status)
+    except VoiceProviderError:
+        raise
+    except (aiohttp.ClientError, OSError, TimeoutError) as error:
+        raise VoiceProviderError(
+            "The voice provider could not be reached.", failure="unreachable"
+        ) from error
+    try:
+        value = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise VoiceProviderError("The voice provider returned an invalid answer.") from error
+    return _read_voices(value) or _known_speech_voices(address, model)
+
+
 def _provider_status(status: int) -> VoiceProviderError:
-    if status in {401, 403}:
-        return VoiceProviderError("The voice provider rejected the connection key.")
-    if status == 429:
-        return VoiceProviderError("The voice provider is limiting requests. Try again later.")
-    return VoiceProviderError("The voice provider refused the request.")
+    """ModelProviderException.FromStatus, in its words and kinds. The provider's own text is
+    never read into it."""
+    failure = from_status(status)
+    return VoiceProviderError(failure.message, failure=failure.kind)
 
 
 def _read_voices(value: object) -> tuple[VoiceOption, ...]:

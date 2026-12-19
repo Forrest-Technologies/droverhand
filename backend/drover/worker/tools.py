@@ -390,6 +390,7 @@ class Governor:
                     g.effect == "ask" or g.later or consent.scope_of(g.tool.name) is not None,
                     defined_by_server=g.remote_name is not None,
                     group=g.connection,
+                    read_only=g.tool.sensitivity == "Read",
                 )
                 for g in grants.values()
             ]

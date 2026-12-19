@@ -4,18 +4,42 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Self
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from drover.providers.transport import SecureTransport
+import aiohttp
+
+from drover.providers.transport import OutboundBlockedError, SecureTransport
 
 _PROTOCOL = "2025-11-25"
 _MAX_PAGES = 100
+_PROTOCOL_MISMATCH = frozenset({-32601, -32602})
+"""Method not found, and the invalid parameters a server answers an initialize it cannot speak
+with (the SDK's MethodNotFound and UnsupportedProtocolVersion)."""
+
+
+class McpFailure(StrEnum):
+    """Why a tool server could not be used (src/Drover.Domain/Tools/IToolSource.cs
+    ToolSourceFailure)."""
+
+    UNREACHABLE = "unreachable"
+    TIMED_OUT = "timed_out"
+    UNAUTHORIZED = "unauthorized"
+    PROTOCOL_NOT_SUPPORTED = "protocol_not_supported"
+    BLOCKED = "blocked"
+    SERVER_ERROR = "server_error"
+    TOO_LARGE = "too_large"
 
 
 class McpError(RuntimeError):
-    pass
+    """A tool server could not be used. The message is plain words for a person and never repeats
+    what the server or the library said, nor a credential."""
+
+    def __init__(self, message: str, failure: McpFailure = McpFailure.SERVER_ERROR) -> None:
+        super().__init__(message)
+        self.failure = failure
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +50,8 @@ class McpEndpoint:
     allow_private_network: bool = False
     max_response_bytes: int = 8 * 1024 * 1024
     max_tools: int = 500
+    timeout_seconds: float = 120
+    """How long one request may take (RunOptions.ToolCallTimeout, two minutes)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +73,7 @@ class McpClient:
             origin,
             allow_private_network=endpoint.allow_private_network,
             max_json_bytes=endpoint.max_response_bytes,
+            timeout_seconds=endpoint.timeout_seconds,
         )
         self._request_id = 0
         self._session_id: str | None = None
@@ -103,7 +130,12 @@ class McpClient:
         if payload.get("id") != identifier:
             raise McpError("The tool server returned a mismatched response.")
         if "error" in payload:
-            raise McpError("The tool server refused the request.")
+            if method == "initialize" and _code(payload["error"]) in _PROTOCOL_MISMATCH:
+                raise McpError(
+                    "The tool server does not speak a protocol version this connection allows.",
+                    McpFailure.PROTOCOL_NOT_SUPPORTED,
+                )
+            raise McpError("The tool server reported an error for this request.")
         result = payload.get("result")
         if not isinstance(result, dict):
             raise McpError("The tool server returned an invalid response.")
@@ -131,7 +163,7 @@ class McpClient:
                 if response.status == 202 and notification:
                     return {}
                 if response.status < 200 or response.status >= 300:
-                    raise McpError("The tool server did not accept the request.")
+                    raise _status_failure(response.status)
                 session = response.headers.get("mcp-session-id")
                 if session is not None:
                     if not session.isascii() or len(session) > 1024:
@@ -141,14 +173,17 @@ class McpClient:
                 async for chunk in response.content.iter_chunked(64 * 1024):
                     raw.extend(chunk)
                     if len(raw) > self._endpoint.max_response_bytes:
-                        raise McpError("The tool server response was too large.")
+                        raise McpError(
+                            "The tool server's answer was larger than this server accepts.",
+                            McpFailure.TOO_LARGE,
+                        )
                 if notification and not raw:
                     return {}
                 return _decode_response(bytes(raw), response.headers.get("content-type", ""))
         except McpError:
             raise
         except Exception as failure:
-            raise McpError("The tool server could not be reached safely.") from failure
+            raise _transport_failure(failure) from failure
 
     async def aclose(self) -> None:
         await self._transport.aclose()
@@ -158,6 +193,42 @@ class McpClient:
 
     async def __aexit__(self, *_: object) -> None:
         await self.aclose()
+
+
+def _code(error: object) -> object:
+    return error.get("code") if isinstance(error, dict) else None
+
+
+def _status_failure(status: int) -> McpError:
+    """Failures.Translate for an answer's status. Never repeats the server's text."""
+    if status in (401, 403):
+        return McpError(
+            "The tool server refused the credential. Check the connection's sign-in or header.",
+            McpFailure.UNAUTHORIZED,
+        )
+    return McpError(
+        f"The tool server answered with an error (HTTP {status}).", McpFailure.SERVER_ERROR
+    )
+
+
+def _transport_failure(failure: BaseException) -> McpError:
+    """Failures.Translate for a request that got no answer. The message is this server's own."""
+    found: list[BaseException] = []
+    current: BaseException | None = failure
+    while current is not None and len(found) < 8:
+        found.append(current)
+        current = getattr(current, "os_error", None) or current.__cause__ or current.__context__
+    blocked = next((item for item in found if isinstance(item, OutboundBlockedError)), None)
+    if blocked is not None:
+        # The transport's own sentence about this server's address policy.
+        return McpError(str(blocked), McpFailure.BLOCKED)
+    if any(isinstance(item, TimeoutError) for item in found):
+        return McpError("The tool server did not answer in time.", McpFailure.TIMED_OUT)
+    if any(isinstance(item, (aiohttp.ClientConnectionError, OSError)) for item in found):
+        return McpError("The tool server could not be reached.", McpFailure.UNREACHABLE)
+    if any(isinstance(item, aiohttp.ClientPayloadError) for item in found):
+        return McpError("The tool server returned malformed data.", McpFailure.SERVER_ERROR)
+    return McpError("The tool server could not be used.", McpFailure.UNREACHABLE)
 
 
 def _decode_response(raw: bytes, content_type: str) -> dict[str, Any]:

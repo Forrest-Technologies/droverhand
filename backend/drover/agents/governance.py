@@ -1,5 +1,6 @@
 """Tool definitions and the mandatory execution gate."""
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -34,6 +35,9 @@ class ToolDefinition:
     defined_by_server: bool = False
     # The tool connection a server's tool comes from, as tools_find names it to the model.
     group: str | None = None
+    # A tool that only reads (ToolSensitivity.Read). Any other tool waits for the calls before it
+    # that may write, so writes run in the order the model asked for them (ToolGate.cs).
+    read_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +118,7 @@ class ToolGate(FunctionMiddleware):
         self._meta = frozenset(id(tool) for tool in meta)
         self._effective_requests: dict[str, ToolCallRequest] = {}
         self._prepared: dict[str, tuple[ToolCallRequest, ToolCallDecision]] = {}
+        self._writes: list[asyncio.Future[None]] = []
 
     def effective_request(self, call_id: str) -> ToolCallRequest | None:
         return self._effective_requests.get(call_id)
@@ -157,6 +162,30 @@ class ToolGate(FunctionMiddleware):
         self._effective_requests[call_id] = request
 
     async def process(
+        self,
+        context: FunctionInvocationContext,
+        call_next: Callable[[], Awaitable[None]],
+    ) -> None:
+        definition = self._definitions.get(context.function.name)
+        if definition is not None and definition.read_only:
+            await self._gate(context, call_next)
+            return
+        # The framework runs a batch's calls at once. A call that can change something waits
+        # for every earlier such call of the run to finish, so writes happen in the order the
+        # model asked for them; reads never wait (ToolGate.cs, WaitForEarlierCalls). The ticket
+        # is taken before the first await, so calls queue in the order the batch started them.
+        earlier = tuple(self._writes)
+        mine = asyncio.get_running_loop().create_future()
+        self._writes.append(mine)
+        try:
+            if earlier:
+                await asyncio.wait(earlier)
+            await self._gate(context, call_next)
+        finally:
+            mine.set_result(None)
+            self._writes.remove(mine)
+
+    async def _gate(
         self,
         context: FunctionInvocationContext,
         call_next: Callable[[], Awaitable[None]],

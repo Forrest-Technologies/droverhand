@@ -634,14 +634,31 @@ async def _form(
     headers: dict[str, str] | None = None,
 ) -> JsonResponse:
     try:
-        async with SecureTransport(
-            origin,
-            allow_private_network=ORIGINS.allow_private_network,
-            max_json_bytes=64 * 1024,
-        ) as transport:
-            return await transport.request_form_json("POST", path, headers=headers, form=form)
+        async with (
+            SecureTransport(
+                origin,
+                allow_private_network=ORIGINS.allow_private_network,
+                max_json_bytes=64 * 1024,
+            ) as transport,
+            transport.stream_form("POST", path, headers=headers, form=form) as response,
+        ):
+            return JsonResponse(response.status, await _json_or_none(response))
     except (aiohttp.ClientError, OSError, ValueError):
         raise ProviderError("The provider sign-in service is unavailable.") from None
+
+
+async def _json_or_none(response: aiohttp.ClientResponse) -> object:
+    """The answer's JSON, or None for an empty or non-JSON body, so a bare refusal keeps its status
+    (CopilotPlanSignIn.Failure ends a sign-in on a 401 or 403 whatever the body says)."""
+    raw = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        raw.extend(chunk)
+        if len(raw) > 64 * 1024:
+            raise ValueError("Provider response exceeds its JSON size limit.")
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
 
 
 async def _openai_identity(
