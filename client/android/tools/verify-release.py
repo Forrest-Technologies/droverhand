@@ -286,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version-name")
     parser.add_argument("--require-unsigned", action="store_true")
     parser.add_argument("--require-signed", action="store_true")
+    parser.add_argument("--require-push", action="store_true")
     parser.add_argument("--build-config", type=Path)
     parser.add_argument("--app-build", type=Path)
     parser.add_argument("--sbom", type=Path)
@@ -302,11 +303,16 @@ def main(argv: list[str] | None = None) -> int:
         inspect_sbom(args.sbom, report["versionName"], report["versionCode"])
         report["sbom"] = "true"
     build_config = args.build_config
+    if args.require_push and build_config is None and args.app_build is None:
+        fail("--require-push needs --build-config or --app-build.")
     if build_config is None and args.app_build is not None:
         build_config = find_release_build_config(args.app_build)
     if build_config is not None:
         inspect_build_config(build_config)
-        report["pushConfigured"] = str(inspect_push_build_config(build_config)).lower()
+        push_configured = inspect_push_build_config(build_config)
+        if args.require_push and not push_configured:
+            fail("The release BuildConfig does not carry a push configuration.")
+        report["pushConfigured"] = str(push_configured).lower()
         report["liveTransport"] = "true"
         report["metro"] = "false"
         report["fixture"] = "false"

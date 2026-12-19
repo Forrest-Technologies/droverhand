@@ -44,6 +44,7 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run check
 python3 android/tools/test-packaging.py
 python3 android/tools/test-push-config.py
+python3 android/tools/test-play-internal.py
 python3 android/tools/test-notices.py
 ```
 
@@ -76,6 +77,41 @@ Expo push is opt-in and applies to the release build type only. Supply all five 
 | `DROVER_ANDROID_PUSH_FIREBASE_SENDER_ID` | `firebaseSenderId` |
 
 A partial or malformed set fails the build. With none, the build is unchanged and push reports unavailable. The rules, formats, and the `FirebaseApp` setup are in [Push/README.md](Push/README.md). No `google-services.json` is used.
+
+## Push-enabled internal test build
+
+One script builds the signed, push-enabled release bundle for `ai.droverhand.client`: `client/android/tools/build-signed-aab.sh`. The Play internal testing workflow and a local builder run this same script, so the Gradle task (`:app:bundleRelease`), the push configuration check and the upload certificate check cannot drift. It stops at a verified signed bundle. Uploading to Play is CI only.
+
+The script fails closed. It refuses to run unless all five push values are present and well formed, the upload keystore opens with the given password, and the keystore certificate SHA-256 equals the expected one. After Gradle it checks that the bundle is a signed release for `ai.droverhand.client`, carries the push values and the requested version, and that its signature certificate SHA-256 matches again. No value is printed.
+
+### Run it in CI
+
+Run the `android-play-internal` workflow by hand (Actions, `android-play-internal`, Run workflow), or with `gh workflow run android-play-internal.yml --ref <branch>`. It never runs on a pull request, push or tag. It runs on a GitHub-hosted runner in the `android-play-internal` environment and needs:
+
+| Kind | Name | Used for |
+| --- | --- | --- |
+| Secret | `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`, `ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD` | Upload key (PKCS12, alias `droverhand-play-upload`, key password equal to the store password) |
+| Secret | `DROVER_ANDROID_PUSH_EXPO_PROJECT_ID`, `DROVER_ANDROID_PUSH_FIREBASE_APP_ID`, `DROVER_ANDROID_PUSH_FIREBASE_API_KEY`, `DROVER_ANDROID_PUSH_FIREBASE_PROJECT_ID`, `DROVER_ANDROID_PUSH_FIREBASE_SENDER_ID` | Release push configuration, all five |
+| Variable | `ANDROID_PLAY_UPLOAD_CERT_SHA256` | Expected upload certificate fingerprint |
+| Variable | `ANDROID_PLAY_WIF_PROVIDER`, `ANDROID_PLAY_SERVICE_ACCOUNT` | Workload Identity Federation. There is no JSON key |
+
+The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. The version name is `0.1.0-internal.<code>`. Raise the offset if Play already holds a higher code. Choose `release_status` `draft` while Play Console has never published the app; `completed` rolls out to internal testers. The upload fails, with its Play edit discarded, if the internal track already has an equal or higher version code. Restrict the environment's deployment branches in repository settings, because anyone who can run the workflow from a branch can read the environment's secrets.
+
+### Build it locally
+
+Requirements are those under Prerequisites, plus Python 3.9 or newer and `keytool` and `jarsigner` from the JDK. On Windows, run it from Git Bash with `JAVA_HOME` set. Inputs come only from environment variables or two gitignored files. Copy the examples and fill them in:
+
+```sh
+cd client/android
+cp push.properties.example push.properties                  # the five DROVER_ANDROID_PUSH_* values
+cp play-signing.properties.example play-signing.properties  # upload keystore, password, alias, certificate SHA-256
+npm ci --prefix .. --ignore-scripts --no-audit --no-fund
+DROVER_ANDROID_VERSION_CODE=42 tools/build-signed-aab.sh
+```
+
+Environment variables win over the files. The signing names are `ANDROID_PLAY_UPLOAD_KEYSTORE_FILE` (a path; CI passes `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64` instead), `ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS` (default `droverhand-play-upload`) and `ANDROID_PLAY_UPLOAD_CERT_SHA256`. `DROVER_ANDROID_VERSION_CODE` is required; `DROVER_ANDROID_VERSION_NAME` is optional. The result is `app/build/outputs/bundle/release/app-release.aab`. Never commit `push.properties`, `play-signing.properties` or a keystore. Only the `.example` files are tracked, and the build rejects their placeholders.
+
+The script does not run the distribution preflight, which stays closed while `notices/pending-reviews.json` lists a review, and it does not run `verifyAndroidDependencyLicenses`.
 
 ## Private Google Play internal testing
 

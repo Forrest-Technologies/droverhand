@@ -1,0 +1,317 @@
+"""Offline tests for the Play internal build entry point, the upload client and the workflow rules."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from contextlib import redirect_stderr
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+ANDROID = TOOLS.parent
+REPO = ANDROID.parent.parent
+WORKFLOW = REPO / ".github" / "workflows" / "android-play-internal.yml"
+SCRIPT = TOOLS / "build-signed-aab.sh"
+
+PUSH_NAMES = [
+    "DROVER_ANDROID_PUSH_EXPO_PROJECT_ID",
+    "DROVER_ANDROID_PUSH_FIREBASE_APP_ID",
+    "DROVER_ANDROID_PUSH_FIREBASE_API_KEY",
+    "DROVER_ANDROID_PUSH_FIREBASE_PROJECT_ID",
+    "DROVER_ANDROID_PUSH_FIREBASE_SENDER_ID",
+]
+SIGNING_NAMES = [
+    "ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64",
+    "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD",
+    "ANDROID_PLAY_UPLOAD_CERT_SHA256",
+]
+
+
+def load(name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, TOOLS / filename)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+upload = load("play_internal_upload", "play_internal_upload.py")
+push = load("android_push_config", "android_push_config.py")
+
+
+class FakePlay:
+    """Records calls and answers like the Play edits API."""
+
+    def __init__(self, existing=None, uploaded_code=7, fail_on=None):
+        self.calls: list[tuple[str, str]] = []
+        self.existing = existing or []
+        self.uploaded_code = uploaded_code
+        self.fail_on = fail_on
+
+    def __call__(self, method, path, body=None, content_type="application/json"):
+        self.calls.append((method, path))
+        if self.fail_on == method:
+            raise upload.PlayRequestError("boom")
+        if method == "POST" and path.endswith("/edits"):
+            return {"id": "edit1"}
+        if method == "GET":
+            return {"releases": [{"versionCodes": [str(code) for code in self.existing]}]}
+        if "bundles" in path:
+            return {"versionCode": self.uploaded_code}
+        return {}
+
+    def methods(self) -> list[str]:
+        return [method for method, _ in self.calls]
+
+
+class UploadTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.bundle = Path(directory.name) / "app.aab"
+        self.bundle.write_bytes(b"bundle")
+
+    def test_publishes_to_the_internal_track_and_commits(self):
+        play = FakePlay(existing=[3])
+        upload.publish(play, self.bundle, 7, "Internal 7", "completed")
+        self.assertEqual(play.methods(), ["POST", "GET", "POST", "PUT", "POST"])
+        self.assertTrue(play.calls[-1][1].endswith(":commit"))
+        self.assertIn("/applications/ai.droverhand.client/edits", play.calls[0][1])
+        self.assertTrue(any(path.endswith("/tracks/internal") for _, path in play.calls))
+
+    def test_a_version_that_does_not_rise_fails_and_discards_the_edit(self):
+        play = FakePlay(existing=[7])
+        with self.assertRaises(upload.PlayRequestError):
+            upload.publish(play, self.bundle, 7, "Internal 7", "completed")
+        self.assertEqual(play.methods(), ["POST", "GET", "DELETE"])
+
+    def test_a_mismatched_uploaded_version_fails_and_discards_the_edit(self):
+        play = FakePlay(uploaded_code=9)
+        with self.assertRaises(upload.PlayRequestError):
+            upload.publish(play, self.bundle, 7, "Internal 7", "completed")
+        self.assertEqual(play.methods()[-1], "DELETE")
+        self.assertNotIn(":commit", play.calls[-1][1])
+
+    def test_a_failed_track_update_discards_the_edit(self):
+        play = FakePlay(fail_on="PUT")
+        with self.assertRaises(upload.PlayRequestError):
+            upload.publish(play, self.bundle, 7, "Internal 7", "completed")
+        self.assertEqual(play.methods()[-1], "DELETE")
+
+    def test_main_requires_a_token_and_never_prints_one(self):
+        err = io.StringIO()
+        with redirect_stderr(err), unittest.mock.patch.dict(os.environ, {}, clear=True):
+            code = upload.main([str(self.bundle), "7", "Internal 7"])
+        self.assertEqual(code, 1)
+        self.assertIn("PLAY_ACCESS_TOKEN", err.getvalue())
+
+    def test_main_rejects_a_missing_bundle_and_a_bad_status(self):
+        env = {"PLAY_ACCESS_TOKEN": "token-value"}
+        err = io.StringIO()
+        with redirect_stderr(err), unittest.mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(upload.main([str(self.bundle.with_name("none.aab")), "7", "x"]), 1)
+            with self.assertRaises(SystemExit):
+                upload.main([str(self.bundle), "7", "x", "--status", "inProgress"])
+        self.assertNotIn("token-value", err.getvalue())
+
+
+class WorkflowRulesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = WORKFLOW.read_text()
+
+    def test_runs_only_on_manual_dispatch(self):
+        triggers = self.text.split("\npermissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", triggers)
+        for forbidden in ("pull_request", "push:", "schedule:", "workflow_run", "tags:"):
+            self.assertNotIn(forbidden, triggers)
+
+    def test_permissions_start_from_none_and_are_minimal(self):
+        self.assertRegex(self.text, r"(?m)^permissions: \{\}$")
+        job = self.text.split("jobs:", 1)[1]
+        self.assertRegex(job, r"permissions:\n\s+contents: read\n\s+id-token: write")
+        self.assertNotIn("write-all", self.text)
+        self.assertEqual(self.text.count("id-token: write"), 1)
+
+    def test_runs_on_a_github_hosted_runner_in_the_play_environment(self):
+        self.assertIn("runs-on: ubuntu-24.04", self.text)
+        self.assertNotIn("self-hosted", self.text)
+        self.assertIn("environment: android-play-internal", self.text)
+
+    def test_every_action_is_pinned_to_a_full_sha_with_a_version_comment(self):
+        uses = re.findall(r"(?m)^\s*- uses: (\S+)(.*)$", self.text)
+        self.assertGreaterEqual(len(uses), 4)
+        for reference, rest in uses:
+            self.assertRegex(reference, r"@[0-9a-f]{40}$", reference)
+            self.assertRegex(rest.strip(), r"^# v\d", reference)
+
+    def test_builds_through_the_shared_script_and_uploads_through_the_shared_client(self):
+        self.assertIn("run: client/android/tools/build-signed-aab.sh", self.text)
+        self.assertIn("client/android/tools/play_internal_upload.py", self.text)
+        for gradle in ("gradlew", "bundleRelease", "jarsigner", "keytool"):
+            self.assertNotIn(gradle, self.text)
+
+    def test_every_environment_input_is_wired_from_the_environment(self):
+        for name in PUSH_NAMES + SIGNING_NAMES[:2]:
+            self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", self.text)
+        self.assertIn("ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}", self.text)
+        self.assertIn("workload_identity_provider: ${{ vars.ANDROID_PLAY_WIF_PROVIDER }}", self.text)
+        self.assertIn("service_account: ${{ vars.ANDROID_PLAY_SERVICE_ACCOUNT }}", self.text)
+        self.assertIn("create_credentials_file: false", self.text)
+        self.assertNotIn("credentials_json", self.text)
+
+    def test_the_version_code_rises_with_the_run_number(self):
+        self.assertIn("github.run_number", self.text)
+        self.assertIn("RUN_NUMBER + OFFSET", self.text)
+
+    def test_untrusted_context_never_reaches_a_shell_directly(self):
+        for block in re.findall(r"(?ms)^\s+run: \|?\n?(.*?)(?=^\s+- |\Z)", self.text):
+            self.assertNotIn("${{", block)
+        self.assertNotIn("run: ${{", self.text)
+
+
+class RepositoryRulesTest(unittest.TestCase):
+    def test_example_files_name_the_same_inputs_as_the_tools(self):
+        push_example = (ANDROID / "push.properties.example").read_text()
+        for key in push.FIELDS:
+            self.assertRegex(push_example, rf"(?m)^{key}=")
+        for _, (env_name, _) in push.FIELDS.items():
+            self.assertIn(env_name, push_example)
+        signing = (ANDROID / "play-signing.properties.example").read_text()
+        for key in ("keystoreFile", "keystorePassword", "keyAlias", "certSha256"):
+            self.assertRegex(signing, rf"(?m)^{key}=")
+
+    def test_the_example_placeholders_cannot_build(self):
+        with self.assertRaises(push.PushConfigError):
+            push.resolve_push_config(properties=ANDROID / "push.properties.example", environ={})
+
+    def test_real_inputs_are_gitignored_and_examples_are_not(self):
+        ignored = (ANDROID / ".gitignore").read_text().split()
+        self.assertIn("play-signing.properties", ignored)
+        self.assertIn("push.properties", ignored)
+        self.assertNotIn("push.properties.example", ignored)
+
+    def test_the_script_keeps_upload_out_of_local_builds(self):
+        text = SCRIPT.read_text()
+        for forbidden in ("androidpublisher", "PLAY_ACCESS_TOKEN", "play_internal_upload"):
+            self.assertNotIn(forbidden, text)
+        self.assertIn("--require-configured", text)
+        self.assertIn("--require-push", text)
+        self.assertIn("--require-signed", text)
+
+    def test_the_script_is_tracked_with_lf_endings(self):
+        self.assertNotIn(b"\r", SCRIPT.read_bytes())
+
+
+def keytool() -> str | None:
+    java_home = os.environ.get("JAVA_HOME")
+    candidates = [Path(java_home) / "bin" / "keytool"] if java_home else []
+    found = shutil.which("keytool")
+    return str(candidates[0]) if candidates and candidates[0].exists() else found
+
+
+@unittest.skipUnless(shutil.which("bash") and keytool(), "needs bash and a JDK keytool")
+class ScriptBehaviourTest(unittest.TestCase):
+    """Runs the real script against a stub gradlew, so the checks before Gradle are exercised."""
+
+    PASSWORD = "unit-test-password"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory()
+        root = Path(cls.directory.name)
+        cls.android = root / "android"
+        shutil.copytree(TOOLS, cls.android / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+        stub = cls.android / "gradlew"
+        stub.write_text("#!/usr/bin/env bash\necho gradle-stub-reached\nexit 7\n", newline="\n")
+        stub.chmod(0o755)
+        cls.store = root / "upload.p12"
+        subprocess.run(
+            [keytool(), "-genkeypair", "-alias", "droverhand-play-upload", "-keyalg", "RSA", "-keysize", "2048",
+             "-validity", "2", "-storetype", "PKCS12", "-keystore", str(cls.store), "-storepass", cls.PASSWORD,
+             "-dname", "CN=unit test"],
+            check=True, capture_output=True,
+        )
+        listing = subprocess.run(
+            [keytool(), "-list", "-v", "-keystore", str(cls.store), "-storepass", cls.PASSWORD],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        cls.sha256 = re.search(r"SHA256:\s*([0-9A-F:]+)", listing).group(1).replace(":", "").lower()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.directory.cleanup()
+
+    def environment(self, **overrides) -> dict[str, str]:
+        test_values = load("test_push_config", "test-push-config.py")
+        env = {key: value for key, value in os.environ.items() if not key.startswith(("DROVER_", "ANDROID_PLAY_"))}
+        env.update(test_values.as_environ(test_values.make_values()))
+        env["JAVA_HOME"] = str(Path(keytool()).resolve().parent.parent)
+        env.update(
+            ANDROID_PLAY_UPLOAD_KEYSTORE_FILE=str(self.store),
+            ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD=self.PASSWORD,
+            ANDROID_PLAY_UPLOAD_CERT_SHA256=self.sha256,
+            DROVER_ANDROID_VERSION_CODE="12",
+        )
+        env.update({key: value for key, value in overrides.items() if value is not None})
+        for key in [key for key, value in overrides.items() if value is None]:
+            env.pop(key, None)
+        return env
+
+    def run_script(self, **overrides):
+        result = subprocess.run(
+            [shutil.which("bash"), "tools/build-signed-aab.sh"],
+            env=self.environment(**overrides), capture_output=True, text=True, cwd=self.android,
+        )
+        return result.returncode, result.stdout + result.stderr
+
+    def test_complete_inputs_reach_gradle(self):
+        code, output = self.run_script()
+        self.assertEqual(code, 7)
+        self.assertIn("gradle-stub-reached", output)
+        self.assertNotIn(self.PASSWORD, output)
+
+    def test_missing_push_configuration_fails_before_gradle(self):
+        env = {name: None for name in PUSH_NAMES}
+        code, output = self.run_script(**env)
+        self.assertEqual(code, 1)
+        self.assertIn("Push configuration is required", output)
+        self.assertNotIn("gradle-stub-reached", output)
+
+    def test_partial_push_configuration_fails_before_gradle(self):
+        code, output = self.run_script(DROVER_ANDROID_PUSH_FIREBASE_API_KEY=None)
+        self.assertEqual(code, 1)
+        self.assertNotIn("gradle-stub-reached", output)
+
+    def test_a_different_certificate_fails_before_gradle(self):
+        code, output = self.run_script(ANDROID_PLAY_UPLOAD_CERT_SHA256="a" * 64)
+        self.assertEqual(code, 1)
+        self.assertIn("does not match", output)
+        self.assertNotIn("gradle-stub-reached", output)
+
+    def test_a_wrong_password_fails_without_printing_it(self):
+        code, output = self.run_script(ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD="not-the-password")
+        self.assertEqual(code, 1)
+        self.assertNotIn("not-the-password", output)
+
+    def test_a_missing_or_bad_version_code_fails(self):
+        for value in (None, "0", "-3", "1.5", "abc"):
+            code, _ = self.run_script(DROVER_ANDROID_VERSION_CODE=value)
+            self.assertEqual(code, 1, value)
+
+    def test_a_malformed_certificate_fingerprint_fails(self):
+        code, _ = self.run_script(ANDROID_PLAY_UPLOAD_CERT_SHA256="abc")
+        self.assertEqual(code, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

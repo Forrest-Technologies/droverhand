@@ -223,11 +223,23 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print key=value lines for the Gradle build instead of a status report",
     )
+    parser.add_argument(
+        "--require-configured",
+        action="store_true",
+        help="exit nonzero unless a complete push configuration is supplied (internal-test builds)",
+    )
     args = parser.parse_args(argv)
     try:
         config = resolve_push_config()
     except PushConfigError as error:
         print(str(error), file=sys.stderr)
+        return 1
+    if args.require_configured and not config.configured:
+        print(
+            "Push configuration is required here but none was supplied. Set all five "
+            "DROVER_ANDROID_PUSH_* values or fill client/android/push.properties.",
+            file=sys.stderr,
+        )
         return 1
     if args.gradle:
         lines = [f"configured={str(config.configured).lower()}"]

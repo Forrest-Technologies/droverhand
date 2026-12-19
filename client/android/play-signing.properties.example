@@ -1,0 +1,11 @@
+# Copy to play-signing.properties (gitignored) and replace every value.
+# Read by tools/build-signed-aab.sh. Environment variables win over this file:
+#   keystoreFile      ANDROID_PLAY_UPLOAD_KEYSTORE_FILE      path to the PKCS12 upload keystore (CI uses
+#                     ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 instead)
+#   keystorePassword  ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD  also used as the key password
+#   keyAlias          ANDROID_PLAY_UPLOAD_KEY_ALIAS          optional, default droverhand-play-upload
+#   certSha256        ANDROID_PLAY_UPLOAD_CERT_SHA256        64 hex digits, from Play Console
+keystoreFile=/absolute/path/to/upload.p12
+keystorePassword=replace-with-keystore-password
+keyAlias=droverhand-play-upload
+certSha256=replace-with-64-hex-digit-sha256-of-the-upload-certificate
