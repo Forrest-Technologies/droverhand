@@ -13,6 +13,7 @@ import {
 } from './attachmentHost.ts'
 import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import { handleBotEditor } from './botEditorHandlers.ts'
+import { handleBotSandbox } from './botSandboxHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
@@ -113,6 +114,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botEditor(action: string, args: Record<string, unknown>) {
             return handleBotEditor(scopedHttp(), action, args)
+        },
+        async botSandbox(action: string, args: Record<string, unknown>) {
+            return handleBotSandbox(scopedHttp(), action, args)
         },
         async botToolGrant(action: string, args: Record<string, unknown>) {
             return handleBotToolGrant(scopedHttp(), action, args)

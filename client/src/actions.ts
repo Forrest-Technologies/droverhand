@@ -1,6 +1,7 @@
 import { chatAttachmentActions } from './attachmentHandlers.ts'
 import { botDefinitionActions } from './botDefinitionHandlers.ts'
 import { botEditorActions } from './botEditorHandlers.ts'
+import { botSandboxActions } from './botSandboxHandlers.ts'
 import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
@@ -16,6 +17,7 @@ import { isPushAction, pushActions } from './pushHandlers.ts'
 export const implementedActions = [
     ...botDefinitionActions,
     ...botEditorActions,
+    ...botSandboxActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
     ...memoryActions,
@@ -100,6 +102,7 @@ async function dispatch(
     if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
+    if (botSandboxActions.some(name => name === action)) return client.botSandbox(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
