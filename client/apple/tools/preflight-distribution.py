@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from apple_push_config import load_push_config
 from apple_release import fail, pending_reviews
 
 
@@ -43,12 +44,17 @@ def main(argv: list[str] | None = None) -> int:
         require_unsigned=args.require_unsigned,
     )
     pending = pending_reviews()
+    push = load_push_config()
     print(f"identity={report['identity']}")
     print(f"unsigned={report['unsigned']}")
     print(f"pendingReviews={len(pending['items'])}")
+    print(f"pushConfigured={str(push.configured).lower()}")
     print("signingGate=Apple Distribution certificate and App Store profile for ai.droverhand.client")
     print("keychainGate=signed Release.entitlements with the production Keychain group")
-    print("pushGate=aps-environment and DroverExpoProjectId stay unset on this unsigned candidate")
+    if push.configured:
+        print("pushGate=signed production aps-environment matching the opted-in Expo project UUID")
+    else:
+        print("pushGate=aps-environment and DroverExpoProjectId stay unset on this unsigned candidate")
 
     lines = [
         "Distribution preflight failed closed.",
@@ -61,10 +67,15 @@ def main(argv: list[str] | None = None) -> int:
             "Signing and profile gates remain:",
             " - An Apple Distribution certificate and App Store Connect profile for ai.droverhand.client",
             " - A signed payload that carries Release.entitlements for Keychain migration",
-            " - Push Notifications capability only after a later signed build sets DroverExpoProjectId",
-            "Unsigned local staging is still allowed. This command grants no waiver.",
         ]
     )
+    if push.configured:
+        lines.append(
+            " - A signed payload whose profile carries production aps-environment for the opted-in Expo project UUID"
+        )
+    else:
+        lines.append(" - Push Notifications capability only after a later signed build sets DroverExpoProjectId")
+    lines.append("Unsigned local staging is still allowed. This command grants no waiver.")
     fail("\n".join(lines))
     return 0
 

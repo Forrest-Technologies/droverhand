@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import plistlib
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,14 +22,55 @@ PACKAGE = (APPLE / "tools" / "package-testflight.sh").read_text()
 PREFLIGHT = (APPLE / "tools" / "preflight-distribution.py").read_text()
 VERIFY_DEV = (APPLE / "tools" / "verify-payload.py").read_text()
 PENDING = json.loads((APPLE / "notices" / "pending-reviews.json").read_text())
+PUSH_ENV = (
+    "DROVER_APPLE_EXPO_PROJECT_ID",
+    "DROVER_APPLE_APS_ENVIRONMENT",
+    "DROVER_APPLE_PROVISIONING_PROFILE",
+)
+SAMPLE_PROJECT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+TEAM = "TEAMSAMPLE"
 
 
 def load_module(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def push_config():
+    return load_module("apple_push_config", APPLE / "tools" / "apple_push_config.py")
+
+
+def clear_push_env():
+    saved = {name: os.environ.pop(name) for name in PUSH_ENV if name in os.environ}
+    return saved
+
+
+def restore_push_env(saved: dict[str, str]):
+    for name in PUSH_ENV:
+        os.environ.pop(name, None)
+    os.environ.update(saved)
+
+
+def profile_blob(*, identity: str, aps: str | None, groups: list[str], get_task_allow: bool = False) -> bytes:
+    entitlements = {
+        "application-identifier": f"{TEAM}.{identity}",
+        "com.apple.developer.team-identifier": TEAM,
+        "get-task-allow": get_task_allow,
+        "keychain-access-groups": groups,
+    }
+    if aps is not None:
+        entitlements["aps-environment"] = aps
+    payload = {
+        "ApplicationIdentifierPrefix": [TEAM],
+        "TeamIdentifier": [TEAM],
+        "Entitlements": entitlements,
+    }
+    xml = plistlib.dumps(payload, fmt=plistlib.FMT_XML)
+    return b"cms-prefix" + xml + b"cms-suffix"
 
 
 class PackagingRulesTest(unittest.TestCase):
@@ -73,7 +117,10 @@ class PackagingRulesTest(unittest.TestCase):
         self.assertIn("$(AppIdentifierPrefix)ai.droverhand.client", entitlements)
         self.assertNotIn("aps-environment", entitlements)
         self.assertNotIn("Release.entitlements", BUILD)
-        self.assertNotIn("Release.entitlements", PACKAGE)
+        self.assertIn("apple_push_config.py", PACKAGE)
+        self.assertIn("DROVER_APPLE_EXPO_PROJECT_ID", (APPLE / "tools" / "apple_push_config.py").read_text())
+        self.assertNotIn("DROVER_APPLE_EXPO_PROJECT_ID", BUILD)
+        self.assertNotIn("push.production.properties", BUILD)
 
     def test_upgrade_session_still_keys_off_the_production_identity(self):
         source = (APPLE / "UpgradeSession.mm").read_text()
@@ -133,6 +180,165 @@ class PackagingRulesTest(unittest.TestCase):
                     helpers.pending_reviews()
             finally:
                 helpers.NOTICES = original
+
+
+class PushConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.saved = clear_push_env()
+        self.push = push_config()
+
+    def tearDown(self):
+        restore_push_env(self.saved)
+
+    def test_default_config_stays_unconfigured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "push.production.properties"
+            config = self.push.load_push_config(properties=missing)
+        self.assertFalse(config.configured)
+        self.assertEqual(config.project_id, "")
+        self.assertIsNone(config.profile_path)
+        planned = self.push.planned_entitlements(config)
+        self.assertNotIn("aps-environment", planned)
+        self.assertEqual(planned["keychain-access-groups"], ["$(AppIdentifierPrefix)ai.droverhand.client"])
+
+    def test_complete_production_pair_is_accepted(self):
+        os.environ["DROVER_APPLE_EXPO_PROJECT_ID"] = SAMPLE_PROJECT
+        os.environ["DROVER_APPLE_APS_ENVIRONMENT"] = "production"
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.push.load_push_config(properties=Path(directory) / "missing.properties")
+        self.assertTrue(config.configured)
+        self.assertEqual(config.project_id, SAMPLE_PROJECT)
+        self.assertEqual(self.push.planned_entitlements(config)["aps-environment"], "production")
+
+    def test_partial_or_malformed_config_fails_closed(self):
+        cases = [
+            {"DROVER_APPLE_EXPO_PROJECT_ID": SAMPLE_PROJECT},
+            {"DROVER_APPLE_APS_ENVIRONMENT": "production"},
+            {"DROVER_APPLE_PROVISIONING_PROFILE": "/tmp/missing.mobileprovision"},
+            {
+                "DROVER_APPLE_EXPO_PROJECT_ID": "not-a-uuid",
+                "DROVER_APPLE_APS_ENVIRONMENT": "production",
+            },
+            {
+                "DROVER_APPLE_EXPO_PROJECT_ID": SAMPLE_PROJECT,
+                "DROVER_APPLE_APS_ENVIRONMENT": "development",
+            },
+        ]
+        for values in cases:
+            clear_push_env()
+            os.environ.update(values)
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(SystemExit):
+                    self.push.load_push_config(properties=Path(directory) / "missing.properties")
+
+    def test_properties_file_and_environment_must_agree(self):
+        os.environ["DROVER_APPLE_EXPO_PROJECT_ID"] = SAMPLE_PROJECT
+        os.environ["DROVER_APPLE_APS_ENVIRONMENT"] = "production"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "push.production.properties"
+            path.write_text(
+                "expoProjectId=bbbbbbbb-cccc-dddd-eeee-ffffffffffff\napsEnvironment=production\n"
+            )
+            with self.assertRaises(SystemExit):
+                self.push.load_push_config(properties=path)
+
+    def test_credential_keys_and_values_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "push.production.properties"
+            path.write_text("expoAccessToken=secret\n")
+            with self.assertRaises(SystemExit):
+                self.push.load_push_config(properties=path)
+            path.write_text(
+                f"expoProjectId={SAMPLE_PROJECT}\napsEnvironment=production\n"
+                "provisioningProfile=ExpoPushToken[sample]\n"
+            )
+            with self.assertRaises(SystemExit):
+                self.push.load_push_config(properties=path)
+
+    def test_matching_production_profile_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "appstore.mobileprovision"
+            profile.write_bytes(
+                profile_blob(
+                    identity="ai.droverhand.client",
+                    aps="production",
+                    groups=[f"{TEAM}.ai.droverhand.client"],
+                )
+            )
+            os.environ["DROVER_APPLE_EXPO_PROJECT_ID"] = SAMPLE_PROJECT
+            os.environ["DROVER_APPLE_APS_ENVIRONMENT"] = "production"
+            os.environ["DROVER_APPLE_PROVISIONING_PROFILE"] = str(profile)
+            config = self.push.load_push_config(properties=Path(directory) / "missing.properties")
+            self.assertEqual(config.profile_path, profile)
+
+    def test_mismatched_profiles_fail_closed(self):
+        fixtures = [
+            profile_blob(
+                identity="ai.droverhand.client.dev",
+                aps="production",
+                groups=[f"{TEAM}.ai.droverhand.client"],
+            ),
+            profile_blob(
+                identity="ai.droverhand.client",
+                aps="development",
+                groups=[f"{TEAM}.ai.droverhand.client"],
+            ),
+            profile_blob(
+                identity="ai.droverhand.client",
+                aps="production",
+                groups=[f"{TEAM}.ai.droverhand.client.dev"],
+            ),
+            profile_blob(
+                identity="ai.droverhand.client",
+                aps="production",
+                groups=[f"{TEAM}.ai.droverhand.client"],
+                get_task_allow=True,
+            ),
+            b"not-a-profile",
+        ]
+        for blob in fixtures:
+            clear_push_env()
+            with tempfile.TemporaryDirectory() as directory:
+                profile = Path(directory) / "candidate.mobileprovision"
+                profile.write_bytes(blob)
+                os.environ["DROVER_APPLE_EXPO_PROJECT_ID"] = SAMPLE_PROJECT
+                os.environ["DROVER_APPLE_APS_ENVIRONMENT"] = "production"
+                os.environ["DROVER_APPLE_PROVISIONING_PROFILE"] = str(profile)
+                with self.assertRaises(SystemExit):
+                    self.push.load_push_config(properties=Path(directory) / "missing.properties")
+
+    def test_apply_writes_uuid_only_when_opted_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            info_path = Path(directory) / "Info.plist"
+            entitlements_path = Path(directory) / "Release.entitlements"
+            info_path.write_bytes((APPLE / "Info.production.plist").read_bytes())
+            unconfigured = self.push.PushConfig(False, "", "", None)
+            self.push.apply_packaging(info_path, entitlements_path, unconfigured)
+            info = plistlib.loads(info_path.read_bytes())
+            planned = plistlib.loads(entitlements_path.read_bytes())
+            self.assertNotIn("DroverExpoProjectId", info)
+            self.assertNotIn("aps-environment", planned)
+
+            info_path.write_bytes((APPLE / "Info.production.plist").read_bytes())
+            configured = self.push.PushConfig(True, SAMPLE_PROJECT, "production", None)
+            self.push.apply_packaging(info_path, entitlements_path, configured)
+            info = plistlib.loads(info_path.read_bytes())
+            planned = plistlib.loads(entitlements_path.read_bytes())
+            self.assertEqual(info["DroverExpoProjectId"], SAMPLE_PROJECT)
+            self.assertEqual(planned["aps-environment"], "production")
+            self.assertEqual(planned["keychain-access-groups"], ["$(AppIdentifierPrefix)ai.droverhand.client"])
+
+    def test_committed_defaults_and_license_gates_stay_closed(self):
+        self.assertNotIn("DroverExpoProjectId", PROD_PLIST)
+        self.assertNotIn("aps-environment", (APPLE / "Release.entitlements").read_text())
+        self.assertIs(PENDING["grantsApproval"], False)
+        self.assertGreaterEqual(len(PENDING["items"]), 1)
+        self.assertIn("failed closed", PREFLIGHT)
+        self.assertIn("pending_reviews()", PREFLIGHT)
+        self.assertNotIn("licenses/allowed.json", (APPLE / "tools" / "apple_push_config.py").read_text())
+        ignore = (APPLE / ".gitignore").read_text()
+        self.assertIn("push.production.properties", ignore)
+        self.assertIn("*.mobileprovision", ignore)
 
 
 if __name__ == "__main__":
