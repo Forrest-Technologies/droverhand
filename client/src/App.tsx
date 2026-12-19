@@ -163,13 +163,20 @@ function Login({
     setError: (s: string) => void
 }) {
     const c = useTheme()
-    const [compact, setCompact] = useState(false)
+    const [height, setHeight] = useState(0)
+    const compact = height > 0 && height < 646
+    const short = height > 0 && height <= 435
+    const form = React.useRef<React.ComponentRef<typeof ScrollView>>(null)
     const emailInput = React.useRef<React.ComponentRef<typeof TextInput>>(null),
         passwordInput = React.useRef<React.ComponentRef<typeof TextInput>>(null)
     const [email, setEmail] = useState(''),
         [password, setPassword] = useState(''),
         [busy, setBusy] = useState(false)
     const ok = !!address.trim() && !!email.trim() && !!password && !busy
+    // Focus can precede the keyboard resizing the safe area, or follow it via Next.
+    function revealSubmit() {
+        if (passwordInput.current?.isFocused()) form.current?.scrollToEnd({ animated: false })
+    }
     async function login() {
         if (!ok) return
         setError('')
@@ -193,8 +200,10 @@ function Login({
         }
     }
     return (
-        <View style={s.fill} onLayout={(event) => setCompact(event.nativeEvent.layout.height < 646)}>
+        <View style={s.fill} onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
             <ScrollView
+                ref={form}
+                onLayout={revealSubmit}
                 contentContainerStyle={{
                     flexGrow: 1,
                     justifyContent: 'center',
@@ -207,19 +216,21 @@ function Login({
                 <View
                     style={{ maxWidth: 404, width: '100%', alignSelf: 'center', gap: compact ? 10 : 15 }}
                 >
-                    <View
-                        style={[
-                            s.center,
-                            {
-                                flexDirection: compact ? 'row' : 'column',
-                                paddingVertical: compact ? 0 : 8,
-                                gap: 10,
-                            },
-                        ]}
-                    >
-                        <Face full={!compact} size={compact ? 37 : 96} working={busy} />
-                        <T kind={compact ? 'name' : 'title'}>DroverHand</T>
-                    </View>
+                    {!short && (
+                        <View
+                            style={[
+                                s.center,
+                                {
+                                    flexDirection: compact ? 'row' : 'column',
+                                    paddingVertical: compact ? 0 : 8,
+                                    gap: 10,
+                                },
+                            ]}
+                        >
+                            <Face full={!compact} size={compact ? 37 : 96} working={busy} />
+                            <T kind={compact ? 'name' : 'title'}>DroverHand</T>
+                        </View>
+                    )}
                     {Platform.OS === 'web' ? (
                         <T kind="sub" one center>
                             {address}
@@ -265,6 +276,7 @@ function Login({
                         <Input
                             label="Password"
                             ref={passwordInput}
+                            onFocus={revealSubmit}
                             textContentType="password"
                             secureTextEntry
                             returnKeyType="go"

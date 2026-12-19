@@ -971,12 +971,13 @@ export default function Chat({
                 }}
             />
         )
+    const narrow = (viewport.width || width) < 420
     const header = (dial?: React.ReactNode) => (
         <View
             style={[
                 s.bar,
                 { borderColor: c.line },
-                width < 420 && { gap: 3, paddingHorizontal: 4 },
+                narrow && { gap: 2, paddingHorizontal: 4 },
                 short && { minHeight: 48, paddingVertical: 0 },
             ]}
         >
@@ -985,10 +986,10 @@ export default function Chat({
                 bot={bot}
                 working={!!run && !approval && !reconnecting}
                 pose={pose}
-                size={width < 380 ? 36 : 45}
+                size={narrow ? 32 : 45}
             />
             <View style={s.fill}>
-                <T kind="chatName" one>
+                <T kind={narrow ? 'name' : 'chatName'} lines={narrow ? 2 : 1}>
                     {name}
                 </T>
                 <T kind="sub" one>
@@ -1251,7 +1252,7 @@ export default function Chat({
                         borderWidth: 1,
                         borderColor: c.edge,
                         marginHorizontal: width >= 800 ? 28 : 10,
-                        marginBottom: short ? 4 : width >= 800 ? 16 : 9,
+                        marginBottom: short ? 12 : width >= 800 ? 16 : 9,
                         padding: short ? 4 : 6,
                         gap: 3,
                     }}
