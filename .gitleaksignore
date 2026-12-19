@@ -2,3 +2,8 @@
 74f46cfe116fd3fa217161cf8c5295f72d907ac7:backend/tests/test_sandbox_network_guard.py:generic-api-key:169
 # RFC 8291 Appendix A, public authentication secret in the Python Web Push test vector.
 ccb55dd116520aadad641d541096c1de83b9d500:backend/tests/test_push.py:generic-api-key:20
+# Verified SHA-256 pins for three public CancellationToken Java sources in the Bolts 1.5.0 archive.
+# History scan still sees these commits from other branches. Fingerprints only; no path or rule allowlist.
+4613ad95c20d4452636b9c8b15bc6db3ca962f69:client/android/experiments/bolts/pins.json:generic-api-key:19
+4613ad95c20d4452636b9c8b15bc6db3ca962f69:client/android/experiments/bolts/pins.json:generic-api-key:20
+4613ad95c20d4452636b9c8b15bc6db3ca962f69:client/android/experiments/bolts/pins.json:generic-api-key:21

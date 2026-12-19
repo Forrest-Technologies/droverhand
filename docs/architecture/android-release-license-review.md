@@ -1,12 +1,12 @@
 # Android release license decisions
 
-For #1836, review the Android package `ai.droverhand.client` separately from the [iOS pilot](ios-pilot-license-review.md). These recommendations grant no approval. The local unsigned 0.1.0 (1) APK and Play bundle passed packaging checks. Distribution preflight still reported 12 pending items. The experiments and release tooling are on the client integration branch, outside this policy PR.
+For #1836, review the Android package `ai.droverhand.client` separately from the [iOS pilot](ios-pilot-license-review.md). The [decision sheet](mobile-preview-license-decisions.md) records a 2026-12-19 reported targeted acceptance of the OkHttp Public Suffix List and a reported provisional acceptance of Bolts 1.4.0. Those reports grant no approval, no policy amendment and no permission to distribute. The local unsigned 0.1.0 (1) APK and Play bundle passed packaging checks. Distribution preflight still reported 12 pending items. The experiments and release tooling are on the client integration branch, outside this policy PR.
 
 ## Decision 1. Keep cookie behavior or wait for a replacement
 
 **Current rule.** MPL is excluded from shipped artifacts. The [development tool exception](05-dependencies.md#development-only-tools) cannot cover data in an APK or Play bundle. Keeping the rule unchanged blocks this build until an independently licensed equivalent passes compatibility tests or upstream removes the dependency safely.
 
-**Recommendation for a separate vote.** Consider the following amendment only for the pinned Android resource. Accepting this review document leaves the rule unchanged. If both maintainers agree, amend the policy explicitly and require the evidence below before release.
+**Recommendation for a separate vote.** Consider the following amendment only for the pinned Android resource. Accepting this review document leaves the rule unchanged. The 2026-12-19 report records targeted acceptance of this exact dataset. That report is not in force. Amend the policy explicitly and require the evidence below before release.
 
 > Android may distribute the unmodified Public Suffix List resource bundled in OkHttp 4.9.2 under MPL-2.0 after independent approval of its exact source, packaged hashes, attribution and recipient access to source. This exception covers only the identified data file. It grants no permission for MPL code, other data, other versions or other targets.
 
@@ -26,7 +26,7 @@ Before any exception takes effect, require the following evidence under [MPL Â§Â
 
 ## Decision 2. Replace Bolts 1.4.0
 
-The tagged source adds patent terms. [Decision D](mobile-preview-license-decisions.md#record-the-votes) proposes a temporary exception for internal Play testing while replacement proceeds. Keep 1.4.0 blocked unless every condition is met. Review a reproducible build of only `bolts-tasks` from [MIT 1.5.0](https://github.com/BoltsFramework/Bolts-Android/tree/54e9cb8bdd4950aa4d418dcbc0ea65414762aef5). The repository is archived and the tag is unsigned. No published replacement was verified. A temporary debug APK passed image loading, offline cache after restart and JPEG transcode on a foldable emulator.
+The tagged source adds patent terms. [Decision D](mobile-preview-license-decisions.md#record-the-votes) proposes a temporary exception for internal Play testing while replacement proceeds. The 2026-12-19 report records provisional acceptance of that component. Keep 1.4.0 blocked unless every condition is met. Review a reproducible build of only `bolts-tasks` from [MIT 1.5.0](https://github.com/BoltsFramework/Bolts-Android/tree/54e9cb8bdd4950aa4d418dcbc0ea65414762aef5). The repository is archived and the tag is unsigned. No published replacement was verified. A temporary debug APK passed image loading, offline cache after restart and JPEG transcode on a foldable emulator.
 
 Before adopting, assign maintenance ownership, review the pinned source and build recipe, verify the resulting JAR hash, include the MIT notice and prove that 1.4.0 is absent from both release artifacts. Repeat the image tests on a release candidate. If the source build is declined, pursue a reviewed upstream replacement. The preview exception expires independently.
 

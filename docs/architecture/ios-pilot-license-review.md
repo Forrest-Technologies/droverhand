@@ -8,7 +8,7 @@ IPA SHA-256 `02e5937bebc66ccfbeaef26b71654689a935971add626a97ecb72e3efa69ca31`
 
 ## Later iOS preview candidate
 
-The newer bridge-free candidate contains SocketRocket 0.7.1 with a separate Facebook patent grant. See [decision C and the binary evidence](mobile-preview-license-decisions.md#record-the-votes). The historical pilot hashes below do not identify the new candidate.
+The newer bridge-free candidate contains SocketRocket 0.7.1 with a separate Facebook patent grant. See [decision C and the binary evidence](mobile-preview-license-decisions.md#record-the-votes). The 2026-12-19 report records provisional acceptance of that component. That report is not counsel clearance and does not authorize distribution. The historical pilot hashes below do not identify the new candidate.
 
 ## Evidence from this build
 
