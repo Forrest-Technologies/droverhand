@@ -10,6 +10,8 @@ The shipped client stays `com.forresttechnologies.drover.client`. This host uses
 
 Keychain uses the bundle identifier as the service name and `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` for stored items. Before the first secret write, the host writes and removes a probe item. Missing entitlements result in `sessionOnly` storage, as on the unsigned Catalyst host. Drafts can stay in memory, but a refresh token cannot be reported as saved. A locked or temporarily unavailable Keychain can recover on the next access. A failed individual item write does not disable the store.
 
+The production identity `ai.droverhand.client` can restore a sign-in left by the earlier Apple host. That host stored the HTTPS origin with a trailing slash in UserDefaults `drover.server` and the refresh token at Keychain account `drover.native.refresh:<absolute URI>`. On the first read of `drover.native.origin`, the host copies a matching origin into Keychain without the trailing slash, and only when that exact refresh credential is still present. A development identity never migrates. A leftover pointer after sign-out, a reinstall, a malformed origin, a mismatched credential, or unavailable secure storage stays signed out.
+
 The root view is pinned to the keyboard layout guide. Hardware Command+Return and Control+Return send the focused `chat-composer` field. React Native `AppState` follows the scene lifecycle. Shared screens keep using `SafeAreaView`.
 
 ## Sibling hookup
@@ -51,7 +53,7 @@ Outputs:
 - `client/apple/build/ios-arm64/DroverHand Dev.app` (unsigned)
 - `client/apple/build/maccatalyst-arm64/DroverHand Dev.app` (linker-signed, no Keychain entitlements)
 
-`python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, the absence of .NET assemblies or a provisioning profile, the simulator’s embedded Keychain group and ad-hoc signature, and that device payloads stay unsigned. `./tools/check-keychain.sh` exercises host Keychain storage and compiles the store for each Apple target. It does not launch a simulator.
+`python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, the absence of .NET assemblies or a provisioning profile, the simulator’s embedded Keychain group and ad-hoc signature, and that device payloads stay unsigned. `./tools/check-keychain.sh` exercises host Keychain storage and compiles the store for each Apple target. `./tools/check-upgrade-session.sh` exercises the production upgrade-session helper with fake stores. Neither check launches a simulator.
 
 ## Remaining work
 

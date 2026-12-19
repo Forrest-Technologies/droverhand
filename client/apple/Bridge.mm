@@ -1,4 +1,5 @@
 #import "Keychain.h"
+#import "UpgradeSession.h"
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
 #import <UIKit/UIKit.h>
@@ -69,6 +70,7 @@ RCT_REMAP_METHOD(secureGet, secureGet:(NSString *)key
   NSError *error = nil;
   NSString *value = [DroverKeychain get:key error:&error];
   if (error) reject(@"secure", error.localizedDescription, error);
+  else if ([key isEqualToString:DroverUpgradeOriginKey]) resolve([DroverUpgradeSession restoredOrigin:value]);
   else resolve(value);
 }
 
@@ -77,7 +79,10 @@ RCT_REMAP_METHOD(secureSet, secureSet:(NSString *)key value:(NSString *)value
 {
   NSError *error = nil;
   if (![DroverKeychain set:key value:value error:&error]) reject(@"secure", error.localizedDescription, error);
-  else resolve(nil);
+  else {
+    [DroverUpgradeSession noteModernWrite:key];
+    resolve(nil);
+  }
 }
 
 RCT_REMAP_METHOD(secureRemove, secureRemove:(NSString *)key
@@ -85,7 +90,10 @@ RCT_REMAP_METHOD(secureRemove, secureRemove:(NSString *)key
 {
   NSError *error = nil;
   if (![DroverKeychain remove:key error:&error]) reject(@"secure", error.localizedDescription, error);
-  else resolve(nil);
+  else {
+    [DroverUpgradeSession noteModernRemove:key];
+    resolve(nil);
+  }
 }
 
 RCT_REMAP_METHOD(secureClearPrefix, secureClearPrefix:(NSString *)prefix
@@ -93,7 +101,10 @@ RCT_REMAP_METHOD(secureClearPrefix, secureClearPrefix:(NSString *)prefix
 {
   NSError *error = nil;
   if (![DroverKeychain clearPrefix:prefix error:&error]) reject(@"secure", error.localizedDescription, error);
-  else resolve(nil);
+  else {
+    [DroverUpgradeSession noteModernClearPrefix:prefix];
+    resolve(nil);
+  }
 }
 @end
 
