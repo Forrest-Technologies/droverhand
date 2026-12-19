@@ -31,20 +31,22 @@ Through `createApiTransport` in device mode:
 1. Sign-in of the sample account
 2. Session restore from the stored refresh token
 3. Inbox, including after the main thread is opened
-4. Opening the sample bot's main thread
-5. History before and after a send
-6. Send of `Sample 1854 hello`
-7. The run event stream until the sample reply arrives
-8. Replay of that same run from sequence 0
-9. Search, reactions, and Markdown export of the sample conversation
-10. Conversation model override to the alternate sample model, then clear back to the bot
-11. Rewrite of the sample reply, then edit-and-resend of the sample hello
-12. Create and edit a project, including bot scope, then create a thread in that project and move it
-13. A labeled failed run, then retry until the sample reply arrives
-14. Marking the thread seen
-15. Sign-out, after which restore returns no session
+4. Manual sample rule creation, dry-run, update, toggle, removal, and safe refusals
+5. Disabled sample schedule creation, time-zone update, listing, removal, and safe refusals
+6. Opening the sample bot's main thread
+7. History before and after a send
+8. Send of `Sample 1854 hello`
+9. The run event stream until the sample reply arrives
+10. Replay of that same run from sequence 0
+11. Search, reactions, and Markdown export of the sample conversation
+12. Conversation model override to the alternate sample model, then clear back to the bot
+13. Rewrite of the sample reply, then edit-and-resend of the sample hello
+14. Create and edit a project, including bot scope, then create a thread in that project and move it
+15. A labeled failed run, then retry until the sample reply arrives
+16. Marking the thread seen
+17. Sign-out, after which restore returns no session
 
-Only initial setup and model connection provisioning use direct HTTP. Before opening chat, the shared transport lists connections, checks catalog and approval choices, creates a bot, edits its instructions and reloads it to verify the instructions, model and connection. Each mapped action is checked against the shape `createApiTransport` returns from the live server.
+Only initial setup and model connection provisioning use direct HTTP. Before opening chat, the shared transport lists connections, checks catalog and approval choices, creates a bot, edits its instructions and reloads it to verify the instructions, model and connection. It then authors a sample rule and a disabled time routine through the same request shapes the Crew editor sends: manual rule creation, dry-run, update, toggle, removal, disabled schedule creation, a time-zone update, listing, removal, and safe refusals. Each mapped action is checked against the shape `createApiTransport` returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, or call a live provider.
 
 ## Failures and cleanup
 
@@ -58,5 +60,6 @@ Cleanup always runs: the server process, the sample model, the named PostgreSQL 
 - Native device hosts, push, and live calls
 - A second space, a second account, or tenant isolation
 - Attachments, cancellation, and bot lifecycle actions such as pause or move
+- Sentence-rule drafting, judged dry-runs, enabling a schedule, run-once, and incoming-call routines
 - Production wiring of `createApiTransport` into `index.js` (that stays until #1844)
 - npm test and npm run check, which stay offline and never start this harness

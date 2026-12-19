@@ -24,6 +24,13 @@ const sampleProjectEdited = 'Sample project 1854 edited'
 const sampleProjectOther = 'Sample project 1854 other'
 const sampleSide = 'Sample 1854 project chat'
 const sampleRetryChat = 'Sample 1854 retry chat'
+const sampleRule = 'Sample 1854 hold sample phrase'
+const sampleRuleEdited = 'Sample 1854 hold edited phrase'
+const samplePhrase = 'Sample 1854 phrase'
+const sampleRoutine = 'Sample 1854 review overnight notes'
+const sampleRoutineEdited = 'Sample 1854 review overnight notes in Berlin'
+const sampleCron = '0 8 * * 1-5'
+const sampleCronEdited = '30 9 * * 1-5'
 const postgresImage = 'postgres:17-alpine'
 
 const owned = {
@@ -106,6 +113,8 @@ async function main() {
     const bot = bots.find((item) => item.name === sampleBot)
     check(Boolean(bot), 'sample bot listed', sampleBot, bots.map((item) => item.name).join(', ') || '(none)')
     evidence.push(`listed sample bot ${bot.id}`)
+
+    await exerciseAutomation(request, scope, bot)
 
     const beforeOpen = await request('inbox', scope)
     const opened = await request('open', { ...scope, bot: bot.id })
@@ -217,6 +226,306 @@ async function seedSampleSpace(origin, setupCode, password, modelBaseUrl) {
     check(refreshed.status === 200, 'model refresh status', 200, refreshed.status, refreshed.value)
 
     return connectionId
+}
+
+async function exerciseAutomation(request, scope, bot) {
+    const target = { ...scope, bot: bot.id }
+    const ruleOptions = await request('ruleOptions', target)
+    check(typeof ruleOptions.writtenPatterns === 'boolean', 'rule options written patterns', 'boolean', ruleOptions.writtenPatterns)
+    check(
+        ruleOptions.sentenceRules === 'available' ||
+            ruleOptions.sentenceRules === 'no_decision_model' ||
+            ruleOptions.sentenceRules === 'turned_off',
+        'rule options sentence offer',
+        'available, no_decision_model, or turned_off',
+        ruleOptions.sentenceRules,
+    )
+    const emptyRules = await request('rules', target)
+    check(Array.isArray(emptyRules), 'rules list', 'array', emptyRules)
+    evidence.push(`rule options offered ${ruleOptions.sentenceRules}; listed ${emptyRules.length} rules`)
+
+    const draft = {
+        name: sampleRule,
+        enabled: true,
+        checkpoint: 'before_reply',
+        effect: 'block',
+        conditions: [{ kind: 'text_contains', entries: [samplePhrase] }],
+    }
+    const draftTrial = await request('tryRules', {
+        ...target,
+        checkpoint: draft.checkpoint,
+        text: `Contains ${samplePhrase}.`,
+        draft,
+    })
+    check(draftTrial.effect === 'block', 'draft trial effect', 'block', draftTrial.effect)
+    check(draftTrial.ruleName === sampleRule, 'draft trial rule name', sampleRule, draftTrial.ruleName)
+    check(draftTrial.ruleId == null, 'draft trial unsaved', null, draftTrial.ruleId)
+    check(Array.isArray(draftTrial.applied), 'draft trial applied', 'array', draftTrial.applied)
+    check(draftTrial.catchesCommonForms === true, 'draft trial catches common forms', true, draftTrial.catchesCommonForms)
+    const unsaved = await request('rules', target)
+    check(unsaved.every((item) => item.name !== sampleRule), 'draft trial stored nothing', true)
+    evidence.push('tried an unsaved sample rule draft without storing it')
+
+    const createdRule = await request('createRule', { ...target, rule: draft })
+    check(typeof createdRule.id === 'string' && createdRule.id.length > 0, 'created rule id', 'uuid', createdRule.id)
+    check(createdRule.name === sampleRule, 'created rule name', sampleRule, createdRule.name)
+    check(createdRule.enabled === true, 'created rule enabled', true, createdRule.enabled)
+    check(createdRule.checkpoint === 'before_reply', 'created rule checkpoint', 'before_reply', createdRule.checkpoint)
+    check(createdRule.effect === 'block', 'created rule effect', 'block', createdRule.effect)
+    check(createdRule.inherited === false, 'created rule owned', false, createdRule.inherited)
+    check(createdRule.allBots === false, 'created rule not space-wide', false, createdRule.allBots)
+    check(createdRule.botId === bot.id, 'created rule bot', bot.id, createdRule.botId)
+    check(
+        Array.isArray(createdRule.conditions) && createdRule.conditions[0]?.kind === 'text_contains',
+        'created rule condition',
+        'text_contains',
+        createdRule.conditions?.[0]?.kind,
+    )
+    check(Array.isArray(createdRule.notes), 'created rule notes', 'array', createdRule.notes)
+    const listedRules = await request('rules', target)
+    const listedRule = listedRules.find((item) => item.id === createdRule.id)
+    check(Boolean(listedRule), 'listed created rule', createdRule.id)
+    check(listedRule.name === sampleRule, 'listed rule name', sampleRule, listedRule.name)
+    evidence.push(`created sample rule ${createdRule.id}`)
+
+    const savedTrial = await request('tryRules', {
+        ...target,
+        checkpoint: 'before_reply',
+        text: `Contains ${samplePhrase}.`,
+    })
+    check(savedTrial.effect === 'block', 'saved trial effect', 'block', savedTrial.effect)
+    check(savedTrial.ruleId === createdRule.id, 'saved trial rule', createdRule.id, savedTrial.ruleId)
+    check(savedTrial.ruleName === sampleRule, 'saved trial name', sampleRule, savedTrial.ruleName)
+    const cleanTrial = await request('tryRules', {
+        ...target,
+        checkpoint: 'before_reply',
+        text: 'Sample 1854 clean reply.',
+    })
+    check(cleanTrial.effect == null, 'clean sample applies no rule', null, cleanTrial.effect)
+    evidence.push('dry-ran the saved sample rule against matching and clean text')
+
+    const editedBody = {
+        name: sampleRuleEdited,
+        enabled: true,
+        checkpoint: 'before_reply',
+        effect: 'stop',
+        conditions: [{ kind: 'text_contains', entries: [samplePhrase] }],
+    }
+    const updatedRule = await request('updateRule', { ...target, rule: editedBody, ruleId: createdRule.id })
+    check(updatedRule.id === createdRule.id, 'updated rule id', createdRule.id, updatedRule.id)
+    check(updatedRule.name === sampleRuleEdited, 'updated rule name', sampleRuleEdited, updatedRule.name)
+    check(updatedRule.effect === 'stop', 'updated rule effect', 'stop', updatedRule.effect)
+    const afterUpdate = (await request('rules', target)).find((item) => item.id === createdRule.id)
+    check(afterUpdate?.name === sampleRuleEdited, 'reloaded updated rule', sampleRuleEdited, afterUpdate?.name)
+    evidence.push('updated the sample rule through the editor body shape')
+
+    const turnedOff = await request('enableRule', {
+        ...target,
+        rule: createdRule.id,
+        enabled: false,
+        reviewed: afterUpdate,
+    })
+    check(turnedOff.enabled === false, 'toggled rule off', false, turnedOff.enabled)
+    const offTrial = await request('tryRules', {
+        ...target,
+        checkpoint: 'before_reply',
+        text: `Contains ${samplePhrase}.`,
+    })
+    check(offTrial.effect == null, 'disabled rule skipped in trial', null, offTrial.effect)
+    const turnedOn = await request('enableRule', {
+        ...target,
+        rule: createdRule.id,
+        enabled: true,
+        reviewed: turnedOff,
+    })
+    check(turnedOn.enabled === true, 'toggled rule on', true, turnedOn.enabled)
+    evidence.push('turned the sample rule off and on')
+
+    await refuse(request('createRule', { ...target, rule: { ...draft, name: '' } }), 'empty rule name refused')
+    await refuse(
+        request('tryRules', { ...target, checkpoint: 'whenever', text: 'Sample 1854' }),
+        'unknown trial checkpoint refused',
+    )
+    await refuse(
+        request('tryRules', { ...target, checkpoint: 'before_tool', tool: 'sample.write', json: '{not json' }),
+        'invalid trial JSON refused',
+    )
+    await refuse(
+        request('readRuleSentence', { ...target, sentence: 'Ask first.\nThen send.' }),
+        'multiline sentence refused',
+    )
+    await refuse(
+        request('enableRule', {
+            ...target,
+            rule: createdRule.id,
+            enabled: false,
+            reviewed: { ...turnedOn, name: 'Sample 1854 stale rule' },
+        }),
+        'stale rule toggle refused',
+    )
+    const stillOn = (await request('rules', target)).find((item) => item.id === createdRule.id)
+    check(stillOn?.enabled === true, 'stale toggle left the rule on', true, stillOn?.enabled)
+    await refuse(
+        request('removeRule', { ...target, rule: '00000000-0000-4000-8000-000000000001' }),
+        'missing rule removal refused',
+    )
+    evidence.push('refused empty, invalid, and stale sample rule writes')
+
+    const removedRule = await request('removeRule', { ...target, rule: createdRule.id })
+    check(removedRule === undefined, 'removed rule result', undefined, removedRule)
+    const afterRemove = await request('rules', target)
+    check(afterRemove.every((item) => item.id !== createdRule.id), 'removed rule gone from list', true)
+    evidence.push('removed the sample rule')
+
+    const zones = await request('timeZones', scope)
+    check(Array.isArray(zones) && zones.length > 0, 'time zones listed', 'non-empty array', zones.length)
+    check(zones.some((item) => item.id === 'UTC' && Number.isInteger(item.offsetMinutes)), 'UTC time zone', true)
+    check(
+        zones.some((item) => item.id === 'Europe/Berlin' && Number.isInteger(item.offsetMinutes)),
+        'Berlin time zone',
+        true,
+    )
+    const routineOptions = await request('routineOptions', target)
+    check(typeof routineOptions.allowCalls === 'boolean', 'routine options allow calls', 'boolean', routineOptions.allowCalls)
+    const emptyRoutines = await request('routines', target)
+    check(Array.isArray(emptyRoutines), 'routines list', 'array', emptyRoutines)
+
+    const checked = await request('checkRoutine', {
+        ...target,
+        cron: sampleCron,
+        timeZone: 'UTC',
+        enabled: false,
+    })
+    check(checked.problem == null, 'valid schedule check', null, checked.problem)
+    check(Array.isArray(checked.next) && checked.next.length > 0, 'valid schedule next times', 'times', checked.next?.length)
+    const badCron = await request('checkRoutine', {
+        ...target,
+        cron: '61 8 * * *',
+        timeZone: 'UTC',
+        enabled: false,
+    })
+    check(typeof badCron.problem === 'string' && badCron.problem.length > 0, 'invalid cron check problem', 'problem', badCron.problem)
+    check(Array.isArray(badCron.next) && badCron.next.length === 0, 'invalid cron next times', 0, badCron.next?.length)
+    const badZone = await request('checkRoutine', {
+        ...target,
+        cron: sampleCron,
+        timeZone: 'Mars/Olympus',
+        enabled: false,
+    })
+    check(typeof badZone.problem === 'string' && badZone.problem.length > 0, 'unknown zone check problem', 'problem', badZone.problem)
+    evidence.push('checked a sample weekday schedule and refused invalid cron and zone')
+
+    const createdRoutine = await request('createRoutine', {
+        ...target,
+        prompt: sampleRoutine,
+        threadMode: 'same_thread',
+        enabled: false,
+        trigger: 'time',
+        cron: sampleCron,
+        timeZone: 'UTC',
+    })
+    check(typeof createdRoutine.id === 'string' && createdRoutine.id.length > 0, 'created routine id', 'uuid', createdRoutine.id)
+    check(createdRoutine.prompt === sampleRoutine, 'created routine prompt', sampleRoutine, createdRoutine.prompt)
+    check(createdRoutine.enabled === false, 'created routine stays off', false, createdRoutine.enabled)
+    check(createdRoutine.trigger === 'time', 'created routine trigger', 'time', createdRoutine.trigger)
+    check(createdRoutine.cron === sampleCron, 'created routine cron', sampleCron, createdRoutine.cron)
+    check(createdRoutine.timeZone === 'UTC', 'created routine zone', 'UTC', createdRoutine.timeZone)
+    check(createdRoutine.threadMode === 'same_thread', 'created routine thread mode', 'same_thread', createdRoutine.threadMode)
+    check(createdRoutine.botId === bot.id, 'created routine bot', bot.id, createdRoutine.botId)
+    check(createdRoutine.nextRunAt == null, 'disabled routine has no next run', null, createdRoutine.nextRunAt)
+    check(!('callSecret' in createdRoutine), 'created time routine hides call secret', false, 'callSecret' in createdRoutine)
+    const listedRoutines = await request('routines', target)
+    const listedRoutine = listedRoutines.find((item) => item.id === createdRoutine.id)
+    check(Boolean(listedRoutine), 'listed created routine', createdRoutine.id)
+    check(listedRoutine.enabled === false, 'listed routine stays off', false, listedRoutine.enabled)
+    const mine = await request('myRoutines', scope)
+    check(mine.some((item) => item.id === createdRoutine.id && item.botId === bot.id), 'listed own sample routine', createdRoutine.id)
+    evidence.push(`created disabled sample routine ${createdRoutine.id}`)
+
+    const updatedRoutine = await request('updateRoutine', {
+        ...target,
+        routine: createdRoutine.id,
+        reviewed: listedRoutine,
+        prompt: sampleRoutineEdited,
+        threadMode: 'same_thread',
+        enabled: false,
+        trigger: 'time',
+        cron: sampleCronEdited,
+        timeZone: 'Europe/Berlin',
+    })
+    check(updatedRoutine.id === createdRoutine.id, 'updated routine id', createdRoutine.id, updatedRoutine.id)
+    check(updatedRoutine.prompt === sampleRoutineEdited, 'updated routine prompt', sampleRoutineEdited, updatedRoutine.prompt)
+    check(updatedRoutine.timeZone === 'Europe/Berlin', 'updated routine zone', 'Europe/Berlin', updatedRoutine.timeZone)
+    check(updatedRoutine.cron === sampleCronEdited, 'updated routine cron', sampleCronEdited, updatedRoutine.cron)
+    check(updatedRoutine.enabled === false, 'updated routine stays off', false, updatedRoutine.enabled)
+    check(updatedRoutine.nextRunAt == null, 'updated disabled routine has no next run', null, updatedRoutine.nextRunAt)
+    const afterRoutineUpdate = (await request('routines', target)).find((item) => item.id === createdRoutine.id)
+    check(afterRoutineUpdate?.timeZone === 'Europe/Berlin', 'reloaded routine zone', 'Europe/Berlin', afterRoutineUpdate?.timeZone)
+    evidence.push('updated the disabled sample routine with a new time zone')
+
+    await refuse(
+        request('createRoutine', {
+            ...target,
+            prompt: '',
+            threadMode: 'same_thread',
+            enabled: false,
+            trigger: 'time',
+            cron: sampleCron,
+            timeZone: 'UTC',
+        }),
+        'empty routine prompt refused',
+    )
+    await refuse(
+        request('createRoutine', {
+            ...target,
+            prompt: sampleRoutine,
+            threadMode: 'same_thread',
+            enabled: false,
+            trigger: 'time',
+            cron: '0 0 30 2 *',
+            timeZone: 'UTC',
+        }),
+        'impossible cron refused',
+    )
+    await refuse(
+        request('updateRoutine', {
+            ...target,
+            routine: createdRoutine.id,
+            reviewed: { ...afterRoutineUpdate, prompt: 'Sample 1854 stale routine' },
+            prompt: sampleRoutineEdited,
+            enabled: false,
+            trigger: 'time',
+            cron: sampleCronEdited,
+            timeZone: 'Europe/Berlin',
+        }),
+        'stale routine update refused',
+    )
+    const stillOff = (await request('routines', target)).find((item) => item.id === createdRoutine.id)
+    check(stillOff?.prompt === sampleRoutineEdited, 'stale update left the routine prompt', sampleRoutineEdited, stillOff?.prompt)
+    check(stillOff?.enabled === false, 'stale update left the routine off', false, stillOff?.enabled)
+    await refuse(
+        request('removeRoutine', { ...target, routine: '00000000-0000-4000-8000-000000000001' }),
+        'missing routine removal refused',
+    )
+    evidence.push('refused empty, impossible, and stale sample routine writes')
+
+    const removedRoutine = await request('removeRoutine', { ...target, routine: createdRoutine.id })
+    check(removedRoutine === undefined, 'removed routine result', undefined, removedRoutine)
+    const afterRoutineRemove = await request('routines', target)
+    check(afterRoutineRemove.every((item) => item.id !== createdRoutine.id), 'removed routine gone from list', true)
+    const mineAfter = await request('myRoutines', scope)
+    check(mineAfter.every((item) => item.id !== createdRoutine.id), 'removed routine gone from own list', true)
+    evidence.push('removed the sample routine without enabling it or starting a run')
+}
+
+async function refuse(promise, step) {
+    let thrown = 'the request succeeded'
+    try {
+        await promise
+    } catch (error) {
+        thrown = error instanceof Error ? error.message : String(error)
+    }
+    check(thrown !== 'the request succeeded', step, 'an error', thrown)
 }
 
 async function exerciseEditor(request, scope, connection) {

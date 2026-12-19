@@ -320,6 +320,83 @@ test('the transport maps routine actions through the chosen space', async () => 
     assert.ok(seen.every((entry) => !entry.includes(ids.otherSpace)))
 })
 
+test('the transport maps the editor disabled time routine and zone update', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.bot }
+    const bodies = []
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/schedules` && init.method === 'POST') {
+            bodies.push(JSON.parse(init.body))
+            return Response.json(timeRoutine({ enabled: false, nextRunAt: null, timeZone: 'UTC', cron: '0 8 * * 1-5' }), {
+                status: 201,
+            })
+        }
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/schedules` && init.method === 'GET') {
+            return Response.json([timeRoutine({ enabled: false, nextRunAt: null, timeZone: 'UTC', cron: '0 8 * * 1-5' })])
+        }
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/schedules/${ids.routine}` && init.method === 'PUT') {
+            bodies.push(JSON.parse(init.body))
+            return Response.json(
+                timeRoutine({
+                    enabled: false,
+                    nextRunAt: null,
+                    prompt: JSON.parse(init.body).prompt,
+                    cron: JSON.parse(init.body).cron,
+                    timeZone: JSON.parse(init.body).timeZone,
+                }),
+            )
+        }
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/schedules/check` && init.method === 'POST') {
+            bodies.push(JSON.parse(init.body))
+            return Response.json({ problem: null, next: ['2026-12-21T07:00:00Z'] })
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    const created = await request('createRoutine', {
+        ...scope,
+        prompt: 'Review overnight mail.',
+        threadMode: 'same_thread',
+        enabled: false,
+        trigger: 'time',
+        cron: '0 8 * * 1-5',
+        timeZone: 'UTC',
+    })
+    assert.equal(created.enabled, false)
+    assert.equal(created.nextRunAt, null)
+    const listed = await request('routines', scope)
+    const updated = await request('updateRoutine', {
+        ...scope,
+        routine: ids.routine,
+        reviewed: listed[0],
+        prompt: 'Review overnight mail.',
+        threadMode: 'same_thread',
+        enabled: false,
+        trigger: 'time',
+        cron: '30 9 * * 1-5',
+        timeZone: 'Europe/Berlin',
+    })
+    assert.equal(updated.timeZone, 'Europe/Berlin')
+    assert.equal(updated.enabled, false)
+    const checked = await request('checkRoutine', {
+        ...scope,
+        cron: '30 9 * * 1-5',
+        timeZone: 'Europe/Berlin',
+        enabled: false,
+        routine: ids.routine,
+    })
+    assert.equal(checked.next[0], '2026-12-21T07:00:00Z')
+    assert.equal(bodies[0].enabled, false)
+    assert.equal(bodies[0].trigger, 'time')
+    assert.equal(bodies[0].timeZone, 'UTC')
+    assert.equal(bodies[1].timeZone, 'Europe/Berlin')
+    assert.equal(bodies[1].cron, '30 9 * * 1-5')
+    assert.equal(bodies[1].enabled, false)
+    assert.equal(bodies[2].scheduleId, ids.routine)
+    assert.equal(bodies[2].enabled, false)
+})
+
 test('member 404 stays 404 and a side-effect write is not retried', async () => {
     const scope = { account: 'owner@example.com', space: ids.space, bot: ids.bot }
     const writes = []

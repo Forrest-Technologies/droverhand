@@ -355,6 +355,58 @@ test('the transport maps bot rule actions through the chosen space', async () =>
     assert.ok(seen.every((entry) => !entry.includes(ids.otherSpace)))
 })
 
+test('the transport maps the editor nested rule body and dry-run', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.bot }
+    const draft = {
+        name: 'Ask before writes',
+        enabled: true,
+        checkpoint: 'before_tool',
+        effect: 'ask',
+        conditions: [condition()],
+    }
+    const bodies = []
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/rules` && init.method === 'POST') {
+            bodies.push(JSON.parse(init.body))
+            return Response.json(rule(), { status: 201 })
+        }
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/rules/${ids.own}` && init.method === 'PUT') {
+            bodies.push(JSON.parse(init.body))
+            return Response.json(rule({ name: JSON.parse(init.body).name, effect: JSON.parse(init.body).effect }))
+        }
+        if (path === `/api/spaces/${ids.space}/bots/${ids.bot}/rules/try`) {
+            bodies.push(JSON.parse(init.body))
+            return Response.json(trial({ ruleId: null, ruleName: draft.name }))
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    const created = await request('createRule', { ...scope, rule: draft })
+    assert.equal(created.id, ids.own)
+    const updated = await request('updateRule', {
+        ...scope,
+        rule: { ...draft, name: 'Ask before writes and deletes' },
+        ruleId: ids.own,
+    })
+    assert.equal(updated.name, 'Ask before writes and deletes')
+    const tried = await request('tryRules', {
+        ...scope,
+        checkpoint: 'before_tool',
+        tool: 'sample.write',
+        json: '{"sample":"1854"}',
+        draft,
+    })
+    assert.equal(tried.ruleName, 'Ask before writes')
+    assert.deepEqual(bodies[0], draft)
+    assert.equal(bodies[1].name, 'Ask before writes and deletes')
+    assert.equal(bodies[2].checkpoint, 'before_tool')
+    assert.equal(bodies[2].tool, 'sample.write')
+    assert.equal(bodies[2].json, '{"sample":"1854"}')
+    assert.deepEqual(bodies[2].draft, draft)
+})
+
 test('inherited edits, locked opt-out, and a missing rule never write', async () => {
     const scope = { bot: ids.bot }
     const writes = []

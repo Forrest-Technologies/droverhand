@@ -18,6 +18,10 @@ test('the disposable server smoke stays opt-in and out of npm test', () => {
     assert.match(smoke, /sample\.1854@example\.test/)
     assert.match(smoke, /createProject/)
     assert.match(smoke, /retryRun/)
+    assert.match(smoke, /createRule/)
+    assert.match(smoke, /tryRules/)
+    assert.match(smoke, /createRoutine/)
+    assert.match(smoke, /Europe\/Berlin/)
     assert.match(smoke, /cleanup/)
 })
 
