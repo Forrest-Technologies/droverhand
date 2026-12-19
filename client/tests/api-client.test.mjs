@@ -7,6 +7,7 @@ import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { pushActions } from '../src/pushHandlers.ts'
+import { botSandboxActions } from '../src/botSandboxHandlers.ts'
 import { memoryStore, refreshKey } from '../src/session.ts'
 
 const password = 'correct-horse-battery'
@@ -461,7 +462,7 @@ test('an unmapped pilot action never reaches the network', async () => {
     assert.equal(new Set(actions).size, actions.length)
     assert.equal(actions.length, 92)
     const extraActions = new Set([
-        ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
+        ...botSandboxActions, ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange',
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
