@@ -5,6 +5,7 @@ import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
+import { runDetailActions } from './runDetailHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
 import { voiceOptionActions } from './voiceOptionsHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
@@ -18,6 +19,7 @@ export const implementedActions = [
     ...botToolGrantActions,
     ...botLifecycleActions,
     ...memoryActions,
+    ...runDetailActions,
     ...spaceInstructionActions,
     ...replyStyleActions,
     ...voiceOptionActions,
@@ -104,6 +106,7 @@ async function dispatch(
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
     if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)
+    if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {
         return client.setAppearance({

@@ -33,7 +33,7 @@ test('audit covers every inventory id once and totals match the counted statuses
     const audit = loadAudit()
     assert.equal(audit.date, '2026-12-18')
     assert.equal(audit.issue, 1841)
-    assert.equal(audit.auditedCommit, '75c176ef')
+    assert.equal(audit.auditedCommit, '71fa5ad6')
     assert.equal(audit.inventoryBaseline, '2d9283c7')
     assert.equal(audit.deviceVerification, false)
     assert.match(auditDoc, /Device and browser verification: not done/)
@@ -103,10 +103,10 @@ test('audit covers every inventory id once and totals match the counted statuses
         counted.editable + counted.preserved + counted.pilot_only + counted.missing,
         74,
     )
-    assert.match(auditDoc, /\| `editable` \| 20 \|/)
+    assert.match(auditDoc, /\| `editable` \| 22 \|/)
     assert.match(auditDoc, /\| `preserved` \| 23 \|/)
-    assert.match(auditDoc, /\| `pilot_only` \| 6 \|/)
-    assert.match(auditDoc, /\| `missing` \| 25 \|/)
+    assert.match(auditDoc, /\| `pilot_only` \| 3 \|/)
+    assert.match(auditDoc, /\| `missing` \| 26 \|/)
     assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*74\*\* \|/)
 })
 

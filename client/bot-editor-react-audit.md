@@ -2,7 +2,7 @@
 
 Date: 2026-12-18  
 Issue: `#1841`  
-Audited commit: `75c176ef` (`feat/react-wave-three` dependency baseline)  
+Audited commit: `71fa5ad6` (`feat/react-wave-three` dependency baseline)<br>
 Inventory: [bot-editor-inventory.json](bot-editor-inventory.json) (74 entries; inventory baseline remains `2d9283c7`)  
 Prior matrix: [bot-editor-parity.md](bot-editor-parity.md)  
 Coverage check: [tests/bot-editor-react-audit.test.mjs](tests/bot-editor-react-audit.test.mjs)
@@ -15,10 +15,10 @@ This audit reads current React screens, registered TypeScript actions on `create
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 20 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 22 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 23 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
-| `pilot_only` | 6 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 25 | No current React screen performs the inventoried job, and the TypeScript client does not preserve a dedicated write path for it. |
+| `pilot_only` | 3 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
+| `missing` | 26 | No current React screen performs the inventoried job, and the TypeScript client does not preserve a dedicated write path for it. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 Reachability across the same 74 entries:
@@ -27,8 +27,8 @@ Reachability across the same 74 entries:
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 35 |
-| All required TypeScript actions registered | 43 |
-| Reachable on a live `createApiTransport` host | 20 |
+| All required TypeScript actions registered | 45 |
+| Reachable on a live `createApiTransport` host | 22 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -105,14 +105,14 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.meet_bot_onboarding` | missing | no | no | no | Empty crew asks an admin to add a bot. No MeetBot flow. |
 | `secondary.space_bot_defaults` | missing | no | no | no | Editor loads defaults only as fail-open locks. No Bot Defaults screen. |
 | `secondary.space_approvals` | editable | yes | yes | yes | Settings Approvals. `approvals` and `setApprovals`. |
-| `secondary.space_instructions` | pilot_only | yes | partial | no | Settings can read `instructions`. Saving calls unregistered `setInstructions`, `replyStyle`, and `setReplyStyle`. |
+| `secondary.space_instructions` | editable | yes | yes | yes | Settings can load and save shared instructions and reply style. |
 | `secondary.space_rules` | missing | no | no | no | Server space-rule routes remain. |
-| `secondary.space_voice_and_avatars` | pilot_only | partial | no | no | Settings and Crew Voice open a read-only `voiceOptions` panel. That action is not registered. Avatar keys are not shown. |
+| `secondary.space_voice_and_avatars` | missing | partial | partial | no | Space voice options are read-only. Voice and avatar configuration writes are missing. |
 | `secondary.space_routines` | missing | no | no | no | No space or mine routine lists. |
 | `secondary.chat_rule_suggestion` | missing | no | no | no | Chat has no rule-suggestion card. |
 | `secondary.chat_bot_notify` | missing | no | no | no | Chat has no per-bot notify toggle. |
 | `secondary.chat_thread_model_override` | pilot_only | yes | no | no | Chat settings Options calls `models` and `choose`. Neither is registered. |
-| `secondary.chat_bot_memory_notes` | pilot_only | yes | no | no | Side chats Memory tab uses `memory`, note writes, and `restoreNote`. None are registered. |
+| `secondary.chat_bot_memory_notes` | editable | yes | yes | yes | Memory can load, add, change, forget and restore notes. Show in chat still requires thread. |
 | `secondary.bot_initiative_and_plan` | missing | no | no | no | No initiative or plan screen. |
 | `secondary.bot_sandbox_console` | missing | no | no | no | No sandbox console. |
 | `secondary.sandbox_secrets` | missing | no | no | no | Server sandbox-secret routes remain. No UI in Native or React. |
@@ -128,18 +128,18 @@ These are the gaps that block ordinary admin and member work on a live TypeScrip
 2. **Accept a changed MCP tool.** Tools and Connections mark Needs review. Nobody can confirm the new definition, so those tools stay gated.
 3. **Rules.** There is no bot-rule list, sentence draft, trial, or space-rule opt-out. Suggest-rules can be turned off, but the rules themselves cannot be managed.
 4. **Routines.** Time and call routines, one-time secrets, and run-once are absent. Member `404` handling is untested in this client because the screens do not exist.
-5. **Live-host holes on screens that already exist.** Picture upload, space-instruction save, per-thread model override, memory notes, space voice review, and project bot scope still call unregistered actions. On Apple/Android live transport those screens fail closed even though the UI is present.
+5. **Live-host holes on screens that already exist.** Picture upload, per-thread model override and project bot scope still call unregistered actions. On Apple/Android live transport those screens fail closed even though the UI is present.
 6. **Model capability settings.** Reasoning effort, web search, structured output, and screen reader cannot be set on the bot. Thread override covers effort and search only on the pilot gateway.
 7. **Sandbox, voice overrides, compaction, and run/build limits.** Values survive a TypeScript save, but an admin cannot change them here.
 8. **Space Bot Defaults and first-run MeetBot.** New bots do not inherit the defaults screen, and an empty space has no guided first bot.
 
-Secondary paths that members use every day — memory notes, thread model, project bot scope — are present as screens and still pilot-only on the live transport.
+Secondary paths that members use every day — thread model and project bot scope — are present as screens and still pilot-only on the live transport.
 
 ## 5. Sequencing
 
 Keep the inventory slices, and put live-host holes on already-drawn screens first so daily work does not depend on `pilotRequest`.
 
-1. **Close live-host holes on existing screens.** Map `choosePortrait` plus picture upload/rollback, `setInstructions` / reply style, `voiceOptions`, `models` / `choose`, memory-note actions, and project read/write. Until then, treat those six `pilot_only` rows as unreachable on Apple/Android live entries.
+1. **Close live-host holes on existing screens.** Map `choosePortrait` plus picture upload/rollback, `models` / `choose`, and project read/write. Until then, treat those three `pilot_only` rows as unreachable on Apple/Android live entries.
 2. **Finish S1 safety.** Add guarded remove (`beneath=remove|keep`), inline space-instruction preview, empty-instruction create, tool reload after move, and MeetBot. Keep the TypeScript lossless round-trip; do not copy the native fallback wipe.
 3. **Finish S3 grants.** Disable grant buttons above the ceiling, group tools, add bulk `PUT /tools`, and add definition review with hash confirm.
 4. **S8 rules, then S9 routines and remaining secondary screens.** These are high-frequency admin jobs and still fully missing.
@@ -163,19 +163,19 @@ The coverage check reads this block. Status totals must stay equal to section 1.
 {
   "date": "2026-12-18",
   "issue": 1841,
-  "auditedCommit": "75c176ef",
+  "auditedCommit": "71fa5ad6",
   "inventoryBaseline": "2d9283c7",
   "deviceVerification": false,
   "totals": {
     "entries": 74,
-    "editable": 20,
+    "editable": 22,
     "preserved": 23,
-    "pilot_only": 6,
-    "missing": 25,
+    "pilot_only": 3,
+    "missing": 26,
     "serverPresent": 74,
     "screenPresent": 35,
-    "tsComplete": 43,
-    "liveReachable": 20
+    "tsComplete": 45,
+    "liveReachable": 22
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -238,14 +238,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.meet_bot_onboarding","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.space_bot_defaults","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.space_approvals","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["approvals","setApprovals"]},
-    {"id":"secondary.space_instructions","status":"pilot_only","screen":"yes","ts":"partial","server":"yes","live":"no","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
+    {"id":"secondary.space_instructions","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
     {"id":"secondary.space_rules","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"secondary.space_voice_and_avatars","status":"pilot_only","screen":"partial","ts":"no","server":"yes","live":"no","actions":["voiceOptions"]},
+    {"id":"secondary.space_voice_and_avatars","status":"missing","screen":"partial","ts":"partial","server":"yes","live":"no","actions":["voiceOptions"]},
     {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.chat_rule_suggestion","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.chat_bot_notify","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.chat_thread_model_override","status":"pilot_only","screen":"yes","ts":"no","server":"yes","live":"no","actions":["models","choose"]},
-    {"id":"secondary.chat_bot_memory_notes","status":"pilot_only","screen":"yes","ts":"no","server":"yes","live":"no","actions":["memory","addNote","changeNote","forgetNote","restoreNote"]},
+    {"id":"secondary.chat_bot_memory_notes","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["memory","addNote","changeNote","forgetNote","restoreNote"]},
     {"id":"secondary.bot_initiative_and_plan","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.bot_sandbox_console","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.sandbox_secrets","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
