@@ -14,8 +14,10 @@ from pathlib import Path
 import asyncpg
 
 REPOSITORY = Path(__file__).resolve().parents[2]
-GLOBAL_TABLES_MANIFEST = REPOSITORY / "src" / "Drover.Data" / "GlobalTables.manifest"
-SYSTEM_FUNCTIONS_MANIFEST = REPOSITORY / "tests" / "Drover.Data.Tests" / "SystemFunctions.manifest"
+GLOBAL_TABLES_MANIFEST = REPOSITORY / "backend" / "drover" / "schema" / "GlobalTables.manifest"
+SYSTEM_FUNCTIONS_MANIFEST = (
+    REPOSITORY / "backend" / "drover" / "schema" / "SystemFunctions.manifest"
+)
 
 APP_ROLE = "drover_app"
 SYSTEM_ROLE = "drover_system"

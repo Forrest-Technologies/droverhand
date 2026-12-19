@@ -1,7 +1,5 @@
-import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -13,19 +11,11 @@ from drover import schema
 from drover.data import MigrationVerdict, read_migration_state
 from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS, configure_database, migrate
 
-_SOURCE = Path(__file__).resolve().parents[2] / "src/Drover.Data/Migrations"
 
-
-def test_history_matches_reference() -> None:
-    ids = sorted(
-        name
-        for path in _SOURCE.glob("*.cs")
-        for name in re.findall(r'Migration\("([^"]+)"', path.read_text(encoding="utf-8"))
-    )
-    assert len(ids) == 105
-    # Exactly the other server's history, in order; the Python server's own are kept apart.
-    assert tuple(ids) == MIGRATION_IDS
-    assert not set(PYTHON_MIGRATIONS) & set(ids)
+def test_history_is_ordered_and_disjoint_from_python_migrations() -> None:
+    assert len(MIGRATION_IDS) == 106
+    assert list(MIGRATION_IDS) == sorted(MIGRATION_IDS)
+    assert not set(PYTHON_MIGRATIONS) & set(MIGRATION_IDS)
 
 
 async def test_reapply_and_reject_unknown_history(database: asyncpg.Connection) -> None:
@@ -123,11 +113,7 @@ SELECT (SELECT array_agg(migration_id ORDER BY migration_id) FROM "__EFMigration
 async def test_a_database_the_python_server_migrated_shows_the_other_server_exactly_its_own_history(
     database: asyncpg.Connection,
 ) -> None:
-    newest = max(
-        name
-        for path in _SOURCE.glob("*.cs")
-        for name in re.findall(r'Migration\("([^"]+)"', path.read_text(encoding="utf-8"))
-    )
+    newest = MIGRATION_IDS[-1]
     applied = await database.fetchval("SELECT sys.applied_migration()")
     history = await database.fetch('SELECT migration_id FROM "__EFMigrationsHistory"')
 

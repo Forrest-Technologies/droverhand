@@ -26,6 +26,7 @@ const openApi = JSON.parse(readFileSync(resolve(repoRoot, 'contracts/openapi/v1.
 
 function loadManagedApiMethods() {
     const dir = resolve(repoRoot, 'src/Drover.Client')
+    if (!existsSync(dir)) return null
     const methods = new Set()
     for (const file of readdirSync(dir)) {
         if (!file.startsWith('DroverApi') || !file.endsWith('.cs')) continue
@@ -223,18 +224,23 @@ test('every cited source file, managed client method, pilot gateway action, and 
     const gatewayActions = loadGatewayActions()
 
     for (const entry of inventory.entries) {
-        for (const file of [...entry.nativeSources, ...entry.serverSources, ...entry.pilotCoverage.sources]) {
+        const files = managedMethods
+            ? [...entry.nativeSources, ...entry.serverSources, ...entry.pilotCoverage.sources]
+            : [...entry.pilotCoverage.sources]
+        for (const file of files) {
             assert.ok(
                 existsSync(resolve(repoRoot, file)),
                 `Entry ${entry.id} cites missing file: ${file}`,
             )
         }
 
-        for (const method of entry.managedApiMethods) {
-            assert.ok(
-                managedMethods.has(method),
-                `Entry ${entry.id} cites missing Drover.Client method: ${method}`,
-            )
+        if (managedMethods) {
+            for (const method of entry.managedApiMethods) {
+                assert.ok(
+                    managedMethods.has(method),
+                    `Entry ${entry.id} cites missing Drover.Client method: ${method}`,
+                )
+            }
         }
 
         for (const action of entry.pilotCoverage.gatewayActions) {

@@ -1,8 +1,8 @@
 # docker compose up --build
 # Builds Drover from source and starts it at http://localhost:8080. No file to edit, no secret to type.
 #
-# Upgrading from the .NET server: pull, then run the same command. The volumes keep their names, so the data stays.
-# Before the new server starts, upgrade-backup backs the .NET data up (database and key ring) and proves the backup
+# Upgrading an older install: pull, then run the same command. The volumes keep their names, so the data stays.
+# Before the new server starts, upgrade-backup backs the older data up (database and key ring) and proves the backup
 # restores, then upgrade converts the stored secrets and the Web Push key. Nothing is converted without that backup,
 # and a failure changes nothing. Sign-ins start again and paired devices pair again. docs/python-backend/upgrade.md
 # says what happens, where the backup is, and how to restore from it.
@@ -152,15 +152,15 @@ services:
       retries: 12
       start_period: 10s
 
-  # Runs at every start and does nothing unless the database holds .NET data not yet upgraded. Then it stops the
-  # .NET server's database role, writes a full backup to the drover-upgrade-backup volume, restores it into a scratch
+  # Runs at every start and does nothing unless the database holds unconverted older data. Then it stops the
+  # older server's database role, writes a full backup to the drover-upgrade-backup volume, restores it into a scratch
   # database to prove it, and marks the database backed-up. If any step fails, nothing else starts.
   upgrade-backup:
     image: *postgres-image
     user: "0:0"
     restart: "no"
     read_only: true
-    # Root only to read the .NET key ring, which another user owns, and to keep the backup owner-only.
+    # Root only to read the older key ring, which another user owns, and to keep the backup owner-only.
     cap_drop: [ALL]
     cap_add: [DAC_READ_SEARCH]
     security_opt: ["no-new-privileges:true"]
@@ -179,8 +179,8 @@ services:
       db:
         condition: service_healthy
 
-  # Runs at every start and does nothing unless upgrade-backup has just backed up .NET data. Then, in one
-  # transaction, it re-seals every stored secret for this server and converts the Web Push key, keeping the .NET
+  # Runs at every start and does nothing unless upgrade-backup has just backed up older data. Then, in one
+  # transaction, it re-seals every stored secret for this server and converts the Web Push key, keeping the older
   # file beside it. A failure changes nothing and stops the start; the next `up` tries again.
   upgrade:
     build:
@@ -238,7 +238,7 @@ services:
       upgrade:
         condition: service_completed_successfully
 
-  # Serves the API, live calls and the sandbox egress proxy. Named drover, as the .NET server was, so
+  # Serves the API, live calls and the sandbox egress proxy. Named drover, as the previous server was, so
   # compose.proxy.yaml puts HTTPS in front of it unchanged.
   drover:
     <<: *server
@@ -385,7 +385,7 @@ services:
 
   # The engine gate: reads each body and forwards only what the sandbox adapter sends (docs/architecture/07-
   # sandbox.md). Answers the API and the worker only; holds no secret and no socket, publishes no port. Named
-  # docker-gate, as the .NET server's gate was, so `up` replaces that container.
+  # docker-gate, as the previous server's gate was, so `up` replaces that container.
   docker-gate:
     build:
       context: .
@@ -435,7 +435,7 @@ volumes:
   drover-files:
   drover-ntfy:
   drover-run:
-  # Written once, by upgrade-backup, when a .NET install is upgraded. Never deleted by Drover.
+  # Written once, by upgrade-backup, when an older install is upgraded. Never deleted by Drover.
   drover-upgrade-backup:
   drover-runner-secret:
   drover-claude-cli:

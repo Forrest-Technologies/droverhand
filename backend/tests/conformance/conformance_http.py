@@ -23,7 +23,7 @@ from typing import Any
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-FIXTURES = Path(__file__).resolve().parents[3] / "tests/Drover.Adapters.Tests/Fixtures"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/adapters"
 _CLOCK = re.compile(r"\{now_ms\+(\d+)\}")
 
 

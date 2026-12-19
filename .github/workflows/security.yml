@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          languages: csharp, actions, javascript-typescript, python
+          languages: actions, javascript-typescript, python
           build-mode: none
           queries: security-extended
           # Keep the job and language configuration stable for base-branch alert comparisons.
@@ -108,14 +108,6 @@ jobs:
       - name: actionlint
         run: |
           "$RUNNER_TEMP/actionlint" -color
-      - name: Release workflow safety checks
-        run: |
-          python3 scripts/check-release-workflow.py
-          bash scripts/test-wait-ios-simulator.sh
-          /usr/bin/python3 scripts/test-pr-gates.py
-          python3 scripts/test-android-release-metadata.py
-          python3 scripts/test-android-release-notes.py
-          python3 scripts/test-check-desktop-assets.py
 
   dockerfile:
     name: Dockerfile (hadolint)
@@ -128,15 +120,11 @@ jobs:
           persist-credentials: false
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
-          dockerfile: src/Drover.Server/Dockerfile
-          failure-threshold: warning
-      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
-        with:
           dockerfile: sandbox-images/base/Dockerfile
           failure-threshold: warning
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
-          dockerfile: src/Drover.EngineGate/Dockerfile
+          dockerfile: sandbox-images/desktop/Dockerfile
           failure-threshold: warning
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:

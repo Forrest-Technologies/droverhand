@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 import pytest
+from conftest import connect_test_database
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 
@@ -42,7 +43,6 @@ from drover.schema import (
 from drover.upgrade.state import MARKER_SQL, record
 from drover.vault import Vault
 from drover.worker.ledger import Claim
-from tests.conftest import connect_test_database
 
 
 class FakeExpoChannel:

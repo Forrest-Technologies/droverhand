@@ -51,7 +51,7 @@ from drover.sandboxes.protocol import (
     Spec,
 )
 
-_FIXTURES = Path(__file__).resolve().parents[2] / "tests/Drover.Adapters.Tests/Fixtures/e2b"
+_FIXTURES = Path(__file__).resolve().parent / "fixtures/adapters/e2b"
 SANDBOX = "fixturesandbox0000001"
 SPACE = UUID("0193a8f0-0000-7000-8000-000000000001")
 GROUP = UUID("0193a8f0-0000-7000-8000-000000000002")

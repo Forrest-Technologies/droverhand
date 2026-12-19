@@ -3,7 +3,7 @@
 #
 # compose.yaml builds the targets it needs (api, worker). A platform that builds this file with no target, such as
 # CapRover through captain-definition, gets the last stage, platform: the API and the worker in one container, after
-# the one-time upgrade from the .NET server (docs/platform-deploy.md). The Claude runner and the engine gate have their
+# the one-time upgrade of an older install (docs/platform-deploy.md). The Claude runner and the engine gate have their
 # own files beside the backend: backend/claude-runner.Dockerfile and backend/engine-gate.Dockerfile.
 FROM astral/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb AS uv
 # The PostgreSQL image compose.yaml runs. Only its package source and signing key are used, so the platform image's
@@ -77,7 +77,7 @@ USER 1654:1654
 EXPOSE 8080
 ENTRYPOINT ["python", "-m", "drover"]
 
-# One container for a platform with no compose file: drover.standalone backs up and converts a .NET database once
+# One container for a platform with no compose file: drover.standalone backs up and converts an older database once
 # (drover/upgrade/backup.sh with the PostgreSQL 17 tools below), then runs the API and the worker. The key, file and
 # backup folders are made here, owned by the server's account, so a new volume mounted on each starts out writable.
 FROM api AS platform

@@ -24,7 +24,7 @@ from drover.push.expo_channel import (
     is_well_formed_expo_token,
 )
 
-FIXTURES = Path(__file__).parent / "fixtures" / "expo_push"
+FIXTURES = Path(__file__).parent / "fixtures" / "adapters" / "expo-push"
 
 
 def _fixture_client(name: str, seen: list[httpx.Request]) -> httpx.AsyncClient:
