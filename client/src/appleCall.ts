@@ -89,6 +89,11 @@ export async function createAppleCall(options: AppleCallOptions): Promise<AppleC
             policyAllowsAvatar,
             requestPermission: options.requestPermission,
         })
+        // Reset can release the scope before the permission prompt returns.
+        if (closed) {
+            ports.close()
+            throw new Error('The session changed. Try again.')
+        }
         if (!scope.current()) {
             release()
             throw new Error('This request belongs to another space.')

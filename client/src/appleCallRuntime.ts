@@ -42,7 +42,7 @@ export function createAppleCallHost(host: AppleCallHost): CallHostFactory {
 
 export function createAppleCallRuntime(session: Session, host: AppleCallHost): CallRuntime {
     let active: ActiveCall | null = null
-    let opening: Promise<void> | null = null
+    let opening: string | null = null
     let epoch = 0
 
     const closeActive = () => {
@@ -83,16 +83,14 @@ export function createAppleCallRuntime(session: Session, host: AppleCallHost): C
         void video
         if (!live()) return unavailableCallStatus
         if (!thread.trim()) throw new Error('Choose a conversation first.')
-        while (opening) await opening
+        // Never queue a second start across a permission prompt or account change.
+        if (opening) throw new Error('A call is already starting.')
         if (owns(thread) && active) return snapshot(thread)
         if (active && active.thread !== thread) closeActive()
         const started = ++epoch
         const generation = session.generation
         let created: AppleCall | null = null
-        let finish = () => {}
-        opening = new Promise<void>((resolve) => {
-            finish = resolve
-        })
+        opening = thread
         try {
             created = await createAppleCall({
                 session,
@@ -121,7 +119,6 @@ export function createAppleCallRuntime(session: Session, host: AppleCallHost): C
             if (active?.call === created) active = null
             throw error
         } finally {
-            finish()
             opening = null
         }
         return snapshot(thread)
@@ -140,6 +137,7 @@ export function createAppleCallRuntime(session: Session, host: AppleCallHost): C
             return snapshot(thread)
         },
         end(thread) {
+            if (opening === thread) epoch += 1
             if (owns(thread)) closeActive()
             return snapshot(thread)
         },

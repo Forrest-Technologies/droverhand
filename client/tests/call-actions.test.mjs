@@ -368,3 +368,33 @@ test('LiveAvatar.apple.tsx mounts the native avatar view', () => {
     assert.match(source, /DroverAvatarView/)
     assert.match(source, /StyleProp<ViewStyle>/)
 })
+
+test('hanging up during microphone permission prevents a late call', () => checkCancelledStart(false))
+test('switching spaces during microphone permission prevents a late call', () => checkCancelledStart(true))
+
+async function checkCancelledStart(switchSpace) {
+    const server = await serveCall({ probe: 403 })
+    const media = fakeNative()
+    const sockets = fakeSocketNative()
+    const permission = Promise.withResolvers()
+    media.requestMicrophone = () => {
+        media.state.requests++
+        return permission.promise
+    }
+    try {
+        const request = await signedTransport(server.origin, appleHost(media, sockets))
+        const pending = request('startCall', scope)
+        await waitFor(() => media.state.requests === 1)
+        await assert.rejects(request('startCall', scope), /already starting/)
+        const current = switchSpace ? { ...scope, space: 'space-b' } : scope
+        await request(switchSpace ? 'callStatus' : 'endCall', current)
+        permission.resolve('ok')
+        await assert.rejects(pending, /session changed|cancelled/)
+        assert.equal(server.seen.some(item => item.path.endsWith('/call')), false)
+        assert.equal(sockets.state.opens.length, 0)
+        assert.equal((await request('callStatus', current)).view, null)
+    } finally {
+        permission.resolve('ok')
+        await server.close()
+    }
+}
