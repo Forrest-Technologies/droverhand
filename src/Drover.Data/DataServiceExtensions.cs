@@ -20,6 +20,7 @@ public static class DataServiceExtensions
         services.AddScoped<AccountRepository>();
         services.AddScoped<SessionRepository>();
         services.AddScoped<PushRepository>();
+        services.AddScoped<ExpoPushRepository>();
         services.AddScoped<AppearanceRepository>();
         services.AddScoped<InstructionRepository>();
         services.AddScoped<FileRepository>();

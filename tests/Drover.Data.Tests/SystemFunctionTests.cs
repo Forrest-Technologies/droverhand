@@ -595,7 +595,7 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
 
         tables.Select(row => (string)row[0]!).Should().BeEquivalentTo(
             ["sys.audit INSERT", "public.oauth_flows DELETE", "public.sandboxes DELETE", "public.tool_connection_credentials DELETE", "public.secrets DELETE",
-                "public.pending_upload_deletions INSERT"],
+                "public.pending_upload_deletions INSERT", "public.expo_push_registrations DELETE"],
             "no table-wide SELECT or UPDATE anywhere");
         columns.Select(row => (string)row[0]!).Should().BeEquivalentTo(
         [
@@ -622,6 +622,8 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
             .. Columns("bot_schedules", "UPDATE", "next_run_at"),
             .. Columns("bot_initiative", "SELECT", "space_id bot_id audience_user_id level paused_until next_check_at next_brief_at next_outreach_at"),
             .. Columns("bot_initiative", "UPDATE", "next_check_at next_brief_at next_outreach_at"),
+            .. Columns("expo_push_registrations", "SELECT", "id user_id token pending_ticket_id ticketed_at"),
+            .. Columns("expo_push_registrations", "UPDATE", "ticketed_at"),
             .. Columns("__EFMigrationsHistory", "SELECT", "migration_id"),
         ]);
     }

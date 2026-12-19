@@ -3444,6 +3444,23 @@
         ],
         "type": "object"
       },
+      "ExpoPushDeviceRequest": {
+        "description": "Input only: an Expo push token and the installation it belongs to. Never part of a response, and it prints\nnothing of itself when logged.",
+        "properties": {
+          "installationId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "installationId"
+        ],
+        "type": "object"
+      },
       "ExtensionConnectionPreview": {
         "description": "The tool server an extension names. string ExtensionConnectionPreview.Host is where calls would go, shown large. string ExtensionConnectionPreview.Auth is\n`none`, `header`, or `oauth`. bool ExtensionConnectionPreview.DependsOnSettings says the address holds a setting,\nso where calls go is known only once the settings are filled in. bool ExtensionConnectionPreview.IsLocal says the address is on the\nserver's own machine or network, or is not https: connecting to it needs the person's explicit yes.\nbool ExtensionConnectionPreview.AsksForHeader says the person who connects types the header's whole value.\nbool ExtensionConnectionPreview.Available is false where this server has tool connections turned off.",
         "properties": {
@@ -11970,6 +11987,71 @@
         },
         "tags": [
           "PushEndpoints"
+        ]
+      }
+    },
+    "/api/push/expo": {
+      "put": {
+        "operationId": "TurnOnExpoPush",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpoPushDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Wakes this Expo installation for the signed-in person from now on.",
+        "tags": [
+          "ExpoPushEndpoints"
+        ]
+      }
+    },
+    "/api/push/expo/{installationId}": {
+      "delete": {
+        "operationId": "TurnOffExpoPush",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installationId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Stops waking this Expo installation for the signed-in person.",
+        "tags": [
+          "ExpoPushEndpoints"
         ]
       }
     },
@@ -21048,6 +21130,9 @@
     },
     {
       "name": "Drover.Server"
+    },
+    {
+      "name": "ExpoPushEndpoints"
     },
     {
       "name": "ExtensionEndpoints"

@@ -30,6 +30,7 @@ Drover.slnx
     Drover.Adapters.E2B              ISandboxProvider over E2B's HTTP API
     Drover.EngineGate                the gate in front of docker-proxy: reads and checks the bodies that make containers, execs, networks and volumes. No project references
     Drover.Adapters.WebPush          IPushChannel for browsers and UnifiedPush
+    Drover.Adapters.ExpoPush         IExpoPushChannel for opt-in Expo wake-ups
     Drover.Adapters.Honcho          IMemoryProvider over the Honcho v3 API
     Drover.Adapters.SearXng          IWebSearch over an operator's own SearXNG instance
     Drover.Adapters.GitHub           IGitHost for GitHub through the operator's GitHub App, plain HTTP

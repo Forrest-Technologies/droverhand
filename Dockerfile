@@ -35,6 +35,7 @@ COPY src/Drover.Adapters.GitHub/Drover.Adapters.GitHub.csproj src/Drover.Adapter
 COPY src/Drover.Adapters.SearXng/Drover.Adapters.SearXng.csproj src/Drover.Adapters.SearXng/
 COPY src/Drover.Adapters.SystemOne/Drover.Adapters.SystemOne.csproj src/Drover.Adapters.SystemOne/
 COPY src/Drover.Adapters.Venice/Drover.Adapters.Venice.csproj src/Drover.Adapters.Venice/
+COPY src/Drover.Adapters.ExpoPush/Drover.Adapters.ExpoPush.csproj src/Drover.Adapters.ExpoPush/
 COPY src/Drover.Adapters.WebPush/Drover.Adapters.WebPush.csproj src/Drover.Adapters.WebPush/
 COPY src/Drover.Client/Drover.Client.csproj src/Drover.Client/
 COPY src/Drover.Presentation/Drover.Presentation.csproj src/Drover.Presentation/

@@ -12,6 +12,9 @@ public sealed class RunScopes(IServiceScopeFactory scopes)
     /// <summary>The scopes of one run: its space, and the person it acts for.</summary>
     public RunTenant For(Guid spaceId, Guid userId) => new(scopes, spaceId, userId);
 
+    /// <summary>Transactions as one person with no space, for rows that belong to the person in every space.</summary>
+    public RunTenant ForUser(Guid userId) => new(scopes, null, userId);
+
     /// <summary>
     /// A transaction with no space and no user set, for the functions in schema <c>sys</c> that work across spaces.
     /// Row-level security shows such a transaction no tenant rows at all.
@@ -34,11 +37,11 @@ public sealed class RunScopes(IServiceScopeFactory scopes)
 /// space's own, with no person set: row-level security then shows what belongs to everyone in the space and nothing
 /// that is one person's. Background work on a credential the whole space shares runs that way.
 /// </summary>
-public sealed class RunTenant(IServiceScopeFactory scopes, Guid spaceId, Guid userId)
+public sealed class RunTenant(IServiceScopeFactory scopes, Guid? spaceId, Guid userId)
 {
     #region Properties
 
-    public Guid SpaceId => spaceId;
+    public Guid SpaceId => spaceId ?? Guid.Empty;
 
     public Guid UserId => userId;
 
@@ -79,13 +82,17 @@ public sealed class RunTenant(IServiceScopeFactory scopes, Guid spaceId, Guid us
 
     private void SetTenant(TenantContext tenant)
     {
-        if (userId == Audience.Everyone)
+        if (spaceId is not { } space)
         {
-            tenant.SetSpace(spaceId);
+            tenant.SetUser(userId);
+        }
+        else if (userId == Audience.Everyone)
+        {
+            tenant.SetSpace(space);
         }
         else
         {
-            tenant.Set(spaceId, userId);
+            tenant.Set(space, userId);
         }
     }
 

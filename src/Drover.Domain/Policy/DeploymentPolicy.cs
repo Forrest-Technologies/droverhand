@@ -624,6 +624,13 @@ public sealed record DeploymentPolicy
     public bool AllowLiveAvatars { get; init; } = true;
 
     /// <summary>
+    /// Whether this server may send Expo push wake-ups. Off until the operator opts in: a wake-up then leaves this
+    /// server for Expo, which holds the publisher's Apple and Google credentials. Off in both presets. A self-hosted
+    /// operator may turn it on; the hosted preset keeps it off.
+    /// </summary>
+    public bool AllowExpoPush { get; init; }
+
+    /// <summary>
     /// The most minutes one outbound phone call may run before the server ends it. A call holds a connection open on
     /// both sides and is billed by the minute. On a self-hosted server this is a default the operator may raise, to
     /// <see cref="int.MaxValue"/> for no limit; the hosted preset keeps the cap.
@@ -1187,6 +1194,11 @@ public sealed record DeploymentPolicy
             nameof(AllowPhoneCalls),
             policy => policy.AllowPhoneCalls,
             Enforcement.Now("PhoneConnectionService, RunExecutor, and PhoneTools")),
+        PolicyRule.Permission(
+            nameof(AllowExpoPush),
+            policy => policy.AllowExpoPush,
+            Enforcement.Now("ExpoPushService, ExpoPushNotifier, and the Expo registration routes"),
+            selfHostedMayLoosen: true),
         PolicyRule.Limit(
             nameof(MaxPhoneCallMinutes),
             policy => policy.MaxPhoneCallMinutes,

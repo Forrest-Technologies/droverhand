@@ -68,3 +68,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0051](0051-a-batch-of-screen-actions-is-gated-before-it-is-sent.md) | A batch of screen actions is gated before it is sent, and the device runs it without asking again | Proposed in its pull request; amends 0050 |
 | [0052](0052-a-decision-model-may-choose-which-screen-lines-go-back-to-the-bot.md) | A decision model may choose which screen lines go back to the bot | Proposed in its pull request; amends 0050 |
 | [0053](0053-shared-react-client.md) | Shared React client and versioned HTTP contract | Proposed for the migration, amends 0003 and 0015 |
+| [0054](0054-expo-push-is-an-opt-in-channel-for-independent-servers.md) | Expo push is an opt-in channel for independent servers | Accepted |

@@ -174,6 +174,7 @@ public enum PushOutcome
 | iPhone and iPad, as an installed web app | The same Web Push adapter | None | 1, see below |
 | iOS native app | Apple relay | Paid Apple developer account | 2, last |
 | Android store build | Google's push service | Google account | Later |
+| Published phone app on an independent server | Expo, opt-in | Operator turns `AllowExpoPush` on; the person registers an installation | This slice, server only |
 
 **One adapter covers every target that needs no publisher account.** UnifiedPush's server side is plain Web Push: an encrypted POST to the subscription's endpoint (verified against the current UnifiedPush specification). Some distributors require VAPID, so the adapter always signs. The library is `Lib.Net.Http.WebPush` (MIT), referenced only by `Drover.Adapters.WebPush`.
 
@@ -325,6 +326,14 @@ Apple's push service authenticates the app's developer key. A self-hosted server
 | Apple client | A small HTTP/2 client with a signed token, owned in `Drover.Adapters.Apns`. The maintained libraries either pull in old dependencies or bring a larger surface than the one call needed. |
 
 On the DroverHand server it is one more `IPushChannel` that posts to the relay. A self-hoster who builds their own iOS app can run their own relay with their own key.
+
+### Expo, for an independent server
+
+Expo is not Web Push. It is off until the operator sets `AllowExpoPush` ([ADR 0054](../adr/0054-expo-push-is-an-opt-in-channel-for-independent-servers.md)). A person then registers with authenticated `PUT /api/push/expo` `{ token, installationId }` and revokes with `DELETE /api/push/expo/{installationId}`. The installation id is a UUID bound to the signed-in person. The token is stored, never returned, and never logged. One token belongs to one person: registering it releases any other person's row through `sys.release_expo_push_token`.
+
+The server posts only to `https://exp.host/--/api/v2/push/send` and reads receipts from `https://exp.host/--/api/v2/push/getReceipts`. Delivery is token-only. The visible alert is generic, and the data is only `{ "kind": "wake" }`. After a wake the app asks the person's own server what to show. Tickets are kept and receipts are read after Expo has had time to write them. `DeviceNotRegistered` deletes the registration.
+
+What this slice does not do: the phone clients do not yet register, rotate, or route a tapped wake; there is no live device check; hosted stays off.
 
 ### Client registration
 
