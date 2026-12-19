@@ -1201,6 +1201,24 @@ async def test_governed_execution_rechecks_authority_and_taint(
            WHERE id=$1""",
         seed.tool_call,
     )
+    # An approval that names no person is not a person's approval (ToolCallLedger.WasApprovedByAPerson).
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        with pytest.raises(McpAuthorizationError):
+            await bridge.prepare(
+                work,
+                context,
+                McpCallStamp(
+                    seed.tool_call,
+                    seed.tool,
+                    "documents.read",
+                    "definition-one",
+                    {"document": "one"},
+                    approved=True,
+                ),
+            )
+    await database.execute(
+        "UPDATE tool_calls SET decided_by_user_id=$2 WHERE id=$1", seed.tool_call, seed.user
+    )
     async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
         approved = await bridge.prepare(
             work,
