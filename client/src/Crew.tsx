@@ -7,7 +7,10 @@ import { type StagedGrants, SandboxGrantError } from './botSandbox'
 import { useOptions } from './EditorChoices'
 import ModelEditor, { type Tuning } from './ModelEditor'
 import { knownEntry, type ModelContext } from './botModel'
-import { type BotVoice } from './botDefinition'
+import { type BotVoice, type DefinitionEdits, previewDefinition } from './botDefinition'
+import FallbackEditor from './FallbackEditor'
+import { applyBotFallbackEdit, fallbackSource, listProblem, projectBotFallbacks } from './botModelFallbacks'
+import type { BotFallbackView } from './botModelFallbacksHandlers'
 import { slotsOf } from './botVoice'
 import { callEdits, tuneModel } from './editorDraft'
 import { VoiceEditor, AvatarEditor, type FaceDraft } from './VoiceEditor'
@@ -322,6 +325,7 @@ function Profile({
     const [parent, setParent] = useState(bot?.parentBotId ?? ''),
         [connection, setConnection] = useState(''),
         [model, setModel] = useState('')
+    const [fallbackEdits, setFallbackEdits] = useState<DefinitionEdits>({})
     const [providers, setProviders] = useState<Connection[]>([]),
         [key, setKey] = useState('')
     const [picture, preview] = useState<string | null>()
@@ -401,6 +405,7 @@ function Profile({
                 setConnection(details.modelConnectionId)
                 setModel(details.model)
                 setOriginal(details)
+                setFallbackEdits({})
                 if (details.saved) {
                     setSlots(slotsOf(details.saved))
                     const { simliFaceId, talkingAvatarId } = details.saved
@@ -448,6 +453,25 @@ function Profile({
     }, [attempt])
     const limitEdit = modelLimits(original ?? {}, editedLimits)
     const baseline = original?.saved
+    const fallbackOptions = useOptions<BotFallbackView>(
+        request,
+        'botFallbacks',
+        baseline && (section === 'fallbacks' || fallbackEdits.modelSettings) ? { bot: baseline.id } : null,
+    )
+    const fallbackData = fallbackOptions.data
+    const primaryChanged = !!baseline && (connection !== baseline.modelConnectionId || model.trim() !== baseline.model)
+    const fallbacks = useMemo(() => {
+        if (!baseline || (!fallbackData && !fallbackEdits.modelSettings)) return
+        const draft = previewDefinition(baseline, { ...fallbackEdits, modelConnectionId: connection, model })
+        return projectBotFallbacks(draft, {
+            ...fallbackData,
+            connections: fallbackData?.connections.length ? fallbackData.connections : providers,
+        }, baseline)
+    }, [baseline, fallbackData, fallbackEdits, connection, model, providers])
+    const fallbackListSource = fallbacks?.source ?? (baseline && fallbackSource(baseline.modelSettings))
+    const fallbackProblem = fallbacks?.dirty
+        ? fallbacks.problem
+        : primaryChanged && listProblem(baseline.modelSettings.fallbacks, { connectionId: connection, model })
     const sandboxOptions = useOptions<Sandbox>(
         request,
         'sandbox',
@@ -463,10 +487,7 @@ function Profile({
     const calls = baseline && callEdits(baseline, slots, editedFace ? face : undefined)
     const modelChanged =
         !!baseline &&
-        (connection !== baseline.modelConnectionId ||
-            model.trim() !== baseline.model ||
-            !!Object.keys(tuning).length ||
-            !!Object.keys(editedLimits).length)
+        (primaryChanged || !!Object.keys(tuning).length || !!Object.keys(editedLimits).length)
     const modelOptions = useOptions<ModelContext>(
         request,
         'modelOptions',
@@ -510,6 +531,7 @@ function Profile({
               ...sandbox?.action,
               ...calls?.edits,
               ...tuned?.edits,
+              ...(fallbacks?.dirty && fallbackEdits),
               ...limitEdit.patch,
               ...patch(original, name, description, instructions, approval),
               ...botModelChange(original, connection, model),
@@ -528,6 +550,7 @@ function Profile({
         ? !!original &&
           !identity.invalid &&
           !limitsProblem &&
+          !fallbackProblem &&
           !settings?.needs &&
           !callProblem &&
           !sandbox?.problem &&
@@ -935,15 +958,17 @@ function Profile({
                   ? 'look'
                   : !connection || !model.trim()
                     ? 'model'
-                    : calls?.faceProblem
-                      ? 'avatar'
-                      : calls?.voiceProblem
-                        ? 'voice'
-                        : limitsProblem
-                          ? 'limits'
-                          : sandbox?.problem
-                            ? 'sandbox'
-                            : settings?.needs
+                    : fallbackProblem
+                      ? 'fallbacks'
+                      : calls?.faceProblem
+                        ? 'avatar'
+                        : calls?.voiceProblem
+                          ? 'voice'
+                          : limitsProblem
+                            ? 'limits'
+                            : sandbox?.problem
+                              ? 'sandbox'
+                              : settings?.needs
         const defaults =
             (editedLimits.temperature ?? original.temperature ?? '') === '' &&
             (editedLimits.maxOutputTokens ?? original.maxOutputTokens ?? '') === ''
@@ -1171,6 +1196,27 @@ function Profile({
                             )}
                             {!!connection && !model.trim() && (
                                 <Problem text="Choose a model or enter its identifier." />
+                            )}
+                        </>
+                    )
+                case 'fallbacks':
+                    return (
+                        <>
+                            {fallbackOptions.notice}
+                            {baseline && fallbacks && fallbackData && (
+                                <FallbackEditor
+                                    projection={fallbacks}
+                                    primaryChanged={primaryChanged}
+                                    connectionName={providers.find(item => item.id === connection)?.name}
+                                    catalog={fallbackData.spaceModels}
+                                    disabled={saving}
+                                    refresh={fallbackOptions.refresh}
+                                    change={edit => {
+                                        setFallbackEdits(edit
+                                            ? applyBotFallbackEdit(baseline, fallbackEdits, edit, fallbacks.spaceFallbacks)
+                                            : {})
+                                    }}
+                                />
                             )}
                         </>
                     )
@@ -1434,6 +1480,9 @@ function Profile({
                               ? 'Video configured'
                               : 'Voice only',
                         model: model || 'Choose a model',
+                        fallbacks: fallbackProblem || (fallbackListSource === 'space'
+                            ? 'Follows the space'
+                            : fallbackListSource === 'bot' ? 'Custom order' : 'Primary model only'),
                         limits: limitsProblem || (defaults ? 'Model defaults' : 'Custom model settings'),
                         compaction: settings?.memory.compaction.options.find(option =>
                             option.value === (fields.compaction ?? settings.memory.compaction.value),

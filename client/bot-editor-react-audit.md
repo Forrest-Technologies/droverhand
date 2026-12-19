@@ -8,8 +8,8 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 51 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
-| `preserved` | 4 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
+| `editable` | 52 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
 | `missing` | 19 | The full job is absent. A partial screen can expose a subset, such as reading incoming-call policy. |
 | **Total** | **74** | Every inventory ID is classified once. |
@@ -19,9 +19,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 57 |
+| Current React screen present (`yes` or `partial`) | 58 |
 | All required TypeScript actions registered | 58 |
-| Reachable on a live `createApiTransport` host | 51 |
+| Reachable on a live `createApiTransport` host | 52 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -57,7 +57,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `model.web_search` | editable | yes | yes | yes | ModelEditor offers Off, When needed and Always on supporting models. |
 | `model.structured_output` | editable | yes | yes | yes | ModelEditor exposes this switch only when supported. Switching models discloses resets. |
 | `model.screen_reader` | editable | yes | yes | yes | The desktop and space policy gate a vision reader across connections. Returning to the bot model clears the override. |
-| `model.fallbacks_and_chain` | preserved | no | yes | no | TypeScript merge keeps `fallbacks` and `useSpaceFallbacks`. Native `BotDraft` still omits them. |
+| `model.fallbacks_and_chain` | editable | yes | yes | yes | Crew reads the effective chain and space list with `botFallbacks`. Save writes the bot’s ordered list and inheritance with `updateBot` or `saveSandbox`. |
 | `look.picture_upload` | editable | partial | yes | yes | Requires a host file picker and binary transfer. Apple and Android supply these ports. Android device verification remains pending. The server crops the image. |
 | `look.picture_generate` | missing | no | no | no | Server look options/generate remain. No React control. |
 | `look.avatar_emoji` | editable | yes | yes | yes | Look symbol presets and custom input. Hidden when `sheetFileId` or `liveFace` is set. |
@@ -117,7 +117,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 
 - Incoming-call creation, secret rotation, delivery history and advanced call setup remain outside the editor. New routines use a time trigger. Rule removal requires confirmation and has no undo.
 - Tool groups and bulk grants remain open. Definition review starts in Tool permissions. Connections has no comparison view.
-- The model default action copies the current choice. Fallback-chain editing, space defaults administration and first-bot onboarding remain open.
+- The model default action copies the current choice. Editing the shared space fallback list, space defaults administration and first-bot onboarding remain open.
 - Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
 - Sandbox sizing and console access still lack editors.
 
@@ -147,6 +147,14 @@ Starting at `8df436c7d`, [the Crew interaction check](tests/fixtures/check-memor
 
 Single-worker Chromium at 360 and 1280 px kept Save above the scrolling fields in Daybreak and Front Office, dark and light. The shorter Compaction title fits beside Save. The sample supplies run options on request. Crew requests run options when opening a bot for editing. The definition handler loads the options alongside the definition and checks them again on a run-limit save. The editor shows unavailable bounds separately from an explicit absence of limits. The server's options omit the judged-check maximum. The earlier device checks do not cover this follow-up.
 
+### Fallback models follow-up
+
+A person can see which models follow the primary and choose whether this bot follows the space or keeps its own order. At `dd5147e10` the Model pane already filled a desktop view with the primary model and its settings. A searchable section beside Model now shows the effective order, including warnings and skipped entries. Turning off inheritance copies the space list. The order is labeled as a draft until saved. Reset affects only fallback changes.
+
+[The Crew interaction check](tests/fixtures/check-fallbacks.mjs) uses the labeled observatory sample. It covers keyboard focus after reordering, pointer and touch input, removing and adding choices, the five-model limit, a primary conflict, restoring inheritance, discard, empty lists and recovery after failed reads or writes. The reopened sample retains reasoning effort, temperature and sandbox timeout. [Offline action tests](tests/bot-model-fallbacks.test.mjs) verify a single definition write with other profile edits.
+
+Single-worker Chromium at 360 and 1280 px in Daybreak and Front Office, dark and light, kept Save above the scrolling list. The picker shortened a long model identifier without widening the pane. The earlier device results do not cover fallback editing. The sample did not run a model or change a space setting.
+
 ## 6. Verification limits
 
 The fixture holds its data in memory. The TypeScript tests exercise handler paths with offline responses, including stale edits, refusal and partial success. No physical device, Android emulator, legacy native editor, production pilot gateway, live provider or real server was exercised. The inventory’s historical pilot coverage is unchanged.
@@ -164,14 +172,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 51,
-    "preserved": 4,
+    "editable": 52,
+    "preserved": 3,
     "pilot_only": 0,
     "missing": 19,
     "serverPresent": 74,
-    "screenPresent": 57,
+    "screenPresent": 58,
     "tsComplete": 58,
-    "liveReachable": 51
+    "liveReachable": 52
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -193,7 +201,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"model.web_search","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
     {"id":"model.structured_output","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
     {"id":"model.screen_reader","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
-    {"id":"model.fallbacks_and_chain","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
+    {"id":"model.fallbacks_and_chain","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","botFallbacks","updateBot","saveSandbox"]},
     {"id":"look.picture_upload","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["choosePortrait","updateBot"]},
     {"id":"look.picture_generate","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"look.avatar_emoji","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},

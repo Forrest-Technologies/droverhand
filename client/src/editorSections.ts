@@ -7,6 +7,7 @@ export const sections = {
     voice: ['Voice', 'speak read aloud calls live speech dictation space defaults'],
     avatar: ['Live avatar', 'face video calls simli talking still'],
     model: ['Model', 'connection identifier provider reasoning effort built-in web search structured output screen reader vision space default'],
+    fallbacks: ['Fallback models', 'backup model chain order inherit space list'],
     limits: ['Response limits', 'temperature maximum output tokens length model defaults'],
     behavior: ['Memory and initiative', "personal notes characters in one person's limits remember across conversations requests other bots suggest rules behavior"],
     compaction: ['Compaction', 'conversation memory context summarization summarize sliding window drops oldest messages start at this many threshold percent tokens always keep the recent newest available of'],
