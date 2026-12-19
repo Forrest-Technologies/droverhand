@@ -7,3 +7,6 @@ push.production.properties
 *.mobileprovision
 *.p8
 *.p12
+*.provisionprofile
+*.ipa
+*.dmg
