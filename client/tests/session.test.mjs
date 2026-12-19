@@ -674,3 +674,41 @@ test('logout during restore does not revive the previous person', async () => {
         await server.close()
     }
 })
+
+test('logout wins while restore is writing the remembered origin', async () => {
+    const server = await serveAuth()
+    const memory = memoryStore()
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const reset = Promise.withResolvers()
+    try {
+        const first = createSession({ mode: 'device', store: memory })
+        first.bind(server.origin)
+        await first.signIn(user.email, password)
+        const session = createSession({ mode: 'device', store: {
+            ...memory,
+            async set(key, value) {
+                if (key === originKey()) {
+                    entered.resolve()
+                    await release.promise
+                }
+                await memory.set(key, value)
+            },
+        } })
+        session.bind(server.origin)
+        const restoring = session.restore()
+        await entered.promise
+        session.onReset(() => reset.resolve())
+        const logout = session.signOut()
+        await reset.promise
+        release.resolve()
+        assert.equal(await restoring, null)
+        await logout
+        assert.equal(session.person, null)
+        assert.equal(await memory.get(originKey()), null)
+        assert.equal(await memory.get(refreshKey(server.origin)), null)
+    } finally {
+        release.resolve()
+        await server.close()
+    }
+})

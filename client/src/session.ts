@@ -197,7 +197,11 @@ export function createSession(options: ClientOptions) {
 
     async function rememberOrigin(current: string): Promise<boolean> {
         if (options.mode !== 'device') return true
-        return writeStore(originKey(), current)
+        let saved = false
+        await enqueue(originKey(), async () => {
+            saved = await writeStore(originKey(), current)
+        })
+        return saved
     }
 
     function deviceSessionOnly(current: string, originSaved: boolean) {
@@ -454,6 +458,7 @@ export function createSession(options: ClientOptions) {
             let sessionOnly = false
             if (options.mode === 'device') {
                 const originSaved = await rememberOrigin(current)
+                if (origin !== current || stamp !== authEpoch) throw new Error('The session changed. Try again.')
                 const exchanged = await exchange(current)
                 changed(current)
                 if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
@@ -474,8 +479,8 @@ export function createSession(options: ClientOptions) {
                 changed(current)
                 if (stamp !== authEpoch) return null
                 const originSaved = await rememberOrigin(current)
+                if (origin !== current || stamp !== authEpoch) return null
                 person = { ...readSession(result.value), sessionOnly: deviceSessionOnly(current, originSaved) }
-                if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
                 return person
             } catch (error) {
                 if (stamp !== authEpoch) return null
@@ -488,8 +493,8 @@ export function createSession(options: ClientOptions) {
                             changed(current)
                             if (stamp !== authEpoch) return null
                             const originSaved = await rememberOrigin(current)
+                            if (origin !== current || stamp !== authEpoch) return null
                             person = { ...readSession(result.value), sessionOnly: deviceSessionOnly(current, originSaved) }
-                            if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
                             return person
                         } catch (retry) {
                             if (stamp !== authEpoch) return null
@@ -522,7 +527,7 @@ export function createSession(options: ClientOptions) {
             if (!current) return
             jar.clear(current)
             await forget(current)
-            await forgetOrigin(current)
+            await enqueue(originKey(), () => forgetOrigin(current))
             try {
                 await sendHttp({
                     origin: current,
