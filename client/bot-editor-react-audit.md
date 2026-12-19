@@ -2,7 +2,7 @@
 
 Date: 2026-12-18  
 Issue: `#1841`  
-Audited commit: `5af61062` (`feat/react-wave-three` plus portrait mapping f3173ada)<br>
+Audited commit: `5af61062` (`feat/react-wave-three` plus portrait mapping f3173ada and guarded actions 31990238)<br>
 Inventory: [bot-editor-inventory.json](bot-editor-inventory.json) (74 entries; inventory baseline remains `2d9283c7`)  
 Prior matrix: [bot-editor-parity.md](bot-editor-parity.md)  
 Coverage check: [tests/bot-editor-react-audit.test.mjs](tests/bot-editor-react-audit.test.mjs)
@@ -27,7 +27,7 @@ Reachability across the same 74 entries:
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 35 |
-| All required TypeScript actions registered | 46 |
+| All required TypeScript actions registered | 48 |
 | Reachable on a live `createApiTransport` host | 23 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
@@ -55,7 +55,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `bot.lifecycle.status` | editable | yes | yes | yes | Team Pause/Resume; blocked while dirty. `pauseBot` / `resumeBot`. |
 | `bot.lifecycle.parent` | editable | yes | yes | yes | Crew Move and Reports to. `moveBot`. Does not reload tools after the move. |
 | `bot.lifecycle.duplicate` | editable | yes | yes | yes | Team Duplicate. `duplicateBot`. |
-| `bot.lifecycle.remove` | missing | no | no | no | Server `RemoveBot` remains. No React control and no registered action. |
+| `bot.lifecycle.remove` | missing | no | yes | no | `removeBot` requires an explicit choice for children. No confirmation screen yet. |
 | `bot.lifecycle.export` | missing | no | no | no | Server `ExportBot` remains. No React control. |
 | `model.connection_and_model` | editable | partial | yes | yes | Connection list, per-connection `catalog`, manual id. No space-wide picker, favorites, or SpaceDefaultMark. |
 | `model.temperature` | editable | yes | yes | yes | Response limits; decimal comma and `0` accepted in `crewTree.modelLimits`. |
@@ -76,7 +76,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `tools.approval_level` | editable | partial | yes | yes | Approvals section filters by server floor and space lock. Ancestor ceiling is still absent from `GET /definition`. |
 | `tools.single_grant` | editable | partial | yes | yes | Tools list and `grant`. Ceiling text is shown. Off/Ask/Allow stay tappable; `refuseGrant` rejects a ceiling or `alwaysAsks` breach on save. No grouping. |
 | `tools.bulk_group_grants` | missing | no | no | no | Server `SetBotToolGrants` remains. No React control. |
-| `tools.definition_review_confirm` | missing | partial | no | no | Tools and Connections show Needs review. No diff and no Accept. `ConfirmToolReview` is unmapped. |
+| `tools.definition_review_confirm` | missing | partial | yes | no | `toolChange` and `acceptToolChange` are registered. Tools and Connections still lack a comparison and acceptance control. |
 | `rules.bot_rules_crud` | missing | no | no | no | Server rule routes remain. No Rules section. |
 | `rules.sentence_and_trial` | missing | no | no | no | Server sentence/trial routes remain. |
 | `rules.space_rule_bot_toggle` | missing | no | no | no | Server `SetSpaceRuleForBot` remains. |
@@ -174,7 +174,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     "missing": 26,
     "serverPresent": 74,
     "screenPresent": 35,
-    "tsComplete": 46,
+    "tsComplete": 48,
     "liveReachable": 23
   },
   "entries": [
@@ -188,7 +188,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"bot.lifecycle.status","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["pauseBot","resumeBot"]},
     {"id":"bot.lifecycle.parent","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["moveBot"]},
     {"id":"bot.lifecycle.duplicate","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["duplicateBot"]},
-    {"id":"bot.lifecycle.remove","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"bot.lifecycle.remove","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["removeBot"]},
     {"id":"bot.lifecycle.export","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"model.connection_and_model","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["connections","catalog","updateBot","makeBot"]},
     {"id":"model.temperature","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
@@ -209,7 +209,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"tools.approval_level","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","approvals","updateBot"]},
     {"id":"tools.single_grant","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["tools","grant"]},
     {"id":"tools.bulk_group_grants","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"tools.definition_review_confirm","status":"missing","screen":"partial","ts":"no","server":"yes","live":"no","actions":["tools"]},
+    {"id":"tools.definition_review_confirm","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["tools","toolChange","acceptToolChange"]},
     {"id":"rules.bot_rules_crud","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"rules.sentence_and_trial","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"rules.space_rule_bot_toggle","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},

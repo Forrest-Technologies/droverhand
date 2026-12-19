@@ -134,6 +134,130 @@ export function readSavedApprovals(value: unknown): Policy {
     return readApprovals(value)
 }
 
+export const missingReviewHash = 'Read the current tool definition, then accept that snapshot.'
+export const staleReview = 'This tool changed again while you were reading it. Read what it says now, then accept it.'
+export const notWaitingReview = 'This tool is not waiting for review.'
+export const builtinReview = 'A built-in tool has no changed definition to accept.'
+
+export type ToolSnapshot = {
+    title: string | null
+    description: string
+    inputSchema: string
+}
+
+export type ListedTool = CrewTool & {
+    connectionId: string | null
+    definitionHash: string
+    reviewed: ToolSnapshot | null
+}
+
+export type ToolReview = {
+    toolId: string
+    connectionId: string
+    name: string
+    title: string
+    description: string
+    grant: string
+    needsReview: boolean
+    definitionHash: string
+    reviewed: ToolSnapshot | null
+    inputSchema: string | null
+}
+
+export class StaleToolReview extends GrantProblem {
+    readonly status = 409
+    readonly review: ToolReview
+
+    constructor(review: ToolReview) {
+        super(staleReview)
+        this.name = 'StaleToolReview'
+        this.review = review
+    }
+}
+
+export function definitionHashOf(args: Record<string, unknown>): string {
+    const value = args.definitionHash
+    if (typeof value !== 'string' || !value.trim()) throw new GrantProblem(missingReviewHash)
+    return value
+}
+
+export function connectionIdOf(args: Record<string, unknown>): string | null {
+    const value = args.connection ?? args.connectionId
+    if (value == null || value === '') return null
+    return idOf(value, 'Choose a tool connection of this space.')
+}
+
+export function readListedTools(value: unknown): ListedTool[] {
+    if (!Array.isArray(value)) throw unreadable('tools')
+    return value.map(readListedTool)
+}
+
+export function readListedTool(value: unknown): ListedTool {
+    const record = objectOf(value, 'tool')
+    const tool = readBotTool(value)
+    const listed: ListedTool = {
+        ...tool,
+        connectionId: optionalId(record.connectionId),
+        definitionHash: typeof record.definitionHash === 'string' ? record.definitionHash : '',
+        reviewed: record.reviewed == null ? null : readSnapshot(record.reviewed),
+    }
+    return listed
+}
+
+export function readConnectionTools(value: unknown): { id: string; definitionHash: string; inputSchema: string | null }[] {
+    if (!Array.isArray(value)) throw unreadable('tools')
+    return value.map((item) => {
+        const record = objectOf(item, 'tool')
+        return {
+            id: text(record, 'id'),
+            definitionHash: typeof record.definitionHash === 'string' ? record.definitionHash : '',
+            inputSchema: typeof record.inputSchema === 'string' ? record.inputSchema : null,
+        }
+    })
+}
+
+export function reviewOf(tool: ListedTool, inputSchema: string | null = null): ToolReview {
+    if (!tool.connectionId) throw new GrantProblem(builtinReview)
+    if (!tool.definitionHash) throw unreadable('definitionHash')
+    return {
+        toolId: tool.toolId,
+        connectionId: tool.connectionId,
+        name: tool.name,
+        title: tool.title,
+        description: tool.description,
+        grant: tool.grant,
+        needsReview: tool.needsReview,
+        definitionHash: tool.definitionHash,
+        reviewed: tool.reviewed,
+        inputSchema,
+    }
+}
+
+export function refuseReview(tool: ListedTool, shownHash: string, connectionId: string | null): ToolReview {
+    const review = reviewOf(tool)
+    if (connectionId && connectionId !== review.connectionId) {
+        throw new GrantProblem('That tool belongs to another connection.')
+    }
+    if (!tool.needsReview) throw new GrantProblem(notWaitingReview)
+    if (tool.definitionHash !== shownHash) throw new StaleToolReview(review)
+    return review
+}
+
+function readSnapshot(value: unknown): ToolSnapshot {
+    const record = objectOf(value, 'reviewed')
+    return {
+        title: typeof record.title === 'string' ? record.title : null,
+        description: typeof record.description === 'string' ? record.description : '',
+        inputSchema: typeof record.inputSchema === 'string' ? record.inputSchema : '',
+    }
+}
+
+function optionalId(value: unknown): string | null {
+    if (value == null || value === '') return null
+    if (typeof value !== 'string' || !uuidPattern.test(value) || value === emptyId) throw unreadable('connectionId')
+    return value
+}
+
 function grantWord(record: Record<string, unknown>, field: string): GrantWord {
     const value = record[field]
     if (value === 'off' || value === 'ask' || value === 'allow') return value

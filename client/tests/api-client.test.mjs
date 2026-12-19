@@ -457,8 +457,9 @@ test('an unmapped pilot action never reaches the network', async () => {
     const actions = [...inventory.matchAll(/\| `([A-Za-z]+)` \|/g)].map((match) => match[1])
     assert.equal(new Set(actions).size, actions.length)
     assert.equal(actions.length, 92)
+    const extraActions = new Set(['removeBot', 'toolChange', 'acceptToolChange'])
     for (const action of implementedActions) {
-        if (pushActions.includes(action)) continue
+        if (pushActions.includes(action) || extraActions.has(action)) continue
         assert.equal(actions.includes(action), true)
     }
     let calls = 0

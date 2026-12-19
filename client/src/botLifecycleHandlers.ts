@@ -1,8 +1,18 @@
 import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
-import { botIdOf, parentIdOf, readLifecycleBot, statusOf, toCrewBot } from './botLifecycle.ts'
+import {
+    beneathOf,
+    botIdOf,
+    parentIdOf,
+    planRemove,
+    readCrewPlaces,
+    readLifecycleBot,
+    removePath,
+    statusOf,
+    toCrewBot,
+} from './botLifecycle.ts'
 
-export const botLifecycleActions = ['pauseBot', 'resumeBot', 'moveBot', 'duplicateBot'] as const
+export const botLifecycleActions = ['pauseBot', 'resumeBot', 'moveBot', 'duplicateBot', 'removeBot'] as const
 
 export async function handleBotLifecycle(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     const botId = botIdOf(args)
@@ -21,6 +31,14 @@ export async function handleBotLifecycle(http: ScopedHttp, action: string, args:
             readLifecycleBot(await call(http, 'PUT', botPath(http, botId, '/parent'), { parentBotId })),
         )
     }
+    if (action === 'removeBot') {
+        const beneath = beneathOf(args)
+        const bots = readCrewPlaces(await call(http, 'GET', spaceBots(http)))
+        if (!bots.some((item) => item.id === botId)) throw new ApiError(404, 'That bot is gone.')
+        const plan = planRemove(bots, botId, beneath)
+        await call(http, 'DELETE', `${botPath(http, botId, '')}${removePath(plan.beneath)}`)
+        return { id: plan.bot.id, removed: true, beneath: plan.beneath }
+    }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
 }
 
@@ -36,6 +54,10 @@ async function call(http: ScopedHttp, method: string, path: string, body?: unkno
         if (error instanceof TypeError) throw new ApiError(0, error.message)
         throw error
     }
+}
+
+function spaceBots(http: ScopedHttp): string {
+    return `/api/spaces/${encodeURIComponent(http.spaceId)}/bots`
 }
 
 function botPath(http: ScopedHttp, botId: string, rest: string): string {
