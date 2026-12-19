@@ -20,6 +20,7 @@ import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
+import { handleBotVoice } from './botVoiceHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { parseOrigin } from './origin.ts'
@@ -131,6 +132,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async voiceOptions(action: string) {
             return handleVoiceOptions(scopedHttp(), action)
+        },
+        async botVoice(action: string, args: Record<string, unknown> = {}) {
+            return handleBotVoice(scopedHttp(), action, args)
         },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)

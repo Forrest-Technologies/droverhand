@@ -8,6 +8,7 @@ import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
 import { voiceOptionActions } from './voiceOptionsHandlers.ts'
+import { botVoiceActions } from './botVoiceHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient, type DroverClientOptions } from './api.ts'
 import { isPushAction, pushActions } from './pushHandlers.ts'
@@ -23,6 +24,7 @@ export const implementedActions = [
     ...spaceInstructionActions,
     ...replyStyleActions,
     ...voiceOptionActions,
+    ...botVoiceActions,
     'address',
     'appearance',
     'attach',
@@ -106,6 +108,7 @@ async function dispatch(
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
     if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)
+    if (botVoiceActions.some((name) => name === action)) return client.botVoice(action, args)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {
