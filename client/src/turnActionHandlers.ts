@@ -5,6 +5,7 @@ import {
     readRemoved,
     readRetriedRun,
     readStartedRun,
+    readRewrittenMessage,
     readTurnMessage,
     runIdOf,
     textOf,
@@ -35,7 +36,7 @@ export async function handleTurnActions(
         const body: { text: string; was?: string } = { text: textOf(args) }
         const was = wasOf(args)
         if (was !== undefined) body.was = was
-        return readTurnMessage(
+        return readRewrittenMessage(
             await call(http, 'PUT', messagePath(http, threadId, messageId), body),
             userId,
         )

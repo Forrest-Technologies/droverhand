@@ -3,17 +3,23 @@
 import http from 'node:http'
 
 export const sampleModelId = 'sample-1854-model'
+export const sampleAltModelId = 'sample-1854-model-alt'
 export const sampleReply = 'Sample 1854 reply'
+export const sampleFailPrompt = 'Sample 1854 fail'
 
 export async function startSampleModel() {
     const hits = []
+    const state = { refuseFailPrompt: false }
     const server = http.createServer((req, res) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1')
         hits.push({ method: req.method, path: url.pathname })
         if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/models')) {
             json(res, 200, {
                 object: 'list',
-                data: [{ id: sampleModelId, object: 'model', owned_by: 'sample-1854' }],
+                data: [
+                    { id: sampleModelId, object: 'model', owned_by: 'sample-1854' },
+                    { id: sampleAltModelId, object: 'model', owned_by: 'sample-1854' },
+                ],
             })
             return
         }
@@ -24,6 +30,10 @@ export async function startSampleModel() {
         if (req.method === 'POST' && (url.pathname === '/v1/chat/completions' || url.pathname === '/chat/completions')) {
             readBody(req)
                 .then((body) => {
+                    if (state.refuseFailPrompt && lastUserText(body).includes(sampleFailPrompt)) {
+                        json(res, 500, { error: { message: 'Sample 1854 model refused this labeled prompt.' } })
+                        return
+                    }
                     const stream = body && typeof body === 'object' && body.stream === true
                     if (stream) {
                         streamReply(res)
@@ -45,12 +55,27 @@ export async function startSampleModel() {
         origin,
         baseUrl: `${origin}/v1`,
         hits,
+        get refuseFailPrompt() {
+            return state.refuseFailPrompt
+        },
+        set refuseFailPrompt(value) {
+            state.refuseFailPrompt = value === true
+        },
         close: () =>
             new Promise((resolve) => {
                 server.closeAllConnections()
                 server.close(() => resolve())
             }),
     }
+}
+
+function lastUserText(body) {
+    if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return ''
+    for (let index = body.messages.length - 1; index >= 0; index -= 1) {
+        const item = body.messages[index]
+        if (item?.role === 'user' && typeof item.content === 'string') return item.content
+    }
+    return ''
 }
 
 function completion() {

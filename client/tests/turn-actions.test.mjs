@@ -8,6 +8,7 @@ import {
     messageIdOf,
     readRemoved,
     readRetriedRun,
+    readRewrittenMessage,
     readStartedRun,
     readTurnMessage,
     runIdOf,
@@ -500,4 +501,9 @@ test('reply actions follow the run principal and user actions follow the author'
     assert.equal(readTurnMessage(userMessage({ runPrincipalUserId: 'another' }), 'owner').owned, true)
     assert.equal(readTurnMessage(userMessage({ runPrincipalUserId: 'another' }), 'another').owned, false)
     assert.equal(readTurnMessage(reply({ runPrincipalUserId: '' }), '').owned, false)
+    const omitted = reply({ parts: [{ kind: 'text', text: 'Here is Friday.' }], edited: true })
+    delete omitted.runPrincipalUserId
+    assert.equal(readTurnMessage(omitted, 'owner').owned, false)
+    assert.equal(readRewrittenMessage(omitted, 'owner').owned, true)
+    assert.equal(readRewrittenMessage(reply({ runPrincipalUserId: 'another' }), 'owner').owned, false)
 })

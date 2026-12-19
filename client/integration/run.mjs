@@ -9,13 +9,21 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createApiTransport } from '../src/actions.ts'
 import { memoryStore } from '../src/session.ts'
-import { sampleModelId, sampleReply, startSampleModel } from './model.mjs'
+import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
+import { sampleFiles } from './sample-files.mjs'
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const sampleEmail = 'sample.1854@example.test'
 const sampleName = 'Sample 1854'
 const sampleBot = 'Sample bot 1854'
 const sampleHello = 'Sample 1854 hello'
+const sampleRewrite = 'Sample 1854 rewritten reply'
+const sampleEdited = 'Sample 1854 edited hello'
+const sampleProject = 'Sample project 1854'
+const sampleProjectEdited = 'Sample project 1854 edited'
+const sampleProjectOther = 'Sample project 1854 other'
+const sampleSide = 'Sample 1854 project chat'
+const sampleRetryChat = 'Sample 1854 retry chat'
 const postgresImage = 'postgres:17-alpine'
 
 const owned = {
@@ -26,13 +34,17 @@ const owned = {
 }
 
 const evidence = []
+const matrix = []
+let subscription = 0
 
 try {
     await main()
     console.log('Shared client smoke passed.')
+    printMatrix()
     for (const line of evidence) console.log(`- ${line}`)
 } catch (error) {
     console.error(error instanceof Error ? error.stack ?? error.message : error)
+    printMatrix()
     process.exitCode = 1
 } finally {
     await cleanup()
@@ -71,7 +83,8 @@ async function main() {
     const connection = await seedSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
 
     const store = memoryStore()
-    const request = createApiTransport({ mode: 'device', store })
+    const hostFiles = sampleFiles()
+    const request = createApiTransport({ mode: 'device', store, files: hostFiles })
     const person = await request('login', { address: origin, email: sampleEmail, password: samplePassword })
     check(person.account === sampleEmail, 'login account', sampleEmail, person.account)
     check(person.displayName === sampleName, 'login display name', sampleName, person.displayName)
@@ -116,29 +129,13 @@ async function main() {
     check(typeof sent.run === 'string' && sent.run.length > 0, 'send returned a run', 'run id', sent.run)
     evidence.push(`sent ${sampleHello} as run ${sent.run}`)
 
-    const live = []
-    const watched = await withTimeout(
-        request('watch', { ...scope, run: sent.run, subscription: 1 }, (activity) => {
-            live.push(activity)
-        }),
-        60_000,
-        'run stream',
-    )
-    check(watched.status === 'completed', 'run status', 'completed', watched.status)
-    const liveText = live.map((item) => item.text).find((text) => text.includes(sampleReply)) ?? live.at(-1)?.text
+    const watched = await watchRun(request, scope, sent.run, 'completed', 'run stream')
+    const liveText = watched.live.map((item) => item.text).find((text) => text.includes(sampleReply)) ?? watched.live.at(-1)?.text
     check(liveText === sampleReply, 'streamed reply', sampleReply, liveText)
     evidence.push(`run stream completed with ${sampleReply}`)
 
-    const replayed = []
-    const replay = await withTimeout(
-        request('watch', { ...scope, run: sent.run, subscription: 2 }, (activity) => {
-            replayed.push(activity)
-        }),
-        60_000,
-        'run replay',
-    )
-    check(replay.status === 'completed', 'replay status', 'completed', replay.status)
-    const replayText = replayed.map((item) => item.text).find((text) => text.includes(sampleReply)) ?? replayed.at(-1)?.text
+    const replay = await watchRun(request, scope, sent.run, 'completed', 'run replay')
+    const replayText = replay.live.map((item) => item.text).find((text) => text.includes(sampleReply)) ?? replay.live.at(-1)?.text
     check(replayText === sampleReply, 'replayed reply', sampleReply, replayText)
     evidence.push('replayed the completed run from sequence 0')
 
@@ -147,6 +144,14 @@ async function main() {
     check(texts.includes(sampleHello), 'history has sample hello', sampleHello, texts.join(' | '))
     check(texts.includes(sampleReply), 'history has sample reply', sampleReply, texts.join(' | '))
     evidence.push(`history after send: ${texts.join(' | ')}`)
+
+    await exerciseMappedActions(request, scope, {
+        bot,
+        thread: opened,
+        connection,
+        history,
+        files: hostFiles,
+    })
 
     await request('seen', { ...scope, thread: opened.id })
     const seenInbox = await request('inbox', scope)
@@ -219,6 +224,7 @@ async function exerciseEditor(request, scope, connection) {
     check(connections.some(item => item.id === connection), 'listed sample connection', true)
     const catalog = await request('catalog', { ...scope, connection })
     check(catalog.some(item => item.model === sampleModelId), 'listed sample model', true)
+    check(catalog.some(item => item.model === sampleAltModelId), 'listed alternate sample model', true)
     const policy = await request('approvals', scope)
     check(policy.levels.some(level => level.allowed), 'available approval level', true)
     const made = await request('makeBot', {
@@ -376,7 +382,191 @@ async function cleanup() {
     if (owned.work) await fs.rm(owned.work, { recursive: true, force: true }).catch(() => {})
 }
 
+async function exerciseMappedActions(request, scope, { bot, thread, connection, history, files }) {
+    const user = history.messages.find((message) => message.role === 'user' && message.text === sampleHello)
+    const reply = history.messages.find((message) => message.role === 'assistant' && message.text === sampleReply)
+    check(Boolean(user?.id), 'history user message id', 'uuid', user?.id)
+    check(Boolean(reply?.id), 'history reply message id', 'uuid', reply?.id)
+    check(user.owned === true, 'history user message owned', true, user.owned)
+    check(reply.owned === true, 'history reply owned', true, reply.owned)
+
+    const found = await request('search', { ...scope, query: 'hello' })
+    check(Array.isArray(found.hits), 'search hits', 'array', found.hits)
+    const helloHit = found.hits.find((hit) => hit.messageId === user.id)
+    check(Boolean(helloHit), 'search found sample hello', user.id, found.hits.map((hit) => hit.messageId).join(', ') || '(none)')
+    check(helloHit.threadId === thread.id, 'search hit thread', thread.id, helloHit.threadId)
+    check(helloHit.botId === bot.id, 'search hit bot', bot.id, helloHit.botId)
+    check(helloHit.botName === sampleBot, 'search hit bot name', sampleBot, helloHit.botName)
+    check(typeof helloHit.snippet === 'string', 'search hit snippet', 'string', helloHit.snippet)
+    check(helloHit.inMainConversation === true, 'search hit main conversation', true, helloHit.inMainConversation)
+    evidence.push(`search found sample hello in ${helloHit.snippet}`)
+
+    const reacted = await request('react', { ...scope, thread: thread.id, message: reply.id, reaction: 'love' })
+    const love = reacted.find((item) => item.key === 'love')
+    check(love?.count === 1, 'reaction count', 1, love?.count)
+    check(love?.mine === true, 'reaction mine', true, love?.mine)
+    const listedReactions = await request('reactions', { ...scope, thread: thread.id, message: reply.id })
+    check(listedReactions.some((item) => item.key === 'love' && item.mine === true), 'listed love reaction', true)
+    const clearedReactions = await request('react', {
+        ...scope,
+        thread: thread.id,
+        message: reply.id,
+        reaction: 'love',
+        remove: true,
+    })
+    check(clearedReactions.every((item) => item.key !== 'love' || item.mine !== true), 'removed love reaction', true)
+    evidence.push('reacted to the sample reply and removed the reaction')
+
+    const receipt = await request('export', { ...scope, thread: thread.id, format: 'markdown' })
+    check(typeof receipt === 'string' && receipt.startsWith('Saved '), 'export receipt', 'Saved …', receipt)
+    check(receipt.includes(sampleHello) === false, 'export receipt hides conversation text', false, receipt.includes(sampleHello))
+    check(files.saved.length === 1, 'export saved one file', 1, files.saved.length)
+    const exported = new TextDecoder().decode(files.saved[0].bytes)
+    check(exported.includes(sampleHello), 'export file has sample hello', sampleHello, exported.includes(sampleHello))
+    check(exported.includes(sampleReply), 'export file has sample reply', sampleReply, exported.includes(sampleReply))
+    evidence.push(`exported the main thread as ${files.saved[0].name}`)
+
+    const models = await request('models', { ...scope, thread: thread.id })
+    check(models.botModel === sampleModelId, 'conversation bot model', sampleModelId, models.botModel)
+    check(typeof models.botModelName === 'string' && models.botModelName.length > 0, 'conversation bot model name', 'name')
+    check(models.models.some((item) => item.model === sampleAltModelId), 'conversation lists alternate model', true)
+    check(models.chosen == null, 'conversation starts on the bot model', null, models.chosen)
+    const overridden = await request('choose', {
+        ...scope,
+        thread: thread.id,
+        model: sampleAltModelId,
+        connection,
+    })
+    check(overridden.chosen === sampleAltModelId, 'model override', sampleAltModelId, overridden.chosen)
+    check(overridden.chosenConnectionId === connection, 'model override connection', connection, overridden.chosenConnectionId)
+    const cleared = await request('choose', { ...scope, thread: thread.id })
+    check(cleared.chosen == null, 'cleared model override', null, cleared.chosen)
+    check(cleared.botModel === sampleModelId, 'cleared override follows bot', sampleModelId, cleared.botModel)
+    evidence.push('overrode the conversation model and returned it to the bot')
+
+    const rewritten = await request('rewrite', {
+        ...scope,
+        thread: thread.id,
+        message: reply.id,
+        text: sampleRewrite,
+        was: sampleReply,
+    })
+    check(rewritten.id === reply.id, 'rewrite kept reply id', reply.id, rewritten.id)
+    check(rewritten.text === sampleRewrite, 'rewrite text', sampleRewrite, rewritten.text)
+    check(rewritten.edited === true, 'rewrite marked edited', true, rewritten.edited)
+    check(rewritten.owned === true, 'rewrite kept owned reply', true, rewritten.owned)
+    evidence.push('rewrote the sample reply in place')
+
+    const resent = await request('resend', { ...scope, thread: thread.id, message: user.id, text: sampleEdited })
+    check(typeof resent === 'string' && resent.length > 0, 'resend returned a run', 'run id', resent)
+    await watchRun(request, scope, resent, 'completed', 'resend run')
+    const afterEdit = await request('history', { ...scope, thread: thread.id })
+    const editedTexts = afterEdit.messages.map((message) => message.text)
+    check(editedTexts.includes(sampleEdited), 'history has edited hello', sampleEdited, editedTexts.join(' | '))
+    check(editedTexts.includes(sampleReply), 'history has reply after resend', sampleReply, editedTexts.join(' | '))
+    evidence.push('edited the sample hello and waited for the new reply')
+
+    const created = await request('createProject', {
+        ...scope,
+        name: sampleProject,
+        description: 'Sample 1854 project description',
+        instructions: 'Sample 1854 project instructions',
+        botIds: [bot.id],
+    })
+    check(created.name === sampleProject, 'created project name', sampleProject, created.name)
+    check(created.description === 'Sample 1854 project description', 'created project description', 'Sample 1854 project description', created.description)
+    check(created.instructions === 'Sample 1854 project instructions', 'created project instructions', 'Sample 1854 project instructions', created.instructions)
+    check(Array.isArray(created.botIds) && created.botIds.includes(bot.id), 'created project bot scope', bot.id, created.botIds)
+    const listedProjects = await request('projects', scope)
+    check(listedProjects.some((item) => item.id === created.id), 'listed created project', created.id)
+    const loaded = await request('getProject', { ...scope, project: created.id })
+    check(loaded.id === created.id, 'loaded project id', created.id, loaded.id)
+    const editedProject = await request('editProject', {
+        ...scope,
+        project: created.id,
+        name: sampleProjectEdited,
+        description: 'Sample 1854 edited description',
+        instructions: 'Sample 1854 edited instructions',
+        botIds: [bot.id],
+    })
+    check(editedProject.name === sampleProjectEdited, 'edited project name', sampleProjectEdited, editedProject.name)
+    check(editedProject.description === 'Sample 1854 edited description', 'edited project description', 'Sample 1854 edited description', editedProject.description)
+    const openedScope = await request('editProject', { ...scope, project: created.id, botIds: [] })
+    check(openedScope.botIds == null, 'cleared project bot scope', null, openedScope.botIds)
+    const rescoped = await request('editProject', { ...scope, project: created.id, botIds: [bot.id] })
+    check(Array.isArray(rescoped.botIds) && rescoped.botIds.includes(bot.id), 'restored project bot scope', bot.id, rescoped.botIds)
+    const emptyFiles = await request('projectFiles', { ...scope, project: created.id })
+    check(Array.isArray(emptyFiles) && emptyFiles.length === 0, 'empty project files', 0, emptyFiles.length)
+    evidence.push(`created and edited ${sampleProjectEdited} with bot scope`)
+
+    const other = await request('createProject', { ...scope, name: sampleProjectOther })
+    check(other.name === sampleProjectOther, 'second project name', sampleProjectOther, other.name)
+    check(other.botIds == null, 'unscoped second project', null, other.botIds)
+
+    const projectThread = await request('create', {
+        ...scope,
+        bot: bot.id,
+        name: sampleSide,
+        project: created.id,
+    })
+    check(projectThread.isMain === false, 'project thread is side chat', false, projectThread.isMain)
+    check(projectThread.botId === bot.id, 'project thread bot', bot.id, projectThread.botId)
+    check(projectThread.projectId === created.id, 'project thread project', created.id, projectThread.projectId)
+    check(projectThread.title === sampleSide, 'project thread title', sampleSide, projectThread.title)
+    const filed = await request('project', { ...scope, project: created.id })
+    check(filed.some((item) => item.id === projectThread.id), 'project lists created thread', projectThread.id)
+    const moved = await request('move', { ...scope, thread: projectThread.id, project: other.id })
+    check(moved.id === projectThread.id, 'moved thread id', projectThread.id, moved.id)
+    check(moved.projectId === other.id, 'moved thread project', other.id, moved.projectId)
+    const afterMove = await request('thread', { ...scope, thread: projectThread.id })
+    check(afterMove.projectId === other.id, 'reloaded moved thread project', other.id, afterMove.projectId)
+    const vacated = await request('project', { ...scope, project: created.id })
+    check(vacated.every((item) => item.id !== projectThread.id), 'original project no longer lists thread', true)
+    const unfiled = await request('move', { ...scope, thread: projectThread.id, project: null })
+    check(unfiled.projectId == null, 'moved thread out of projects', null, unfiled.projectId)
+    evidence.push('created a project thread, moved it, and filed it out again')
+
+    const retryThread = await request('create', { ...scope, bot: bot.id, name: sampleRetryChat })
+    owned.model.refuseFailPrompt = true
+    const failedSend = await request('send', { ...scope, thread: retryThread.id, text: sampleFailPrompt })
+    check(typeof failedSend.run === 'string' && failedSend.run.length > 0, 'failed send returned a run', 'run id', failedSend.run)
+    await watchRun(request, scope, failedSend.run, 'failed', 'failed sample run')
+    owned.model.refuseFailPrompt = false
+    const retried = await request('retryRun', { ...scope, run: failedSend.run })
+    check(typeof retried.id === 'string' && retried.id.length > 0, 'retry run id', 'run id', retried.id)
+    check(retried.threadId === retryThread.id, 'retry thread', retryThread.id, retried.threadId)
+    check(retried.botId === bot.id, 'retry bot', bot.id, retried.botId)
+    check(typeof retried.status === 'string' && retried.status.length > 0, 'retry status', 'status', retried.status)
+    check(Number.isInteger(retried.attempt), 'retry attempt', 'integer', retried.attempt)
+    await watchRun(request, scope, retried.id, 'completed', 'retried sample run')
+    const retryHistory = await request('history', { ...scope, thread: retryThread.id })
+    const retryTexts = retryHistory.messages.map((message) => message.text)
+    check(retryTexts.includes(sampleFailPrompt), 'retry history has fail prompt', sampleFailPrompt, retryTexts.join(' | '))
+    check(retryTexts.includes(sampleReply), 'retry history has sample reply', sampleReply, retryTexts.join(' | '))
+    evidence.push('retried a labeled failed run and received the sample reply')
+}
+
+async function watchRun(request, scope, run, status, step) {
+    subscription += 1
+    const live = []
+    const watched = await withTimeout(
+        request('watch', { ...scope, run, subscription }, (activity) => {
+            live.push(activity)
+        }),
+        60_000,
+        step,
+    )
+    check(watched.status === status, `${step} status`, status, watched.status)
+    return { watched, live }
+}
+
+function printMatrix() {
+    console.log('Smoke matrix:')
+    for (const row of matrix) console.log(`- ${row.ok ? 'pass' : 'fail'}: ${row.step}`)
+}
+
 function check(ok, step, expected, observed) {
+    matrix.push({ step, ok: Boolean(ok) })
     if (ok) return
     // Response bodies and string values can contain setup codes or session tokens.
     const actual = typeof observed === 'number' || typeof observed === 'boolean' ? `, observed ${observed}` : ''
