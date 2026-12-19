@@ -2,6 +2,7 @@ import type { AttachmentFetch } from './attachmentHandlers.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
 import { createAndroidFixtureTransport, type AndroidFixtureHost } from './androidFixtureTransport.ts'
+import type { PushHostOptions } from './api.ts'
 import type { Request } from './client.ts'
 import type { FetchLike, FetchResponse } from './http.ts'
 import type { SecretStore } from './session.ts'
@@ -11,6 +12,7 @@ export type AndroidEntryHost = AndroidFixtureHost & {
     fetch?: FetchLike
     attachmentFetch?: AttachmentFetch
     files?: HostFileOperations
+    push?: PushHostOptions
 }
 
 export type AndroidStreamingNative = {
@@ -65,6 +67,7 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         fetch: host.fetch,
         attachmentFetch: host.attachmentFetch,
         files: host.files,
+        push: host.push,
     })
 }
 
