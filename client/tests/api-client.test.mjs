@@ -1,3 +1,4 @@
+import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
 import { botRuleActions } from '../src/botRulesHandlers.ts'
 import { botVoiceActions } from '../src/botVoiceHandlers.ts'
 import test from 'node:test'
@@ -459,7 +460,15 @@ test('an unmapped pilot action never reaches the network', async () => {
     const actions = [...inventory.matchAll(/\| `([A-Za-z]+)` \|/g)].map((match) => match[1])
     assert.equal(new Set(actions).size, actions.length)
     assert.equal(actions.length, 92)
-    const extraActions = new Set([...botVoiceActions, 'removeBot', 'toolChange', 'acceptToolChange'])
+    const extraActions = new Set([
+        ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
+        'removeBot', 'toolChange', 'acceptToolChange',
+    ])
+    assert.equal(new Set(implementedActions).size, implementedActions.length)
+    for (const action of extraActions) {
+        assert.ok(implementedActions.includes(action), action)
+        assert.ok(!actions.includes(action), action)
+    }
     for (const action of implementedActions) {
         if (pushActions.includes(action) || extraActions.has(action)) continue
         assert.equal(actions.includes(action), true)

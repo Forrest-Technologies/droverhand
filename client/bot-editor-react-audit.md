@@ -2,7 +2,7 @@
 
 Date: 2026-12-18  
 Issue: `#1841`  
-Audited commit: `5af61062` (`feat/react-wave-three` plus portrait mapping f3173ada and guarded actions 31990238)<br>
+Audited commit: `5af61062` (`feat/react-wave-three` plus portrait mapping f3173ada and guarded actions 31990238, with subsequent model, voice, rule and routine registrations)<br>
 Inventory: [bot-editor-inventory.json](bot-editor-inventory.json) (74 entries; inventory baseline remains `2d9283c7`)  
 Prior matrix: [bot-editor-parity.md](bot-editor-parity.md)  
 Coverage check: [tests/bot-editor-react-audit.test.mjs](tests/bot-editor-react-audit.test.mjs)
@@ -27,7 +27,7 @@ Reachability across the same 74 entries:
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 35 |
-| All required TypeScript actions registered | 48 |
+| All required TypeScript actions registered | 54 |
 | Reachable on a live `createApiTransport` host | 23 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
@@ -77,9 +77,9 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `tools.single_grant` | editable | partial | yes | yes | Tools list and `grant`. Ceiling text is shown. Off/Ask/Allow stay tappable; `refuseGrant` rejects a ceiling or `alwaysAsks` breach on save. No grouping. |
 | `tools.bulk_group_grants` | missing | no | no | no | Server `SetBotToolGrants` remains. No React control. |
 | `tools.definition_review_confirm` | missing | partial | yes | no | `toolChange` and `acceptToolChange` are registered. Tools and Connections still lack a comparison and acceptance control. |
-| `rules.bot_rules_crud` | missing | no | no | no | Server rule routes remain. No Rules section. |
-| `rules.sentence_and_trial` | missing | no | no | no | Server sentence/trial routes remain. |
-| `rules.space_rule_bot_toggle` | missing | no | no | no | Server `SetSpaceRuleForBot` remains. |
+| `rules.bot_rules_crud` | missing | no | yes | no | Server rule routes remain. No Rules section. |
+| `rules.sentence_and_trial` | missing | no | yes | no | Server sentence/trial routes remain. |
+| `rules.space_rule_bot_toggle` | missing | no | yes | no | Server `SetSpaceRuleForBot` remains. |
 | `rules.suggest_rules` | editable | yes | yes | yes | Memory and initiative switch. Native still hides this toggle. |
 | `memory.enabled` | editable | partial | yes | yes | Personal memory switch. No SpaceDefaultMark. Locks load fail-open from `/bot-defaults`. |
 | `memory.initiative_allowed` | editable | yes | yes | yes | Allow initiative switch. |
@@ -87,8 +87,8 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `memory.compaction_threshold` | preserved | no | yes | no | Same memory merge. |
 | `memory.keep_recent_messages` | preserved | no | yes | no | Same memory merge. |
 | `memory.note_character_limits` | preserved | no | yes | no | Same memory merge. |
-| `routines.crud_and_run_once` | missing | no | no | no | Server schedule routes remain, including member `404` via `hideFromOtherMembers`. |
-| `routines.call_secret_and_options` | missing | no | no | no | Server call-secret routes remain. |
+| `routines.crud_and_run_once` | missing | no | yes | no | Server schedule routes remain, including member `404` via `hideFromOtherMembers`. |
+| `routines.call_secret_and_options` | missing | no | yes | no | Server call-secret routes remain. |
 | `routines.call_advanced_api_only` | missing | no | no | no | Server call-auth/filter/delivery routes remain. |
 | `sandbox.policy_and_sharing` | preserved | partial | yes | no | Team prints `sandboxPolicy`. Sharing is not shown. Policy is sent as `null` unless edited. |
 | `sandbox.network_and_hosts` | preserved | no | yes | no | Unchanged `sandboxSettings` stay `null`. |
@@ -108,7 +108,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.space_instructions` | editable | yes | yes | yes | Settings can load and save shared instructions and reply style. |
 | `secondary.space_rules` | missing | no | no | no | Server space-rule routes remain. |
 | `secondary.space_voice_and_avatars` | missing | partial | partial | no | Space voice options are read-only. Voice and avatar configuration writes are missing. |
-| `secondary.space_routines` | missing | no | no | no | No space or mine routine lists. |
+| `secondary.space_routines` | missing | no | yes | no | No space or mine routine lists. |
 | `secondary.chat_rule_suggestion` | missing | no | no | no | Chat has no rule-suggestion card. |
 | `secondary.chat_bot_notify` | missing | no | no | no | Chat has no per-bot notify toggle. |
 | `secondary.chat_thread_model_override` | pilot_only | yes | no | no | Chat settings Options calls `models` and `choose`. Neither is registered. |
@@ -127,7 +127,7 @@ These are the gaps that block ordinary admin and member work on a live TypeScrip
 1. **Remove a bot.** The crew list can create, pause, move, and duplicate. It cannot delete. A mistaken bot stays until another client removes it.
 2. **Accept a changed MCP tool.** Tools and Connections mark Needs review. Nobody can confirm the new definition, so those tools stay gated.
 3. **Rules.** There is no bot-rule list, sentence draft, trial, or space-rule opt-out. Suggest-rules can be turned off, but the rules themselves cannot be managed.
-4. **Routines.** Time and call routines, one-time secrets, and run-once are absent. Member `404` handling is untested in this client because the screens do not exist.
+4. **Routines.** Time and call routines have transport coverage including member `404` tests. Editor controls are missing.
 5. **Live-host holes on screens that already exist.** Per-thread model override and project bot scope still call unregistered actions. On Apple/Android live transport those screens fail closed even though the UI is present.
 6. **Model capability settings.** Reasoning effort, web search, structured output, and screen reader cannot be set on the bot. Thread override covers effort and search only on the pilot gateway.
 7. **Sandbox, voice overrides, compaction, and run/build limits.** Values survive a TypeScript save, but an admin cannot change them here.
@@ -142,7 +142,7 @@ Keep the inventory slices, and put live-host holes on already-drawn screens firs
 1. **Close live-host holes on existing screens.** Map `models` / `choose`, and project read/write. Until then, treat those two `pilot_only` rows as unreachable on Apple/Android live entries.
 2. **Finish S1 safety.** Add guarded remove (`beneath=remove|keep`), inline space-instruction preview, empty-instruction create, tool reload after move, and MeetBot. Keep the TypeScript lossless round-trip; do not copy the native fallback wipe.
 3. **Finish S3 grants.** Disable grant buttons above the ceiling, group tools, add bulk `PUT /tools`, and add definition review with hash confirm.
-4. **S8 rules, then S9 routines and remaining secondary screens.** These are high-frequency admin jobs and still fully missing.
+4. **S8 rules, then S9 routines and remaining secondary screens.** These are high-frequency admin jobs and still missing screens.
 5. **S2 capability fields, S5 memory/limits, S6 bot voice, S4 look generation and live avatars, S7 sandbox.** Preservation already protects stored values; editing can follow after the daily-use holes close.
 
 Do not treat this document as editor-slice completion. `#1841` still owns the inventory; `#1845` still owns the editor design.
@@ -174,7 +174,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     "missing": 26,
     "serverPresent": 74,
     "screenPresent": 35,
-    "tsComplete": 48,
+    "tsComplete": 54,
     "liveReachable": 23
   },
   "entries": [
@@ -210,9 +210,9 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"tools.single_grant","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["tools","grant"]},
     {"id":"tools.bulk_group_grants","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"tools.definition_review_confirm","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["tools","toolChange","acceptToolChange"]},
-    {"id":"rules.bot_rules_crud","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"rules.sentence_and_trial","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"rules.space_rule_bot_toggle","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"rules.bot_rules_crud","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["rules","createRule","updateRule","enableRule","removeRule"]},
+    {"id":"rules.sentence_and_trial","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["ruleOptions","readRuleSentence","tryRules"]},
+    {"id":"rules.space_rule_bot_toggle","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["setSpaceRuleForBot"]},
     {"id":"rules.suggest_rules","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.enabled","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.initiative_allowed","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
@@ -220,8 +220,8 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"memory.compaction_threshold","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"memory.keep_recent_messages","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"memory.note_character_limits","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"routines.crud_and_run_once","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"routines.call_secret_and_options","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"routines.crud_and_run_once","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine"]},
+    {"id":"routines.call_secret_and_options","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["routineOptions","replaceRoutineSecret"]},
     {"id":"routines.call_advanced_api_only","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"sandbox.policy_and_sharing","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition"]},
     {"id":"sandbox.network_and_hosts","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
@@ -241,7 +241,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.space_instructions","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
     {"id":"secondary.space_rules","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.space_voice_and_avatars","status":"missing","screen":"partial","ts":"partial","server":"yes","live":"no","actions":["voiceOptions"]},
-    {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
     {"id":"secondary.chat_rule_suggestion","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.chat_bot_notify","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.chat_thread_model_override","status":"pilot_only","screen":"yes","ts":"no","server":"yes","live":"no","actions":["models","choose"]},
