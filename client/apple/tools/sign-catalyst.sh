@@ -32,7 +32,7 @@ install -m 0644 "$profile" "$app/Contents/embedded.provisionprofile"
 
 # Inside out: prepare has refused any code outside the app and its frameworks.
 sign=(codesign --force --timestamp --keychain "$keychain" --sign "$identity")
-for framework in "$app/Contents/Frameworks"/*.framework; do
+for framework in "$app/Contents/Frameworks"/{React,ReactNativeDependencies,hermesvm}.framework; do
   "${sign[@]}" --options runtime "$framework"
 done
 "${sign[@]}" --options runtime --entitlements "$scratch/signing.plist" "$app"

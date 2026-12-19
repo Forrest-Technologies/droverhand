@@ -88,7 +88,12 @@ class CatalystSigningTest(SigningCase):
         target = self.root / "unpacked"
         shutil.rmtree(target, ignore_errors=True)
         with tarfile.open(image) as archive:
-            archive.extractall(target)
+            # Inspect the absolute shortcut without creating it in the test directory.
+            shortcut = archive.getmember("./Applications")
+            self.assertTrue(shortcut.issym())
+            self.assertEqual(shortcut.linkname, "/Applications")
+            app = [entry for entry in archive if entry.name.startswith("./DroverHand.app/")]
+            archive.extractall(target, members=app)
         return target
 
     def uploads(self):
@@ -113,7 +118,6 @@ class CatalystSigningTest(SigningCase):
         self.assertEqual(self.uploads(), [])
 
         image = self.unpack(self.signed)
-        self.assertEqual((image / "Applications").readlink(), Path("/Applications"))
         contents = image / "DroverHand.app" / "Contents"
         self.assertEqual((contents / "embedded.provisionprofile").read_bytes(), self.profile.read_bytes())
         self.assertEqual(

@@ -82,7 +82,9 @@ elif name == "hdiutil":
             image.add(args[args.index("-srcfolder") + 1], ".")
     elif args[0] == "attach":
         with tarfile.open(args[1]) as image:
-            image.extractall(args[args.index("-mountpoint") + 1])
+            # Mount only the app. Never extract the absolute /Applications shortcut.
+            app = [entry for entry in image if entry.name.startswith("./DroverHand.app/")]
+            image.extractall(args[args.index("-mountpoint") + 1], members=app)
     elif args[0] == "detach":
         for item in Path(args[1]).iterdir():
             item.unlink() if item.is_symlink() or item.is_file() else shutil.rmtree(item)

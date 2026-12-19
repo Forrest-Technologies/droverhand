@@ -34,7 +34,7 @@ cp "$profile" "$app/embedded.mobileprovision"
 # Inside out: prepare has refused any code outside the app and its frameworks.
 # App Store signing needs no secure timestamp, so signing stays offline.
 sign=(codesign --force --timestamp=none --keychain "$keychain" --sign "$identity")
-for framework in "$app/Frameworks"/*.framework; do
+for framework in "$app/Frameworks"/{React,ReactNativeDependencies,hermesvm}.framework; do
   "${sign[@]}" "$framework"
 done
 "${sign[@]}" --entitlements "$scratch/signing.plist" "$app"
