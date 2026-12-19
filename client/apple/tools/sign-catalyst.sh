@@ -20,11 +20,15 @@ if [[ ! -d $app || ! -f $entitlements ]]; then
   exit 1
 fi
 
+prefix=${DROVER_MAC_APP_ID_PREFIX:?Set the verified Mac App ID prefix before signing}
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
 python3 -c '
+import plistlib
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from catalyst_release import FORBIDDEN_ENTITLEMENTS, MAC_IDENTITY, inspect_layout, load_plist, planned_entitlements
+from catalyst_release import FORBIDDEN_ENTITLEMENTS, MAC_IDENTITY, inspect_layout, load_plist, planned_entitlements, signing_entitlements
 app = Path(sys.argv[2])
 entitlements = Path(sys.argv[3])
 info = load_plist(inspect_layout(app)["info"])
@@ -36,7 +40,9 @@ if planned != planned_entitlements():
 for key in FORBIDDEN_ENTITLEMENTS:
     if key in planned:
         raise SystemExit(f"Catalyst signer refuses {key}")
-' "$apple_root/tools" "$app" "$entitlements"
+Path(sys.argv[5]).write_bytes(plistlib.dumps(signing_entitlements(sys.argv[4])))
+' "$apple_root/tools" "$app" "$entitlements" "$prefix" "$scratch/resolved.plist"
+entitlements="$scratch/resolved.plist"
 
 sign=(--force --options runtime --timestamp --sign "$identity")
 frameworks="$app/Contents/Frameworks"
@@ -70,8 +76,11 @@ result = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(app)], ca
 if result.returncode != 0 or not result.stdout.strip():
     raise SystemExit("Signed Catalyst app is missing entitlements")
 signed = plistlib.loads(result.stdout)
+expected = plistlib.loads(Path(sys.argv[2]).read_bytes())
+if signed.get("keychain-access-groups") != expected["keychain-access-groups"]:
+    raise SystemExit("Signed Catalyst Keychain group mismatch")
 if signed.get("com.apple.security.device.audio-input") is not True:
     raise SystemExit("Signed Catalyst app must keep microphone input")
 if "com.apple.security.cs.allow-jit" in signed:
     raise SystemExit("Signed Catalyst app must not carry allow-jit")
-' "$app"
+' "$app" "$entitlements"

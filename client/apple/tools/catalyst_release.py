@@ -99,6 +99,14 @@ def planned_entitlements() -> dict:
     }
 
 
+def signing_entitlements(prefix: str) -> dict:
+    if not re.fullmatch(r"[A-Z0-9]{10}", prefix):
+        raise ValueError("Provide the verified ten-character Mac App ID prefix without a trailing dot")
+    resolved = planned_entitlements()
+    resolved["keychain-access-groups"] = [f"{prefix}.{MAC_IDENTITY}"]
+    return resolved
+
+
 def write_entitlements(path: Path) -> None:
     payload = planned_entitlements()
     unexpected = [key for key in FORBIDDEN_ENTITLEMENTS if key in payload]

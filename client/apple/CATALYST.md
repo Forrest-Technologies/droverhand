@@ -49,7 +49,7 @@ Version input is the same form as the current Mac packager: `1.2.3` or `1.2.3-pr
 A later `macos-finalize` opt-in must:
 
 1. Unpack `catalyst-app.tar.gz`. Do not call `scripts/package-desktop-macos.sh`. That script expects `Drover.Native`, moves Mach-O files into `Contents/MacOS`, and adds `com.apple.security.cs.allow-jit`.
-2. Sign with `client/apple/tools/sign-catalyst.sh <app> <Catalyst.entitlements> <identity>`.
+2. Set `DROVER_MAC_APP_ID_PREFIX` to the verified ten-character App ID prefix for this Mac identity without the trailing dot. Confirm the signing profile authorizes that Keychain group. The standalone signer expands the template and verifies the signed group. Sign with `client/apple/tools/sign-catalyst.sh <app> <Catalyst.entitlements> <identity>`.
 3. Keep the existing DMG sign, `notarytool`, staple, `spctl`, checksum, and attestation steps.
 4. Keep the DMG name `drover-macos-arm64-<version>-signed-notarized.dmg`.
 

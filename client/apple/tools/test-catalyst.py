@@ -27,6 +27,7 @@ from catalyst_release import (
     parse_macos_version,
     parse_vtool_platform,
     planned_entitlements,
+    signing_entitlements,
     write_entitlements,
     write_handoff,
     write_info_plist,
@@ -137,6 +138,15 @@ class CatalystPackagingRulesTest(unittest.TestCase):
             path = Path(directory) / ENTITLEMENTS_NAME
             write_entitlements(path)
             self.assertEqual(plistlib.loads(path.read_bytes()), planned)
+
+    def test_signing_resolves_only_a_concrete_app_prefix(self):
+        for invalid in ("", "$(AppIdentifierPrefix)", "0123456789.", "012345678*"):
+            with self.assertRaises(ValueError):
+                signing_entitlements(invalid)
+        signed = signing_entitlements("0123456789")
+        self.assertEqual(signed["keychain-access-groups"], [f"0123456789.{MAC_IDENTITY}"])
+        self.assertTrue(signed["com.apple.security.device.audio-input"])
+        self.assertNotIn("com.apple.security.cs.allow-jit", signed)
 
     def test_hardened_signing_order_is_inside_out(self):
         self.assertEqual(
