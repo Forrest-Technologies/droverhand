@@ -1,3 +1,4 @@
+import { automationSample, type Scenario } from './automationSample'
 import { SandboxGrantError } from '../../src/botSandboxHandlers'
 // Offline review entry. Only the review host imports this file.
 import React, { useRef, useState } from 'react'
@@ -96,10 +97,10 @@ export default function Editor({
     failSave = false,
     empty = false,
     loading = false,
-}: {
+    ...scenario
+}: Scenario & {
     failLoad?: boolean
     failSave?: boolean
-    empty?: boolean
     loading?: boolean
 }) {
     const guard: Guard = useRef(null)
@@ -109,8 +110,8 @@ export default function Editor({
     const loadError = useRef(failLoad),
         saveError = useRef(failSave)
     const [granted, grant] = useState(false)
-    const [offHere, optOut] = useState(false)
-    const [enabled, schedule] = useState(true)
+    const samples = useRef(new Map<string, ReturnType<typeof automationSample>>())
+    const activeBot = useRef('')
     const [review, needsReview] = useState(true)
     const tool = {
         toolId: 'plan',
@@ -129,6 +130,7 @@ export default function Editor({
         const add = (newBot: Bot) => setBots([...bots, newBot])
         switch (action) {
             case 'definition':
+                activeBot.current = String(args.bot)
                 if (loading) return new Promise<T>(() => {})
                 if (loadError.current) {
                     loadError.current = false
@@ -219,54 +221,6 @@ export default function Editor({
                 if (JSON.stringify(args.remaining) !== JSON.stringify({ run: 'ask' }))
                     throw new Error('Expected one remaining grant.')
                 grant(true)
-                return {} as T
-            case 'rules':
-                return empty
-                    ? ([] as T)
-                    : ([
-                          {
-                              id: 'track',
-                              name: 'Protect the guest list',
-                              allBots: true,
-                              locked: true,
-                              enabled: true,
-                              effect: 'block',
-                              checkpoint: 'before_reply',
-                              conditions: [],
-                          },
-                          {
-                              id: 'check',
-                              name: 'Check directions',
-                              allBots: true,
-                              enabled: true,
-                              offHere,
-                              effect: 'ask',
-                              checkpoint: 'before_tool',
-                              conditions: [{ kind: 'tool_is', tools: ['route'] }],
-                          },
-                      ] as T)
-            case 'setSpaceRuleForBot':
-                if (args.rule !== 'check' || !args.reviewed) throw new Error('Review this rule first.')
-                optOut(!args.on)
-                return {} as T
-            case 'routines':
-                return empty
-                    ? ([] as T)
-                    : ([
-                          {
-                              id: 'moon',
-                              trigger: 'time',
-                              cron: '0 17 * * *',
-                              timeZone: 'America/New_York',
-                              prompt: 'Check the moonrise',
-                              enabled,
-                          },
-                      ] as T)
-            case 'disableRoutine':
-            case 'updateRoutine':
-                if (args.routine !== 'moon' || !args.reviewed)
-                    throw new Error('Review this schedule first.')
-                schedule(action === 'updateRoutine')
                 return {} as T
             case 'tools':
                 return [tool] as T
@@ -374,8 +328,11 @@ export default function Editor({
                 setBots(bots.map((item) => (item === bot ? next : item)))
                 return next as T
             }
-            default:
-                throw new Error('Unknown sample request.')
+            default: {
+                const id = String(args.bot ?? activeBot.current)
+                if (!samples.current.has(id)) samples.current.set(id, automationSample(id, { ...scenario, empty }))
+                return samples.current.get(id)!(action, args) as T
+            }
         }
         return undefined as T
     }

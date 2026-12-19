@@ -23,6 +23,9 @@ test('the unfiltered profile exposes every section and supports finding hidden f
         simli: 'avatar',
         'inherited checks': 'rules',
         schedule: 'routines',
+        'try sentence': 'rules',
+        cron: 'routines',
+        'time zone': 'routines',
         remove: 'team',
     }))
         assert.deepEqual(findSections(term, summaries), [key])

@@ -1,17 +1,17 @@
 # Bot editor React reachability audit
 
-Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. Thread model overrides and project bot scope were subsequently checked against the merged registrations and offline tests only. The #1841 [inventory](bot-editor-inventory.json) still uses baseline `2d9283c7`. See the [prior matrix](bot-editor-parity.md) and [coverage check](tests/bot-editor-react-audit.test.mjs).
+Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and Routines follow-up uses baseline `756f6787` and a separate offline browser check. Thread model overrides and project bot scope were subsequently checked against the merged registrations and offline tests only. The #1841 [inventory](bot-editor-inventory.json) still uses baseline `2d9283c7`. See the [prior matrix](bot-editor-parity.md) and [coverage check](tests/bot-editor-react-audit.test.mjs).
 
-**Verification used the labeled offline Crew sample in Chromium and on the iPhone Duo simulator.** Section 5 lists the exercised flows. Live-host reachability means the screen calls actions registered on `createApiTransport`. These checks used no live account, server or external provider. The Apple and Android live entries use that transport. The pilot entry still uses `pilotRequest`.
+**Original verification used the labeled offline Crew sample in Chromium and on the iPhone Duo simulator.** Section 5 lists the exercised flows. Live-host reachability means the screen calls actions registered on `createApiTransport`. These checks used no live account, server or external provider. The Apple and Android live entries use that transport. The pilot entry still uses `pilotRequest`.
 
 ## 1. Totals
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 37 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 40 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 15 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 22 | The full job is absent. A partial screen can expose a subset, such as pausing an existing schedule. |
+| `missing` | 19 | The full job is absent. A partial screen can expose a subset, such as reading incoming-call policy. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
@@ -19,9 +19,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 45 |
+| Current React screen present (`yes` or `partial`) | 47 |
 | All required TypeScript actions registered | 58 |
-| Reachable on a live `createApiTransport` host | 37 |
+| Reachable on a live `createApiTransport` host | 40 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -70,8 +70,8 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `tools.single_grant` | editable | partial | yes | yes | Tools disables choices above the parent ceiling and Allow on always-ask tools. No grouping. |
 | `tools.bulk_group_grants` | missing | no | no | no | Server `SetBotToolGrants` remains. No React control. |
 | `tools.definition_review_confirm` | editable | partial | yes | yes | Tool permissions compares the accepted and current schemas. A second action confirms the exact hash for all bots. The grant stays unchanged. |
-| `rules.bot_rules_crud` | missing | partial | yes | no | Rules lists inherited and local checks and can enable or disable local rules. Create, edit and remove are absent. |
-| `rules.sentence_and_trial` | missing | no | yes | no | Server sentence/trial routes remain. |
+| `rules.bot_rules_crud` | editable | yes | yes | yes | Create from a starter or build a check. Edit, turn on or off and remove local rules with confirmation. Inherited rows identify their source. Extension starters and undo are absent. |
+| `rules.sentence_and_trial` | editable | yes | yes | yes | The server’s offer controls sentence drafting. Try saved rules or a draft with the edited rule ID. Samples stay in the open form. |
 | `rules.space_rule_bot_toggle` | editable | yes | yes | yes | Rules shows locked and inherited checks. A confirmed opt-out or opt-in for an enabled, unlocked space rule checks the latest version. |
 | `rules.suggest_rules` | editable | yes | yes | yes | Memory and initiative switch. Native still hides this toggle. |
 | `memory.enabled` | editable | partial | yes | yes | Personal memory switch. No SpaceDefaultMark. Locks load fail-open from `/bot-defaults`. |
@@ -80,8 +80,8 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `memory.compaction_threshold` | preserved | no | yes | no | Same memory merge. |
 | `memory.keep_recent_messages` | preserved | no | yes | no | Same memory merge. |
 | `memory.note_character_limits` | preserved | no | yes | no | Same memory merge. |
-| `routines.crud_and_run_once` | missing | partial | yes | no | Routines lists work and confirms pause or resume for time schedules. Calls can be disabled. No create, edit, delete or run-once control. |
-| `routines.call_secret_and_options` | missing | no | yes | no | Server call-secret routes remain. |
+| `routines.crud_and_run_once` | editable | partial | yes | yes | Create time schedules off, check cron and zone, edit owned prompts and schedules, confirm run once and removal. Existing incoming routines retain their trigger and setup. |
+| `routines.call_secret_and_options` | missing | partial | yes | no | Checks whether incoming calls are allowed when a call routine is selected. No setup or secret rotation. |
 | `routines.call_advanced_api_only` | missing | no | no | no | Server call-auth/filter/delivery routes remain. |
 | `sandbox.policy_and_sharing` | preserved | partial | yes | no | Team prints `sandboxPolicy`. Sharing is not shown. Policy is sent as `null` unless edited. |
 | `sandbox.network_and_hosts` | preserved | no | yes | no | Unchanged `sandboxSettings` stay `null`. |
@@ -115,7 +115,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 
 ## 4. Remaining jobs
 
-- Rule authoring, sentence drafts and trials remain outside this slice. Routines still need authoring, removal, run once and call setup.
+- Incoming-call creation, secret rotation, delivery history and advanced call setup remain outside the editor. New routines use a time trigger. Rule removal requires confirmation and has no undo.
 - Tool groups and bulk grants remain open. Definition review starts in Tool permissions. Connections has no comparison view.
 - The model default action copies the current choice. Fallback-chain editing, space defaults administration and first-bot onboarding remain open.
 - Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
@@ -128,6 +128,12 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 The local Chromium review used 360 and 1280 px in Daybreak light, Daybreak dark and Night Yard dark. The narrow view kept Save and Back above the scrolling controls. The wider view retained the illustrated index. Long model IDs stayed in the input. Missing providers, loading and failed saves used the same layouts.
 
 On iPhone Duo the offline simulator host opened the split editor. A touch round trip saved River for calls, Sky for video and High for reasoning. A second run used search to stage Ask first after choosing Dawn for read aloud. The sample failed the grant after the definition save. Retry returned to Crew and the reopened profile retained Dawn. These runs covered a subset of the register.
+
+### Rules and Routines follow-up
+
+The editor helps a person choose what a bot checks or when it works and review the effect before saving. The original Rules list stopped at status changes. Routines displayed raw cron. [The automation interaction check](tests/fixtures/check-automation.mjs) opens Crew with the labeled observatory sample. It checks inherited restrictions, sentence availability, an unsaved trial and replacement trial, failed writes, draft retention on Back and section changes, empty lists, cron refusal, time-zone fallback, non-owner restrictions, schedule creation off, editing, run-once confirmation and removal. The request fixture simulates the responses. No model evaluated a real sample and no run started.
+
+The follow-up Chromium review used touch and keyboard at 360 and 1280 px in Daybreak and Front Office, dark and light. It included long prompts, empty lists, loading and failed saves. The split index stayed beside the desktop form. On the phone, expanding the prompt keeps the full text available without pushing actions below a long prompt by default. Device evidence above applies only to the earlier review.
 
 ## 6. Verification limits
 
@@ -146,14 +152,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 37,
+    "editable": 40,
     "preserved": 15,
     "pilot_only": 0,
-    "missing": 22,
+    "missing": 19,
     "serverPresent": 74,
-    "screenPresent": 45,
+    "screenPresent": 47,
     "tsComplete": 58,
-    "liveReachable": 37
+    "liveReachable": 40
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -188,8 +194,8 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"tools.single_grant","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["tools","grant"]},
     {"id":"tools.bulk_group_grants","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"tools.definition_review_confirm","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["tools","toolChange","acceptToolChange"]},
-    {"id":"rules.bot_rules_crud","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["rules","createRule","updateRule","enableRule","removeRule"]},
-    {"id":"rules.sentence_and_trial","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["ruleOptions","readRuleSentence","tryRules"]},
+    {"id":"rules.bot_rules_crud","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["rules","createRule","updateRule","enableRule","removeRule","ruleOptions"]},
+    {"id":"rules.sentence_and_trial","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["ruleOptions","readRuleSentence","tryRules"]},
     {"id":"rules.space_rule_bot_toggle","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["rules","setSpaceRuleForBot"]},
     {"id":"rules.suggest_rules","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.enabled","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
@@ -198,8 +204,8 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"memory.compaction_threshold","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"memory.keep_recent_messages","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"memory.note_character_limits","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"routines.crud_and_run_once","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine"]},
-    {"id":"routines.call_secret_and_options","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["routineOptions","replaceRoutineSecret"]},
+    {"id":"routines.crud_and_run_once","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine","checkRoutine","timeZones","myRoutines","routineOptions"]},
+    {"id":"routines.call_secret_and_options","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["routineOptions","replaceRoutineSecret"]},
     {"id":"routines.call_advanced_api_only","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"sandbox.policy_and_sharing","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition"]},
     {"id":"sandbox.network_and_hosts","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},

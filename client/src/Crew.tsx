@@ -512,13 +512,23 @@ function Profile({
                 connection !== (initial?.id ?? '') ||
                 model !== (initial?.defaultModel ?? '')
             )
+    const automationGuard: Guard = React.useRef(null)
+    const profileGuard: Guard = React.useRef(null)
     const { leave, discard: discardProfile } = useEditorExit(
-        beforeLeave,
+        profileGuard,
         dirty,
         choosing || saving || !!pending,
         back,
         () => decide('discard'),
     )
+    function afterAutomation(next: () => void) {
+        if (automationGuard.current) automationGuard.current(next)
+        else next()
+    }
+    React.useImperativeHandle(beforeLeave, () => (next) => afterAutomation(() => profileGuard.current?.(next)))
+    function navigateSection(next?: Section) {
+        if (next !== section) afterAutomation(() => select(next))
+    }
     async function confirm() {
         if (decision === 'discard') {
             discardProfile()
@@ -605,7 +615,7 @@ function Profile({
         } else if (voice) {
             showVoice(false)
         } else if (section) {
-            select(undefined)
+            navigateSection()
         } else {
             leave()
         }
@@ -1222,6 +1232,9 @@ function Profile({
                         <BotAutomation
                             key={key}
                             section={key}
+                            guard={automationGuard}
+                            paused={original.status === 'paused'}
+                            name={original.name}
                             request={request}
                             bot={bot.id}
                             dirty={dirty}
@@ -1373,8 +1386,8 @@ function Profile({
                             original.sandboxPolicy,
                     }}
                     selected={section}
-                    select={select}
-                    back={() => leave()}
+                    select={navigateSection}
+                    back={() => afterAutomation(() => leave())}
                     locked={saving || choosing}
                     save={
                         dirty &&

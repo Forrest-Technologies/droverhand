@@ -1,169 +1,334 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
+import { Platform, View } from 'react-native'
 import { type Request, failure } from './client'
-import type { BotRule, RuleCondition } from './botRules'
-import type { BotRoutine } from './botRoutines'
-import { Button, Problem, T } from './ui'
+import type { BotRule } from './botRules'
+import type { BotRoutine, RoutineOptions } from './botRoutines'
+import type { Guard } from './useEditorExit'
+import { actions, Confirmation, type Review } from './AutomationControls'
+import { Button, T, s } from './ui'
+import { useTheme } from './theme'
 import { Choices, useOptions } from './EditorChoices'
+import RuleEditor, { RuleTrial } from './RuleEditor'
+import RoutineEditor from './RoutineEditor'
+import { sentence } from './ruleDraft'
+import { localTime, replies, scheduleWords } from './routineSchedule'
 
 type Item = BotRoutine | BotRule
 
-function words(value: string) {
-    return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ')
-}
-
-function describe(condition: RuleCondition) {
-    const { kind, ...fields } = condition
-    if (kind === 'tool_is' && fields.tools?.length) return 'Tool — ' + fields.tools.join(', ')
-    if (kind === 'tool_kind' && fields.toolKinds?.length) return 'Tool type — ' + fields.toolKinds.join(', ')
-    const details = Object.entries(fields)
-        .filter(([, value]) => value != null)
-        .map(
-            ([key, value]) =>
-                words(key.replace(/[A-Z]/g, (letter) => ' ' + letter.toLowerCase())) +
-                ' — ' +
-                (Array.isArray(value) ? value.join(', ') : String(value)),
-        )
-    return [words(kind), ...details].join('\n')
-}
-
-function state(item: Item) {
-    return item.enabled && !('offHere' in item && item.offHere) ? 'On' : 'Off'
-}
-
 function detail(item: Item) {
     if ('trigger' in item)
-        return item.trigger === 'call' ? 'Incoming call' : item.cron + ' in ' + item.timeZone
-    return item.allBots
-        ? item.locked
-            ? 'Space rule, locked'
-            : 'Space rule'
-        : item.inherited
-          ? 'Inherited from ' + item.botName
-          : 'This bot'
+        return item.trigger === 'call' ? 'Incoming call' : scheduleWords(item.cron, item.timeZone)
+    if (item.allBots) return item.locked ? 'Space rule, locked' : 'Space rule'
+    return item.inherited ? 'Inherited from ' + item.botName : 'This bot'
+}
+
+function on(item: Item) {
+    return item.enabled && !('offHere' in item && item.offHere)
+}
+
+function summary(item: Item) {
+    if ('trigger' in item) return [item.prompt, detail(item), replies[item.threadMode]].join('\n')
+    return item.name + '\n' + sentence(item)
 }
 
 export default function BotAutomation({
     request,
     bot,
+    name,
+    paused,
     section,
     dirty,
     busy,
     lock,
+    guard,
 }: {
     request: Request
     bot: string
+    name: string
+    paused: boolean
     section: 'rules' | 'routines'
     dirty: boolean
     busy: boolean
     lock: (value: boolean) => void
+    guard: Guard
 }) {
-    const { data, refresh, notice } = useOptions<Item[]>(request, section, { bot })
+    const c = useTheme()
+    const rules = section === 'rules'
+    const { data, refresh, notice, loading } = useOptions<Item[]>(request, section, { bot })
     const [selection, select] = useState('')
-    const [reviewed, review] = useState<Item>()
+    const [editing, edit] = useState<Item | 'new'>()
+    const [reviewed, review] = useState<Review>()
     const [error, fail] = useState('')
+    const [message, report] = useState('')
+    const [trial, show] = useState(false)
+    const [expanded, expand] = useState(false)
     const item = data?.find((entry) => entry.id === selection)
-    const canChange =
-        item &&
-        ('trigger' in item
-            ? item.trigger === 'time' || item.enabled
-            : item.allBots
-              ? item.enabled && !item.locked
-              : !item.inherited && !item.locked)
-    const turnOn = item && state(item) === 'Off'
-    const verb = turnOn ? 'Turn on' : 'Turn off'
+    const routine = item && 'trigger' in item ? item : undefined
+    const rule = item && 'conditions' in item ? item : undefined
+    const mine = useOptions<BotRoutine[]>(request, 'myRoutines', routine ? {} : null)
+    const owner = routine && mine.data?.some((row) => row.id === routine.id && row.botId === bot)
+    const call = routine?.trigger === 'call'
+    const settings = useOptions<RoutineOptions>(request, 'routineOptions', call ? { bot } : null)
+    const longPrompt = routine && (routine.prompt.length > 20 || routine.prompt.includes('\n'))
+    const ownRule = rule && !rule.inherited && !rule.allBots && !rule.locked
+    const editable = ownRule || (owner && (!call || settings.data?.allowCalls))
+    const canToggle = editable || routine?.enabled || (rule?.allBots && rule.enabled && !rule.locked)
+    const top = useRef<React.ComponentRef<typeof View>>(null)
+    const sending = useRef(false)
+    function open(target?: Item | 'new') {
+        report('')
+        expand(false)
+        show(false)
+        edit(target)
+        if (Platform.OS === 'web') requestAnimationFrame(() => top.current?.focus())
+    }
+    function cancel() {
+        review(undefined)
+        fail('')
+    }
     async function confirm() {
-        if (!reviewed || !canChange || dirty || busy || reviewed !== item) return
+        if (!reviewed || busy || dirty || sending.current) return
+        sending.current = true
         lock(true)
+        fail('')
         try {
-            if ('trigger' in reviewed)
-                await request(turnOn ? 'updateRoutine' : 'disableRoutine', {
-                    bot,
-                    routine: reviewed.id,
-                    enabled: turnOn,
-                    reviewed,
-                })
-            else if (reviewed.allBots)
-                await request('setSpaceRuleForBot', { bot, rule: reviewed.id, on: turnOn, reviewed })
-            else await request('enableRule', { bot, rule: reviewed.id, enabled: turnOn, reviewed })
+            const result = await reviewed.save()
+            cancel()
+            open()
+            report(result)
             refresh()
+            if (routine) mine.refresh()
         } catch (e) {
             fail(failure(e))
         } finally {
-            review(undefined)
+            sending.current = false
             lock(false)
         }
     }
-    if (!data) return notice
-    if (!data.length) return <T>No {section} for this bot.</T>
+    function toggle(current: Item) {
+        const enabled = !on(current)
+        const verb = enabled ? 'Turn on' : 'Turn off'
+        review({
+            title: verb + ' for ' + name + '?',
+            summary: summary(current) + '\n\nThis takes effect immediately for this bot.',
+            action: 'Confirm ' + verb.toLowerCase(),
+            save: async () => {
+                const args = { bot, reviewed: current }
+                if ('trigger' in current)
+                    await request(enabled ? 'updateRoutine' : 'disableRoutine', {
+                        ...args,
+                        routine: current.id,
+                        enabled,
+                    })
+                else if (current.allBots)
+                    await request('setSpaceRuleForBot', { ...args, rule: current.id, on: enabled })
+                else await request('enableRule', { ...args, rule: current.id, enabled })
+                return enabled ? 'Turned on.' : 'Turned off.'
+            },
+        })
+    }
+    function reviewAction(current: Item, run = false) {
+        const noun = rules ? 'rule' : 'routine'
+        review({
+            title: run ? 'Run once as you?' : 'Remove this ' + noun + ' from ' + name + '?',
+            summary:
+                summary(current) +
+                '\n\n' +
+                (run
+                    ? 'This sends the prompt now under your account. The schedule stays the same.'
+                    : 'This removes it immediately. You can’t undo this here.'),
+            action: run ? 'Run now' : 'Confirm removal',
+            danger: !run,
+            save: async () => {
+                const latest = await request<Item[]>(section, { bot })
+                if (JSON.stringify(latest.find((row) => row.id === current.id)) !== JSON.stringify(current))
+                    throw new Error('This ' + noun + ' changed. Cancel and reload before trying again.')
+                if (run) {
+                    await request('runRoutine', { bot, routine: current.id })
+                    return 'Prompt sent. The schedule hasn’t changed.'
+                }
+                if ('trigger' in current) await request('removeRoutine', { bot, routine: current.id })
+                else await request('removeRule', { bot, rule: current.id })
+                select('')
+                return rules ? 'Rule removed.' : 'Routine removed.'
+            },
+        })
+    }
+    const props = { request, bot, name, guard, busy, review, select, cancel: () => open() }
+    const subject = editing === 'new' ? undefined : editing
     return (
         <>
-            <Choices
-                title={section === 'rules' ? 'Checks' : 'Scheduled and incoming work'}
-                items={data.map((item) => ({
-                    value: item.id,
-                    label: 'trigger' in item ? item.prompt : item.name,
-                    detail: state(item) + ' — ' + detail(item),
-                }))}
-                value={selection}
-                disabled={busy}
-                choose={(id) => {
-                    select(id)
-                    review(undefined)
-                }}
-            />
-            {!!error && (
-                <Problem
-                    text={error}
-                    retry={() => {
-                        fail('')
-                        refresh()
-                    }}
-                />
-            )}
-            {item && (
-                <>
-                    {'trigger' in item ? (
-                        <>
-                            <T select>{item.prompt}</T>
-                            <T>{detail(item)}</T>
-                            {!!item.nextRunAt && <T kind="sub">Next run — {item.nextRunAt}</T>}
-                            {!!item.lastOutcome && <T kind="sub">Last result — {item.lastOutcome}</T>}
-                        </>
+            <View ref={top} {...(Platform.OS === 'web' ? { tabIndex: -1 as const } : {})} style={s.group}>
+                {editing ? (
+                    rules ? (
+                        <RuleEditor
+                            {...props}
+                            item={subject && 'conditions' in subject ? subject : undefined}
+                        />
                     ) : (
-                        <>
-                            <T kind="name">{item.name}</T>
-                            <T>
-                                {words(item.effect)} — {item.checkpoint.replaceAll('_', ' ')}
-                            </T>
-                            {!!item.conditions.length && (
-                                <T select>{item.conditions.map(describe).join('\n\n')}</T>
-                            )}
-                            {!!item.notes?.length && <T kind="sub">{item.notes.join('\n')}</T>}
-                        </>
-                    )}
-                    {canChange &&
-                        !error &&
-                        (dirty ? (
+                        <RoutineEditor
+                            {...props}
+                            item={subject && 'trigger' in subject ? subject : undefined}
+                        />
+                    )
+                ) : !data ? (
+                    loading ? (
+                        <T kind="sub">Loading {section}…</T>
+                    ) : (
+                        notice
+                    )
+                ) : (
+                    <>
+                        {!rules && paused && <T>Routines won’t run while {name} is paused.</T>}
+                        {dirty ? (
                             <T>Save or discard the bot draft before changing {section}.</T>
-                        ) : reviewed === item ? (
-                            <>
-                                <T>This change takes effect immediately for this bot.</T>
-                                <Button
-                                    title={'Confirm ' + verb.toLowerCase()}
-                                    primary
-                                    disabled={busy}
-                                    press={confirm}
-                                />
-                                <Button title="Cancel" disabled={busy} press={() => review(undefined)} />
-                            </>
                         ) : (
-                            <Button
-                                title={verb + ' for this bot'}
+                            <View style={actions}>
+                                <Button
+                                    primary
+                                    title={rules ? 'Add rule' : 'Add routine'}
+                                    press={() => open('new')}
+                                />
+                                {!!selection && (
+                                    <Button
+                                        icon="↻"
+                                        title={'Reload ' + section}
+                                        press={() => {
+                                            report('')
+                                            refresh()
+                                            if (routine) mine.refresh()
+                                        }}
+                                    />
+                                )}
+                            </View>
+                        )}
+                        {!!message && (
+                            <View accessibilityLiveRegion="polite">
+                                <T>{message}</T>
+                            </View>
+                        )}
+                        {!data.length ? (
+                            <T>
+                                {rules
+                                    ? 'Choose what ' + name + ' should check in chats and routines.'
+                                    : 'Give ' + name + ' a task and choose when it repeats.'}
+                            </T>
+                        ) : (
+                            <Choices
+                                title={rules ? 'Checks' : 'Scheduled and incoming work'}
+                                items={data.map((entry) => ({
+                                    value: entry.id,
+                                    label: 'trigger' in entry ? entry.prompt : entry.name,
+                                    detail: (on(entry) ? 'On' : 'Off') + ' — ' + detail(entry),
+                                }))}
+                                value={selection}
                                 disabled={busy}
-                                press={() => review(item)}
+                                choose={(id) => {
+                                    select(id)
+                                    show(false)
+                                    expand(false)
+                                    report('')
+                                }}
                             />
-                        ))}
-                </>
+                        )}
+                        {rule && (
+                            <>
+                                <T select>{sentence(rule)}</T>
+                                {rule.locked ? (
+                                    <T kind="sub">Locked in this space. This bot can’t opt out.</T>
+                                ) : rule.allBots ? (
+                                    <T kind="sub">
+                                        {rule.enabled
+                                            ? 'Only this bot’s opt-out can change here.'
+                                            : 'Off for all bots.'}
+                                    </T>
+                                ) : (
+                                    rule.inherited && (
+                                        <T kind="sub">Only {rule.botName}’s editor can change this rule.</T>
+                                    )
+                                )}
+                                {!!rule.notes.length && (
+                                    <View accessibilityLiveRegion="polite">
+                                        <T kind="sub">{rule.notes.join('\n')}</T>
+                                    </View>
+                                )}
+                                <Button
+                                    title={trial ? 'Close sample' : 'Try saved rules'}
+                                    press={() => show(!trial)}
+                                />
+                                {trial && (
+                                    <RuleTrial request={request} bot={bot} checkpoint={rule.checkpoint} />
+                                )}
+                            </>
+                        )}
+                        {routine && (
+                            <>
+                                <T>
+                                    {detail(routine)}. {replies[routine.threadMode]}.
+                                </T>
+                                {longPrompt && (
+                                    <>
+                                        <Button
+                                            title={expanded ? 'Hide full prompt' : 'Show full prompt'}
+                                            press={() => expand(!expanded)}
+                                        />
+                                        {expanded && <T select>{routine.prompt}</T>}
+                                    </>
+                                )}
+                                {!!routine.nextRunAt && (
+                                    <T kind="sub">
+                                        Next run — {localTime(routine.nextRunAt, routine.timeZone)}
+                                    </T>
+                                )}
+                                {!!routine.lastOutcome && (
+                                    <T kind="sub">Last result — {routine.lastOutcome.replaceAll('_', ' ')}</T>
+                                )}
+                                {mine.notice}
+                                {settings.notice}
+                                {mine.data && !owner && (
+                                    <T kind="sub">
+                                        Only the person who made this routine can edit it or turn it on.
+                                    </T>
+                                )}
+                                {call && settings.data && !settings.data.allowCalls && (
+                                    <T>Incoming calls are off on this server.</T>
+                                )}
+                            </>
+                        )}
+                        {item && !dirty && (
+                            <View style={actions}>
+                                {editable && (
+                                    <Button
+                                        title={rules ? 'Edit rule' : 'Edit routine'}
+                                        press={() => open(item)}
+                                    />
+                                )}
+                                {canToggle && (
+                                    <Button
+                                        title={(on(item) ? 'Turn off' : 'Turn on') + ' for this bot'}
+                                        press={() => toggle(item)}
+                                    />
+                                )}
+                                {routine && !paused && (
+                                    <Button title="Run once" press={() => reviewAction(routine, true)} />
+                                )}
+                                {(routine || ownRule) && (
+                                    <Button
+                                        title={rules ? 'Remove rule' : 'Remove routine'}
+                                        press={() => reviewAction(item)}
+                                    >
+                                        <T color={c.error} kind="name">
+                                            {rules ? 'Remove rule' : 'Remove routine'}
+                                        </T>
+                                    </Button>
+                                )}
+                            </View>
+                        )}
+                    </>
+                )}
+            </View>
+            {reviewed && (
+                <Confirmation {...reviewed} confirm={confirm} cancel={cancel} busy={busy} error={error} />
             )}
         </>
     )
