@@ -21,7 +21,7 @@ Debug application ID is `com.forresttechnologies.drover.client.dev` so debug ins
 - **Node.js 26** and **npm** (with `npm ci --ignore-scripts --no-audit --no-fund` run in `client/`).
 - **JDK 21** (`JAVA_HOME` pointing to OpenJDK 21).
 - **Android SDK** (`ANDROID_HOME`) with:
-  - `platforms;android-37` (`compileSdk = 37`, `targetSdk = 36`, `minSdk = 24`)
+  - `platforms;android-37.0` (`compileSdk = 37`, `targetSdk = 36`, `minSdk = 24`)
   - `build-tools;37.0.0`
 - **NDK 27.1.12297006** and **CMake 3.22.1**. The Kotlin bindings stay in `DroverModule`, but React Native 0.88 bridgeless startup loads `libappmodules.so` to register Java TurboModules such as `DeviceInfo`. Without that library the process abort on launch.
 

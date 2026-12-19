@@ -137,6 +137,9 @@ class WorkflowRulesTest(unittest.TestCase):
         for forbidden in ("pull_request", "schedule:", "workflow_run", "tags:"):
             self.assertNotIn(forbidden, triggers)
 
+    def test_sdk_manager_uses_the_base_api_37_package(self):
+        self.assertIn("platforms;android-37.0 ", self.text)
+
     def test_push_runs_use_the_manual_defaults(self):
         self.assertIn("OFFSET: ${{ inputs.version_code_offset || '0' }}", self.text)
         self.assertIn("RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}", self.text)

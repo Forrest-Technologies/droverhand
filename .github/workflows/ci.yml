@@ -40,6 +40,10 @@ jobs:
           persist-credentials: false
       - name: Install client dependencies
         run: npm ci --prefix client --ignore-scripts --no-audit --no-fund
+      - name: Check Android distribution and Play upload safeguards offline
+        run: |
+          python3 -B client/android/tools/test-distribution.py
+          python3 -B client/android/tools/test-play-internal.py
       - name: Typecheck, test, and bundle client targets
         run: npm run --prefix client check
 
