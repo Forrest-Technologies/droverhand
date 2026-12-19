@@ -8,6 +8,7 @@ import { botSandboxActions } from './botSandboxHandlers.ts'
 import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
+import { projectActions } from './projectHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { conversationModelActions } from './conversationModelHandlers.ts'
@@ -31,6 +32,7 @@ export const implementedActions = [
     ...botRuleActions,
     ...botRoutineActions,
     ...memoryActions,
+    ...projectActions,
     ...runDetailActions,
     ...conversationModelActions,
     ...threadActions,
@@ -123,6 +125,7 @@ async function dispatch(
     if (botRuleActions.some((name) => name === action)) return client.botRules(action, args)
     if (botRoutineActions.some((name) => name === action)) return client.botRoutines(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
+    if (projectActions.some((name) => name === action)) return client.projects(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
     if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)

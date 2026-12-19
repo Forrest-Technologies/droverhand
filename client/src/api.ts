@@ -20,6 +20,11 @@ import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
+import {
+    asProjectFileOperations,
+    createProjectFileHandlers,
+    handleProjects,
+} from './projectHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleConversationModel } from './conversationModelHandlers.ts'
@@ -93,6 +98,7 @@ export function createDroverClient(options: DroverClientOptions) {
     })
     const attachments = createAttachmentHandlers(filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
+    const projectFiles = createProjectFileHandlers(filesGateway, asProjectFileOperations(options.files))
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
     session.onReset(() => {
@@ -185,6 +191,10 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async turnAction(action: string, args: Record<string, unknown>) {
             return handleTurnActions(scopedHttp(), action, args, session.person?.userId ?? '')
+        },
+        async projects(action: string, args: Record<string, unknown> = {}) {
+            if (action === 'uploadProjectFile') return projectFiles.upload(args)
+            return handleProjects(scopedHttp(), action, args)
         },
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
