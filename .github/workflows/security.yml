@@ -45,10 +45,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Both license checks read the same allowlist
+        run: scripts/check-license-allowlist.sh
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
-          allow-licenses: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, MS-PL
+          # The permissive licenses of docs/architecture/05-dependencies.md. Keep equal to licenses/allowed.json.
+          allow-licenses: Apache-2.0, MIT, MIT-0, MIT-CMU, MIT-Modern-Variant, MIT-open-group, X11, ISC, curl, BSD-2-Clause, BSD-3-Clause, 0BSD, PostgreSQL, NCSA, HPND, Zlib, libpng-2.0, IJG, libtiff, FTL, bzip2-1.0.6, PSF-2.0, Python-2.0, CNRI-Python, Unicode-3.0, Unicode-DFS-2016, ICU, dtoa, BSL-1.0, MS-PL, UPL-1.0, BlueOak-1.0.0, Unlicense, CC0-1.0
+          # Packages cleared by name, each with its reason in the same document.
+          allow-dependencies-licenses: pkg:npm/caniuse-lite, pkg:npm/css-in-js-utils, pkg:npm/inline-style-prefixer, pkg:npm/unicode-match-property-value-ecmascript
 
   secrets:
     name: Leaked secrets (gitleaks)
