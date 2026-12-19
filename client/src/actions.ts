@@ -5,6 +5,7 @@ import { chatAttachmentActions } from './attachmentHandlers.ts'
 import { botDefinitionActions } from './botDefinitionHandlers.ts'
 import { botEditorActions } from './botEditorHandlers.ts'
 import { botSandboxActions } from './botSandboxHandlers.ts'
+import { botModelFallbackActions } from './botModelFallbacksHandlers.ts'
 import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
@@ -34,6 +35,7 @@ export const implementedActions = [
     ...botDefinitionActions,
     ...botEditorActions,
     ...botSandboxActions,
+    ...botModelFallbackActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
     ...botVoiceActions,
@@ -140,6 +142,7 @@ async function dispatch(
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
     if (botSandboxActions.some(name => name === action)) return client.botSandbox(action, args)
+    if (botModelFallbackActions.some((name) => name === action)) return client.botModelFallbacks(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
     if (botVoiceActions.some((name) => name === action)) return client.botVoice(action, args)

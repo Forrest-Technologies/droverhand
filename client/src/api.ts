@@ -17,6 +17,7 @@ import {
 import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import { handleBotEditor } from './botEditorHandlers.ts'
 import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
+import { handleBotModelFallbacks } from './botModelFallbacksHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
@@ -168,6 +169,9 @@ export function createDroverClient(options: DroverClientOptions) {
         async botSandbox(action: string, args: Record<string, unknown>) {
             if (action === 'saveSandbox') return saveWithPortrait(action, args)
             return handleBotSandbox(scopedHttp(), action, args)
+        },
+        async botModelFallbacks(action: string, args: Record<string, unknown>) {
+            return handleBotModelFallbacks(scopedHttp(), action, args)
         },
         async botToolGrant(action: string, args: Record<string, unknown>) {
             return handleBotToolGrant(scopedHttp(), action, args)
