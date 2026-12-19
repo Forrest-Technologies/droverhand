@@ -15,6 +15,8 @@ The check runs strict TypeScript, Node tests and Metro release bundling for iOS,
 
 The shared-client smoke against a disposable server is separate: see [integration/README.md](integration/README.md). It is not part of `npm run check`.
 
+The Duo live simulator stack is also separate: see [integration/duo-README.md](integration/duo-README.md). It is not part of `npm run check`.
+
 The isolated browser rendering proof for the shared App is also separate: see [browser/README.md](browser/README.md). It is not part of `npm run check`.
 
 ## Integration rules

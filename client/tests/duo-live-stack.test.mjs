@@ -1,0 +1,88 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+    sampleAltModelId,
+    sampleAltReply,
+    sampleModelId,
+    sampleReply,
+    startDuoSampleModel,
+} from '../integration/duo-model.mjs'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const host = fs.readFileSync(path.join(root, 'integration/duo-host.mjs'), 'utf8')
+const model = fs.readFileSync(path.join(root, 'integration/duo-model.mjs'), 'utf8')
+const readme = fs.readFileSync(path.join(root, 'integration/duo-README.md'), 'utf8')
+
+test('the Duo live simulator stack stays opt-in and out of npm test', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+    assert.equal(manifest.scripts.test, 'node --test tests/*.mjs')
+    assert.equal(manifest.scripts.duo, 'node integration/duo-host.mjs')
+    assert.equal(manifest.scripts.check.includes('duo'), false)
+    assert.equal(manifest.scripts.check.includes('integration'), false)
+    assert.match(readme, /not part of `npm test`/)
+    assert.match(readme, /does not launch a simulator or a device/)
+})
+
+test('the Duo host generates credentials, binds loopback, and refuses production ports', () => {
+    assert.match(host, /randomBytes/)
+    assert.match(host, /Sample-1854-duo-\$\{secret\(\)\}/)
+    assert.match(host, /mode: 0o600/)
+    assert.match(host, /127\.0\.0\.1/)
+    assert.match(host, /reservedPort = 8080/)
+    assert.match(host, /--no-launch-profile/)
+    assert.match(host, /src\/Drover\.Server\/Drover\.Server\.csproj/)
+    assert.match(host, /drover-1854-duo-/)
+    assert.doesNotMatch(host, /0\.0\.0\.0/)
+    assert.doesNotMatch(host, /localhost:8080/)
+    assert.doesNotMatch(host, /DROVER_DUO_SERVER_DLL/)
+    assert.doesNotMatch(host, /\/Users\/brianlehmann\/Workspace/)
+    assert.doesNotMatch(host, /console\.log\([^)]*password/)
+    assert.doesNotMatch(host, /console\.log\([^)]*setupCode/)
+    assert.doesNotMatch(host, /simctl|idb|adb|Simulator/)
+    assert.match(model, /server\.listen\(0, '127\.0\.0\.1'/)
+})
+
+test('the Duo host cleans up on startup failure, signals, and unexpected server exit', () => {
+    assert.match(host, /SIGINT/)
+    assert.match(host, /SIGTERM/)
+    assert.match(host, /SERVER_EXIT/)
+    assert.match(host, /await cleanup\(\)/)
+    assert.match(host, /docker', \['rm', '-f', container\]/)
+    assert.match(host, /fs\.rm\(work, \{ recursive: true, force: true \}/)
+    assert.doesNotMatch(host, /SERVER_RESTARTED/)
+    assert.doesNotMatch(host, /startServer\(owned\.serverConfig\)/)
+})
+
+test('the Duo sample model stays on loopback and distinguishes the alternate reply', async () => {
+    const started = await startDuoSampleModel()
+    try {
+        assert.match(started.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+        assert.equal(started.origin.includes(':8080'), false)
+        const listed = await fetch(`${started.baseUrl}/models`)
+        assert.equal(listed.ok, true)
+        const catalog = await listed.json()
+        assert.deepEqual(
+            catalog.data.map((item) => item.id),
+            [sampleModelId, sampleAltModelId],
+        )
+        const primary = await fetch(`${started.baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ model: sampleModelId, messages: [{ role: 'user', content: 'Sample 1854 duo hello' }] }),
+        })
+        const primaryBody = await primary.json()
+        assert.equal(primaryBody.choices[0].message.content, sampleReply)
+        const alternate = await fetch(`${started.baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ model: sampleAltModelId, messages: [{ role: 'user', content: 'Sample 1854 duo hello' }] }),
+        })
+        const alternateBody = await alternate.json()
+        assert.equal(alternateBody.choices[0].message.content, sampleAltReply)
+    } finally {
+        await started.close()
+    }
+})
