@@ -35,6 +35,17 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text())
 
 
+def verify_public_suffix(path: Path) -> None:
+    """Tie the cookie boundary investigation to both shipped OkHttp resources."""
+    pins = read_json(ANDROID_ROOT / "experiments/publicsuffix/pins.json")["okhttp492"]
+    prefix = "base/root/" if path.suffix == ".aab" else ""
+    with zipfile.ZipFile(path) as archive:
+        for name, digest in [("publicsuffixes.gz", pins["publicsuffixesGzSha256"]), ("NOTICE", pins["noticeSha256"])]:
+            entry = f"{prefix}okhttp3/internal/publicsuffix/{name}"
+            if archive.namelist().count(entry) != 1 or sha256_bytes(archive.read(entry)) != digest:
+                fail(f"{path.name} changed the audited OkHttp {name}. Repeat the public suffix review.")
+
+
 def verify_hermes_images(path: Path) -> None:
     """Keep the ZIP and Boost evidence tied to the exact release images."""
     pins = read_json(ANDROID_ROOT / "experiments/hermes/pins.json")["releaseNative"]

@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from android_release import NOTICES, fail, read_json, resolve_release_artifacts, sha256_file, verify_hermes_images
+from android_release import NOTICES, fail, read_json, resolve_release_artifacts, sha256_file, verify_hermes_images, verify_public_suffix
 
 
 def load_verify_release():
@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         version_name=args.version_name,
         require_unsigned=args.require_unsigned,
     )
+    verify_public_suffix(args.apk)
+    verify_public_suffix(args.aab)
     verify_hermes_images(args.apk)
     verify_hermes_images(args.aab)
     verify.inspect_sbom(args.sbom, args.version_name, args.version_code)

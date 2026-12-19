@@ -24,6 +24,7 @@ from android_release import (
     sha256_bytes,
     verify_vendored_texts,
     verify_hermes_images,
+    verify_public_suffix,
 )
 
 
@@ -35,6 +36,24 @@ PACKAGES = {
         "node_modules/scheduler",
     ]
 }
+
+
+class PublicSuffixTest(unittest.TestCase):
+    def test_resource_and_notice_must_match_reviewed_pair(self):
+        pins = {"okhttp492": {"publicsuffixesGzSha256": sha256_bytes(b"list"), "noticeSha256": sha256_bytes(b"terms")}}
+        with tempfile.TemporaryDirectory() as directory, patch("android_release.read_json", return_value=pins):
+            for suffix, prefix in [("apk", ""), ("aab", "base/root/")]:
+                path = Path(directory) / f"app.{suffix}"
+                for data, notice in [(b"list", b"terms"), (None, b"terms"), (b"new", b"terms"), (b"list", b"new"), (b"list", None)]:
+                    with zipfile.ZipFile(path, "w") as archive:
+                        for name, content in [("publicsuffixes.gz", data), ("NOTICE", notice)]:
+                            if content is not None:
+                                archive.writestr(f"{prefix}okhttp3/internal/publicsuffix/{name}", content)
+                    if (data, notice) == (b"list", b"terms"):
+                        verify_public_suffix(path)
+                    else:
+                        with self.assertRaises(SystemExit):
+                            verify_public_suffix(path)
 
 
 class HermesImagesTest(unittest.TestCase):
