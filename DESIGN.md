@@ -67,7 +67,7 @@ Dark is primary: the app is dark until a person chooses light or asks it to foll
 | Delegation | `--dv-violet` | `#D398E0` | `#8A3D9A` |
 | Success, attention, failure | `--dv-ok`, `--dv-warn`, `--dv-danger` | `#6AD18A`, `#E2C157`, `#F47B76` | `#007338`, `#786101`, `#A83636` |
 
-These are Front Office's values, from its theme file. The token files `tokens.css` and `Tokens.xaml` hold Night Yard's, and the theme in use is written over them before the first frame. The black mode puts the app background at `#000000` and moves each surface one level down. Every text and status color clears 4.5:1 on every surface in every mode, and text clears it on a person's bubble. This is computed for every theme, and a test recomputes it. Each bot also has an identity hue from twelve fixed steps. Its character's head carries the hue, and it is never the only signal.
+These are Front Office's values, from its theme file (`client/src/theme.ts`). The theme in use is applied before the first frame. The black mode puts the app background at `#000000` and moves each surface one level down. Every text and status color clears 4.5:1 on every surface in every mode, and text clears it on a person's bubble. This is computed for every theme, and a test recomputes it. Each bot also has an identity hue from twelve fixed steps. Its character's head carries the hue, and it is never the only signal.
 
 Three accent colors is the limit, and each has one meaning. No gradients as decoration.
 

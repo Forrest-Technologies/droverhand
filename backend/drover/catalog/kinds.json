@@ -1,0 +1,590 @@
+[
+  {
+    "kind": "venice",
+    "displayName": "Venice",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": "Made in your Venice account, under API keys.",
+    "reportsCapabilities": true,
+    "namedProviders": [],
+    "signIn": false,
+    "signInName": null,
+    "usagePage": null,
+    "personalPlan": false,
+    "signInReturn": null,
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "openai",
+    "displayName": "OpenAI",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": "Paste an API key from your OpenAI account.",
+    "reportsCapabilities": false,
+    "namedProviders": [],
+    "signIn": false,
+    "signInName": null,
+    "usagePage": null,
+    "personalPlan": false,
+    "signInReturn": null,
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "anthropic",
+    "displayName": "Anthropic",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": "Paste an API key from your Anthropic account. A personal plan cannot be used here.",
+    "reportsCapabilities": false,
+    "namedProviders": [],
+    "signIn": false,
+    "signInName": null,
+    "usagePage": null,
+    "personalPlan": false,
+    "signInReturn": null,
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "gemini",
+    "displayName": "Google Gemini",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": "Paste a Gemini API key. A personal plan cannot be used here.",
+    "reportsCapabilities": true,
+    "namedProviders": [],
+    "signIn": false,
+    "signInName": null,
+    "usagePage": null,
+    "personalPlan": false,
+    "signInReturn": null,
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "openai_signin",
+    "displayName": "ChatGPT plan",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": null,
+    "reportsCapabilities": false,
+    "namedProviders": [],
+    "signIn": true,
+    "signInName": "ChatGPT",
+    "usagePage": "https://chatgpt.com/settings/usage",
+    "personalPlan": true,
+    "signInReturn": "http://127.0.0.1:1455/auth/callback",
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "anthropic_signin",
+    "displayName": "Claude plan",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": null,
+    "reportsCapabilities": false,
+    "namedProviders": [],
+    "signIn": true,
+    "signInName": "Claude",
+    "usagePage": null,
+    "personalPlan": true,
+    "signInReturn": null,
+    "checksCatalogOnly": true
+  },
+  {
+    "kind": "openrouter_signin",
+    "displayName": "OpenRouter",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": null,
+    "reportsCapabilities": false,
+    "namedProviders": [],
+    "signIn": true,
+    "signInName": "OpenRouter",
+    "usagePage": null,
+    "personalPlan": false,
+    "signInReturn": null,
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "poe_signin",
+    "displayName": "Poe",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": null,
+    "reportsCapabilities": false,
+    "namedProviders": [],
+    "signIn": true,
+    "signInName": "Poe",
+    "usagePage": null,
+    "personalPlan": false,
+    "signInReturn": "http://localhost:53694/auth/callback",
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "xai_signin",
+    "displayName": "Grok plan",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": null,
+    "reportsCapabilities": false,
+    "namedProviders": [],
+    "signIn": true,
+    "signInName": "Grok",
+    "usagePage": null,
+    "personalPlan": true,
+    "signInReturn": null,
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "copilot_signin",
+    "displayName": "GitHub Copilot",
+    "keyRule": "required",
+    "addressRule": "fixed",
+    "addressHint": null,
+    "keyHint": null,
+    "reportsCapabilities": true,
+    "namedProviders": [],
+    "signIn": true,
+    "signInName": "GitHub Copilot",
+    "usagePage": "https://github.com/settings/copilot",
+    "personalPlan": true,
+    "signInReturn": "http://127.0.0.1:1455/auth/callback",
+    "checksCatalogOnly": false
+  },
+  {
+    "kind": "openai_compatible",
+    "displayName": "Compatible endpoint",
+    "keyRule": "optional",
+    "addressRule": "required",
+    "addressHint": "The address of the server, starting with http:// or https://. For Azure OpenAI, paste your resource's endpoint.",
+    "keyHint": "Leave this empty if the server needs no key.",
+    "reportsCapabilities": false,
+    "namedProviders": [
+      {
+        "id": "openrouter",
+        "displayName": "OpenRouter",
+        "address": "https://openrouter.ai/api/v1",
+        "keyRule": "required",
+        "keyPage": "https://openrouter.ai/settings/keys",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "xai",
+        "displayName": "xAI",
+        "address": "https://api.x.ai/v1",
+        "keyRule": "required",
+        "keyPage": "https://console.x.ai",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "groq",
+        "displayName": "Groq",
+        "address": "https://api.groq.com/openai/v1",
+        "keyRule": "required",
+        "keyPage": "https://console.groq.com/keys",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "deepseek",
+        "displayName": "DeepSeek",
+        "address": "https://api.deepseek.com",
+        "keyRule": "required",
+        "keyPage": "https://platform.deepseek.com/api_keys",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "mistral",
+        "displayName": "Mistral",
+        "address": "https://api.mistral.ai/v1",
+        "keyRule": "required",
+        "keyPage": "https://console.mistral.ai/api-keys",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "alibaba",
+        "displayName": "Alibaba",
+        "address": "https://{blank}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": {
+          "label": "Workspace ID",
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\z"
+        }
+      },
+      {
+        "id": "bedrock",
+        "displayName": "Amazon Bedrock (by key)",
+        "address": "https://bedrock-runtime.{blank}.amazonaws.com/openai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": {
+          "label": "Region",
+          "pattern": "^[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}\\z"
+        }
+      },
+      {
+        "id": "baseten",
+        "displayName": "Baseten",
+        "address": "https://inference.baseten.co/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "cerebras",
+        "displayName": "Cerebras",
+        "address": "https://api.cerebras.ai/v1",
+        "keyRule": "required",
+        "keyPage": "https://cloud.cerebras.ai",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "chutes",
+        "displayName": "Chutes",
+        "address": "https://llm.chutes.ai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "cloudflare-workers-ai",
+        "displayName": "Cloudflare Workers AI",
+        "address": "https://api.cloudflare.com/client/v4/accounts/{blank}/ai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": {
+          "label": "Account ID",
+          "pattern": "^[0-9a-fA-F]{32}\\z"
+        }
+      },
+      {
+        "id": "cohere",
+        "displayName": "Cohere",
+        "address": "https://api.cohere.ai/compatibility/v1",
+        "keyRule": "required",
+        "keyPage": "https://dashboard.cohere.com/api-keys",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "databricks",
+        "displayName": "Databricks",
+        "address": "https://{blank}/ai-gateway/mlflow/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": {
+          "label": "Workspace host",
+          "pattern": "^(?=.{1,253}\\z)[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+\\z"
+        }
+      },
+      {
+        "id": "deepinfra",
+        "displayName": "Deep Infra",
+        "address": "https://api.deepinfra.com/v1/openai",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "digitalocean",
+        "displayName": "DigitalOcean",
+        "address": "https://inference.do-ai.run/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "fireworks",
+        "displayName": "Fireworks AI",
+        "address": "https://api.fireworks.ai/inference/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "friendli",
+        "displayName": "Friendli",
+        "address": "https://api.friendli.ai/serverless/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "helicone",
+        "displayName": "Helicone",
+        "address": "https://ai-gateway.helicone.ai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "huggingface",
+        "displayName": "Hugging Face",
+        "address": "https://router.huggingface.co/v1",
+        "keyRule": "required",
+        "keyPage": "https://huggingface.co/settings/tokens",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "inception",
+        "displayName": "Inception",
+        "address": "https://api.inceptionlabs.ai/v1/",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "moonshot",
+        "displayName": "Moonshot AI",
+        "address": "https://api.moonshot.ai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "nebius",
+        "displayName": "Nebius Token Factory",
+        "address": "https://api.tokenfactory.nebius.com/v1",
+        "keyRule": "required",
+        "keyPage": "https://tokenfactory.nebius.com",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "novita",
+        "displayName": "Novita AI",
+        "address": "https://api.novita.ai/openai",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "nvidia",
+        "displayName": "Nvidia",
+        "address": "https://integrate.api.nvidia.com/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "ollama-cloud",
+        "displayName": "Ollama Cloud",
+        "address": "https://ollama.com/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "ovhcloud",
+        "displayName": "OVHcloud AI Endpoints",
+        "address": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "perplexity",
+        "displayName": "Perplexity",
+        "address": "https://api.perplexity.ai/orchestrator/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "poe",
+        "displayName": "Poe",
+        "address": "https://api.poe.com/v1",
+        "keyRule": "required",
+        "keyPage": "https://poe.com/api/keys",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "requesty",
+        "displayName": "Requesty",
+        "address": "https://router.requesty.ai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "sambanova",
+        "displayName": "SambaNova",
+        "address": "https://api.sambanova.ai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "scaleway",
+        "displayName": "Scaleway",
+        "address": "https://api.scaleway.ai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "siliconflow",
+        "displayName": "SiliconFlow",
+        "address": "https://api.siliconflow.com/v1",
+        "keyRule": "required",
+        "keyPage": "https://cloud.siliconflow.com/account/ak",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "snowflake",
+        "displayName": "Snowflake Cortex",
+        "address": "https://{blank}.snowflakecomputing.com/api/v2/cortex/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": {
+          "label": "Account",
+          "pattern": "^(?=.{1,253}\\z)[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\z"
+        }
+      },
+      {
+        "id": "synthetic",
+        "displayName": "Synthetic",
+        "address": "https://api.synthetic.new/openai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "together",
+        "displayName": "Together AI",
+        "address": "https://api.together.ai/v1",
+        "keyRule": "required",
+        "keyPage": "https://api.together.ai/settings/api-keys",
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "upstage",
+        "displayName": "Upstage",
+        "address": "https://api.upstage.ai/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "vercel",
+        "displayName": "Vercel AI Gateway",
+        "address": "https://ai-gateway.vercel.sh/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "vultr",
+        "displayName": "Vultr",
+        "address": "https://api.vultrinference.com/v1",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "zai",
+        "displayName": "Z.AI",
+        "address": "https://api.z.ai/api/paas/v4",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "zai-coding",
+        "displayName": "Z.AI Coding Plan",
+        "address": "https://api.z.ai/api/coding/paas/v4",
+        "keyRule": "required",
+        "keyPage": null,
+        "local": false,
+        "addressBlank": null
+      },
+      {
+        "id": "lmstudio",
+        "displayName": "LM Studio",
+        "address": "http://127.0.0.1:1234/v1",
+        "keyRule": "none",
+        "keyPage": null,
+        "local": true,
+        "addressBlank": null
+      },
+      {
+        "id": "ollama",
+        "displayName": "Ollama",
+        "address": "http://localhost:11434/v1",
+        "keyRule": "none",
+        "keyPage": null,
+        "local": true,
+        "addressBlank": null
+      },
+      {
+        "id": "vllm",
+        "displayName": "vLLM",
+        "address": "http://localhost:8000/v1",
+        "keyRule": "optional",
+        "keyPage": null,
+        "local": true,
+        "addressBlank": null
+      },
+      {
+        "id": "llamacpp",
+        "displayName": "llama.cpp",
+        "address": "http://localhost:9931/v1",
+        "keyRule": "optional",
+        "keyPage": null,
+        "local": true,
+        "addressBlank": null
+      }
+    ],
+    "signIn": false,
+    "signInName": null,
+    "usagePage": null,
+    "personalPlan": false,
+    "signInReturn": null,
+    "checksCatalogOnly": false
+  }
+]

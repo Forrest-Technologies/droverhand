@@ -1,0 +1,139 @@
+"""Private initiative feedback and live draft approvals."""
+
+from __future__ import annotations
+
+import json
+from uuid import UUID
+
+import asyncpg
+from pydantic import BaseModel, StrictBool
+
+from drover.http import Problem
+from drover.threads.service import Threads
+
+_SUFFIX = " It waits for your approval, and nothing is sent until you approve it."
+
+
+class Feedback(BaseModel):
+    feedback: str | None = None
+
+
+class Dismiss(BaseModel):
+    stopReminding: StrictBool = False
+
+
+def view(item: asyncpg.Record) -> dict[str, object]:
+    return {
+        "kind": item["kind"],
+        "state": item["state"],
+        "feedback": item["feedback"],
+        "draftThreadId": item["draft_thread_id"],
+        "approval": None,
+    }
+
+
+async def respond(
+    service: Threads, thread: UUID, message: UUID, body: Feedback | Dismiss
+) -> dict[str, object]:
+    if isinstance(body, Feedback) and body.feedback not in {None, "useful", "less_of_this"}:
+        raise Problem(400, "The answer is useful or less_of_this.")
+    async with service.scope.begin() as work:
+        db = work.connection
+        item = await db.fetchrow(
+            """SELECT o.* FROM initiative_outreach o JOIN messages m ON m.id=o.message_id
+           WHERE m.thread_id=$1 AND m.id=$2 AND o.audience_user_id=$3 FOR UPDATE OF o""",
+            thread,
+            message,
+            service.user,
+        )
+        if not item:
+            raise Problem(404)
+        if isinstance(body, Feedback):
+            updated = await db.fetchrow(
+                "UPDATE initiative_outreach SET feedback=$2 WHERE id=$1 RETURNING *",
+                item["id"],
+                body.feedback,
+            )
+        else:
+            updated = await db.fetchrow(
+                """UPDATE initiative_outreach SET state='dismissed',
+                dismissed_at=coalesce(dismissed_at,now()) WHERE id=$1 RETURNING *""",
+                item["id"],
+            )
+            if body.stopReminding:
+                topic = " ".join((item["ref"] or item["text"]).split())[:100]
+                topics = await db.fetchval(
+                    "SELECT muted_topics FROM bot_initiative WHERE bot_id=$1 AND audience_user_id=$2 FOR UPDATE",
+                    item["bot_id"],
+                    service.user,
+                )
+                if (
+                    topics
+                    and topic
+                    and all(t.casefold() != topic.casefold() for t in json.loads(topics))
+                ):
+                    await db.execute(
+                        """UPDATE bot_initiative SET muted_topics=muted_topics||jsonb_build_array($3::text),
+                        updated_at=now() WHERE bot_id=$1 AND audience_user_id=$2""",
+                        item["bot_id"],
+                        service.user,
+                        topic,
+                    )
+        if not updated:
+            raise Problem(404)
+        await work.commit()
+        return view(updated)
+
+
+async def attach(
+    db: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+    messages: list[dict[str, object]],
+    user: UUID,
+) -> None:
+    by_id = {m["id"]: m for m in messages}
+    if not by_id:
+        return
+    rows = await db.fetch(
+        """SELECT * FROM initiative_outreach WHERE message_id=ANY($1::uuid[]) AND audience_user_id=$2""",
+        list(by_id),
+        user,
+    )
+    drafts: dict[UUID, asyncpg.Record] = {}
+    for row in rows:
+        by_id[row["message_id"]]["outreach"] = view(row)
+        ref = row["ref"] or ""
+        if row["kind"] == "draft_ready" and row["draft_thread_id"] and ref.startswith("tool-call:"):
+            try:
+                drafts[UUID(ref[10:])] = row
+            except ValueError:
+                continue
+    if not drafts:
+        return
+    calls = {
+        c["id"]: c
+        for c in await db.fetch(
+            """SELECT id,thread_id,run_id,status,decided_by_user_id,arguments
+        FROM tool_calls WHERE id=ANY($1::uuid[]) AND audience_user_id=$2
+        AND replace(tool_name,'.','_') NOT IN ('computer_handover','computer_ask_secret')""",
+            list(drafts),
+            user,
+        )
+    }
+    for key, row in drafts.items():
+        call = calls.get(key)
+        state, args = "closed", None
+        if call and call["thread_id"] == row["draft_thread_id"] and call["run_id"] == row["run_id"]:
+            args = call["arguments"]
+            if call["status"] == "pending_approval":
+                state = "pending"
+            elif call["decided_by_user_id"]:
+                state = "denied" if call["status"] == "denied" else "approved"
+        message = by_id[row["message_id"]]
+        message["outreach"] = view(row) | {
+            "approval": {"toolCallId": key, "state": state, "arguments": args}
+        }
+        parts = message["parts"]
+        if isinstance(parts, list):
+            for part in parts:
+                if isinstance(part.get("text"), str):
+                    part["text"] = part["text"].removesuffix(_SUFFIX)

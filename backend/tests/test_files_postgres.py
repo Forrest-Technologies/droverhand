@@ -1,0 +1,276 @@
+from __future__ import annotations
+
+import secrets
+import threading
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from drover.accounts.credentials import Identity, Tickets
+from drover.accounts.service import Accounts
+from drover.app import create_app
+from drover.data import DatabasePool
+from drover.files import FileSettings
+from drover.files.preview import sanitize_html
+
+
+async def _client(
+    app: object, tickets: Tickets, identity: Identity, base_url: str = "https://app.example.test"
+) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
+        base_url=base_url,
+        headers={"authorization": "Bearer " + tickets.issue("access", identity)},
+    )
+
+
+async def _seed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> tuple[Identity, Identity, UUID, UUID]:
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(
+        f"{uuid4()}@example.test", "Owner", secrets.token_urlsafe(24)
+    )
+    member = await accounts.register(
+        f"{uuid4()}@example.test", "Member", secrets.token_urlsafe(24), None
+    )
+    space = await database.fetchval(
+        "SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+        uuid4(),
+        space,
+        member.user_id,
+    )
+    connection, bot, sandbox_tool = uuid4(), uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO model_connections(id,space_id,name,kind,auth_kind,credential_scope,status)
+           VALUES($1,$2,'Files','openai_compatible','none','space','ready')""",
+        connection,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,
+                                      capabilities,operator_capabilities,last_seen_at)
+           VALUES($1,$2,'text','Text','available','{}','{}',now())""",
+        space,
+        connection,
+    )
+    await database.execute(
+        """INSERT INTO bots(id,space_id,name,handle,description_for_bots,instructions,
+                            model_connection_id,model,sandbox_policy,status,depth,created_by_user_id)
+           VALUES($1,$2,'Files','files','','',$3,'text','private','active',0,$4)""",
+        bot,
+        space,
+        connection,
+        owner.user_id,
+    )
+    await database.execute(
+        "INSERT INTO bot_ancestors(space_id,descendant_bot_id,ancestor_bot_id,distance) VALUES($1,$2,$2,0)",
+        space,
+        bot,
+    )
+    await database.execute(
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+                             definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+           VALUES($1,$2,'builtin','sandbox.run','Run','Run','{}','sandbox-run','write',
+                  'available',now(),now())""",
+        sandbox_tool,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,is_direct,
+                                   granted_by_user_id)
+           VALUES($1,$2,$3,'allow','current',false,$4)""",
+        space,
+        bot,
+        sandbox_tool,
+        owner.user_id,
+    )
+    return owner, member, space, bot
+
+
+async def test_file_routes_preserve_tenants_quota_preview_and_cleanup(
+    tmp_path: Path,
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner, member, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    settings = FileSettings(
+        tmp_path / "stored",
+        max_file_bytes=64,
+        max_space_bytes=64,
+        preview_origin="https://preview.example.test",
+        app_origin="https://app.example.test",
+        sandbox_available=True,
+    )
+    app = create_app(app_pool, tickets, file_settings=settings)
+    async with (
+        await _client(app, tickets, owner) as owner_client,
+        await _client(app, tickets, member) as member_client,
+    ):
+        prefix = f"/api/spaces/{space}"
+        main = await owner_client.put(f"{prefix}/bots/{bot}/main-thread")
+        assert main.status_code == 200
+        thread = main.json()["id"]
+        rules = await owner_client.get(f"{prefix}/threads/{thread}/attachment-rules")
+        assert rules.json() == {
+            "maxFileBytes": 64,
+            "maxFilesPerMessage": 10,
+            "modelReadsImages": False,
+            "hasSandbox": False,
+        }
+
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + b"\x00\x00\x00\rIHDR"
+            + (2).to_bytes(4, "big")
+            + (3).to_bytes(4, "big")
+        )
+        refused = await owner_client.post(
+            f"{prefix}/threads/{thread}/files?name=private.png", content=png
+        )
+        assert refused.status_code == 422
+        assert refused.json()["refusal"] == "private_conversation"
+
+        uploaded = await owner_client.post(
+            f"{prefix}/threads/{thread}/files?name=../../note.md",
+            content=b"hello",
+            headers={"content-type": "application/octet-stream"},
+        )
+        assert uploaded.status_code == 201
+        file_id = uploaded.json()["id"]
+        assert uploaded.json()["name"] == "note.md"
+        downloaded = await owner_client.get(f"{prefix}/files/{file_id}")
+        assert downloaded.content == b"hello"
+        native = f"{prefix}/files/{file_id}/native-preview"
+        assert (await member_client.get(native)).status_code == 404
+        shown_native = await owner_client.get(native)
+        assert shown_native.headers["cache-control"] == "no-store"
+        assert shown_native.json() == {
+            "markdown": "hello",
+            "pages": None,
+            "image": None,
+            "diagram": None,
+            "refusal": None,
+        }
+        assert (await owner_client.get(f"{prefix}/files/rules")).status_code == 200
+        assert downloaded.headers["x-content-type-options"] == "nosniff"
+        assert "sandbox" in downloaded.headers["content-security-policy"]
+        assert (await member_client.get(f"{prefix}/files/{file_id}")).status_code == 404
+        assert (await owner_client.delete(f"{prefix}/files/{file_id}")).status_code == 204
+        assert not await database.fetchval("SELECT true FROM files WHERE id=$1", UUID(file_id))
+
+        html = b"<script>x</script><p>safe</p>"
+        uploaded = await owner_client.post(
+            f"{prefix}/threads/{thread}/files?name=page.html", content=html
+        )
+        html_id = uploaded.json()["id"]
+        minted = await owner_client.post(f"{prefix}/files/{html_id}/preview")
+        grant = minted.json()["grant"]
+        assert grant and "preview.example.test" in minted.json()["address"]
+        assert (await owner_client.get("/preview/file", params={"grant": grant})).status_code == 404
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://preview.example.test"
+        ) as preview:
+            extra = await owner_client.post(f"{prefix}/files/{html_id}/preview")
+            revoked = extra.json()["grant"]
+            revoke = await owner_client.post(
+                f"{prefix}/files/{html_id}/preview/revoke", json={"grant": revoked}
+            )
+            assert revoke.status_code == 204
+            assert (
+                await preview.get("/preview/file", params={"grant": revoked})
+            ).status_code == 404
+            sanitizer_threads: list[int] = []
+
+            def record_thread(source: str) -> str:
+                sanitizer_threads.append(threading.get_ident())
+                return sanitize_html(source)
+
+            monkeypatch.setattr("drover.files.routes.sanitize_html", record_thread)
+            shown = await preview.get("/preview/file", params={"grant": grant})
+            assert shown.status_code == 200
+            # Parsing up to 2 MiB of HTML must not stall the event loop.
+            assert sanitizer_threads and threading.get_ident() not in sanitizer_threads
+            assert "<p>safe</p>" in shown.text and "script" not in shown.text
+            assert "script-src 'none'" in shown.headers["content-security-policy"]
+            assert (await preview.get("/preview/file", params={"grant": grant})).status_code == 404
+        assert (await owner_client.delete(f"{prefix}/files/{html_id}")).status_code == 204
+
+        project = await owner_client.post(
+            f"{prefix}/projects",
+            json={"name": "Files", "description": "", "instructions": "", "botIds": []},
+        )
+        assert project.status_code == 201
+        project_id = project.json()["id"]
+        assert UUID(project_id).version == 7
+        assert project.json()["botIds"] is None
+        assert project.json()["createdAt"].endswith("+00:00")
+        project_path = f"{prefix}/projects/{project_id}"
+        assert (await member_client.put(project_path, json={"name": "Refused"})).status_code == 403
+        assert (await member_client.delete(project_path)).status_code == 403
+        assert (await owner_client.get(prefix + "/projects/")).json()[0]["id"] == project_id
+        added = await owner_client.post(
+            f"{prefix}/projects/{project_id}/files?name=short.txt", content=b"file"
+        )
+        temporary = added.json()["file"]["id"]
+        target = f"{prefix}/projects/{project_id}/files/{temporary}"
+        assert (await member_client.delete(target)).status_code == 403
+        assert (await owner_client.delete(target)).status_code == 204
+        assert (await owner_client.delete(target)).status_code == 404
+        first = await owner_client.post(
+            f"{prefix}/projects/{project_id}/files?name=one.txt", content=b"a" * 40
+        )
+        assert first.status_code == 201
+        project_file = first.json()["file"]["id"]
+        full = await owner_client.post(
+            f"{prefix}/projects/{project_id}/files?name=two.txt", content=b"b" * 40
+        )
+        assert full.status_code == 422 and full.json()["refusal"] == "space_full"
+        assert len((await owner_client.get(f"{prefix}/projects/{project_id}/files")).json()) == 1
+        assert (
+            await member_client.get(f"{prefix}/projects/{project_id}/files/{project_file}")
+        ).content == b"a" * 40
+        stored_path = settings.root / space.hex / UUID(project_file).hex
+        assert stored_path.is_file()
+        assert (await owner_client.delete(project_path)).status_code == 204
+        missing = await owner_client.get(project_path)
+        assert missing.status_code == 404 and missing.content == b""
+        assert not stored_path.exists()
+        assert not await database.fetchval(
+            "SELECT true FROM pending_file_deletions WHERE project_id=$1", UUID(project_id)
+        )
+        assert (
+            await database.fetchval("SELECT stored_file_bytes FROM spaces WHERE id=$1", space) == 0
+        )
+
+        from dataclasses import replace
+
+        from drover.files.cleanup import UploadCleanup
+
+        old = await owner_client.post(
+            f"{prefix}/threads/{thread}/files?name=old.txt", content=b"expired"
+        )
+        old_id = UUID(old.json()["id"])
+        old_path = settings.root / space.hex / old_id.hex
+        assert old_path.is_file()
+        await database.execute(
+            "UPDATE files SET created_at=now()-interval '8 days' WHERE id=$1", old_id
+        )
+        assert await UploadCleanup(app_pool, replace(settings, unsent_upload_days=0)).sweep() == 0
+        sweeper = UploadCleanup(app_pool, settings)
+        assert await sweeper.sweep() == 1
+        assert not old_path.exists()
+        assert await sweeper.sweep() == 0
+        assert (
+            await database.fetchval("SELECT stored_file_bytes FROM spaces WHERE id=$1", space) == 0
+        )

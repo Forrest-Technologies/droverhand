@@ -1,1 +1,1 @@
-{"schemaVersion": 2, "dockerfilePath": "./src/Drover.ClaudeRunner/Dockerfile"}
+{"schemaVersion": 2, "dockerfilePath": "./backend/claude-runner.Dockerfile"}

@@ -1,0 +1,545 @@
+"""HTTP contracts for server-side MCP tool connections and OAuth callbacks."""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import secrets
+import time
+from dataclasses import dataclass
+from typing import Literal, cast
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, ConfigDict
+from starlette.responses import RedirectResponse
+
+from drover.accounts.routes import Authentication
+from drover.data import DatabasePool
+from drover.http import Problem
+from drover.mcp.oauth import (
+    OAuthMetadata,
+    begin_oauth,
+    discover_oauth,
+    exchange_code,
+    register_client,
+)
+from drover.mcp.service import ConnectionBody, McpConnections, McpRefresh, OAuthAttempt
+from drover.policy import Policy
+from drover.spaces import require_space
+from drover.vault import Vault
+
+
+class UpdateConnection(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    trust: str | None = None
+    protocolMode: str | None = None
+
+
+class ReplaceHeader(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    headerName: str | None = None
+    headerValue: str | None = None
+
+
+class ReviewTool(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    definitionHash: str
+
+
+class BeginSignIn(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    returnTo: str | None = None
+
+
+class FinishSignIn(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    ticket: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Pending:
+    space: UUID
+    user: UUID
+    connection: UUID
+    audience: UUID
+    attempt: OAuthAttempt
+    metadata: OAuthMetadata
+    client_id: str
+    client_secret: str | None
+    verifier: str
+    expires: float
+    app_return: str | None
+    web_path: str
+
+
+def mcp_routes(
+    auth: Authentication,
+    pool: DatabasePool,
+    vault: Vault,
+    policy: Policy,
+    *,
+    public_base_url: str | None = None,
+) -> APIRouter:
+    root, router = APIRouter(), APIRouter(prefix="/api/spaces/{space_id}/tool-connections")
+    service = McpConnections(pool, vault, policy)
+    public_origin = _public_origin(public_base_url)
+    pending: dict[str, _Pending] = {}
+    tickets: dict[str, tuple[_Pending, str, str | None, str | None, str | None]] = {}
+    by_account: dict[tuple[UUID, UUID], str] = {}
+
+    async def purge_expired() -> None:
+        now = time.monotonic()
+        expired = [state for state, flow in pending.items() if flow.expires < now]
+        for state in expired:
+            flow = pending.pop(state)
+            by_account.pop((flow.user, flow.connection), None)
+            await service.discard_oauth_flow(flow.space, flow.user, flow.connection, state)
+        for ticket, arrived in list(tickets.items()):
+            if arrived[0].expires < now:
+                tickets.pop(ticket, None)
+                flow, state_hash = arrived[0], arrived[1]
+                await service.discard_oauth_flow(flow.space, flow.user, flow.connection, state_hash)
+
+    async def member(request: Request, space_id: UUID) -> tuple[UUID, str]:
+        identity = await auth.require(request)
+        return identity.user_id, await require_space(pool, identity, space_id)
+
+    async def access(request: Request, space_id: UUID, *, admin: bool = False) -> UUID:
+        user, role = await member(request, space_id)
+        if admin and role not in ("owner", "admin"):
+            raise Problem(403)
+        return user
+
+    @router.get("")
+    async def list_connections(request: Request, space_id: UUID) -> list[dict[str, object]]:
+        return await service.list_connections(space_id, await access(request, space_id))
+
+    @router.get("/{connection_id}/tools")
+    async def list_tools(
+        request: Request, space_id: UUID, connection_id: UUID
+    ) -> list[dict[str, object]]:
+        try:
+            return await service.list_tools(
+                space_id, await access(request, space_id), connection_id
+            )
+        except LookupError as failure:
+            raise Problem(404) from failure
+
+    @router.post("", status_code=201)
+    async def create_connection(
+        request: Request, response: Response, space_id: UUID, body: ConnectionBody
+    ) -> dict[str, object]:
+        user = await access(request, space_id, admin=True)
+        try:
+            if (body.authKind or "none").strip().lower() == "oauth" and public_origin is None:
+                raise ValueError(
+                    "Signing in to a tool server needs this server's public address. "
+                    "Set DROVER_PUBLIC_URL to the address people open DroverHand at."
+                )
+            result = await service.create(space_id, user, body)
+        except ValueError as failure:
+            raise Problem(400, str(failure)) from failure
+        response.headers["location"] = (
+            f"/api/spaces/{space_id}/tool-connections/{result.connection['id']}/tools"
+        )
+        return _refresh_view(result)
+
+    @router.post("/{connection_id}/refresh")
+    async def refresh_connection(
+        request: Request, space_id: UUID, connection_id: UUID
+    ) -> dict[str, object]:
+        try:
+            return _refresh_view(
+                await service.refresh(
+                    space_id, await access(request, space_id, admin=True), connection_id
+                )
+            )
+        except LookupError as failure:
+            raise Problem(404) from failure
+
+    @router.put("/{connection_id}")
+    async def update_connection(
+        request: Request, space_id: UUID, connection_id: UUID, body: UpdateConnection
+    ) -> dict[str, object]:
+        user = await access(request, space_id, admin=True)
+        try:
+            trust = _choice(body.trust, {"trusted", "untrusted"})
+            protocol_mode = _choice(
+                body.protocolMode, {"automatic", "stateless_only", "session_only"}
+            )
+            return await service.update(
+                space_id,
+                user,
+                connection_id,
+                trust=cast("Literal['trusted', 'untrusted'] | None", trust),
+                protocol_mode=cast(
+                    "Literal['automatic', 'stateless_only', 'session_only'] | None",
+                    protocol_mode,
+                ),
+            )
+        except LookupError as failure:
+            raise Problem(404) from failure
+        except ValueError as failure:
+            raise Problem(400, str(failure)) from failure
+
+    @router.put("/{connection_id}/header")
+    async def replace_header(
+        request: Request, space_id: UUID, connection_id: UUID, body: ReplaceHeader
+    ) -> dict[str, object]:
+        try:
+            return await service.replace_header(
+                space_id,
+                await access(request, space_id, admin=True),
+                connection_id,
+                body.headerName,
+                body.headerValue,
+            )
+        except LookupError as failure:
+            raise Problem(404) from failure
+        except ValueError as failure:
+            raise Problem(400, str(failure)) from failure
+
+    @router.post("/{connection_id}/tools/{tool_id}/review")
+    async def confirm_review(
+        request: Request, space_id: UUID, connection_id: UUID, tool_id: UUID, body: ReviewTool
+    ) -> dict[str, object]:
+        try:
+            return await service.confirm_review(
+                space_id,
+                await access(request, space_id, admin=True),
+                connection_id,
+                tool_id,
+                body.definitionHash,
+            )
+        except LookupError as failure:
+            raise Problem(404) from failure
+        except FileExistsError as failure:
+            raise Problem(409, "This tool changed again while you were reading it.") from failure
+
+    @router.delete("/{connection_id}", status_code=204)
+    async def remove_connection(request: Request, space_id: UUID, connection_id: UUID) -> None:
+        try:
+            if not await service.remove(
+                space_id, await access(request, space_id, admin=True), connection_id
+            ):
+                raise Problem(404)
+        except ValueError as failure:
+            raise Problem(409, str(failure)) from failure
+
+    @router.delete("/{connection_id}/sign-in", status_code=204)
+    async def sign_out(request: Request, space_id: UUID, connection_id: UUID) -> None:
+        try:
+            user, role = await member(request, space_id)
+            status = await service.sign_in_status(space_id, user, connection_id)
+            if status is None:
+                raise Problem(404)
+            if status[0] == "space" and role not in ("owner", "admin"):
+                raise Problem(403)
+            if not await service.sign_out(space_id, user, connection_id):
+                raise Problem(404)
+        except PermissionError as failure:
+            raise Problem(403) from failure
+
+    @router.post("/{connection_id}/sign-in")
+    async def begin_sign_in(
+        request: Request,
+        space_id: UUID,
+        connection_id: UUID,
+        body: BeginSignIn | None = None,
+    ) -> dict[str, object]:
+        await purge_expired()
+        user, role = await member(request, space_id)
+        try:
+            attempt_context = await service.oauth_configuration(space_id, user, connection_id)
+            config, audience = attempt_context.config, attempt_context.audience
+            if audience.int == 0 and role not in ("owner", "admin"):
+                raise Problem(403)
+            if public_origin is None:
+                return _sign_in_failure("A public server URL is required.")
+            destination = _read_return(None if body is None else body.returnTo)
+            if destination is None:
+                return _sign_in_failure(
+                    "This server does not know where the sign-in should return to."
+                )
+            status = await service.sign_in_status(space_id, user, connection_id)
+            if status is not None and status[1] == "signed_in":
+                return {"step": "connected", "authorizationUrl": None, "problem": None}
+            marker_hash = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
+            attempt_context = await service.put_oauth_flow(
+                space_id, user, connection_id, marker_hash, attempt_context
+            )
+            account = (user, connection_id)
+            if (earlier := by_account.pop(account, None)) is not None:
+                pending.pop(earlier, None)
+            metadata = await discover_oauth(
+                str(config.get("issuer") or config["resource"]),
+                allow_private_network=await service.private_allowed(space_id, user),
+            )
+            redirect_uri = f"{public_origin}/oauth/mcp/callback"
+            client_id, client_secret = config.get("clientId"), None
+            if not isinstance(client_id, str) or not client_id:
+                registered = await register_client(
+                    metadata,
+                    redirect_uri=redirect_uri,
+                    allow_private_network=await service.private_allowed(space_id, user),
+                )
+                client_id, client_secret = registered.client_id, registered.client_secret
+                config.update({"clientId": client_id, "issuer": metadata.issuer})
+                attempt_context = await service.store_oauth_client(
+                    space_id,
+                    user,
+                    connection_id,
+                    config,
+                    client_secret,
+                    attempt_context,
+                    marker_hash,
+                )
+            elif isinstance(config.get("clientSecretId"), str):
+                client_secret = await service.reveal_oauth_sign_in_client_secret(
+                    space_id,
+                    user,
+                    connection_id,
+                    UUID(str(config["clientSecretId"])),
+                    attempt_context,
+                    marker_hash,
+                )
+            attempt = begin_oauth(metadata, client_id=client_id, redirect_uri=redirect_uri)
+            state_hash = hashlib.sha256(attempt.state.encode()).hexdigest()
+            attempt_context = await service.replace_oauth_flow(
+                space_id,
+                user,
+                connection_id,
+                marker_hash,
+                state_hash,
+                attempt_context,
+            )
+            by_account[account] = state_hash
+            pending[state_hash] = _Pending(
+                space_id,
+                user,
+                connection_id,
+                audience,
+                attempt_context,
+                metadata,
+                client_id,
+                client_secret,
+                attempt.verifier,
+                time.monotonic() + 600,
+                destination[0],
+                destination[1],
+            )
+            return {
+                "step": "redirect",
+                "authorizationUrl": attempt.authorization_url,
+                "problem": None,
+            }
+        except LookupError as failure:
+            raise Problem(404) from failure
+        except PermissionError as failure:
+            raise Problem(403) from failure
+        except Problem:
+            raise
+        except (ValueError, TypeError, OSError):
+            return _sign_in_failure("The sign-in could not be started safely.")
+
+    @root.get("/oauth/mcp/callback")
+    async def oauth_callback(
+        request: Request,
+        state: str = "",
+        code: str | None = None,
+        iss: str | None = None,
+        error: str | None = None,
+    ) -> Response:
+        await purge_expired()
+        issuer = iss
+        state_hash = hashlib.sha256(state.encode()).hexdigest()
+        flow = pending.get(state_hash)
+        if flow is not None and flow.app_return is not None and flow.expires >= time.monotonic():
+            pending.pop(state_hash, None)
+            by_account.pop((flow.user, flow.connection), None)
+            ticket = secrets.token_urlsafe(32)
+            tickets[hashlib.sha256(ticket.encode()).hexdigest()] = (
+                flow,
+                state_hash,
+                code,
+                issuer,
+                error,
+            )
+            return RedirectResponse(f"{flow.app_return}?ticket={ticket}", status_code=302)
+        identity = await auth.require(request)
+        if flow is None:
+            found = await service.resolve_oauth_flow(identity.user_id, state_hash)
+            if found is None or found[1] != identity.user_id:
+                return RedirectResponse("/?tool-sign-in=failed", status_code=302)
+            space_id, user_id, connection_id = found
+            await service.discard_oauth_flow(space_id, user_id, connection_id, state_hash)
+            return RedirectResponse(
+                f"/?tool-sign-in=failed&space={space_id}&connection={connection_id}",
+                status_code=302,
+            )
+        if flow.user != identity.user_id:
+            return RedirectResponse("/?tool-sign-in=failed", status_code=302)
+        pending.pop(state_hash, None)
+        by_account.pop((flow.user, flow.connection), None)
+        connected = await complete(flow, state_hash, code, issuer, error)
+        return RedirectResponse(
+            f"{flow.web_path}?tool-sign-in={'connected' if connected else 'failed'}"
+            f"&space={flow.space}&connection={flow.connection}",
+            status_code=302,
+        )
+
+    @root.post("/api/tool-sign-ins/finish")
+    async def finish_sign_in(request: Request, body: FinishSignIn) -> dict[str, object]:
+        await purge_expired()
+        identity = await auth.require(request)
+        arrived = (
+            tickets.pop(hashlib.sha256(body.ticket.encode()).hexdigest(), None)
+            if body.ticket.isascii() and len(body.ticket) <= 4096
+            else None
+        )
+        if arrived is None:
+            return {"connected": False, "spaceId": None, "connectionId": None}
+        flow, state_hash, code, issuer, error = arrived
+        by_account.pop((flow.user, flow.connection), None)
+        if flow.user != identity.user_id:
+            await service.take_oauth_flow(flow.space, flow.user, flow.connection, state_hash)
+            return {"connected": False, "spaceId": None, "connectionId": None}
+        connected = await complete(flow, state_hash, code, issuer, error)
+        return {"connected": connected, "spaceId": flow.space, "connectionId": flow.connection}
+
+    async def complete(
+        flow: _Pending,
+        state_hash: str,
+        code: str | None,
+        issuer: str | None,
+        error: str | None,
+    ) -> bool:
+        if (
+            flow.expires < time.monotonic()
+            or error is not None
+            or not code
+            or issuer not in (None, flow.metadata.issuer)
+            or not await service.validate_oauth_attempt(
+                flow.space,
+                flow.user,
+                flow.connection,
+                state_hash,
+                flow.attempt,
+            )
+        ):
+            return False
+        try:
+            tokens = await exchange_code(
+                flow.metadata,
+                client_id=flow.client_id,
+                client_secret=flow.client_secret,
+                redirect_uri=f"{cast(str, public_origin)}/oauth/mcp/callback",
+                code=code,
+                verifier=flow.verifier,
+                allow_private_network=await service.private_allowed(flow.space, flow.user),
+            )
+            stored = await service.store_oauth_tokens(
+                flow.space,
+                flow.user,
+                flow.connection,
+                flow.audience,
+                tokens,
+                state_hash=state_hash,
+                attempt=flow.attempt,
+            )
+            if not stored:
+                return False
+            await service.refresh(flow.space, flow.user, flow.connection)
+            return True
+        except (ValueError, TypeError, OSError):
+            return False
+
+    @root.get("/oauth/client.json")
+    async def oauth_client_document() -> dict[str, object]:
+        if public_origin is None or not _public_client_document_allowed(public_origin):
+            raise Problem(404)
+        return {
+            "client_id": f"{public_origin}/oauth/client.json",
+            "client_name": "DroverHand",
+            "redirect_uris": [f"{public_origin}/oauth/mcp/callback"],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        }
+
+    root.include_router(router)
+    return root
+
+
+def _sign_in_failure(problem: str) -> dict[str, object]:
+    return {"step": "failed", "authorizationUrl": None, "problem": problem}
+
+
+def _choice(value: str | None, choices: set[str]) -> str | None:
+    if value is None or not value.strip():
+        return None
+    selected = value.strip().lower()
+    if selected not in choices:
+        raise ValueError("One of the connection's settings has a value this server does not know.")
+    return selected
+
+
+def _public_origin(value: str | None) -> str | None:
+    if value is None:
+        return None
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _public_client_document_allowed(origin: str) -> bool:
+    parsed = urlsplit(origin)
+    if parsed.scheme != "https" or parsed.hostname is None or parsed.hostname == "localhost":
+        return False
+    try:
+        return not ipaddress.ip_address(parsed.hostname).is_loopback
+    except ValueError:
+        return True
+
+
+def _read_return(value: str | None) -> tuple[str | None, str] | None:
+    if value is None or value in ("/", "/native/"):
+        return (None, value or "/")
+    schemes = {
+        "com.forresttechnologies.drover.preview",
+        "com.forresttechnologies.drover.client",
+    }
+    if value in schemes:
+        return (f"{value}://tool-sign-in", "/")
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme == "http"
+        and parsed.hostname == "127.0.0.1"
+        and parsed.port is not None
+        and parsed.path == ""
+        and not parsed.query
+        and not parsed.fragment
+        and value == f"http://127.0.0.1:{parsed.port}"
+    ):
+        return (f"{value}/tool-sign-in", "/")
+    return None
+
+
+def _refresh_view(result: McpRefresh) -> dict[str, object]:
+    return {
+        "connection": result.connection,
+        "tools": list(result.tools),
+        "problem": result.problem,
+        "added": result.added,
+        "changed": result.changed,
+        "missing": result.missing,
+        "grantsForReview": result.grants_for_review,
+    }

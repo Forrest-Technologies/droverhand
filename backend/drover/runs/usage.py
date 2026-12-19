@@ -1,0 +1,289 @@
+"""Aggregate usage without exposing another person's conversation metadata."""
+
+import itertools
+import json
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import asyncpg
+from fastapi import APIRouter, Request
+
+from drover.accounts.routes import Authentication
+from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.http import Problem
+from drover.spaces import require_space
+
+_CALLS = """WITH calls AS (
+  SELECT u.* FROM usage_records u LEFT JOIN runs r ON r.id=u.run_id
+  WHERE u.created_at>=$1 AND ($2::uuid IS NULL OR u.principal_user_id=$2 OR r.principal_user_id=$2)
+) """
+_TOTAL = """sum(input_tokens) AS inputs,sum(output_tokens) AS outputs,sum(cached_tokens) AS cached,
+   sum(cost) FILTER (WHERE currency=$3) AS cost,bool_or(cost IS NULL) AS unpriced,
+   array_agg(DISTINCT currency) FILTER (WHERE cost IS NOT NULL AND currency<>$3) AS currencies"""
+_CURRENCY = """SELECT currency FROM calls WHERE cost IS NOT NULL GROUP BY currency
+                 ORDER BY count(*) DESC,currency LIMIT 1"""
+_TREE = """WITH RECURSIVE subtree(id) AS (
+ SELECT id FROM runs WHERE id=$1 UNION SELECT r.id FROM runs r JOIN subtree t ON r.parent_run_id=t.id
+), calls AS (SELECT * FROM usage_records WHERE run_id IN (SELECT id FROM subtree)) """
+
+
+@dataclass(frozen=True, slots=True)
+class Total:
+    inputs: int = 0
+    outputs: int = 0
+    cached: int = 0
+    cost: Decimal | None = None
+    unpriced: bool = False
+    other: frozenset[str] = frozenset()
+
+    @classmethod
+    def read(cls, row: asyncpg.Record | None) -> "Total":
+        if not row:
+            return cls()
+        return cls(
+            int(row["inputs"] or 0),
+            int(row["outputs"] or 0),
+            int(row["cached"] or 0),
+            row["cost"],
+            bool(row["unpriced"]),
+            frozenset(row["currencies"] or []),
+        )
+
+    def plus(self, other: "Total") -> "Total":
+        amount = (
+            None
+            if self.cost is None and other.cost is None
+            else (self.cost or Decimal(0)) + (other.cost or Decimal(0))
+        )
+        return Total(
+            self.inputs + other.inputs,
+            self.outputs + other.outputs,
+            self.cached + other.cached,
+            amount,
+            self.unpriced or other.unpriced,
+            self.other | other.other,
+        )
+
+    def response(self) -> dict[str, object]:
+        return {
+            "cost": self.cost,
+            "inputTokens": self.inputs,
+            "outputTokens": self.outputs,
+            "cachedTokens": self.cached,
+            "leavesOutUnpriced": self.unpriced,
+            "uncountedCurrencies": ", ".join(sorted(self.other)) or None,
+        }
+
+
+def since(period: str | None, zone: str | None, now: datetime) -> datetime:
+    if period not in {"today", "7d", "30d"}:
+        raise Problem(400, "Choose today, 7d, or 30d as the period.")
+    try:
+        if not zone or len(zone) > 255 or not zone.isascii():
+            raise ValueError
+        tz = ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise Problem(
+            400, "Name the time zone the period is counted in, such as Europe/Berlin."
+        ) from exc
+    days = 6 if period == "7d" else 29 if period == "30d" else 0
+    return datetime.combine(
+        now.astimezone(tz).date() - timedelta(days=days), time.min, tz
+    ).astimezone(UTC)
+
+
+def crew(bots: list[asyncpg.Record], calls: list[asyncpg.Record]) -> list[dict[str, object]]:
+    totals = {r["bot_id"]: Total.read(r) for r in calls}
+    known = {r["id"] for r in bots}
+    children: dict[UUID | None, list[asyncpg.Record]] = defaultdict(list)
+    for row in bots:
+        parent = row["parent_bot_id"]
+        children[parent if parent in known else None].append(row)
+
+    def branch(parent: UUID | None) -> tuple[list[dict[str, object]], Total]:
+        nodes = []
+        total = Total()
+        for bot in children[parent]:
+            key = bot["id"]
+            below, extra = branch(key)
+            if not below and key not in totals:
+                continue
+            own = totals.get(key, Total())
+            combined = own.plus(extra)
+            total = total.plus(combined)
+            nodes.append(
+                {
+                    "botId": key,
+                    "botName": bot["name"],
+                    "model": bot["model"],
+                    "own": own.response(),
+                    "withBeneath": combined.response() if below else None,
+                    "children": below,
+                    "isRemoved": bot["status"] == "removed",
+                }
+            )
+        return nodes, total
+
+    return branch(None)[0]
+
+
+def rate(events: list[asyncpg.Record]) -> float | None:
+    elapsed = 0.0
+    tokens = 0
+    for a, b in itertools.pairwise(events):
+        if a["type"] != "step.started" or b["type"] != "usage.recorded":
+            continue
+        used = json.loads(b["data"])
+        seconds = (b["created_at"] - a["created_at"]).total_seconds()
+        if (
+            seconds > 0
+            and used.get("output", 0) > 0
+            and used.get("step") == json.loads(a["data"]).get("step")
+        ):
+            elapsed += seconds
+            tokens += used["output"]
+    return tokens / elapsed if elapsed else None
+
+
+def usage_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
+    router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
+
+    async def access(request: Request, space: UUID) -> tuple[TenantScope, UUID | None]:
+        identity = await auth.require(request)
+        role = await require_space(pool, identity, space)
+        return TenantScope(pool.raw_pool, TenantContext(space, identity.user_id)), None if role in {
+            "admin",
+            "owner",
+        } else identity.user_id
+
+    @router.get("/usage")
+    async def report(
+        request: Request, space_id: UUID, period: str | None = None, zone: str | None = None
+    ) -> dict[str, object]:
+        scope, user = await access(request, space_id)
+        start = since(period, zone, datetime.now(UTC))
+        async with scope.begin() as work:
+            db = work.connection
+            currency = await db.fetchval(_CALLS + _CURRENCY, start, user) or "USD"
+            sums = await db.fetch(
+                _CALLS + "SELECT bot_id," + _TOTAL + " FROM calls GROUP BY bot_id",  # noqa: S608 -- static SQL fragments only. Inputs are bound below.
+                start,
+                user,
+                currency,
+            )
+            bots = (
+                await db.fetch("SELECT id,name,parent_bot_id,model,status FROM bots")
+                if sums
+                else []
+            )
+            return {
+                "period": period,
+                "since": start,
+                "currency": currency,
+                "crew": crew(bots, sums),
+            }
+
+    @router.get("/usage/bots/{bot_id:uuid}/runs")
+    async def costliest(
+        request: Request,
+        space_id: UUID,
+        bot_id: UUID,
+        period: str | None = None,
+        zone: str | None = None,
+    ) -> dict[str, object]:
+        scope, user = await access(request, space_id)
+        start = since(period, zone, datetime.now(UTC))
+        async with scope.begin() as work:
+            db = work.connection
+            currency = await db.fetchval(_CALLS + _CURRENCY, start, user) or "USD"
+            rows = await db.fetch(
+                _CALLS  # noqa: S608 -- static SQL fragments only. Inputs are bound below.
+                + """, amounts AS (SELECT run_id,min(created_at) AS at,"""
+                + _TOTAL
+                + """
+               FROM calls WHERE bot_id=$4 AND run_id IS NOT NULL GROUP BY run_id)
+               SELECT a.*,t.id AS thread,t.title,t.bot_id,t.is_main FROM amounts a JOIN runs r ON r.id=a.run_id
+               JOIN threads t ON t.id=r.thread_id ORDER BY a.cost DESC NULLS LAST,a.inputs+a.outputs DESC,run_id LIMIT 10""",
+                start,
+                user,
+                currency,
+                bot_id,
+            )
+            hidden = await db.fetchrow(
+                _CALLS  # noqa: S608 -- static SQL fragments only. Inputs are bound below.
+                + """SELECT count(DISTINCT run_id) AS count,"""
+                + _TOTAL
+                + """
+                FROM calls WHERE bot_id=$4 AND run_id IS NOT NULL AND NOT EXISTS
+                (SELECT 1 FROM runs r JOIN threads t ON t.id=r.thread_id WHERE r.id=calls.run_id)""",
+                start,
+                user,
+                currency,
+                bot_id,
+            )
+            return {
+                "botId": bot_id,
+                "currency": currency,
+                "runs": [
+                    {
+                        "runId": r["run_id"],
+                        "threadId": r["thread"],
+                        "threadBotId": r["bot_id"],
+                        "isMain": r["is_main"],
+                        "threadTitle": r["title"],
+                        "at": r["at"],
+                        "usage": Total.read(r).response(),
+                    }
+                    for r in rows
+                ],
+                "unopened": {"count": hidden["count"], "usage": Total.read(hidden).response()}
+                if hidden and hidden["count"]
+                else None,
+            }
+
+    @router.get("/runs/{run_id:uuid}/usage")
+    async def detail(request: Request, space_id: UUID, run_id: UUID) -> dict[str, object]:
+        scope, user = await access(request, space_id)
+        async with scope.begin() as work:
+            db = work.connection
+            if not await db.fetchval(
+                """SELECT true FROM runs r JOIN threads t ON t.id=r.thread_id
+               WHERE r.id=$1 AND ($2::uuid IS NULL OR r.principal_user_id=$2)""",
+                run_id,
+                user,
+            ):
+                raise Problem(404)
+            currency = await db.fetchval(_TREE + _CURRENCY, run_id) or "USD"
+            totals = await db.fetch(
+                _TREE  # noqa: S608 -- static SQL fragments only. Inputs are bound below.
+                + "SELECT run_id=$1 own,"
+                + _TOTAL.replace("$3", "$2")
+                + " FROM calls GROUP BY run_id=$1",
+                run_id,
+                currency,
+            )
+            own = Total.read(next((r for r in totals if r["own"]), None))
+            below = Total.read(next((r for r in totals if not r["own"]), None))
+            children = await db.fetchval("SELECT true FROM runs WHERE parent_run_id=$1", run_id)
+            events = (
+                await db.fetch(
+                    """SELECT type,created_at,data FROM run_events WHERE run_id=$1
+                AND type IN ('step.started','step.discarded','usage.recorded','tool.started','run.waiting') ORDER BY seq""",
+                    run_id,
+                )
+                if own.outputs
+                else []
+            )
+            return {
+                "runId": run_id,
+                "currency": currency,
+                "own": own.response(),
+                "tree": own.plus(below).response() if children else None,
+                "modelOutputRate": rate(events),
+            }
+
+    return router

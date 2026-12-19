@@ -269,25 +269,23 @@ call. Calls are off in the hosted preset.
 DROVER_DOMAIN=drover.example.org docker compose -f compose.yaml -f compose.proxy.yaml up --build
 ```
 
-To upgrade, check out a newer commit and run the same command. Migrations run before the server starts. `docker compose down` keeps your data, and `docker compose down --volumes` deletes it.
+To upgrade, check out a newer commit and run the same command. Migrations run before the server starts. An older install is backed up and converted automatically by that same command; [the upgrade guide](docs/python-backend/upgrade.md) says what changes and where the backup is. `docker compose down` keeps your data, and `docker compose down --volumes` deletes it.
 
 Back up the database, key ring, files, and secrets volumes together. Without the key ring, a database backup can't decrypt your stored keys.
 
 The [self-hosting guide](docs/self-hosting.md) covers sandboxes, web search, HTML previews, running behind your own proxy, backup and restore, and moving to another machine.
 
 <details>
-<summary>Build and test from source with the .NET 11 SDK</summary>
+<summary>Build and test from source (Python 3.13 and Node.js)</summary>
 
 ```sh
-dotnet build Drover.slnx -warnaserror
-dotnet test --solution Drover.slnx
-dotnet publish src/Drover.Native -f net11.0-browserwasm -p:DroverNativeTargetFrameworks=net11.0-browserwasm -c Release -o artifacts/native
-NativeClient__Path=artifacts/native/wwwroot dotnet run --project src/Drover.Server
+cd backend && uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest -q
+cd client && npm ci && npm run check
+cd client && npm run browser                  # builds client/dist/browser
+NativeClient__Path=client/dist/browser uv run --project backend python -m drover
 ```
 
-The server serves the browser client from the folder in `NativeClient__Path`. Publishing it needs the `wasm-tools` workload. The other client targets are in [the native client guide](docs/architecture/18-native-client.md).
-
-The service worker and file preview tests in `Drover.Presentation.Tests` drive a real browser. They look first at `DROVER_TEST_CHROMIUM` and `PLAYWRIGHT_CHROMIUM_EXECUTABLE` when set, then at the usual Chrome, Chromium and Edge paths for this system, then at the newest Chromium in Playwright's download folder. If the tests can't find a browser, they list the locations they checked and explain how to set one up. To install the Playwright browser, run `pwsh tests/Drover.Presentation.Tests/bin/Debug/net11.0/playwright.ps1 install chromium`.
+The server serves the browser client from the folder in `NativeClient__Path`.
 
 </details>
 
@@ -295,12 +293,12 @@ The service worker and file preview tests in `Drover.Presentation.Tests` drive a
 
 ```mermaid
 flowchart LR
-    subgraph clients["Clients: one codebase"]
-        web["Web app<br/>WebAssembly"]
-        android["Android app"]
+    subgraph clients["Clients: shared React codebase"]
+        web["Web app<br/>React"]
+        mobile["Android & Apple apps<br/>React Native"]
     end
 
-    subgraph server["DroverHand server: .NET"]
+    subgraph server["DroverHand server: Python 3.13"]
         api["API, sign-in,<br/>live event streams"]
         engine["Engine<br/>runs, tool gate,<br/>grants, rules, handoffs"]
         agents["Bot runtime<br/>Microsoft Agent Framework"]
@@ -315,7 +313,7 @@ flowchart LR
     search["Web search service<br/>optional"]
 
     web -->|"HTTPS: JSON and server-sent events"| api
-    android -->|"HTTPS: JSON and server-sent events"| api
+    mobile -->|"HTTPS: JSON and server-sent events"| api
     api --> engine
     workers --> engine
     engine --> agents
@@ -327,11 +325,11 @@ flowchart LR
     engine --> search
 ```
 
-Microsoft Agent Framework (the `Microsoft.Agents.AI` packages) provides DroverHand's agent loop. Each bot runs as a framework agent. DroverHand plugs its own parts into the framework's extension points: a PostgreSQL chat history provider and session store, context providers for memory notes and project instructions, middleware that checks each tool call against the bot's grants, and the framework's approval requests for tools set to Ask. All framework code lives in one project, `Drover.Agents`, so a framework update touches one place. [The agent framework notes](docs/architecture/14-agent-framework.md) list what DroverHand uses and why.
+Microsoft Agent Framework (`agent-framework-core`) provides DroverHand's agent loop. Each bot runs as a framework agent. DroverHand plugs its own parts into the framework's extension points: PostgreSQL chat history and session storage, context providers for memory notes and project instructions, middleware that checks each tool call against the bot's grants, and approval requests for tools set to Ask. All framework code lives in `backend/drover/agents`. [The agent framework notes](docs/architecture/14-agent-framework.md) list what DroverHand uses and why.
 
-A run is a job on the server with a stored event log. The apps send what you asked for and draw what the server reports, so a dropped connection picks up where it left off. Permissions sit outside the model: grants narrow down the bot tree and DroverHand checks them when a call happens, so a prompt injection reaches no further than the bot's grants. Isolation sits in the database, where each transaction carries its identity and a missing identity returns no rows. Model, tool, sandbox, memory, search, push, file, phone, and secret providers each sit behind an interface with its own adapter project.
+A run is a job on the server with a stored event log. The apps send what you asked for and draw what the server reports, so a dropped connection picks up where it left off. Permissions sit outside the model: grants narrow down the bot tree and DroverHand checks them when a call happens, so a prompt injection reaches no further than the bot's grants. Isolation sits in the database, where each transaction carries its identity and a missing identity returns no rows. Model, tool, sandbox, memory, search, push, file, phone, and secret providers each sit behind a DroverHand-owned protocol with offline conformance tests.
 
-More detail: [solution layout](docs/architecture/01-solution-layout.md), [run lifecycle](docs/architecture/03-run-lifecycle.md), [MCP](docs/architecture/06-mcp.md), [sandboxes](docs/architecture/07-sandbox.md), [native client](docs/architecture/18-native-client.md), and the [decision records](docs/adr/README.md).
+More detail: [repository layout](docs/architecture/01-solution-layout.md), [run lifecycle](docs/architecture/03-run-lifecycle.md), [MCP](docs/architecture/06-mcp.md), [sandboxes](docs/architecture/07-sandbox.md), and the [decision records](docs/adr/README.md).
 
 ## Roadmap
 
@@ -354,7 +352,7 @@ Bug reports and fixes help the most right now. Pick an issue whose acceptance cr
 Read the project guides before you write code.
 
 - [AGENTS.md](AGENTS.md), the rules you can't see in the code: tenancy, permissions, secrets.
-- [CODE_STYLE.md](CODE_STYLE.md), the C# style guide. The build enforces most of it.
+- [CODE_STYLE.md](CODE_STYLE.md), the Python and TypeScript style guide.
 - [DESIGN.md](DESIGN.md) for any change someone will see.
 
 See [docs/architecture](docs/architecture/README.md) for the design and [docs/adr](docs/adr/README.md) for the decisions behind it. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).

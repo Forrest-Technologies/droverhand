@@ -1,0 +1,913 @@
+[
+  {
+    "name": "AllowPrivateAddresses",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxModelListBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxModelsPerConnection",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowToolConnections",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxToolResponseBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxToolsPerConnection",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxToolSignInRenewalsPerPass",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxToolSignInRenewalPassesPerHour",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxToolSignInRenewalLeadMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "SandboxAdapters",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "HardBoundaryOnly",
+      "All"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "MaxSandboxCommandSeconds",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxFileBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxIdleMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxCpu",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxMemoryMb",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxRetentionDays",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowOpenSandboxNetwork",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowDesktopSandboxes",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowLocalConnectors",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowLocalScreen",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowBotsBuildingBots",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowBotMessaging",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxBotsPerSpace",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxRulesPerBot",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "LoosestApprovalLevel",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "AskBeforeWrites",
+      "AskBeforeRisky",
+      "NeverAsk"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "MinScheduleIntervalMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Floor"
+  },
+  {
+    "name": "InitiativeCheckMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Floor"
+  },
+  {
+    "name": "InitiativePassMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Floor"
+  },
+  {
+    "name": "MaxSchedulesPerSpace",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowCallRoutines",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxCallBodyBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCallsPerRoutinePerHour",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCallDeliveriesPerRoutinePerDay",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "RoutineDeliveryLogDays",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSchedulesPerBot",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSandboxSecretsPerSpace",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxBrokerConnectionsPerSandbox",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxBrokerMegabytesPerSandboxPerHour",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxGitAccountsPerSpace",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "GitTokens",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "Person",
+      "Space"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "MaxFileBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxFilesPerMessage",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxSpaceFileMegabytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxDocumentPages",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxDelegationDepth",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxRunsPerDelegationTree",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxDelegationTreeCostCents",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxStepsPerRun",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxUnmeteredModelCallsPerRun",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxTokensPerRun",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardsPerReply",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardReplies",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardChoices",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardFormFields",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardChecklistItems",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardTableColumns",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardTableRows",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardBoardFigures",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardBoardStates",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCardBoardRows",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxVoiceRecordingBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxReadAloudCharacters",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxCallMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowLiveAvatars",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowPhoneCalls",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowExpoPush",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": true,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxPhoneCallMinutes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowHostStdioMcp",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "SubscriptionSignIn",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "OnlyWithOperatorApproval",
+      "Available"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "AgentRuntimes",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "OperatorList",
+      "All"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "AllowedAgentRuntimeKinds",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Names"
+  },
+  {
+    "name": "ModelProviders",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "OperatorList",
+      "All"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "AllowedModelProviderKinds",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Names"
+  },
+  {
+    "name": "DecisionModelKinds",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "OperatorList",
+      "All"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "AllowedDecisionModelKinds",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Names"
+  },
+  {
+    "name": "OpenRegistration",
+    "isLocked": false,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "RequireEmailVerification",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Requirement"
+  },
+  {
+    "name": "RequireTermsAcceptance",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Requirement"
+  },
+  {
+    "name": "RequireSetupCode",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Requirement"
+  },
+  {
+    "name": "SpaceQuotas",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "SetByOperator",
+      "Unlimited"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "SpaceMayAutoLoadRemoteImages",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "KeyRingProtection",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "CertificateOrKeyService",
+      "FilePermissions"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "AllowMigrationCredentialInServer",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AuditRetention",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [
+      "MinimumEnforced",
+      "OperatorChoice"
+    ],
+    "type": "Choice"
+  },
+  {
+    "name": "AllowDisablingDataRights",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowTelemetryContent",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowOperatorContentAccess",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "SpaceAdminsSeeServerStatus",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowWrittenRulePatterns",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": true,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowConversationSummaries",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxConversationSummarySeconds",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowJudgedRules",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxJudgedRuleSeconds",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxJudgedChecksPerRun",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowScreenPilot",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxPilotActions",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxPilotSeconds",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxMemoryNoteCharacters",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxMemoryCharactersPerPerson",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowMemoryService",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowInitiative",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "AllowWebTools",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxWebPageBytes",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxWebRequestSeconds",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "AllowImageGeneration",
+    "isLocked": true,
+    "isLimit": false,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Permission"
+  },
+  {
+    "name": "MaxGeneratedLookOptions",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxLookFramesPerState",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxLookFrameEdgePixels",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  },
+  {
+    "name": "MaxPushTestsPerMinute",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
+  }
+]

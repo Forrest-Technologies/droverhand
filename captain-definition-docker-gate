@@ -1,1 +1,1 @@
-{"schemaVersion": 2, "dockerfilePath": "./src/Drover.EngineGate/Dockerfile"}
+{"schemaVersion": 2, "dockerfilePath": "./backend/engine-gate.Dockerfile"}

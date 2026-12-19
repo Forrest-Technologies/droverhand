@@ -113,7 +113,9 @@ With a proxy of your own: set `DROVER_PUBLIC_URL` to the address people open, an
 
 ### Build cost
 
-The image is built on the self-hoster's machine, so the build must fit a modest VPS. Design choices that keep it down:
+The image is built on the self-hoster's machine, so the build must fit a modest VPS.
+
+The root `Dockerfile` now builds the Python server (ADR 0057): a `uv` layer for dependencies, a Node stage that builds the browser client via `client/`'s `browser` script, and a `platform` last stage for platforms that build one image. The list below describes the .NET server's Dockerfile, now `src/Drover.Server/Dockerfile`, which only CI builds. Design choices that keep it down:
 
 - Multi-stage Dockerfile: SDK image to build, the ASP.NET runtime image to run. Only the published output is copied.
 - The Docker build compiles `Drover.Server` and its references, and the browser target of `Drover.Native`, which it copies into the server's web root. Tests, analyzers' tests, the AppHost, and the desktop and Android targets are not in the build.

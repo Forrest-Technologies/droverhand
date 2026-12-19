@@ -15,8 +15,8 @@ One short file per decision that would be expensive to reverse or that an agent 
 
 | # | Decision | Status |
 | --- | --- | --- |
-| [0001](0001-build-on-agent-framework-in-one-project.md) | Build on Microsoft Agent Framework fully, inside one project | Accepted |
-| [0002](0002-isolation-in-postgresql.md) | Isolate users and groups with PostgreSQL row-level security | Accepted |
+| [0001](0001-build-on-agent-framework-in-one-project.md) | Build on Microsoft Agent Framework fully, inside one project | Superseded by 0055 and 0058 |
+| [0002](0002-isolation-in-postgresql.md) | Isolate users and groups with PostgreSQL row-level security | Accepted; mechanism in 0056 |
 | [0003](0003-one-data-path-for-all-clients.md) | One data path for every client: JSON API and Server-Sent Events | Accepted |
 | [0004](0004-runs-are-durable-jobs.md) | A run is a durable job with a gapless event log | Accepted |
 | [0005](0005-grants-narrow-down-the-tree.md) | Tool grants are per bot and per tool, narrow down the bot tree, and are enforced outside the model | Accepted |
@@ -25,11 +25,11 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0008](0008-own-ui-components.md) | DroverHand's own UI components on plain CSS tokens | Accepted |
 | [0009](0009-build-from-source-no-images.md) | Deploy with compose files that build from source; publish no images | Accepted |
 | [0010](0010-issues-are-the-source-of-truth.md) | GitHub Issues are the source of truth for work | Accepted |
-| [0011](0011-repositories-and-services.md) | Repositories store and retrieve; services hold business logic | Accepted |
+| [0011](0011-repositories-and-services.md) | Repositories store and retrieve; services hold business logic | Superseded by 0056 and 0058 |
 | [0012](0012-deployment-policy-presets.md) | Hosted-service behavior is a deployment policy preset, not a fork | Accepted |
-| [0013](0013-track-the-newest-generally-available-dotnet.md) | Track the newest generally available .NET once MAUI supports it | Accepted |
+| [0013](0013-track-the-newest-generally-available-dotnet.md) | Track the newest generally available .NET once MAUI supports it | Superseded by 0055 and 0058 |
 | [0014](0014-android-preview-session.md) | Use the existing server session in the Android preview | Accepted for the initial preview |
-| [0015](0015-one-native-client.md) | One native client for web, Android, and desktop | Proposed in its pull request; supersedes 0008, and 0003 where they conflict, once merged |
+| [0015](0015-one-native-client.md) | One native client for web, Android, and desktop | Superseded by 0053 and 0058 |
 | [0016](0016-projects-group-conversations-and-share-context.md) | Projects group conversations and share instructions and files | Accepted |
 | [0017](0017-preview-untrusted-files-by-type.md) | Preview untrusted files by type | Accepted |
 | [0018](0018-chat-channel-trust-boundaries.md) | Trust boundaries for chat channels | Accepted |
@@ -38,7 +38,7 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0021](0021-front-office-black-and-accents.md) | Front Office is the default, every theme has a black mode, and a person chooses their accent | Proposed in its pull request; superseded in part by 0022 |
 | [0022](0022-live-line-goes-around-the-frame-in-the-accent.md) | The line of live work goes around its frame, in the person's accent | Proposed in its pull request; superseded by 0030 |
 | [0023](0023-extensions-add-what-a-space-can-pick-up.md) | An extension adds what a space can pick up; a bot is shared as its own file | Proposed in its pull request |
-| [0024](0024-providers-are-compiled-in-adapters.md) | Providers are compiled-in adapters, never loaded at run time | Proposed in its pull request |
+| [0024](0024-providers-are-compiled-in-adapters.md) | Providers are compiled-in adapters, never loaded at run time | Superseded in part by 0055 and 0058 |
 | [0025](0025-a-call-hands-its-work-to-a-run.md) | A live call hands its work to a run: the bot answers, the voice speaks | Proposed in its pull request |
 | [0026](0026-a-decision-model-may-judge-a-rule.md) | A decision model may judge a rule written as a sentence, and the judgment only narrows | Proposed in its pull request |
 | [0027](0027-bot-messages-return-replies.md) | Bots can request replies within a space | Accepted |
@@ -67,5 +67,9 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0050](0050-a-decision-model-may-pick-screen-actions-from-a-plan.md) | A decision model may pick screen actions from a bot's plan, and every action still passes the tool gate | Proposed in its pull request; amends 0026 |
 | [0051](0051-a-batch-of-screen-actions-is-gated-before-it-is-sent.md) | A batch of screen actions is gated before it is sent, and the device runs it without asking again | Proposed in its pull request; amends 0050 |
 | [0052](0052-a-decision-model-may-choose-which-screen-lines-go-back-to-the-bot.md) | A decision model may choose which screen lines go back to the bot | Proposed in its pull request; amends 0050 |
-| [0053](0053-shared-react-client.md) | Shared React client and versioned HTTP contract | Proposed for the migration, amends 0003 and 0015 |
+| [0053](0053-shared-react-client.md) | Shared React client and versioned HTTP contract | Accepted; Uno coexistence clause superseded by 0058 |
 | [0054](0054-expo-push-is-an-opt-in-channel-for-independent-servers.md) | Expo push is an opt-in channel for independent servers | Accepted |
+| [0055](0055-the-server-is-written-in-python.md) | The server is written in Python, on the same wire contract, schema and agent framework | Accepted; coexistence clause superseded by 0058 |
+| [0056](0056-the-python-server-writes-its-own-sql-in-the-tenant-scope.md) | The Python server writes its own SQL in the tenant scope, on the schema Drover.Data made | Accepted |
+| [0057](0057-compose-runs-the-python-server-and-upgrades-dotnet-installs.md) | compose.yaml runs the Python server and upgrades a .NET install in place | Accepted |
+| [0058](0058-droverhand-is-react-clients-and-a-python-server.md) | DroverHand is React clients and a Python server | Accepted; supersedes 0001, 0011, 0013, 0015, 0024, and coexistence clauses of 0053 and 0055 |

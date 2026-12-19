@@ -22,6 +22,11 @@ services:
       DROVER_PUBLIC_URL: https://${DROVER_DOMAIN:?Set DROVER_DOMAIN to the name people open Drover at}
       Drover__Proxy__TrustedAddresses__0: ${DROVER_PROXY_ADDRESS:-172.30.80.250}
 
+  # The worker sends notifications and finishes tool server sign-ins, so it needs the same address.
+  worker:
+    environment:
+      DROVER_PUBLIC_URL: https://${DROVER_DOMAIN:?Set DROVER_DOMAIN to the name people open Drover at}
+
   proxy:
     image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     # Obtains and renews the certificate, redirects HTTP to HTTPS, and sends X-Forwarded-For and X-Forwarded-Proto.

@@ -1,0 +1,208 @@
+"""Build message parts from authorized rows. Client-supplied labels are never trusted."""
+
+import json
+import unicodedata
+from uuid import UUID
+
+import asyncpg
+import regex
+from pydantic import BaseModel, StrictInt
+
+from drover.accounts.preferences import units
+from drover.data import TenantWork
+from drover.http import Problem
+
+
+class Reference(BaseModel):
+    kind: str
+    id: UUID
+    start: StrictInt
+    length: StrictInt
+
+
+class Quote(BaseModel):
+    threadId: UUID
+    messageId: UUID
+
+
+def excerpt(text: str) -> str:
+    flat = " ".join(text.split())
+    if units(flat) <= 280:
+        return flat
+    end = 0
+    size = 0
+    for match in regex.finditer(r"\X", flat):
+        size += units(match.group())
+        if size >= 280:
+            break
+        end = match.end()
+    return flat[:end] + "…"
+
+
+def _escape(text: str) -> str:
+    flat = "".join(" " if unicodedata.category(c) in {"Cc", "Cf"} else c for c in text)
+    return " ".join(flat.split()).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _reading(rows: list[asyncpg.Record]) -> tuple[str, str | None, bool]:
+    lines: list[str] = []
+    cutoff = None
+    remaining = 8000
+    cut = False
+    for row in rows:
+        said = "\n".join(p["text"] for p in json.loads(row["parts"]) if p["type"] == "text").strip()
+        if not said:
+            continue
+        speaker = "bot" if row["role"] == "assistant" or row["author_bot_id"] else "person"
+        prefix = speaker + ': "'
+        room = remaining - units(prefix) - 1 - int(bool(lines))
+        escaped = _escape(said)
+        if units(escaped) > room:
+            cut = True
+            room -= 6
+            take = min(room, len(said))
+            while take > 0:
+                escaped = _escape(said[:take])
+                overflow = units(escaped) - room
+                if overflow <= 0:
+                    break
+                take -= overflow
+            if take <= 0 or not escaped:
+                break
+        line = prefix + escaped + '"' + (" [cut]" if cut else "")
+        remaining -= units(line) + int(bool(lines))
+        lines.append(line)
+        cutoff = str(row["id"])
+        if cut:
+            break
+    return "\n".join(reversed(lines)), cutoff, cut
+
+
+async def _reference(work: TenantWork, ref: Reference) -> dict[str, object]:
+    db = work.connection
+    if ref.kind == "bot":
+        name = await db.fetchval("SELECT name FROM bots WHERE id=$1 AND status='active'", ref.id)
+        if not name:
+            raise Problem(400, "You cannot mention a bot you cannot message.")
+        return {"type": "bot_mention", "bot_id": str(ref.id), "bot_name": name}
+    if ref.kind != "conversation":
+        raise Problem(400, "A reference is a bot or a conversation.")
+    title = await db.fetchval(
+        """SELECT coalesce(nullif(trim(t.title),''),b.name,'A conversation')
+       FROM threads t LEFT JOIN bots b ON t.bot_id=b.id WHERE t.id=$1""",
+        ref.id,
+    )
+    if not title:
+        raise Problem(400, "You cannot reference a conversation you cannot see.")
+    rows = await db.fetch(
+        """SELECT id,role,author_bot_id,parts FROM messages WHERE thread_id=$1
+        AND position IS NOT NULL AND NOT withheld AND role IN ('assistant','user') AND shelved_at IS NULL
+        ORDER BY position DESC LIMIT 200""",
+        ref.id,
+    )
+    words, cutoff, cut = _reading(rows)
+    return {
+        "type": "thread_reference",
+        "thread_id": str(ref.id),
+        "title": title,
+        "excerpt": words,
+        "cutoff_message_id": cutoff,
+        "cut": cut,
+    }
+
+
+async def _quote(work: TenantWork, thread: asyncpg.Record, quote: Quote) -> dict[str, object]:
+    row = await work.connection.fetchrow(
+        """SELECT m.*,b.name,p.display_name FROM messages m
+        LEFT JOIN bots b ON b.id=coalesce(m.author_bot_id,$4) LEFT JOIN user_profiles p ON p.user_id=m.author_user_id
+        WHERE m.id=$1 AND m.thread_id=$2 AND m.audience_user_id=$3 AND m.role IN ('user','assistant')
+        AND NOT m.withheld AND m.position IS NOT NULL AND m.shelved_at IS NULL AND m.deleted_at IS NULL""",
+        quote.messageId,
+        thread["id"],
+        thread["audience_user_id"],
+        thread["bot_id"],
+    )
+    if quote.threadId != thread["id"] or not row:
+        raise Problem(400, "This message cannot be replied to.")
+    parts = json.loads(row["parts"])
+    text = " ".join(p["text"] for p in parts if p["type"] == "text")
+    if not text.strip():
+        text = next(
+            (p.get("name") or "picture" for p in parts if p["type"] in {"file", "image"}), ""
+        )
+    author = row["author_user_id"] if row["role"] == "user" else None
+    label = (
+        (row["name"] or "Bot")
+        if row["role"] == "assistant"
+        else (row["display_name"] or "Unknown person")
+    )
+    return {
+        "type": "quote",
+        "message_id": str(quote.messageId),
+        "author_label": excerpt(label),
+        "author_user_id": str(author) if author else None,
+        "excerpt": excerpt(text),
+    }
+
+
+async def assemble(
+    work: TenantWork,
+    thread: asyncpg.Record,
+    user: UUID,
+    text: str,
+    refs: list[Reference],
+    quote: Quote | None,
+    files: list[UUID],
+) -> list[dict[str, object]]:
+    parts = [] if not quote else [await _quote(work, thread, quote)]
+    encoded = text.encode("utf-16-le")
+    cursor = 0
+    for ref in sorted(refs, key=lambda r: r.start):
+        start = ref.start * 2
+        end = start + ref.length * 2
+        if start < 0 or ref.length <= 0 or end > len(encoded):
+            raise Problem(400, "A reference does not match the message text.")
+        if start < cursor:
+            raise Problem(400, "Two references overlap.")
+        try:
+            if start > cursor:
+                parts.append({"type": "text", "text": encoded[cursor:start].decode("utf-16-le")})
+            encoded[start:end].decode("utf-16-le")
+        except UnicodeError as exc:
+            raise Problem(400, "A reference does not match the message text.") from exc
+        parts.append(await _reference(work, ref))
+        cursor = end
+    if cursor < len(encoded):
+        parts.append({"type": "text", "text": encoded[cursor:].decode("utf-16-le")})
+    if files:
+        rows = await work.connection.fetch(
+            """SELECT * FROM files WHERE id=ANY($1::uuid[]) AND thread_id=$2
+            AND created_by_user_id=$3 AND message_id IS NULL AND audience_user_id=$4 ORDER BY id FOR UPDATE""",
+            files,
+            thread["id"],
+            user,
+            thread["audience_user_id"],
+        )
+        by_id = {r["id"]: r for r in rows}
+        if len(rows) != len(files):
+            raise Problem(
+                400,
+                "A file on this message is not one you attached in this conversation, or it was sent already. Attach it again.",
+            )
+        for file in files:
+            r = by_id[file]
+            image = r["content_type"].startswith("image/")
+            part: dict[str, object] = {
+                "type": "image" if image else "file",
+                "name": r["name"],
+                "file_id": str(file),
+                "media_type": r["content_type"],
+                "size": r["size"],
+                "caption": r["reading_note"],
+            }
+            if image:
+                part.update(width=r["width"], height=r["height"], alt_text=None)
+            else:
+                part["preview"] = r["preview"]
+            parts.append(part)
+    return parts
