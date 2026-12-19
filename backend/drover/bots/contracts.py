@@ -29,10 +29,10 @@ class CreateBotRequest(WireModel):
 class SpriteFrameBody(WireModel):
     frame: int
     milliseconds: int
-    x: int | None = None
-    y: int | None = None
-    turn: bool = False
-    zoom: float | None = None
+    x: float | None = 0.0
+    y: float | None = 0.0
+    turn: float | None = 0.0
+    zoom: float | None = 1.0
 
 
 class SpriteSheetBody(WireModel):
