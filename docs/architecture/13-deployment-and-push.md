@@ -307,7 +307,7 @@ Web Push works for web apps added to the home screen on iOS and iPadOS, with no 
 
 The shared React client can use Expo's push service so a self-hosted server does not need each operator to hold Apple or Firebase credentials. The publisher holds those credentials in one Expo project. Existing Web Push stays in place.
 
-The custom Apple and Android hosts pin React Native 0.88.2 and prebuilt frameworks. They do not use CocoaPods, Expo autolinking, or the `expo` package. `expo-notifications` is therefore not installed. The Apple host registers with `UserNotifications` in `client/apple/Push` and exchanges the device token at `https://exp.host/--/api/v2/push/getExpoPushToken`. JavaScript hooks live in `client/src/expoNative.ts` and `client/src/expoNativeRegistration.ts`. Permission is requested only after the person turns notifications on. A build with no Expo project id stays disabled. The current unsigned Apple development host has no `aps-environment` entitlement, so registration reports unavailable and does not prompt.
+The custom Apple and Android hosts pin React Native 0.88.2 and prebuilt frameworks. They do not use CocoaPods, Expo autolinking, or the `expo` package. `expo-notifications` is therefore not installed. The Apple host registers with `UserNotifications` in `client/apple/Push` and exchanges the device token at `https://exp.host/--/api/v2/push/getExpoPushToken`. JavaScript hooks live in `client/src/expoNative.ts` and `client/src/expoNativeRegistration.ts`. The Apple live entry binds those hooks to typed transport actions. Permission is requested only after the person turns notifications on. A build with no Expo project UUID stays disabled. The current unsigned Apple development host has no `aps-environment` entitlement and no `DroverExpoProjectId`, so registration reports unavailable and does not prompt.
 
 Android Expo registration needs FCM in the Gradle host and is a separate slice. Server send, tickets, and receipts are a separate channel. Native setup is in [client/apple/Push/README.md](../../client/apple/Push/README.md).
 
@@ -333,7 +333,7 @@ Expo is not Web Push. It is off until the operator sets `AllowExpoPush` ([ADR 00
 
 The server posts only to `https://exp.host/--/api/v2/push/send` and reads receipts from `https://exp.host/--/api/v2/push/getReceipts`. Delivery is token-only. The visible alert is generic, and the data is only `{ "kind": "wake" }`. After a wake the app asks the person's own server what to show. Tickets are kept and receipts are read after Expo has had time to write them. `DeviceNotRegistered` deletes the registration.
 
-What this slice does not do: the phone clients do not yet register, rotate, or route a tapped wake; there is no live device check; hosted stays off.
+The shared TypeScript transport can register, restore-sync, rotate, and treat a tapped wake as an authenticated inbox refresh. Screens do not yet show a Notifications control. There is no live device check. Hosted stays off. Android Expo registration is still a separate slice.
 
 ### Client registration
 

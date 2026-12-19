@@ -93,6 +93,41 @@ BOOL DroverPushProjectIdValid(NSString *projectId) {
     return [pattern numberOfMatchesInString:projectId options:0 range:NSMakeRange(0, projectId.length)] == 1;
 }
 
+NSDictionary *DroverPushWakeData(NSDictionary *userInfo) {
+    if (![userInfo isKindOfClass:[NSDictionary class]]) {
+        return @{};
+    }
+    id data = userInfo[@"data"];
+    NSDictionary *payload = [data isKindOfClass:[NSDictionary class]] ? data : userInfo;
+    id kind = payload[@"kind"];
+    if (![kind isKindOfClass:[NSString class]] || [(NSString *)kind length] == 0) {
+        return @{};
+    }
+    return @{@"kind" : kind};
+}
+
+@interface DroverPushDelegate : NSObject <UNUserNotificationCenterDelegate>
+@end
+
+@implementation DroverPushDelegate
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
+    (void)center;
+    (void)notification;
+    completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound |
+                      UNNotificationPresentationOptionList);
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+    didReceiveNotificationResponse:(UNNotificationResponse *)response
+             withCompletionHandler:(void (^)(void))completionHandler {
+    (void)center;
+    DroverPushDidReceive(response.notification.request.content.userInfo);
+    completionHandler();
+}
+@end
+
 static NSDictionary *DroverPushExecutableEntitlements(void) {
     const struct mach_header *header = _dyld_get_image_header(0);
     if (header == NULL) {
@@ -126,6 +161,7 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
     NSString *deviceToken;
     NSError *registerError;
     NSMutableArray *waiters;
+    NSDictionary *pendingWake;
     BOOL registering;
 }
 
@@ -259,7 +295,9 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
 
 - (void)didRegister:(NSData *)token {
     NSString *hex = DroverPushHexToken(token);
+    BOOL rotated = NO;
     @synchronized(self) {
+        rotated = deviceToken.length > 0 && hex.length > 0 && ![deviceToken isEqualToString:hex];
         deviceToken = hex;
         registerError = nil;
         NSMutableDictionary *result = [[self status] mutableCopy];
@@ -268,6 +306,31 @@ static NSString *DroverPushCurrentApsEnvironment(void) {
         result[@"permission"] = @"granted";
         [self finishWaiters:hex.length > 0 ? result : nil
                       error:hex.length > 0 ? nil : DroverPushError(5, DroverPushRegisterFailedMessage)];
+    }
+    if (rotated && self.onRotate) {
+        self.onRotate();
+    }
+}
+
+- (void)didReceiveWake:(NSDictionary *)userInfo {
+    NSDictionary *data = DroverPushWakeData(userInfo);
+    @synchronized(self) {
+        pendingWake = data;
+    }
+    if (self.onWake) {
+        self.onWake(data);
+    }
+}
+
+- (NSDictionary *)pendingWake {
+    @synchronized(self) {
+        return pendingWake ?: @{};
+    }
+}
+
+- (void)clearPendingWake {
+    @synchronized(self) {
+        pendingWake = nil;
     }
 }
 
@@ -287,4 +350,17 @@ void DroverPushDidRegister(NSData *token) {
 
 void DroverPushDidFail(NSError *error) {
     [[DroverPushCenter shared] didFail:error];
+}
+
+void DroverPushDidReceive(NSDictionary *userInfo) {
+    [[DroverPushCenter shared] didReceiveWake:userInfo];
+}
+
+void DroverPushInstallNotificationDelegate(void) {
+    static DroverPushDelegate *delegate;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        delegate = [DroverPushDelegate new];
+        [UNUserNotificationCenter currentNotificationCenter].delegate = delegate;
+    });
 }

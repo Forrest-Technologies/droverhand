@@ -19,7 +19,8 @@ import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { parseOrigin } from './origin.ts'
-import { createExpoPush, type ExpoPushOptions } from './push/index.ts'
+import { createExpoPush, type ExpoPushOptions, type ExpoPushState } from './push/index.ts'
+import type { NotificationOpen, NotificationState } from './pushHandlers.ts'
 import { builtinThemes } from './palette.ts'
 import { ApiError } from './http.ts'
 import { createSession, type ClientOptions } from './session.ts'
@@ -51,12 +52,22 @@ export type SendInput = {
     quoteId?: string
 }
 
+export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken'> & {
+    requestPermission?: () => Promise<void>
+    readNativeStatus?: () => Promise<{ available: boolean; permission: string; reason: string }>
+    readPendingWake?: () => Promise<unknown>
+    clearPendingWake?: () => Promise<void>
+}
+
 export type DroverClientOptions = ClientOptions & {
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
-    push?: Pick<ExpoPushOptions, 'configured' | 'readToken'>
+    push?: PushHostOptions
     files?: HostFileOperations
     attachmentFetch?: AttachmentFetch
 }
+
+const pushUnconfigured = 'This app cannot turn notifications on yet.'
+const pushPermissionNeeded = 'Allow notifications before registering this device.'
 
 export function createDroverClient(options: DroverClientOptions) {
     const session = createSession(options)
@@ -115,11 +126,68 @@ export function createDroverClient(options: DroverClientOptions) {
             const current = session.origin
             const signed = await session.signIn(email, password)
             if (current && previous && previous.userId !== signed.userId) await local.forget(current, previous.userId)
+            if (push) await push.sync().catch(() => {})
             return projectPerson(signed)
         },
         restore: async () => {
             const signed = await session.restore()
+            if (signed && push) await push.sync().catch(() => {})
             return signed ? projectPerson(signed) : null
+        },
+        chosenSpace: () => session.spaceId,
+        async notificationState(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            return withNative(await push.state())
+        },
+        async enableNotifications(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            const current = await push.state()
+            if (current.status === 'unconfigured' || current.status === 'signed-out') return withNative(current)
+            if (!options.push?.requestPermission) {
+                return withNative({ status: current.status === 'on' ? 'on' : 'off', problem: pushPermissionNeeded })
+            }
+            try {
+                await options.push.requestPermission()
+            } catch (error) {
+                const problem = error instanceof Error ? error.message : pushPermissionNeeded
+                return withNative({ ...(await push.state()), problem })
+            }
+            return withNative(await push.enable())
+        },
+        async disableNotifications(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            return withNative(await push.disable())
+        },
+        async syncNotifications(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            return withNative(await push.sync())
+        },
+        async rotateNotifications(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            const current = await push.state()
+            if (current.status !== 'on') return withNative(current)
+            const token = await options.push?.readToken()
+            return withNative(await push.rotate(token ?? ''))
+        },
+        async openNotification(data?: unknown): Promise<NotificationOpen> {
+            const payload = data === undefined && options.push?.readPendingWake ? await options.push.readPendingWake() : data
+            if (!push) return { refreshInbox: false }
+            const signedIn = Boolean(session.person)
+            const decision = push.readWake(payload)
+            if (!signedIn) return { refreshInbox: false }
+            if (!decision.refreshInbox) {
+                if (options.push?.clearPendingWake) await options.push.clearPendingWake().catch(() => {})
+                return { refreshInbox: false }
+            }
+            if (!session.spaceId) return { refreshInbox: true }
+            const origin = session.origin
+            const userId = session.person?.userId
+            const threads = await thisListThreads()
+            if (session.origin !== origin || session.person?.userId !== userId) {
+                throw new Error('The session changed. Try again.')
+            }
+            if (options.push?.clearPendingWake) await options.push.clearPendingWake().catch(() => {})
+            return { refreshInbox: true, threads }
         },
         signOut: async () => {
             const current = session.origin
@@ -303,6 +371,21 @@ export function createDroverClient(options: DroverClientOptions) {
                 release()
             }
         },
+    }
+
+    async function withNative(state: ExpoPushState): Promise<NotificationState> {
+        if (!options.push?.readNativeStatus) return state
+        try {
+            const native = await options.push.readNativeStatus()
+            return { ...state, available: native.available, permission: native.permission }
+        } catch {
+            return state
+        }
+    }
+
+    async function thisListThreads() {
+        const result = await session.request('GET', spacePath('/threads'))
+        return projectThreads(result.value)
     }
 
     function scopedHttp() {

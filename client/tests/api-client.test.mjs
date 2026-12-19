@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
+import { pushActions } from '../src/pushHandlers.ts'
 import { memoryStore, refreshKey } from '../src/session.ts'
 
 const password = 'correct-horse-battery'
@@ -456,7 +457,10 @@ test('an unmapped pilot action never reaches the network', async () => {
     const actions = [...inventory.matchAll(/\| `([A-Za-z]+)` \|/g)].map((match) => match[1])
     assert.equal(new Set(actions).size, actions.length)
     assert.equal(actions.length, 92)
-    for (const action of implementedActions) assert.equal(actions.includes(action), true)
+    for (const action of implementedActions) {
+        if (pushActions.includes(action)) continue
+        assert.equal(actions.includes(action), true)
+    }
     let calls = 0
     const request = createApiTransport({
         mode: 'browser',

@@ -23,6 +23,9 @@ NSString *_Nullable DroverPushApsEnvironmentFromEntitlements(NSDictionary *_Null
 /// UUID project identifiers only. Empty or malformed values are unconfigured.
 BOOL DroverPushProjectIdValid(NSString *_Nullable projectId);
 
+/// Copies only a notification data dictionary. URLs and other targets are dropped.
+NSDictionary *DroverPushWakeData(NSDictionary *_Nullable userInfo);
+
 /// Process-wide Apple push registration. Status never prompts.
 @interface DroverPushCenter : NSObject
 + (instancetype)shared;
@@ -31,9 +34,16 @@ BOOL DroverPushProjectIdValid(NSString *_Nullable projectId);
 - (void)registerRemote:(void (^)(NSDictionary *_Nullable result, NSError *_Nullable error))done;
 - (void)didRegister:(NSData *)token;
 - (void)didFail:(NSError *)error;
+- (void)didReceiveWake:(NSDictionary *_Nullable)userInfo;
+- (NSDictionary *)pendingWake;
+- (void)clearPendingWake;
+@property(nonatomic, copy, nullable) void (^onWake)(NSDictionary *data);
+@property(nonatomic, copy, nullable) void (^onRotate)(void);
 @end
 
 void DroverPushDidRegister(NSData *token);
 void DroverPushDidFail(NSError *error);
+void DroverPushDidReceive(NSDictionary *_Nullable userInfo);
+void DroverPushInstallNotificationDelegate(void);
 
 NS_ASSUME_NONNULL_END

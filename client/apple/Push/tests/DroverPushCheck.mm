@@ -36,6 +36,23 @@ int main(void) {
         expect(!DroverPushProjectIdValid(@"not-a-project"), "malformed project");
         expect(!DroverPushProjectIdValid(nil), "nil project");
 
+        NSDictionary *wake = DroverPushWakeData(@{
+            @"kind" : @"wake",
+            @"url" : @"https://evil.example/phish",
+            @"thread" : @"thread-1",
+            @"data" : @{@"kind" : @"wake", @"url" : @"https://evil.example/phish"},
+        });
+        expect([wake[@"kind"] isEqualToString:@"wake"], "wake kind");
+        expect(wake[@"url"] == nil, "wake drops url");
+        expect(wake[@"thread"] == nil, "wake drops thread");
+        expect(DroverPushWakeData(@{@"url" : @"https://evil.example"}).count == 0, "url only is ignored");
+        [[DroverPushCenter shared] didReceiveWake:@{@"data" : @{@"kind" : @"wake", @"url" : @"https://evil.example"}}];
+        NSDictionary *pending = [[DroverPushCenter shared] pendingWake];
+        expect([pending[@"kind"] isEqualToString:@"wake"], "pending wake");
+        expect(pending[@"url"] == nil, "pending wake drops url");
+        [[DroverPushCenter shared] clearPendingWake];
+        expect([[DroverPushCenter shared] pendingWake].count == 0, "cleared wake");
+
         NSDictionary *entitlements = @{@"aps-environment" : @"development", @"keychain-access-groups" : @[ @"ai.droverhand.client.dev" ]};
         expect([DroverPushApsEnvironmentFromEntitlements(entitlements) isEqualToString:@"development"], "aps entitlement");
         expect(DroverPushApsEnvironmentFromEntitlements(@{@"keychain-access-groups" : @[ @"ai.droverhand.client.dev" ]}) == nil,

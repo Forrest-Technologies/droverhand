@@ -348,7 +348,7 @@ test('shared logout and account switch revoke the opted-in installation before r
             await push.enable()
             const request = createApiTransport({
                 mode: 'device', store,
-                push: action === 'logout' ? undefined : { configured: true, readToken: async () => assert.fail('Unexpected permission request') },
+                push: action === 'logout' ? undefined : { configured: true, readToken: async () => tokenOne },
             })
             await request('resume', { address: server.origin })
             assert.equal(server.registrations.size, 1)

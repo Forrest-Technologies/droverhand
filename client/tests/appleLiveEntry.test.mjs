@@ -118,6 +118,22 @@ test('a locked Apple store refuses secret writes without looking session-only', 
     assert.equal(storage.values.size, 0)
 })
 
+test('Apple live entry keeps push unconfigured until the host supplies a project', async () => {
+    const transport = createAppleEntryTransport({
+        secureStorage: memoryStorage(),
+        fetch: async () => {
+            throw new Error('notifications does not use the network')
+        },
+        attachmentFetch: async () => {
+            throw new Error('notifications does not upload a file')
+        },
+    })
+    const status = await transport('notifications')
+    assert.equal(status.status, 'unconfigured')
+    const enabled = await transport('enableNotifications')
+    assert.equal(enabled.status, 'unconfigured')
+})
+
 test('Apple origin restore keys stay refused while storage is session-only', async () => {
     const storage = memoryStorage(true)
     const store = appleDeviceStore(storage)

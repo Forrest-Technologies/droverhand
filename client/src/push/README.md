@@ -2,6 +2,23 @@
 
 Opt-in Expo registration for the shared client. The shared device transport owns the lifecycle when secure storage is provided. Logout and account or server changes attempt revocation before changing credentials, including in builds without a configured project. Hosts must supply the push configuration to enable registration. Do not import it through `src/transport.ts`.
 
+## UX hookup
+
+Screens do not show a Notifications control yet. When that control is added, it should call the typed transport actions and nothing else:
+
+| Action | Person's job | Result |
+| --- | --- | --- |
+| `notifications` | See whether this account can turn notifications on | `{ status, problem, available?, permission? }` with `unconfigured`, `signed-out`, `off`, or `on`. Never a token |
+| `enableNotifications` | Turn notifications on | Asks the platform for permission first. Registers only after a grant. Launch, sign-in, and restore never call this |
+| `disableNotifications` | Turn notifications off | Revokes the installation while the session can still authenticate |
+| `syncNotifications` | After restore, refresh a registration this account already opted into | No-op without consent. Never prompts |
+| `rotateNotifications` | The platform issued a new token | Re-registers only when this origin and user already opted in |
+| `openNotification` | A notification was tapped | `{ refreshInbox: true }` lists the inbox through the signed-in session. Payload URLs, thread ids, and other targets are ignored |
+
+`resume` and `login` already call restore sync. A cold-start tap stays pending until the person is signed in and a space is chosen; then call `openNotification` with no `data` so the host can consume the pending wake. Do not open a URL, thread, or other target named by the notification.
+
+The Apple live entry binds `DroverPush` and these actions. A later Preferences row can use the table above. This slice does not add that row.
+
 A push is a wake-up. The payload is untrusted. The host refreshes the inbox through the signed-in session. It never opens a URL, thread, or other target named by the notification.
 
 ## What the host wires
@@ -52,7 +69,6 @@ The host then lists the inbox through the existing authenticated client. It does
 
 ## What this slice does not do
 
-- No permission prompt, native module, or Expo package.
 - No screen, badge, or notification copy.
 - No change to `session.ts`.
 - No automatic registration.

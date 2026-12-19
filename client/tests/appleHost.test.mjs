@@ -24,8 +24,16 @@ test('Apple build includes sibling Networking and Media modules when those files
     assert.match(entry, /bindAppleHttp.*NativeModules.DroverHttp/)
     assert.match(entry, /bindAppleSocket.*NativeModules.DroverSocket/)
     assert.match(entry, /attachmentFetch: appleAttachmentFetch/)
+    assert.match(entry, /applePushOptions/)
+    assert.match(entry, /startApplePush/)
     assert.doesNotMatch(entry, /pilotRequest/)
     assert.doesNotMatch(entry, /createAppleCall/)
+    assert.doesNotMatch(entry, /enableNotifications/)
+    const hostSource = readFileSync(resolve(root, 'apple/Host.mm'), 'utf8')
+    assert.match(hostSource, /DroverPushInstallNotificationDelegate/)
+    assert.match(hostSource, /DroverPushDidReceive/)
+    assert.doesNotMatch(hostSource, /requestAuthorization/)
+    assert.doesNotMatch(hostSource, /openURL/)
 })
 
 test('production Apple registration stays on the pilot entry', () => {
