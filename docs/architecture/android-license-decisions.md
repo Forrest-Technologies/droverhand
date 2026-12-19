@@ -101,7 +101,7 @@ The public method declarations in `Task.java` match between 1.4.0 and 1.5.0: 65 
 - React Native 0.89.1 still depends on Fresco 3.9.0, so a React Native bump does not clear Bolts.
 - Substituting a GitHub source build, a locally published JAR, or a coordinate that is not the reviewed Maven artifact is a supply-chain change. It needs its own pin, hash, license check, and Fresco proof.
 
-The [isolated compatibility experiment](../../client/android/experiments/bolts/evidence/RESULTS.md) built the pinned 1.5.0 source and substituted it in a disposable release classpath. Public API, task behavior, and Fresco disk-cache checks passed on the JVM with Android shims. The release host still resolves 1.4.0.
+The [isolated compatibility experiment](../../client/android/experiments/bolts/evidence/RESULTS.md) built the pinned 1.5.0 source and substituted it in a disposable release classpath. Public API, task behavior, and Fresco disk-cache checks passed on the JVM with Android shims. The [disposable debug APK](../../client/android/experiments/bolts/evidence/APK-RESULTS.md) also passed image loading, offline disk-cache reuse after process death, and native JPEG transcoding on the Pixel Fold emulator. Rebuilding from the integration branch reproduced the scratch JAR hash and the 60-method `bolts.Task` fingerprint. The release host still resolves 1.4.0.
 
 Safe Bolts options, in order:
 
@@ -206,8 +206,8 @@ Repeat this evidence when any of these change: React Native, Hermes, Fresco, Bol
 
 - No change to `licenses/allowed.json`, `licenses/allowed-exceptions.json`, `AGENTS.md`, Gradle files, or CI.
 - No dependency update, Hermes rebuild, Bolts publication, or OkHttp resource replacement.
-- No APK signing, device install, Play upload, or other distribution.
+- No release signing, release installation, Play upload, or other distribution.
 - No link-map proof that ZIP objects survive into stripped `libhermesvm.so`.
-- No candidate APK verification of image loading, disk cache across process restarts, or native transcoding with Bolts 1.5.0.
+- No release candidate verification of image loading, disk cache across process restarts, or native transcoding with Bolts 1.5.0.
 - No inspection of `hermes-android` 260318099.0.9.
 - No legal opinion. License names above are inventory labels for maintainers.
