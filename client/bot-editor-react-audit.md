@@ -1,34 +1,27 @@
 # Bot editor React reachability audit
 
-Date: 2026-12-18  
-Issue: `#1841`  
-Audited commit: `5af61062` (`feat/react-wave-three` plus portrait mapping f3173ada and guarded actions 31990238, with subsequent model, voice, rule routine and sandbox registrations)<br>
-Inventory: [bot-editor-inventory.json](bot-editor-inventory.json) (74 entries; inventory baseline remains `2d9283c7`)  
-Prior matrix: [bot-editor-parity.md](bot-editor-parity.md)  
-Coverage check: [tests/bot-editor-react-audit.test.mjs](tests/bot-editor-react-audit.test.mjs)
+Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The #1841 [inventory](bot-editor-inventory.json) still uses baseline `2d9283c7`. See the [prior matrix](bot-editor-parity.md) and [coverage check](tests/bot-editor-react-audit.test.mjs).
 
-This audit reads current React screens, registered TypeScript actions on `createApiTransport`, and the current server/OpenAPI snapshot. It does not change the inventory, the parity matrix, or the design note.
-
-**Device and browser verification: not done.** No simulator, emulator, physical device, or live browser session was opened for this audit. Screen reachability below means the control is mounted from `App.tsx` in source. Live-host reachability means every gateway action that screen calls is listed in `implementedActions`. Production `index.js` still registers `pilotRequest`; Apple and Android live entries register `createApiTransport` and reject any action that is not in that list.
+**Verification used the labeled offline Crew sample in Chromium and on the iPhone Duo simulator.** Section 5 lists the exercised flows. Live-host reachability means the screen calls actions registered on `createApiTransport`. These checks used no live account, server or external provider. The Apple and Android live entries use that transport. The pilot entry still uses `pilotRequest`.
 
 ## 1. Totals
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 23 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
-| `preserved` | 23 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
+| `editable` | 35 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `preserved` | 15 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 2 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 26 | No current React screen performs the inventoried job, and the TypeScript client does not preserve a dedicated write path for it. |
+| `missing` | 22 | The full job is absent. A partial screen can expose a subset, such as pausing an existing schedule. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
-Reachability across the same 74 entries:
+The same entries also track the evidence for each layer.
 
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 35 |
+| Current React screen present (`yes` or `partial`) | 45 |
 | All required TypeScript actions registered | 56 |
-| Reachable on a live `createApiTransport` host | 23 |
+| Reachable on a live `createApiTransport` host | 35 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -55,31 +48,31 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `bot.lifecycle.status` | editable | yes | yes | yes | Team Pause/Resume; blocked while dirty. `pauseBot` / `resumeBot`. |
 | `bot.lifecycle.parent` | editable | yes | yes | yes | Crew Move and Reports to. `moveBot`. Does not reload tools after the move. |
 | `bot.lifecycle.duplicate` | editable | yes | yes | yes | Team Duplicate. `duplicateBot`. |
-| `bot.lifecycle.remove` | missing | no | yes | no | `removeBot` requires an explicit choice for children. No confirmation screen yet. |
+| `bot.lifecycle.remove` | editable | yes | yes | yes | Team requires a clean draft, an explicit decision about reports and a separate confirmation. The handler checks the reviewed crew again. |
 | `bot.lifecycle.export` | missing | no | no | no | Server `ExportBot` remains. No React control. |
-| `model.connection_and_model` | editable | partial | yes | yes | Connection list, per-connection `catalog`, manual id. No space-wide picker, favorites, or SpaceDefaultMark. |
+| `model.connection_and_model` | editable | partial | yes | yes | Crew can copy the current space default and shows when both connection and model match. Future changes do not follow automatically. No favorites or space-wide picker. |
 | `model.temperature` | editable | yes | yes | yes | Response limits; decimal comma and `0` accepted in `crewTree.modelLimits`. |
-| `model.max_output_tokens` | editable | partial | yes | yes | Field validates `1..1,000,000`. No known-model max hint. |
-| `model.reasoning_effort` | preserved | no | yes | no | No bot-editor control. Unchanged `modelSettings` is sent as `null`. A temperature/token edit copies saved `reasoningEffort`. |
-| `model.web_search` | preserved | no | yes | no | Same preservation path as reasoning effort. Per-thread override is a different inventory row. |
-| `model.structured_output` | preserved | no | yes | no | Same preservation path. |
-| `model.screen_reader` | preserved | no | yes | no | Lives on `sandboxSettings`. Unchanged sandbox settings stay `null` on save. |
+| `model.max_output_tokens` | editable | yes | yes | yes | Response limits checks the catalog ceiling as well as the global range and offers a clear-to-default field. |
+| `model.reasoning_effort` | editable | yes | yes | yes | ModelEditor lists the selected model’s effort levels and lets the model decide when cleared. |
+| `model.web_search` | editable | yes | yes | yes | ModelEditor offers Off, When needed and Always on supporting models. |
+| `model.structured_output` | editable | yes | yes | yes | ModelEditor exposes this switch only when supported. Switching models discloses resets. |
+| `model.screen_reader` | editable | yes | yes | yes | The desktop and space policy gate a vision reader across connections. Returning to the bot model clears the override. |
 | `model.fallbacks_and_chain` | preserved | no | yes | no | TypeScript merge keeps `fallbacks` and `useSpaceFallbacks`. Native `BotDraft` still omits them. |
 | `look.picture_upload` | editable | partial | yes | yes | Requires a host file picker and binary transfer. Apple and Android supply these ports. Android device verification remains pending. The server crops the image. |
 | `look.picture_generate` | missing | no | no | no | Server look options/generate remain. No React control. |
 | `look.avatar_emoji` | editable | yes | yes | yes | Look symbol presets and custom input. Hidden when `sheetFileId` or `liveFace` is set. |
 | `look.retired_sprite_animation` | preserved | partial | yes | no | Look editor stays closed when `sheetFileId` is set. Save copies the stored sheet. Create/start/accept remain `410 Gone`. |
-| `look.live_avatar_simli` | preserved | partial | yes | no | Avatar section reports whether a live face is configured. No Simli id or face list. Save sends `simliFaceId: null` unless edited. |
-| `look.live_avatar_talking_avatar` | preserved | partial | yes | no | Same read-only live-face notice. No Talking Avatar id field. |
-| `voice.speak` | preserved | partial | yes | no | Voice section opens space defaults only. Bot `voice` is sent as `null` unless edited. |
-| `voice.live` | preserved | partial | yes | no | Same as speak. |
+| `look.live_avatar_simli` | editable | yes | yes | yes | Live avatar lists connected faces and accepts an ID. Voice only clears the live identity. The still look remains visible. |
+| `look.live_avatar_talking_avatar` | editable | yes | yes | yes | A connected service exposes the avatar ID. Changing providers clears the other ID and checks for concurrent edits. |
+| `voice.speak` | editable | partial | yes | yes | Read aloud has its own speech model, listed voices, custom ID where supported and reset. No audio sample. |
+| `voice.live` | editable | partial | yes | yes | Live calls has independent voice choices and reset. The fixture checks that the read-aloud override survives. No live sample. |
 | `tools.approval_level` | editable | partial | yes | yes | Approvals section filters by server floor and space lock. Ancestor ceiling is still absent from `GET /definition`. |
-| `tools.single_grant` | editable | partial | yes | yes | Tools list and `grant`. Ceiling text is shown. Off/Ask/Allow stay tappable; `refuseGrant` rejects a ceiling or `alwaysAsks` breach on save. No grouping. |
+| `tools.single_grant` | editable | partial | yes | yes | Tools disables choices above the parent ceiling and Allow on always-ask tools. No grouping. |
 | `tools.bulk_group_grants` | missing | no | no | no | Server `SetBotToolGrants` remains. No React control. |
-| `tools.definition_review_confirm` | missing | partial | yes | no | `toolChange` and `acceptToolChange` are registered. Tools and Connections still lack a comparison and acceptance control. |
-| `rules.bot_rules_crud` | missing | no | yes | no | Server rule routes remain. No Rules section. |
+| `tools.definition_review_confirm` | editable | partial | yes | yes | Tool permissions compares the accepted and current schemas. A second action confirms the exact hash for all bots. The grant stays unchanged. |
+| `rules.bot_rules_crud` | missing | partial | yes | no | Rules lists inherited and local checks and can enable or disable local rules. Create, edit and remove are absent. |
 | `rules.sentence_and_trial` | missing | no | yes | no | Server sentence/trial routes remain. |
-| `rules.space_rule_bot_toggle` | missing | no | yes | no | Server `SetSpaceRuleForBot` remains. |
+| `rules.space_rule_bot_toggle` | editable | yes | yes | yes | Rules shows locked and inherited checks. A confirmed opt-out or opt-in for an enabled, unlocked space rule checks the latest version. |
 | `rules.suggest_rules` | editable | yes | yes | yes | Memory and initiative switch. Native still hides this toggle. |
 | `memory.enabled` | editable | partial | yes | yes | Personal memory switch. No SpaceDefaultMark. Locks load fail-open from `/bot-defaults`. |
 | `memory.initiative_allowed` | editable | yes | yes | yes | Allow initiative switch. |
@@ -87,16 +80,16 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `memory.compaction_threshold` | preserved | no | yes | no | Same memory merge. |
 | `memory.keep_recent_messages` | preserved | no | yes | no | Same memory merge. |
 | `memory.note_character_limits` | preserved | no | yes | no | Same memory merge. |
-| `routines.crud_and_run_once` | missing | no | yes | no | Server schedule routes remain, including member `404` via `hideFromOtherMembers`. |
+| `routines.crud_and_run_once` | missing | partial | yes | no | Routines lists work and confirms pause or resume for time schedules. Calls can be disabled. No create, edit, delete or run-once control. |
 | `routines.call_secret_and_options` | missing | no | yes | no | Server call-secret routes remain. |
 | `routines.call_advanced_api_only` | missing | no | no | no | Server call-auth/filter/delivery routes remain. |
 | `sandbox.policy_and_sharing` | preserved | partial | yes | no | Team prints `sandboxPolicy`. Sharing is not shown. Policy is sent as `null` unless edited. |
 | `sandbox.network_and_hosts` | preserved | no | yes | no | Unchanged `sandboxSettings` stay `null`. |
 | `sandbox.idle_timeout_minutes` | preserved | no | yes | no | Same sandbox merge. |
 | `sandbox.desktop` | preserved | no | yes | no | Same sandbox merge. |
-| `sandbox.staged_tool_grants` | missing | no | yes | no | No staged sandbox/screen grant UI. |
+| `sandbox.staged_tool_grants` | editable | yes | yes | yes | Team stages individual sandbox and desktop tools within the ceiling. The definition saves first. Recovery retries remaining grants only. |
 | `sandbox.size_cpu_memory` | preserved | no | yes | no | Merge keeps `size`, `cpu`, `memoryMb`. |
-| `sandbox.status_and_git_links` | missing | no | yes | no | No sandbox status or Git summary on the editor. |
+| `sandbox.status_and_git_links` | missing | partial | yes | no | Team reads status and a Git access summary with the sandbox options. No continuously updated status or links. |
 | `team.build_limits` | preserved | no | yes | no | `buildLimits` sent as `null` unless edited. |
 | `limits.run_limits` | preserved | no | yes | no | `runLimits` sent as `null` unless edited. |
 | `limits.max_judged_checks` | preserved | no | yes | no | Copied when `runLimits` is sent. |
@@ -120,40 +113,26 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.connector_bot_access` | missing | no | no | no | No computer allowed-bots screen. |
 | `secondary.project_bot_scope` | pilot_only | yes | no | no | ProjectView assigns bots through `getProject` / `editProject` / `projects`. None are registered. |
 
-## 4. Biggest daily-use gaps
+## 4. Remaining jobs
 
-These are the gaps that block ordinary admin and member work on a live TypeScript host, ordered by how often the shipped editor is used:
+- Rule authoring, sentence drafts and trials remain outside this slice. Routines still need authoring, removal, run once and call setup.
+- Tool groups and bulk grants remain open. Definition review starts in Tool permissions. Connections has no comparison view.
+- The model default action copies the current choice. Fallback-chain editing, space defaults administration and first-bot onboarding remain open.
+- Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
+- Sandbox policy, sharing, network, size, console, compaction and run or build limits still lack editors.
+- Thread model override and project bot scope still depend on pilot actions.
 
-1. **Remove a bot.** The crew list can create, pause, move, and duplicate. It cannot delete. A mistaken bot stays until another client removes it.
-2. **Accept a changed MCP tool.** Tools and Connections mark Needs review. Nobody can confirm the new definition, so those tools stay gated.
-3. **Rules.** There is no bot-rule list, sentence draft, trial, or space-rule opt-out. Suggest-rules can be turned off, but the rules themselves cannot be managed.
-4. **Routines.** Time and call routines have transport coverage including member `404` tests. Editor controls are missing.
-5. **Live-host holes on screens that already exist.** Per-thread model override and project bot scope still call unregistered actions. On Apple/Android live transport those screens fail closed even though the UI is present.
-6. **Model capability settings.** Reasoning effort, web search, structured output, and screen reader cannot be set on the bot. Thread override covers effort and search only on the pilot gateway.
-7. **Sandbox, voice overrides, compaction, and run/build limits.** Values survive a TypeScript save, but an admin cannot change them here.
-8. **Space Bot Defaults and first-run MeetBot.** New bots do not inherit the defaults screen, and an empty space has no guided first bot.
+## 5. Evidence from the sample
 
-Secondary paths that members use every day — thread model and project bot scope — are present as screens and still pilot-only on the live transport.
+[The browser interaction check](tests/fixtures/check-editor.mjs) enters Crew through Edit Scout. It covers failed load and save recovery, search, keyboard and touch, focus through resizing, return to profile, discard and a single save across sections. It reopens voice, video face, reasoning effort, web search, structured output and vision reader choices. It also exercises a model ceiling, independent voice reset, locked rules, routine status, space-wide tool review, pending grant recovery and keeping reports when removing a sample bot.
 
-## 5. Sequencing
+The local Chromium review used 360 and 1280 px in Daybreak light, Daybreak dark and Night Yard dark. The narrow view kept Save and Back above the scrolling controls. The wider view retained the illustrated index. Long model IDs stayed in the input. Missing providers, loading and failed saves used the same layouts.
 
-Keep the inventory slices, and put live-host holes on already-drawn screens first so daily work does not depend on `pilotRequest`.
+On iPhone Duo the offline simulator host opened the split editor. A touch round trip saved River for calls, Sky for video and High for reasoning. A second run used search to stage Ask first after choosing Dawn for read aloud. The sample failed the grant after the definition save. Retry returned to Crew and the reopened profile retained Dawn. These runs covered a subset of the register.
 
-1. **Close live-host holes on existing screens.** Map `models` / `choose`, and project read/write. Until then, treat those two `pilot_only` rows as unreachable on Apple/Android live entries.
-2. **Finish S1 safety.** Add guarded remove (`beneath=remove|keep`), inline space-instruction preview, empty-instruction create, tool reload after move, and MeetBot. Keep the TypeScript lossless round-trip; do not copy the native fallback wipe.
-3. **Finish S3 grants.** Disable grant buttons above the ceiling, group tools, add bulk `PUT /tools`, and add definition review with hash confirm.
-4. **S8 rules, then S9 routines and remaining secondary screens.** These are high-frequency admin jobs and still missing screens.
-5. **S2 capability fields, S5 memory/limits, S6 bot voice, S4 look generation and live avatars, S7 sandbox.** Preservation already protects stored values; editing can follow after the daily-use holes close.
+## 6. Verification limits
 
-Do not treat this document as editor-slice completion. `#1841` still owns the inventory; `#1845` still owns the editor design.
-
-## 6. What was not checked
-
-- No device, simulator, emulator, or browser run.
-- No live server call from this audit.
-- No native Uno editor session.
-- Production `index.js` still uses `pilotRequest`; this audit did not exercise that gateway.
-- Inventory `pilotCoverage` was not rewritten.
+The fixture holds its data in memory. The TypeScript tests exercise handler paths with offline responses, including stale edits, refusal and partial success. No physical device, Android emulator, legacy native editor, production pilot gateway, live provider or real server was exercised. The inventory’s historical pilot coverage is unchanged.
 
 ## 7. Machine-readable register
 
@@ -162,20 +141,20 @@ The coverage check reads this block. Status totals must stay equal to section 1.
 ```json bot-editor-react-audit
 {
   "date": "2026-12-18",
-  "issue": 1841,
-  "auditedCommit": "5af61062",
+  "issue": 1845,
+  "auditedCommit": "eaab3cf6",
   "inventoryBaseline": "2d9283c7",
-  "deviceVerification": false,
+  "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 23,
-    "preserved": 23,
+    "editable": 35,
+    "preserved": 15,
     "pilot_only": 2,
-    "missing": 26,
+    "missing": 22,
     "serverPresent": 74,
-    "screenPresent": 35,
+    "screenPresent": 45,
     "tsComplete": 56,
-    "liveReachable": 23
+    "liveReachable": 35
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -188,31 +167,31 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"bot.lifecycle.status","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["pauseBot","resumeBot"]},
     {"id":"bot.lifecycle.parent","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["moveBot"]},
     {"id":"bot.lifecycle.duplicate","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["duplicateBot"]},
-    {"id":"bot.lifecycle.remove","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["removeBot"]},
+    {"id":"bot.lifecycle.remove","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["removeBot"]},
     {"id":"bot.lifecycle.export","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"model.connection_and_model","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["connections","catalog","updateBot","makeBot"]},
+    {"id":"model.connection_and_model","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["connections","catalog","modelOptions","updateBot","makeBot"]},
     {"id":"model.temperature","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
-    {"id":"model.max_output_tokens","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
-    {"id":"model.reasoning_effort","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"model.web_search","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"model.structured_output","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"model.screen_reader","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
+    {"id":"model.max_output_tokens","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
+    {"id":"model.reasoning_effort","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
+    {"id":"model.web_search","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
+    {"id":"model.structured_output","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
+    {"id":"model.screen_reader","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
     {"id":"model.fallbacks_and_chain","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"look.picture_upload","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["choosePortrait","updateBot"]},
     {"id":"look.picture_generate","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"look.avatar_emoji","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"look.retired_sprite_animation","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"look.live_avatar_simli","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"look.live_avatar_talking_avatar","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"voice.speak","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"voice.live","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
+    {"id":"look.live_avatar_simli","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","botAvatar","listSimliFaces","updateBot"]},
+    {"id":"look.live_avatar_talking_avatar","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","botAvatar","updateBot"]},
+    {"id":"voice.speak","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","voiceOptions","listVoices","updateBot"]},
+    {"id":"voice.live","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","voiceOptions","listVoices","updateBot"]},
     {"id":"tools.approval_level","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","approvals","updateBot"]},
     {"id":"tools.single_grant","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["tools","grant"]},
     {"id":"tools.bulk_group_grants","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"tools.definition_review_confirm","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["tools","toolChange","acceptToolChange"]},
-    {"id":"rules.bot_rules_crud","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["rules","createRule","updateRule","enableRule","removeRule"]},
+    {"id":"tools.definition_review_confirm","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["tools","toolChange","acceptToolChange"]},
+    {"id":"rules.bot_rules_crud","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["rules","createRule","updateRule","enableRule","removeRule"]},
     {"id":"rules.sentence_and_trial","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["ruleOptions","readRuleSentence","tryRules"]},
-    {"id":"rules.space_rule_bot_toggle","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["setSpaceRuleForBot"]},
+    {"id":"rules.space_rule_bot_toggle","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["rules","setSpaceRuleForBot"]},
     {"id":"rules.suggest_rules","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.enabled","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.initiative_allowed","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
@@ -220,16 +199,16 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"memory.compaction_threshold","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"memory.keep_recent_messages","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"memory.note_character_limits","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"routines.crud_and_run_once","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine"]},
+    {"id":"routines.crud_and_run_once","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine"]},
     {"id":"routines.call_secret_and_options","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["routineOptions","replaceRoutineSecret"]},
     {"id":"routines.call_advanced_api_only","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"sandbox.policy_and_sharing","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition"]},
     {"id":"sandbox.network_and_hosts","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"sandbox.idle_timeout_minutes","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"sandbox.desktop","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"sandbox.staged_tool_grants","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["sandbox","saveSandbox","retrySandboxGrants"]},
+    {"id":"sandbox.staged_tool_grants","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["sandbox","saveSandbox","retrySandboxGrants"]},
     {"id":"sandbox.size_cpu_memory","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"sandbox.status_and_git_links","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["sandbox"]},
+    {"id":"sandbox.status_and_git_links","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["sandbox"]},
     {"id":"team.build_limits","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"limits.run_limits","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"limits.max_judged_checks","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},

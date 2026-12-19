@@ -32,12 +32,18 @@ test('inventory still has 74 unique ids and the original baseline commit', () =>
 test('audit covers every inventory id once and totals match the counted statuses', () => {
     const audit = loadAudit()
     assert.equal(audit.date, '2026-12-18')
-    assert.equal(audit.issue, 1841)
-    assert.equal(audit.auditedCommit, '5af61062')
+    assert.equal(audit.issue, 1845)
+    assert.equal(audit.auditedCommit, 'eaab3cf6')
     assert.equal(audit.inventoryBaseline, '2d9283c7')
-    assert.equal(audit.deviceVerification, false)
-    assert.match(auditDoc, /Device and browser verification: not done/)
-    assert.doesNotMatch(auditDoc, /device verified|verified on (a |the )?(device|simulator|emulator)/i)
+    assert.equal(audit.deviceVerification, true)
+    assert.match(auditDoc, /offline Crew sample in Chromium and on the iPhone Duo simulator/)
+    assert.match(auditDoc, /no live account, server or external provider/)
+    assert.match(auditDoc, /360 and 1280 px in Daybreak light, Daybreak dark and Night Yard dark/)
+    for (const id of ['model.reasoning_effort', 'model.web_search', 'model.structured_output', 'model.screen_reader',
+        'look.live_avatar_simli', 'look.live_avatar_talking_avatar', 'voice.speak', 'voice.live', 'bot.lifecycle.remove',
+        'sandbox.staged_tool_grants', 'tools.definition_review_confirm', 'rules.space_rule_bot_toggle']) {
+        assert.equal(audit.entries.find(entry => entry.id === id)?.status, 'editable', id)
+    }
 
     const inventoryIds = inventory.entries.map((entry) => entry.id)
     const auditIds = audit.entries.map((entry) => entry.id)
@@ -103,10 +109,10 @@ test('audit covers every inventory id once and totals match the counted statuses
         counted.editable + counted.preserved + counted.pilot_only + counted.missing,
         74,
     )
-    assert.match(auditDoc, /\| `editable` \| 23 \|/)
-    assert.match(auditDoc, /\| `preserved` \| 23 \|/)
+    assert.match(auditDoc, /\| `editable` \| 35 \|/)
+    assert.match(auditDoc, /\| `preserved` \| 15 \|/)
     assert.match(auditDoc, /\| `pilot_only` \| 2 \|/)
-    assert.match(auditDoc, /\| `missing` \| 26 \|/)
+    assert.match(auditDoc, /\| `missing` \| 22 \|/)
     assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*74\*\* \|/)
 })
 
