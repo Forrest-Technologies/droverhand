@@ -18,6 +18,7 @@
     "typecheck": "tsc --noEmit",
     "bundle": "node bundle.cjs",
     "integration": "node integration/run.mjs",
+    "duo": "node integration/duo-host.mjs",
     "bundle:apple": "node bundle.cjs ios --entry index.apple.js --apple-host --out dist/apple.jsbundle",
     "check": "npm run typecheck && npm test && npm run bundle -- ios && npm run bundle -- android && npm run bundle:apple"
   }
