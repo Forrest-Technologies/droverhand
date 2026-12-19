@@ -3,3 +3,7 @@ build/
 sdk
 *.jsbundle
 .DS_Store
+push.production.properties
+*.mobileprovision
+*.p8
+*.p12

@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from apple_push_config import inspect_packaged_push, load_push_config, packaged_entitlements_path
 from apple_release import (
     DISPLAY_NAME,
     EXECUTABLE,
@@ -53,8 +54,6 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool) 
             fail(f"Missing or changed usage description: {key}")
     if "NSCameraUsageDescription" in info:
         fail("This host does not use the camera; do not add a camera usage key")
-    if info.get("DroverExpoProjectId"):
-        fail("The staging candidate leaves Expo push unconfigured")
     platforms = info.get("CFBundleSupportedPlatforms") or []
     if platforms != ["iPhoneOS"]:
         fail(f"Production staging app must target iPhoneOS, found {platforms}")
@@ -109,13 +108,9 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool) 
         fail("Production staging payload must stay unsigned")
     if "TeamIdentifier=" in detail and "TeamIdentifier=not set" not in detail:
         fail("Production staging payload must not carry a team identifier")
-    entitlements = Path(__file__).resolve().parents[1] / "Release.entitlements"
-    planned = load_plist(entitlements)
-    groups = planned.get("keychain-access-groups")
-    if groups != ["$(AppIdentifierPrefix)ai.droverhand.client"]:
-        fail("Release.entitlements must name the production Keychain group for later signing")
-    if "aps-environment" in planned:
-        fail("The unsigned candidate must not claim a push environment")
+    config = load_push_config()
+    planned = load_plist(packaged_entitlements_path(app))
+    inspect_packaged_push(info, planned, config)
     return {
         "identity": identity,
         "version": version,

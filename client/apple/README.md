@@ -71,7 +71,7 @@ python3 tools/preflight-distribution.py --app build/testflight/DroverHand.app --
 
 Or `./tools/check-testflight.sh` to run the packaging tests, the upgrade-session check, the staging build, and the fail-closed preflight.
 
-The staging app is `client/apple/build/testflight/DroverHand.app`. Version and build are required inputs. The payload includes the brand-kit icon, privacy manifest, usage descriptions, embedded React and Hermes frameworks, and `THIRD-PARTY-NOTICES.txt`. Distribution preflight is expected to fail while [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) reviews and the signing, profile, and Keychain entitlement gates remain. See [RELEASE.md](RELEASE.md).
+The staging app is `client/apple/build/testflight/DroverHand.app`. Version and build are required inputs. The payload includes the brand-kit icon, privacy manifest, usage descriptions, embedded React and Hermes frameworks, and `THIRD-PARTY-NOTICES.txt`. Default packaging leaves `DroverExpoProjectId` and production `aps-environment` unset. Opt in with the Expo project UUID and `DROVER_APPLE_APS_ENVIRONMENT=production` as described in [RELEASE.md](RELEASE.md). A partial or mismatched set fails closed. Distribution preflight is expected to fail while [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) reviews and the signing, profile, and Keychain entitlement gates remain.
 
 ## Remaining work
 

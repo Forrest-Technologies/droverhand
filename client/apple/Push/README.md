@@ -45,6 +45,8 @@ The Expo project id is a UUID, not a secret. This development host leaves it uns
 
 A later signed published build sets `DroverExpoProjectId` to that build's Expo project UUID. Do not commit a live UUID into this development host. Do not put an Apple key, Expo access token, or other credential in the plist.
 
+The unsigned TestFlight packager keeps the same default. Production UUID and profile entitlements are opt-in through `DROVER_APPLE_EXPO_PROJECT_ID` and `DROVER_APPLE_APS_ENVIRONMENT=production`, or the gitignored `client/apple/push.production.properties` file. Supply both, or neither. When a provisioning profile path is set, packaging checks that the profile names `ai.droverhand.client`, `aps-environment=production`, and a Keychain group that covers that identity. Exact commands are in [../RELEASE.md](../RELEASE.md).
+
 ## Account setup a signed build still needs
 
 These steps need the publisher's accounts. This change does not perform them.

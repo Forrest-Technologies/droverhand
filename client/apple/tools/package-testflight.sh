@@ -16,6 +16,7 @@ if [[ -z $version || -z $build ]]; then
 fi
 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from apple_release import require_version; require_version(sys.argv[2], sys.argv[3])' \
   "$apple_root/tools" "$version" "$build"
+python3 "$apple_root/tools/apple_push_config.py"
 
 sdk=$(drover_apple_sdk)
 drover_require_sdk "$sdk"
@@ -121,6 +122,9 @@ python3 "$apple_root/tools/package-notices.py" \
   --version "$version" --build "$build" \
   --js-packages "$out/js-packages.json" \
   --app "$app"
+python3 "$apple_root/tools/apple_push_config.py" --apply \
+  --info-plist "$app/Info.plist" \
+  --entitlements-out "$out/Release.entitlements"
 
 # Keep the staging payload small: drop object files and the unpacked icon catalog.
 rm -rf "$obj" "$out/icons" "$apple_root/build/main.js"
