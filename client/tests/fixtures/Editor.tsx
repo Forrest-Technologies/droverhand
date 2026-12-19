@@ -1,3 +1,4 @@
+import { groupSample, type GroupSample } from './groupSample'
 import { automationSample, type Scenario } from './automationSample'
 import { sandboxEditsFromAction } from '../../src/botSandbox'
 import { SandboxGrantError } from '../../src/botSandboxHandlers'
@@ -103,8 +104,10 @@ export default function Editor({
     sandboxMode,
     fallbackMode,
     limitMode,
+    groupMode,
     ...scenario
 }: Scenario & {
+    groupMode?: GroupSample
     failLoad?: boolean
     failSave?: boolean
     loading?: boolean
@@ -139,6 +142,7 @@ export default function Editor({
     const loadError = useRef(failLoad),
         saveError = useRef(failSave)
     const [granted, grant] = useState(false)
+    const [groupRequest] = useState(() => groupMode && groupSample(groupMode))
     const samples = useRef(new Map<string, ReturnType<typeof automationSample>>())
     const activeBot = useRef('')
     const [review, needsReview] = useState(true)
@@ -303,7 +307,9 @@ export default function Editor({
                     throw new Error('Expected one remaining grant.')
                 grant(true)
                 return {} as T
+            case 'grantGroup':
             case 'tools':
+                if (groupRequest) return await groupRequest(action, args) as T
                 return [tool] as T
             case 'toolChange':
                 return {

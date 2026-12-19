@@ -33,6 +33,7 @@ export type CrewTool = {
     ceiling: string
     ceilingBotName?: string
     source: string
+    groupId?: string
     connectionName?: string
     sensitivity: string
     state: string
@@ -85,6 +86,11 @@ export function readBotTool(value: unknown): CrewTool {
         state: text(record, 'state'),
         needsReview: record.needsReview === true,
         alwaysAsks: record.alwaysAsks === true,
+    }
+    if (tool.source === 'builtin' && !record.connectionId) {
+        tool.groupId = tool.name.startsWith('local.') ? 'local' : 'builtin'
+    } else if (tool.source === 'connection' && record.connectionId) {
+        tool.groupId = optionalId(record.connectionId) ?? undefined
     }
     if (typeof record.ceilingBotName === 'string' && record.ceilingBotName) tool.ceilingBotName = record.ceilingBotName
     if (typeof record.connectionName === 'string' && record.connectionName) tool.connectionName = record.connectionName

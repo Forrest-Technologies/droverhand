@@ -7,6 +7,15 @@ import { useTheme } from './theme'
 
 import { grantProblem, type CrewTool as Tool } from './botToolGrants'
 import Review from './ToolReview'
+import GroupAccess from './GroupAccess'
+import { toolGroups, type ToolGroup } from './toolGroups'
+
+function limit(tool: Tool) {
+    if (tool.ceiling !== 'allow')
+        return 'Limit' + (tool.ceilingBotName ? ' from ' + tool.ceilingBotName : '') + ' — ' + tool.ceiling
+    if (tool.alwaysAsks) return 'Always asks for approval'
+    return tool.name
+}
 
 export default function Tools({
     bot,
@@ -20,6 +29,7 @@ export default function Tools({
     backTitle?: string
 }) {
     const c = useTheme()
+    const [groupId, openGroup] = useState('')
     const [review, showReview] = useState(false)
     const [items, setItems] = useState<Tool[]>([]),
         [selected, select] = useState<Tool>(),
@@ -32,6 +42,8 @@ export default function Tools({
         let active = true
         setError('')
         setBusy(true)
+        setItems([])
+        setFilter('')
         request<Tool[]>('tools', { bot: bot.id })
             .then((rows) => {
                 if (active) setItems(rows)
@@ -46,14 +58,17 @@ export default function Tools({
             active = false
         }
     }, [bot.id, retry])
+    const groups = toolGroups(items)
+    const group = groups.find((entry) => entry.id === groupId)
     function goBack() {
-        if (busy && selected) return
+        if (busy && (selected || group)) return
         setError('')
         if (review) showReview(false)
         else if (selected) select(undefined)
+        else if (group) openGroup('')
         else back()
     }
-    useBackAction(!!selected, goBack)
+    useBackAction(!!selected || !!group, goBack)
     async function save() {
         if (!selected || busy || grant === selected.grant) return
         setBusy(true)
@@ -68,21 +83,36 @@ export default function Tools({
             setBusy(false)
         }
     }
-    const filtered = items.filter((t) =>
-        [t.name, t.title, t.connectionName].join(' ').toLowerCase().includes(filter.trim().toLowerCase()),
-    )
+    const query = filter.trim().toLowerCase()
+    const rows: (Tool | ToolGroup)[] = group
+        ? group.tools
+        : query
+          ? items.filter((t) => [t.name, t.title, t.connectionName].join(' ').toLowerCase().includes(query))
+          : groups.map((entry) => (entry.tools.length === 1 ? entry.tools[0] : entry))
+    function apply(saved: Tool[]) {
+        const changed = new Map(saved.map((row) => [row.toolId, row]))
+        setItems((rows) => rows.map((row) => changed.get(row.toolId) ?? row))
+    }
     return (
         <View style={[s.page, s.fill]}>
             <View style={s.row}>
                 <Button
-                    title={review ? 'Back to tool' : selected ? 'Back to tools' : backTitle}
+                    title={
+                        review
+                            ? 'Back to tool'
+                            : selected && group
+                              ? 'Back to group'
+                              : selected || group
+                                ? 'Back to tools'
+                                : backTitle
+                    }
                     icon="‹"
-                    disabled={busy && !!selected}
+                    disabled={busy && !!(selected || group)}
                     press={goBack}
                 />
                 <View style={s.fill}>
                     <T kind="name" one>
-                        {selected?.title || 'Tool grants'}
+                        {selected?.title || group?.name || 'Tool grants'}
                     </T>
                     <T kind="sub" one>
                         {bot.name}
@@ -90,7 +120,8 @@ export default function Tools({
                 </View>
             </View>
             {!!error && <Problem text={error} retry={selected ? undefined : () => refresh((n) => n + 1)} />}
-            {busy && <ActivityIndicator color={c.intent} />}
+            {busy && !selected && !group && <T kind="sub">Loading tools…</T>}
+            {busy && !!selected && <ActivityIndicator color={c.intent} />}
             {selected && review ? (
                 <ScrollView contentContainerStyle={s.group}>
                     <Review
@@ -152,8 +183,8 @@ export default function Tools({
                     {grant !== selected.grant && (
                         <>
                             <T>
-                                Changes take effect immediately for {bot.name}. Access for reporting bots
-                                can also change.
+                                Changes take effect immediately for {bot.name}. Access for reporting bots can
+                                also change.
                             </T>
                             <Button title="Save tool access" primary press={save} disabled={busy} />
                         </>
@@ -161,27 +192,59 @@ export default function Tools({
                 </ScrollView>
             ) : (
                 <>
-                    <Input
-                        label="Find a tool"
-                        value={filter}
-                        onChangeText={setFilter}
-                        clearButtonMode="while-editing"
-                    />
+                    {!group && (
+                        <Input
+                            label="Find a tool"
+                            value={filter}
+                            onChangeText={setFilter}
+                            clearButtonMode="while-editing"
+                        />
+                    )}
+                    {query && groups.some((entry) => entry.tools.length > 1) && (
+                        <T kind="sub">Clear the search to change a whole group.</T>
+                    )}
                     <FlatList
-                        data={filtered}
-                        keyExtractor={(t) => t.toolId}
+                        key={groupId + '/' + retry}
+                        data={rows}
+                        keyExtractor={(t) => ('tools' in t ? t.id : t.toolId)}
                         keyboardShouldPersistTaps="handled"
-                        renderItem={({ item: t }) => (
-                            <Row
-                                title={t.title || t.name}
-                                detail={t.needsReview ? 'Needs review' : t.connectionName || t.description}
-                                tag={t.grant}
-                                press={() => {
-                                    select(t)
-                                    setGrant(t.grant)
-                                }}
-                            />
-                        )}
+                        ListHeaderComponent={
+                            group && (
+                                <GroupAccess
+                                    {...{ bot, group, request, busy, apply }}
+                                    lock={setBusy}
+                                    reload={() => refresh((n) => n + 1)}
+                                />
+                            )
+                        }
+                        renderItem={({ item: t }) =>
+                            'tools' in t ? (
+                                <Row
+                                    title={t.name}
+                                    detail={t.tools.length + ' tools'}
+                                    tag={t.tools.filter((tool) => tool.grant !== 'off').length + ' on'}
+                                    press={() => openGroup(t.id)}
+                                />
+                            ) : (
+                                <Row
+                                    title={t.title || t.name}
+                                    detail={
+                                        t.state === 'missing'
+                                            ? 'Unavailable'
+                                            : t.needsReview
+                                              ? 'Needs review'
+                                              : group
+                                                ? limit(t)
+                                                : t.connectionName || t.description
+                                    }
+                                    tag={t.grant}
+                                    press={() => {
+                                        select(t)
+                                        setGrant(t.grant)
+                                    }}
+                                />
+                            )
+                        }
                         ListEmptyComponent={
                             !error && !busy ? (
                                 <T kind="sub">{filter ? 'No matching tools.' : 'No tools available.'}</T>
