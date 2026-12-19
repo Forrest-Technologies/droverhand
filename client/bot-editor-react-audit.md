@@ -8,10 +8,10 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 52 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 53 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 19 | The full job is absent. A partial screen can expose a subset, such as reading incoming-call policy. |
+| `missing` | 18 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
@@ -21,7 +21,7 @@ The same entries also track the evidence for each layer.
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 58 |
 | All required TypeScript actions registered | 58 |
-| Reachable on a live `createApiTransport` host | 52 |
+| Reachable on a live `createApiTransport` host | 53 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -81,7 +81,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `memory.keep_recent_messages` | editable | yes | yes | yes | Compaction can keep zero recent messages or return to the default. |
 | `memory.note_character_limits` | editable | yes | yes | yes | Memory and initiative shows per-note and per-person character counts when personal memory is on. |
 | `routines.crud_and_run_once` | editable | partial | yes | yes | Create time schedules off, check cron and zone, edit owned prompts and schedules, confirm run once and removal. Existing incoming routines retain their trigger and setup. |
-| `routines.call_secret_and_options` | missing | partial | yes | no | Checks whether incoming calls are allowed when a call routine is selected. No setup or secret rotation. |
+| `routines.call_secret_and_options` | editable | yes | yes | yes | Create off, copy or discard the one-time secret and confirm creator-only replacement. |
 | `routines.call_advanced_api_only` | missing | no | no | no | Server call-auth/filter/delivery routes remain. |
 | `sandbox.policy_and_sharing` | editable | yes | yes | yes | Sandbox shows the space default or limit. Sharing by name excludes the current bot and supports multiple choices. |
 | `sandbox.network_and_hosts` | editable | yes | yes | yes | Provider and space limits narrow the choices. Named hosts are validated and deduplicated. A retired network stays visible for downgrade. |
@@ -115,7 +115,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 
 ## 4. Remaining jobs
 
-- Incoming-call creation, secret rotation, delivery history and advanced call setup remain outside the editor. New routines use a time trigger. Rule removal requires confirmation and has no undo.
+- Delivery history and advanced call setup remain outside the editor. Rule removal requires confirmation and has no undo.
 - Tool groups and bulk grants remain open. Definition review starts in Tool permissions. Connections has no comparison view.
 - The model default action copies the current choice. Editing the shared space fallback list, space defaults administration and first-bot onboarding remain open.
 - Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
@@ -134,6 +134,10 @@ On iPhone Duo the offline simulator host opened the split editor. A touch round 
 The editor helps a person choose what a bot checks or when it works and review the effect before saving. The original Rules list stopped at status changes. Routines displayed raw cron. [The automation interaction check](tests/fixtures/check-automation.mjs) opens Crew with the labeled observatory sample. It checks inherited restrictions, sentence availability, an unsaved trial and replacement trial, failed writes, draft retention on Back and section changes, empty lists, cron refusal, time-zone fallback, non-owner restrictions, schedule creation off, editing, run-once confirmation and removal. The request fixture simulates the responses. No model evaluated a real sample and no run started.
 
 The follow-up Chromium review used touch and keyboard at 360 and 1280 px in Daybreak and Front Office, dark and light. It included long prompts, empty lists, loading and failed saves. The split index stayed beside the desktop form. On the phone, expanding the prompt keeps the full text available without pushing actions below a long prompt by default. Device evidence above applies only to the earlier review.
+
+### Incoming calls
+
+At `6bd72f063` the editor offered only time schedules for new routines. [The incoming-call check](tests/fixtures/check-incoming.mjs) uses the labeled offline Crew sample and a simulated clipboard. It checks disabled, loading and failed options, draft discard and recovery, creation off, copy failure, Escape, closing after copy, creator-only replacement, signed calls and a missing reveal. [Draft tests](tests/bot-routine-draft.test.mjs) check that list rows omit the secret. One Chromium worker ran keyboard and touch checks at 360 and 1280 px in Daybreak and Night Yard, light and dark. Night Yard used the archived palette. No live calls, real secrets or device checks were involved.
 
 ### Sandbox follow-up
 
@@ -172,14 +176,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 52,
+    "editable": 53,
     "preserved": 3,
     "pilot_only": 0,
-    "missing": 19,
+    "missing": 18,
     "serverPresent": 74,
     "screenPresent": 58,
     "tsComplete": 58,
-    "liveReachable": 52
+    "liveReachable": 53
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -225,7 +229,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"memory.keep_recent_messages","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.note_character_limits","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"routines.crud_and_run_once","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine","checkRoutine","timeZones","myRoutines","routineOptions"]},
-    {"id":"routines.call_secret_and_options","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["routineOptions","replaceRoutineSecret"]},
+    {"id":"routines.call_secret_and_options","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["routineOptions","myRoutines","createRoutine","replaceRoutineSecret"]},
     {"id":"routines.call_advanced_api_only","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"sandbox.policy_and_sharing","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","sandbox","saveSandbox"]},
     {"id":"sandbox.network_and_hosts","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","sandbox","saveSandbox"]},

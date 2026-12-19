@@ -440,6 +440,8 @@ export default function Editor({
                     <Crew
                         beforeLeave={guard}
                         space="Sample observatory"
+                        role="admin"
+                        origin="https://observatory.example"
                         manage
                         bots={bots}
                         request={request}

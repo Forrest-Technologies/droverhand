@@ -22,7 +22,7 @@ The first review found the profile easy to recognize but the Voice and Live avat
 | S6 | Voice expands one slot at a time. Each slot offers the space default, connected models and named or supported custom voices. | Add real audio samples when playback is available. Keep dictation in space settings. |
 | S7 | Sandbox shows policy, sharing, network, idle timeout, desktop, available status and Git access. New tool grants are staged until Save. | Preserve custom sizing until size controls ship. Add console access. |
 | S8 | Rules shows inherited checks, local status and allowed space opt-outs. Suggest rules stays under Memory and initiative. | Add rule creation, editing, removal and trial. |
-| S9 | Routines reviews schedules and supports turning time schedules off or on. Incoming calls can be disabled. | Add authoring, run once, call setup and bot export. Keep import in Crew. |
+| S9 | Routines reviews schedules and incoming calls, starts new routines off and guards one-time secrets. | Add advanced call settings, delivery history and bot export. Keep import in Crew. |
 
 ## Memory and limits
 

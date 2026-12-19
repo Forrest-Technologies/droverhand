@@ -1,19 +1,32 @@
 import React, { useEffect, useState } from 'react'
 import { View } from 'react-native'
-import type { BotRoutine, RoutineCheck, TimeZoneChoice } from './botRoutines'
+import type { BotRoutine, RoutineCheck, RoutineOptions, TimeZoneChoice } from './botRoutines'
 import type { Request } from './client'
 import { useOptions } from './EditorChoices'
 import { actions, type EditorProps, Field, options, Pick, useDraftExit } from './AutomationControls'
 import {
     cronFor,
     days,
-    deviceZone,
     frequencies,
     localTime,
     readSchedule,
     replies,
     scheduleWords,
 } from './routineSchedule'
+import {
+    calledHint,
+    callsOff,
+    changeDraft,
+    draftDirty,
+    draftProblem,
+    maxPromptLength,
+    saveArgs,
+    startCreate,
+    startEdit,
+    starts,
+    startsLabel,
+    type RoutineActor,
+} from './routineDraft'
 import { Button, Problem, T, s } from './ui'
 
 function useScheduleCheck(
@@ -90,23 +103,31 @@ function zoneLabel({ id, offsetMinutes }: TimeZoneChoice) {
     )
 }
 
-export default function RoutineEditor(props: EditorProps & { item?: BotRoutine }) {
-    const { item, review, request, bot } = props
-    const call = item?.trigger === 'call'
+export default function RoutineEditor(
+    props: EditorProps & {
+        item?: BotRoutine
+        actor: RoutineActor
+        settings: ReturnType<typeof useOptions<RoutineOptions>>
+        reveal: (saved: BotRoutine) => string
+    },
+) {
+    const { item, review, request, bot, actor, settings } = props
+    const [draft, update] = useState(() => (item ? startEdit(item, actor) : startCreate(actor)))
+    const { prompt, threadMode: reply, trigger } = draft.fields
+    const call = trigger === 'call'
     const zones = useOptions<TimeZoneChoice[]>(request, 'timeZones', call ? null : {})
     const [schedule, set] = useState(() => readSchedule(item?.cron))
-    const [initialZone] = useState(() => item?.timeZone ?? deviceZone())
-    const [zone, changeZone] = useState(initialZone)
-    const [prompt, write] = useState(item?.prompt ?? '')
-    const [reply, chooseReply] = useState(item?.threadMode ?? 'same_thread')
+    const [zone, changeZone] = useState(draft.fields.timeZone)
     const cron = cronFor(schedule)
     const timeZone = zone.trim()
-    const check = useScheduleCheck(request, bot, item, cron, timeZone)
+    const check = useScheduleCheck(request, bot, item, call ? '' : cron, timeZone)
+    const current = call ? draft : changeDraft(draft, { cron, timeZone })
     const changed =
-        prompt !== (item?.prompt ?? '') ||
-        reply !== (item?.threadMode ?? 'same_thread') ||
+        draftDirty(draft) ||
         (!call &&
-            (zone !== initialZone || JSON.stringify(schedule) !== JSON.stringify(readSchedule(item?.cron))))
+            (zone !== draft.baseline.timeZone ||
+                JSON.stringify(schedule) !== JSON.stringify(readSchedule(item?.cron))))
+    const problem = draftProblem(current, settings.data)
     const exit = useDraftExit(props, changed)
     const { frequency } = schedule
     const when = call ? 'Incoming call' : scheduleWords(cron, timeZone)
@@ -124,15 +145,12 @@ export default function RoutineEditor(props: EditorProps & { item?: BotRoutine }
             ].join('\n\n'),
             action: item ? 'Save routine' : 'Create routine',
             save: async () => {
-                const { id } = await request<BotRoutine>(item ? 'updateRoutine' : 'createRoutine', {
-                    bot,
-                    prompt,
-                    threadMode: reply,
-                    enabled,
-                    ...(item && { routine: item.id, reviewed: item }),
-                    ...(call ? { trigger: 'call' } : { trigger: 'time', cron, timeZone }),
-                })
-                props.select(id)
+                const saved = await request<BotRoutine>(
+                    item ? 'updateRoutine' : 'createRoutine',
+                    saveArgs(current, bot, settings.data),
+                )
+                props.select(saved.id)
+                if (call && !item) return props.reveal(saved)
                 return item ? 'Routine saved.' : 'Routine created. It’s off until you turn it on.'
             },
         })
@@ -148,11 +166,34 @@ export default function RoutineEditor(props: EditorProps & { item?: BotRoutine }
                 multiline
                 numberOfLines={3}
                 value={prompt}
-                maxLength={8000}
-                onChangeText={write}
+                maxLength={maxPromptLength}
+                onChangeText={(prompt) => update(changeDraft(draft, { prompt }))}
             />
+            {!item &&
+                reply !== 'daily_review' &&
+                (settings.data?.allowCalls ? (
+                    <Pick
+                        title={startsLabel}
+                        items={[...starts]}
+                        value={trigger}
+                        choose={(value) =>
+                            update(changeDraft(draft, { trigger: value === 'call' ? 'call' : 'time' }))
+                        }
+                    />
+                ) : settings.data ? (
+                    <T kind="sub">{callsOff}</T>
+                ) : (
+                    settings.notice
+                ))}
             {call ? (
-                <T>Incoming calls keep their current address, filters and limits.</T>
+                <>
+                    <T>
+                        {item ? 'Incoming calls keep their current address, filters and limits.' : calledHint}
+                    </T>
+                    {settings.data?.callsADayCap != null && (
+                        <T kind="sub">Server limit — {settings.data.callsADayCap} calls a day</T>
+                    )}
+                </>
             ) : (
                 <>
                     <Pick
@@ -259,7 +300,14 @@ export default function RoutineEditor(props: EditorProps & { item?: BotRoutine }
                     </View>
                 </>
             )}
-            <Pick title="Where to reply" value={reply} items={options(replies)} choose={chooseReply} />
+            <Pick
+                title="Where to reply"
+                value={reply}
+                items={options(replies).filter(
+                    (row) => !call || row.value !== 'daily_review' || reply === 'daily_review',
+                )}
+                choose={(threadMode) => update(changeDraft(draft, { threadMode }))}
+            />
             {reply === 'daily_review' && (
                 <T kind="sub">
                     Reviews recent private chats and opens a conversation for suggestions or failures.
@@ -270,7 +318,7 @@ export default function RoutineEditor(props: EditorProps & { item?: BotRoutine }
                 <Button
                     title="Review routine"
                     primary
-                    disabled={!changed || !prompt.trim() || (!call && !check.valid)}
+                    disabled={!changed || !!problem || (call ? !settings.data?.allowCalls : !check.valid)}
                     press={save}
                 />
                 <Button title="Cancel edit" press={exit.close} />
