@@ -17,6 +17,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.service import Files
 from drover.files.settings import FileSettings
 from drover.policy import DEFAULT, Policy
+from drover.redaction import Secrets
 from drover.sandboxes import (
     GovernedSandbox,
     SandboxAuthorizationError,
@@ -835,6 +836,46 @@ async def test_the_runs_model_key_split_across_pieces_never_reaches_the_run_log(
     )
     shown = "".join(json.loads(row["data"])["text"] for row in events)
     assert shown == "MODEL_KEY=[redacted]\n"
+
+
+async def test_a_token_renewed_while_a_command_runs_is_removed_from_its_live_output(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # Redactor.Remember: RunSession.ToolOutput redacts each piece with the session's one Redactor,
+    # so a sign-in token renewed mid-command is removed from the pieces that come after it.
+    key, renewed = _model_key(), _model_key()
+    run_secrets = Secrets([key])
+
+    class Renewing(ScriptedProvider):
+        async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+            self.commands.append(command)
+            yield Output("stdout", f"first {key}\n".encode())
+            run_secrets.remember(renewed)
+            yield Output("stdout", f"then {renewed}\n".encode())
+            yield Output("exit", exit_code=0)
+
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), Renewing(), DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    bridge = GovernedSandbox(broker)
+    context = SandboxRunContext(
+        seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1
+    )
+    stamp = SandboxCallStamp(
+        seed.call, seed.tool, "sandbox.run", seed.definition, {"command": "printf worked"}
+    )
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        prepared = await bridge.prepare(work, context, stamp)
+        await work.commit()
+    claim = Claim(seed.run, seed.space, seed.user, seed.owner, 1, seed.thread, seed.bot, seed.user)
+    live = LiveToolOutput(app_pool, claim, seed.call)
+    await bridge.invoke(prepared, live.take, run_secrets)
+    await live.close()
+    events = await database.fetch(
+        "SELECT data FROM run_events WHERE run_id=$1 AND type='tool.output' ORDER BY seq",
+        seed.run,
+    )
+    shown = "".join(json.loads(row["data"])["text"] for row in events)
+    assert shown == "first [redacted]\nthen [redacted]\n"
 
 
 async def test_a_result_is_redacted_of_shapes_and_the_runs_key_before_it_is_stored(

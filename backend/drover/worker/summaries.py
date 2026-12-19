@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import cast
 from uuid import UUID, uuid4
@@ -19,6 +19,7 @@ from drover.models.catalog import project
 from drover.models.discovery import provider_config
 from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory, ProviderConfig
+from drover.redaction import Secrets, redact
 from drover.signins import load_signed_in_provider
 from drover.threads.handoff import reference_text
 from drover.vault import Vault
@@ -205,6 +206,9 @@ class ConversationSummarizer:
             )
 
     async def _ask(self, pending: _Pending, prompt: str, user: UUID) -> SummaryAnswer:
+        # new Redactor([pending.Key]): the connection's key, or for a sign-in its access token
+        # and each one renewed for the call, is removed from what is sent and what comes back.
+        secrets = Secrets([pending.config.api_key] if pending.config is not None else [])
         provider = (
             await load_signed_in_provider(
                 self._pool,
@@ -214,12 +218,16 @@ class ConversationSummarizer:
                 user,
                 pending.connection,
                 pending.model,
+                revealed=secrets.remember,
             )
             if pending.sign_in
             else ProviderClientFactory.create(cast("ProviderConfig", pending.config))
         )
         async with provider as client:
-            return await summarize(client, INSTRUCTION, prompt, MAX_SUMMARY_TOKENS)
+            answer = await summarize(
+                client, INSTRUCTION, redact(prompt, secrets), MAX_SUMMARY_TOKENS
+            )
+        return replace(answer, text=redact(answer.text, secrets))
 
     async def _store(
         self,

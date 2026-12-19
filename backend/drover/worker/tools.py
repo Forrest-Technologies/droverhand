@@ -129,10 +129,25 @@ class Grant:
         return self.remote_name or self.tool.name.replace(".", "_")
 
 
-def _preview(value: JsonValue, secrets: Sequence[str]) -> str:
-    """RunSession.Preview: a string as it is, anything else as its JSON, redacted by the run
-    (its key or sign-in tokens and every token shape), then cut to 500 characters."""
-    return redact(value if isinstance(value, str) else dotnet_json(value), secrets)[:500]
+PREVIEW_LENGTH = 500
+_CARD_MODEL_NAME = "conversation_show"
+
+
+def preview(value: JsonValue, secrets: Sequence[str], model_name: str | None = None) -> str:
+    """RunSession.Preview: a string as it is, anything else as its JSON as System.Text.Json
+    writes it, redacted by the run (its key or sign-in tokens and every token shape), then cut
+    to 500 UTF-16 units. A card is sent whole: it is already bounded, and a client cannot draw
+    a card from half of its JSON."""
+    text = redact(value if isinstance(value, str) else dotnet_json(value), secrets)
+    if model_name == _CARD_MODEL_NAME or len(text) <= PREVIEW_LENGTH // 2:
+        return text
+    # .NET cuts UTF-16 units. The first 500 characters hold at least 500 units.
+    units = text[:PREVIEW_LENGTH].encode("utf-16-le", "surrogatepass")
+    if len(units) == PREVIEW_LENGTH * 2:
+        return text[:PREVIEW_LENGTH]
+    cut = units[: PREVIEW_LENGTH * 2].decode("utf-16-le", "surrogatepass")
+    # A pair cut in two leaves its first half, which System.Text.Json writes as U+FFFD.
+    return cut[:-1] + "\ufffd" if "\ud800" <= cut[-1] <= "\udbff" else cut
 
 
 def _iso(value: datetime) -> str:
@@ -970,7 +985,7 @@ class Governor:
                         "childRunId": child.run,
                         "childBotId": child.bot,
                         "outcome": child_status,
-                        "summary": _preview(result.result, self.secrets),
+                        "summary": preview(result.result, self.secrets),
                         "handoffMessageId": await find_note(work, child.run),
                     },
                 )
@@ -1015,7 +1030,7 @@ class Governor:
                 "toolCallId": call,
                 "outcome": "completed",
                 "isError": result.is_error,
-                "preview": encoded[:500],
+                "preview": preview(result.result, self.secrets, request.tool_name),
                 "durationMs": 0,
             },
         )

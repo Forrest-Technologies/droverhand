@@ -19,7 +19,7 @@ from __future__ import annotations
 import codecs
 from collections.abc import Awaitable, Callable, Iterable
 
-from drover.redaction import MARK, shown_until
+from drover.redaction import MARK, Secrets, shown_until
 
 TOKEN_MARK = "[secret]"  # noqa: S105 - the placeholder shown in place of the token
 """What the sandbox's access token is replaced with, in the kept result too (runtime.execute)."""
@@ -29,18 +29,40 @@ whether it wants more. Once it says no, the rest of the output is not decoded fo
 
 
 class LiveTranscript:
-    """Turns a command's output pieces into scrubbed text and hands it to ``on_output``."""
+    """Turns a command's output pieces into scrubbed text and hands it to ``on_output``.
 
-    __slots__ = ("_done", "_hold", "_on_output", "_secrets", "_streams")
+    ``secrets`` that are the run's ``Secrets`` are read again whenever a value joins them, so a
+    sign-in token renewed while the command runs is removed from the pieces after it
+    (Redactor.Remember). ``also`` (the git credentials) and ``token`` are fixed for the command.
+    """
 
-    def __init__(self, secrets: Iterable[str], on_output: OnOutput, *, token: str = "") -> None:
-        values = sorted({secret for secret in secrets if secret}, key=len, reverse=True)
-        # The sandbox's access token is shown as the command's kept result shows it.
-        self._secrets = tuple((value, MARK) for value in values) + (
-            ((token, TOKEN_MARK),) if token else ()
-        )
-        longest = max((len(value) for value, _ in self._secrets), default=0)
-        self._hold = max(longest - 1, 0)
+    __slots__ = (
+        "_also",
+        "_done",
+        "_hold",
+        "_on_output",
+        "_secrets",
+        "_seen",
+        "_shared",
+        "_streams",
+        "_token",
+    )
+
+    def __init__(
+        self,
+        secrets: Iterable[str],
+        on_output: OnOutput,
+        *,
+        token: str = "",
+        also: Iterable[str] = (),
+    ) -> None:
+        self._shared = secrets if isinstance(secrets, Secrets) else None
+        self._seen: tuple[str, ...] = secrets.values if isinstance(secrets, Secrets) else ()
+        self._also = frozenset(value for value in also if value)
+        if self._shared is None:
+            self._also |= {secret for secret in secrets if secret}
+        self._token = token
+        self._secrets, self._hold = self._scrubbing()
         self._on_output = on_output
         self._streams: dict[str, _Stream] = {}
         self._done = False
@@ -49,16 +71,37 @@ class LiveTranscript:
         """One piece of output; what is safe to show now is handed on."""
         if self._done:
             return
+        # One identity check a piece: the run's set is a new tuple only once a value joins it.
+        if self._shared is not None and self._shared.values is not self._seen:
+            self._renew(self._shared)
         text = self._stream(stream).add(data)
         if text:
             self._done = not await self._on_output(stream, text)
 
     async def finish(self) -> None:
         """Hands on what was held back. Call once, after the last piece."""
+        if self._shared is not None and self._shared.values is not self._seen:
+            self._renew(self._shared)
         for name in ("stdout", "stderr"):
             stream = self._streams.get(name)
             if not self._done and stream is not None and (text := stream.flush()):
                 self._done = not await self._on_output(name, text)
+
+    def _scrubbing(self) -> tuple[tuple[tuple[str, str], ...], int]:
+        """Each value with what it is replaced by, longest first, and how much to hold back."""
+        values = sorted({*self._also, *self._seen}, key=len, reverse=True)
+        # The sandbox's access token is shown as the command's kept result shows it.
+        pairs = tuple((value, MARK) for value in values) + (
+            ((self._token, TOKEN_MARK),) if self._token else ()
+        )
+        longest = max((len(value) for value, _ in pairs), default=0)
+        return pairs, max(longest - 1, 0)
+
+    def _renew(self, shared: Secrets) -> None:
+        self._seen = shared.values
+        self._secrets, self._hold = self._scrubbing()
+        for stream in self._streams.values():
+            stream.scrub_with(self._secrets, self._hold)
 
     def _stream(self, name: str) -> _Stream:
         stream = self._streams.get(name)
@@ -73,6 +116,10 @@ class _Stream:
     def __init__(self, secrets: tuple[tuple[str, str], ...], hold: int) -> None:
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._held = ""
+        self._secrets = secrets
+        self._hold = hold
+
+    def scrub_with(self, secrets: tuple[tuple[str, str], ...], hold: int) -> None:
         self._secrets = secrets
         self._hold = hold
 

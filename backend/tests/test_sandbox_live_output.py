@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from drover.redaction import MARK, SHAPE_HOLD_LIMIT, redact
+from drover.redaction import MARK, SHAPE_HOLD_LIMIT, Secrets, redact
 from drover.sandboxes.transcript import TOKEN_MARK, LiveTranscript
 from drover.worker import tool_output
 from drover.worker.tool_output import LiveToolOutput, cut_note
@@ -303,6 +303,23 @@ async def test_the_runs_own_model_key_split_anywhere_is_never_shown(split: int) 
     await _through(LiveTranscript([key], shown), ("stdout", data[:split]), ("stdout", data[split:]))
     assert shown.text("stdout") == f"env MODEL_KEY={MARK} done\n"
     assert all(key[:8] not in text and key[-8:] not in text for _, text in shown.pieces)
+
+
+@pytest.mark.parametrize("split", range(1, 30))
+async def test_a_value_the_run_remembers_mid_command_is_removed_from_then_on(split: int) -> None:
+    # Redactor.Remember: the run's one set of secrets, read again once a value joins it, so a
+    # sign-in token renewed while the command runs is removed from the output after it, split
+    # anywhere, while the git credentials and the sandbox's token given at the start still are.
+    key, renewed, git = "AIza" + _random(_B64URL, 35), "AIza" + _random(_B64URL, 35), "git-cred-1"
+    run_secrets, sandbox_token = Secrets([key]), "tok-" + uuid4().hex[:6]
+    shown = Shown()
+    transcript = LiveTranscript(run_secrets, shown, token=sandbox_token, also=[git])
+    await transcript.take("stdout", f"a {key} {git} {sandbox_token}\n".encode())
+    run_secrets.remember(renewed)
+    data = f"b {renewed} {git}\n".encode()
+    await _through(transcript, ("stdout", data[:split]), ("stdout", data[split:]))
+    assert shown.text("stdout") == f"a {MARK} {MARK} {TOKEN_MARK}\nb {MARK} {MARK}\n"
+    assert all(renewed[:8] not in text and renewed[-8:] not in text for _, text in shown.pieces)
 
 
 @pytest.mark.parametrize("seed", range(60))

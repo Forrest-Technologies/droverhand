@@ -229,6 +229,13 @@ async def test_a_delegation_redacts_the_parents_key_from_the_task_title_and_summ
     )["summary"]
     assert summary == f"It was [redacted]. {'y' * 600}"[:500]
     assert outcome.result == f"It was [redacted]. {'y' * 600}"
+    # RunSession.Preview for tool.completed too: a string as it is, not JSON-quoted.
+    shown = json.loads(
+        await database.fetchval(
+            "SELECT data FROM run_events WHERE run_id=$1 AND type='tool.completed'", seed.run
+        )
+    )["preview"]
+    assert shown == summary
 
 
 @pytest.mark.parametrize("running", [False, True])

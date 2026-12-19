@@ -302,7 +302,7 @@ class GovernedSandbox:
     ) -> SandboxInvocationResult:
         """Run the prepared call. A command's output is also handed to ``on_output`` as it comes,
         scrubbed (transcript.py) of the git credentials and of ``secrets`` (the run's model
-        key); no other tool streams."""
+        key or sign-in tokens, read again as tokens are renewed); no other tool streams."""
         runtime = self._broker.for_run(prepared.context.space_id, prepared.context.user_id)
         name, arguments = prepared.tool.name, prepared.arguments
         max_file_bytes = sandbox_file_bytes(self._broker.policy)
@@ -330,7 +330,9 @@ class GovernedSandbox:
                             environment=access.environment,
                         ),
                         on_output=on_output,
-                        secrets=(*delivered, *secrets),
+                        # The run's own set, not a copy: a token renewed mid-command joins it.
+                        secrets=secrets,
+                        also=delivered,
                     ),
                     delivered,
                 )

@@ -33,7 +33,7 @@ from drover.models.catalog import project
 from drover.models.discovery import provider_config
 from drover.policy import Policy
 from drover.providers import ProviderClientFactory, ProviderConfig
-from drover.redaction import redact
+from drover.redaction import Secrets, redact
 from drover.signins import load_signed_in_provider
 from drover.vault import Vault
 from drover.worker.ledger import Claim, roll_up_usage
@@ -282,17 +282,23 @@ class PilotWatcher:
         """One look. None means no usable answer, which the fast lane takes as go on."""
         if not await self._begin_model_call():
             return None
-        secrets = [watching.key]
+        # new Redactor([watching.Key]): the connection's key, or for a sign-in its access token
+        # and each one renewed for the look (_ask adds them as the client is made).
+        secrets = Secrets([watching.key])
         text = redact(framing(state), secrets)
         picture = state.picture if watching.reads_pictures else None
         async with asyncio.timeout(self.options.timeout_seconds):
-            answer = await self._ask(watching, text, picture)
+            answer = await self._ask(watching, text, picture, secrets)
         if answer.input_tokens or answer.output_tokens:
             await self._record(watching, answer)
         return read(redact(answer.text, secrets))
 
     async def _ask(
-        self, watching: Watching, text: str, picture: tuple[bytes, str] | None
+        self,
+        watching: Watching,
+        text: str,
+        picture: tuple[bytes, str] | None,
+        secrets: Secrets,
     ) -> SummaryAnswer:
         claim = self._claim
         provider = (
@@ -304,10 +310,14 @@ class PilotWatcher:
                 claim.user,
                 watching.connection,
                 watching.model,
+                revealed=secrets.remember,
             )
             if watching.sign_in
             else ProviderClientFactory.create(cast(ProviderConfig, watching.config))
         )
+        if watching.sign_in:
+            # The token is known once the client is made: the look is scrubbed of it too.
+            text = redact(text, secrets)
         async with provider as client:
             return await ask_json(
                 client,

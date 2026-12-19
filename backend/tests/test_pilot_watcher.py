@@ -9,13 +9,15 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from dataclasses import replace
+from typing import Any, Self
 
 import asyncpg
 import pytest
 from test_connectors_postgres import _seed
 
 from drover.agents.summary import SummaryAnswer
+from drover.connectors import pilot_watcher
 from drover.connectors.pilot import (
     PilotAction,
     PilotActionResult,
@@ -445,7 +447,11 @@ async def test_a_look_counts_as_a_model_call_and_records_its_usage(
     asked: list[tuple[str, tuple[bytes, str] | None]] = []
 
     async def ask(
-        self: PilotWatcher, watching: object, text: str, picture: tuple[bytes, str] | None
+        self: PilotWatcher,
+        watching: object,
+        text: str,
+        picture: tuple[bytes, str] | None,
+        secrets: object,
     ) -> SummaryAnswer:
         asked.append((text, picture))
         return SummaryAnswer('{"verdict":"stop","guidance":"Wrong account."}', 120, 8, 0)
@@ -471,3 +477,54 @@ async def test_a_look_counts_as_a_model_call_and_records_its_usage(
     # A run that has made its last model call is not looked at again.
     assert await watcher.watch(watching, state) is None
     assert len(asked) == 1
+
+
+async def test_a_signed_in_watcher_redacts_its_sign_in_tokens_from_the_look_and_the_answer(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # PilotWatcher.Watch: new Redactor([watching.Key]) scrubs what is sent and what comes back;
+    # for a sign-in the key is its access token, and a token renewed for the call joins it.
+    seed = await _seed(database)
+    await database.execute(
+        """UPDATE runs SET status='running',status_reason=NULL,lease_owner='worker-1',
+             lease_expires_at=now()+interval '45 seconds',attempt=1 WHERE id=$1""",
+        seed.run,
+    )
+    claim = Claim(
+        seed.run, seed.space, seed.owner, "worker-1", 1, seed.thread, seed.bot, seed.owner
+    )
+    token, renewed = "signin-access-" + "a1" * 12, "signin-renewed-" + "b2" * 12
+    sent: list[str] = []
+    told: list[Callable[[str], None]] = []
+
+    class _Client:
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    async def signed_in(*_: object, revealed: Callable[[str], None] | None = None) -> _Client:
+        if revealed is not None:
+            revealed(token)
+            told.append(revealed)
+        return _Client()
+
+    async def ask(_: object, __: str, text: str, **___: object) -> SummaryAnswer:
+        sent.append(text)
+        for remember in told:
+            remember(renewed)
+        return SummaryAnswer(
+            json.dumps({"verdict": "stop", "guidance": f"Saw {token} then {renewed}."}), 1, 1, 0
+        )
+
+    monkeypatch.setattr(pilot_watcher, "load_signed_in_provider", signed_in)
+    monkeypatch.setattr(pilot_watcher, "ask_json", ask)
+    watcher = PilotWatcher(app_pool, None, DEFAULT, claim)
+    found = await watcher.find()
+    assert found is not None
+    watching = replace(found, sign_in=True, config=None)
+    state = PilotWatchState(f"Sign in with {token}", (), (), "button Save")
+    answer = await watcher.watch(watching, state)
+    assert sent and token not in sent[0] and "[redacted]" in sent[0]
+    assert answer == PilotCorrection("stop", "Saw [redacted] then [redacted].")

@@ -15,7 +15,7 @@ from drover.agents.governance import ChildWaiting
 from drover.catalog import seed_tools
 from drover.data import DatabasePool
 from drover.policy import DEFAULT
-from drover.redaction import Secrets
+from drover.redaction import Secrets, redact
 from drover.threads.handoff import reference_text
 from drover.threads.service import message_view
 from drover.vault import Vault
@@ -164,7 +164,8 @@ async def test_a_mention_redacts_the_asking_runs_key_from_what_it_hands_over_and
     assert "uses [redacted]." in reference["excerpt"]
     assert json.loads(call["arguments"])["task"] == "Ask about [redacted] @Researcher"
     assert events[3]["summary"] == "The key was [redacted]."
-    assert "[redacted]" in events[4]["preview"]
+    # RunSession.Preview: the reference is a JSON string, so it is shown as it is, not quoted.
+    assert events[4]["preview"] == redact(json.loads(call["result"]), [key])[:500]
 
 
 async def test_mentioning_a_bot_runs_it_and_shows_its_answer(world: _World) -> None:
@@ -312,7 +313,10 @@ async def test_a_bot_mention_respects_the_space_run_tree_budget(world: _World) -
     assert result.startswith("[Bot mention did not run]")
     assert "budget_exceeded: MaxRunsPerDelegationTree is 1." in result
     assert await world.database.fetchval("SELECT tainted FROM runs WHERE id=$1", world.seed.run)
-    assert [e["type"] for e in await world.events()] == ["tool.requested", "tool.completed"]
+    events = await world.events()
+    assert [e["type"] for e in events] == ["tool.requested", "tool.completed"]
+    # parent.Preview(result): the refusal is a JSON string, shown as it is (not quoted).
+    assert json.loads(events[1]["data"])["preview"] == result[:500]
 
 
 async def test_a_paused_bot_is_refused_and_the_asking_bot_is_skipped(world: _World) -> None:

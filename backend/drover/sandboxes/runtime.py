@@ -785,10 +785,12 @@ class SandboxRuntime:
         output_limit: int = _MAX_OUTPUT,
         on_output: OnOutput | None = None,
         secrets: Sequence[str] = (),
+        also: Sequence[str] = (),
     ) -> RawSandboxResult:
         """Run one already-structured command with bounded raw output.
 
-        ``on_output`` is handed the output as it comes, as text scrubbed of ``secrets`` and the
+        ``on_output`` is handed the output as it comes, as text scrubbed of ``secrets`` (read
+        again as values join them when they are the run's ``Secrets``), ``also`` and the
         sandbox's access token (transcript.py). It is awaited inside the read loop, so it must
         only queue the text; the result is the same with or without it."""
         if not 1 <= output_limit <= _MAX_LIMIT:
@@ -826,7 +828,7 @@ class SandboxRuntime:
                     handle = await self._wake(row, handle, keep)
             sent = replace(handle, for_bot=True) if self._of_a_run else handle
             live = (
-                LiveTranscript(secrets, on_output, token=handle.access_token)
+                LiveTranscript(secrets, on_output, token=handle.access_token, also=also)
                 if on_output is not None
                 else None
             )

@@ -108,6 +108,12 @@ class Secrets(Sequence[str]):
             # One tuple swapped whole: a reader on another task sees the old or the new one.
             self._values = _ordered((*self._values, value))
 
+    @property
+    def values(self) -> tuple[str, ...]:
+        """The values, longest first. A new tuple each time one is remembered, so a reader that
+        keeps what it was built from can tell by identity, at no cost, that nothing changed."""
+        return self._values
+
     @overload
     def __getitem__(self, index: int) -> str: ...
     @overload

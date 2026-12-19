@@ -28,6 +28,7 @@ from drover.threads.handoff import append_note, dotnet_json_string, reference_te
 from drover.threads.parts import _reading
 from drover.worker.delivery import append_in_place
 from drover.worker.ledger import Claim, append
+from drover.worker.tools import preview
 
 _LOG = logging.getLogger(__name__)
 
@@ -405,7 +406,8 @@ class Mentions:
                 "toolCallId": row_id,
                 "outcome": "failed",
                 "isError": True,
-                "preview": json.dumps(text)[:500],
+                # parent.Preview(result): the refusal is a JSON string, shown as it is.
+                "preview": preview(text, self.secrets),
                 "durationMs": 0,
             },
         )
@@ -578,7 +580,7 @@ class Mentions:
                     "childBotId": work_item.child.bot,
                     "outcome": child["status"],
                     # parent.Preview(answer): redacted by the asking run, then cut.
-                    "summary": redact(answer, self.secrets)[:500],
+                    "summary": preview(answer, self.secrets),
                     "handoffMessageId": note,
                 },
             )
@@ -590,7 +592,7 @@ class Mentions:
                     "toolCallId": work_item.row_id,
                     "outcome": "failed" if is_error else "completed",
                     "isError": is_error,
-                    "preview": redact(json.dumps(result), self.secrets)[:500],
+                    "preview": preview(result, self.secrets),
                     "durationMs": 0,
                 },
             )
