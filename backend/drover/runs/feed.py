@@ -68,6 +68,8 @@ class Watcher:
         self.signal = asyncio.Event()
         self.revoked = False
         self.failure: BaseException | None = None
+        # The tree's read as this person found no root run: this watcher reads the table itself.
+        self.lost = False
         self._tree = tree
 
     def live(self, last_event: int) -> None:
@@ -85,7 +87,7 @@ class Watcher:
         it fell behind the buffer, or the reader could not see a number that may be its.
         """
         tree = self._tree
-        if self.seen < tree.base:
+        if self.lost or self.seen < tree.base:
             return None
         for _, high, reader in tree.blind:
             if high > self.seen and reader != self.user_id:
@@ -199,15 +201,22 @@ class _Tree:
 
     async def _read(self) -> bool:
         """Read every page after ``through``. True when watchers have something to look at."""
-        if not self.watchers:
-            return False
-        reader = next(iter(self.watchers)).user_id
         changed = False
         while not self._stopping:
+            watcher = next((found for found in self.watchers if not found.lost), None)
+            if watcher is None:
+                return changed
+            reader = watcher.user_id
             after = self.through
             events, ended, last_event = await self._runs.tree_page(
                 self._space_id, reader, self._root_run_id, after
             )
+            if not events and ended and last_event == 0:
+                # This person can no longer see the root run (tree_page's answer for no row).
+                # Only their stream ends, through its own table read; the others read on.
+                watcher.lost = True
+                watcher.wake()
+                continue
             full = len(events) == EVENT_PAGE_SIZE
             through = events[-1][0].seq if events else after
             if not full:

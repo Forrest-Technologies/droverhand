@@ -571,3 +571,40 @@ async def test_every_way_sessions_end_is_announced_only_once_committed(
     assert announced == [expected] * 3
     assert heard.empty()
     assert not await service.current(changed)
+
+
+async def test_a_watcher_who_can_no_longer_see_the_run_does_not_end_the_others() -> None:
+    gone, staying, root = uuid4(), uuid4(), uuid4()
+    readers: list[UUID] = []
+    read_by_staying = asyncio.Event()
+
+    class _Runs:
+        async def tree_page(
+            self, space: UUID, user: UUID, root_run_id: UUID, after: int
+        ) -> tuple[list[Any], bool, int]:
+            del space, root_run_id, after
+            readers.append(user)
+            if user == staying:
+                read_by_staying.set()
+            # tree_page's answer when the person cannot see the root run at all.
+            return ([], True, 0) if user == gone else ([], False, 1)
+
+    class _Notifications:
+        @asynccontextmanager
+        async def run(self, root_run_id: UUID) -> AsyncIterator[asyncio.Event]:
+            del root_run_id
+            yield asyncio.Event()
+
+    feeds = feed.RunFeeds(_Runs(), _Notifications(), poll_seconds=0.01)  # type: ignore[arg-type]
+    async with (
+        feeds.join(uuid4(), gone, root) as first,
+        feeds.join(uuid4(), staying, root) as second,
+    ):
+        first.live(1)
+        second.live(1)
+        async with asyncio.timeout(2):
+            await read_by_staying.wait()
+        # The person who lost access reads the table themselves and finds the run gone.
+        assert first.take() is None
+        assert not second.ended
+        assert second.take() == []

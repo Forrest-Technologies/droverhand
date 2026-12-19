@@ -13,6 +13,7 @@ import asyncio
 from uuid import UUID
 
 from drover.data import DatabasePool
+from drover.redaction import redact
 from drover.worker.ledger import Claim, append
 
 MAX_TOOL_OUTPUT_CHARACTERS = 200_000
@@ -49,7 +50,8 @@ class LiveToolOutput:
         (transcript.OnOutput)."""
         if self._room <= 0 or not text:
             return self._room > 0
-        shown = text[: self._room]
+        # As RunSession.ToolOutput: every piece is redacted by shape before it counts or is stored.
+        shown = redact(text)[: self._room]
         self._room -= len(shown)
         if self._room == 0:
             # As TakeOutput: output that reaches the limit exactly is also marked as cut.

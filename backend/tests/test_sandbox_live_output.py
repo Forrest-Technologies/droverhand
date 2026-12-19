@@ -172,6 +172,19 @@ async def test_a_call_shows_at_most_the_limit_and_says_so_once(
     ]
 
 
+async def test_a_token_in_live_output_is_redacted_before_it_is_stored(
+    written: list[object],
+) -> None:
+    # As RunSession.ToolOutput: redactor.Redact runs on every piece, not only named secrets.
+    token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    output = _output(written)
+    await output.take("stdout", f"GITHUB_TOKEN={token}\n")
+    await output.close()
+    shown = "".join(text for _, text in (item for item in written if isinstance(item, tuple)))
+    assert token not in shown
+    assert shown.startswith("GITHUB_TOKEN=")
+
+
 async def test_a_call_without_output_writes_nothing(written: list[object]) -> None:
     output = _output(written)
     await output.close()
