@@ -120,7 +120,9 @@ def voice_routes(
 
     router.include_router(voice)
     faces = CallFaces(pool, vault, policy, providers.avatar_peer)
-    router.include_router(call_routes(auth, pool, providers.realtime, faces.for_call))
+    router.include_router(
+        call_routes(auth, pool, providers.realtime, faces.for_call, policy=policy)
+    )
     router.include_router(
         avatar_routes(
             auth,

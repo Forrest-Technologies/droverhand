@@ -19,6 +19,7 @@ from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.ids import uuid7
+from drover.policy import DEFAULT, Policy
 from drover.spaces import require_space
 from drover.voice.media_worker import DEFAULT_LIMITS, NARROW_LIMITS, VideoLimits
 from drover.voice.protocols import LiveCallInput, LiveCallProvider
@@ -66,8 +67,49 @@ def call_routes(
     pool: DatabasePool,
     provider: LiveCallProvider | None,
     face_for: Callable[[UUID, UUID, UUID, UUID, VideoLimits], OpenFace] | None = None,
+    *,
+    policy: Policy = DEFAULT,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/threads/{thread_id:uuid}")
+
+    @router.get("/call/capabilities")
+    async def capabilities(request: Request, space_id: UUID, thread_id: UUID) -> dict[str, bool]:
+        identity = await auth.require(request)
+        await require_space(pool, identity, space_id)
+        async with TenantScope(
+            pool.raw_pool, TenantContext(space_id, identity.user_id)
+        ).begin() as work:
+            row = await work.connection.fetchrow(
+                """SELECT t.id,
+                          b.id AS bot_id,
+                          b.avatar->>'talking_avatar_id' AS talking,
+                          b.avatar->>'simli_face_id' AS simli,
+                          EXISTS (
+                              SELECT 1
+                                FROM secrets s
+                               WHERE s.space_id = b.space_id
+                                 AND s.audience_user_id = $2
+                                 AND s.kind = CASE
+                                     WHEN b.avatar->>'talking_avatar_id' IS NOT NULL
+                                         THEN 'talking_avatar_key'
+                                     ELSE 'simli_key'
+                                 END
+                          ) AS key_present
+                     FROM threads t
+                     LEFT JOIN bots b ON b.id = t.bot_id
+                    WHERE t.id = $1""",
+                thread_id,
+                UUID(int=0),
+            )
+        if row is None:
+            raise Problem(404)
+        video_available = (
+            policy.enabled("AllowLiveAvatars")
+            and row["bot_id"] is not None
+            and bool(row["talking"] or row["simli"])
+            and bool(row["key_present"])
+        )
+        return {"videoAvailable": video_available}
 
     @router.get("/call")
     async def readiness(request: Request, space_id: UUID, thread_id: UUID) -> Response:
