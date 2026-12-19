@@ -1,4 +1,4 @@
-﻿package com.forresttechnologies.drover.companion.cellular;
+package com.forresttechnologies.drover.companion.cellular;
 
 import java.util.List;
 

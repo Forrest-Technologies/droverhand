@@ -1,4 +1,4 @@
-﻿package com.forresttechnologies.drover.companion.cellular;
+package com.forresttechnologies.drover.companion.cellular;
 
 /** Policy for a single cellular transmit port. Never accept local or mirrored playback. */
 final class Uplink {

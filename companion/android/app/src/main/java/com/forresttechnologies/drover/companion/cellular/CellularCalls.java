@@ -1,4 +1,4 @@
-﻿package com.forresttechnologies.drover.companion.cellular;
+package com.forresttechnologies.drover.companion.cellular;
 
 import android.Manifest;
 import android.app.Activity;

@@ -1,4 +1,4 @@
-﻿package com.forresttechnologies.drover.companion.cellular;
+package com.forresttechnologies.drover.companion.cellular;
 
 /** One request owned by this call's Shizuku process. All access is under the audio state lock. */
 final class CallRedirect {

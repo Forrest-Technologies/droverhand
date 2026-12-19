@@ -1,4 +1,4 @@
-﻿package com.forresttechnologies.drover.companion.cellular;
+package com.forresttechnologies.drover.companion.cellular;
 
 /** One local approval. A paused or replaced attempt cannot activate the service. */
 final class CallbackSetup {

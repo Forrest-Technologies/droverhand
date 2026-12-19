@@ -1,4 +1,4 @@
-﻿package com.forresttechnologies.drover.companion.cellular;
+package com.forresttechnologies.drover.companion.cellular;
 
 /** The package context can inherit the loader's app-ops name, even in a shell process. */
 final class ShellIdentity {
