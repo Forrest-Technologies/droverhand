@@ -1,6 +1,6 @@
 # Bot editor React reachability audit
 
-Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The #1841 [inventory](bot-editor-inventory.json) still uses baseline `2d9283c7`. See the [prior matrix](bot-editor-parity.md) and [coverage check](tests/bot-editor-react-audit.test.mjs).
+Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. Thread model overrides and project bot scope were subsequently checked against the merged registrations and offline tests only. The #1841 [inventory](bot-editor-inventory.json) still uses baseline `2d9283c7`. See the [prior matrix](bot-editor-parity.md) and [coverage check](tests/bot-editor-react-audit.test.mjs).
 
 **Verification used the labeled offline Crew sample in Chromium and on the iPhone Duo simulator.** Section 5 lists the exercised flows. Live-host reachability means the screen calls actions registered on `createApiTransport`. These checks used no live account, server or external provider. The Apple and Android live entries use that transport. The pilot entry still uses `pilotRequest`.
 

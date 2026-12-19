@@ -456,7 +456,7 @@ test('a refused event stream is not retried, and leaving the space cancels it', 
     }
 })
 
-test('an unmapped pilot action never reaches the network', async () => {
+test('all pilot actions are registered and an unknown action never reaches the network', async () => {
     const inventory = readFileSync(new URL('../gateway-inventory.md', import.meta.url), 'utf8')
     const actions = [...inventory.matchAll(/\| `([A-Za-z]+)` \|/g)].map((match) => match[1])
     assert.equal(new Set(actions).size, actions.length)
@@ -482,10 +482,8 @@ test('an unmapped pilot action never reaches the network', async () => {
             throw new Error('network')
         },
     })
-    for (const action of actions) {
-        if (implementedActions.includes(action)) continue
-        await assert.rejects(request(action, { account: 'ada@example.com', space: 'space-a' }), /no HTTP mapping/)
-    }
+    assert.deepEqual(actions.filter(action => !implementedActions.includes(action)), [])
+    await assert.rejects(request('unknownPilotAction', { account: 'ada@example.com', space: 'space-a' }), /no HTTP mapping/)
     assert.equal(calls, 0)
 })
 
