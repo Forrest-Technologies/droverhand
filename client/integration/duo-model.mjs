@@ -38,8 +38,8 @@ export async function startDuoSampleModel() {
                     }
                     json(res, 200, completion(model, reply))
                 })
-                .catch((error) => {
-                    json(res, 400, { error: { message: String(error) } })
+                .catch(() => {
+                    json(res, 400, { error: { message: 'Invalid sample model request.' } })
                 })
             return
         }

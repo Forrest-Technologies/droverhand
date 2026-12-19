@@ -41,8 +41,8 @@ export async function startSampleModel() {
                     }
                     json(res, 200, completion())
                 })
-                .catch((error) => {
-                    json(res, 400, { error: { message: String(error) } })
+                .catch(() => {
+                    json(res, 400, { error: { message: 'Invalid sample model request.' } })
                 })
             return
         }

@@ -86,3 +86,23 @@ test('the Duo sample model stays on loopback and distinguishes the alternate rep
         await started.close()
     }
 })
+
+test('Duo state excludes identifiers from server responses', () => {
+    const write = host.slice(host.indexOf('await fs.writeFile('), host.indexOf('console.log(`READY'))
+    assert.match(write, /password: samplePassword/)
+    assert.doesNotMatch(write, /seeded|botId|connection|\bspace\b/)
+})
+
+test('both sample models keep parser details out of malformed request responses', async () => {
+    const { startSampleModel } = await import('../integration/model.mjs')
+    for (const start of [startSampleModel, startDuoSampleModel]) {
+        const server = await start()
+        try {
+            const response = await fetch(`${server.baseUrl}/chat/completions`, { method: 'POST', body: 'invalid-json' })
+            assert.equal(response.status, 400)
+            assert.deepEqual(await response.json(), { error: { message: 'Invalid sample model request.' } })
+        } finally {
+            await server.close()
+        }
+    }
+})

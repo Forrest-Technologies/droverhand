@@ -216,7 +216,7 @@ async function sampleServer(password) {
 }
 
 async function handleApi(request, response, url, fixture) {
-    const cookies = parseCookies(request.headers.cookie)
+    const sessionCookie = readSessionCookie(request.headers.cookie)
     if (url.pathname === '/api/antiforgery' && request.method === 'GET') {
         response.writeHead(204, {
             'Set-Cookie': `XSRF-TOKEN=${fixture.antiforgery}; Path=/; SameSite=Lax`,
@@ -225,7 +225,7 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     if (url.pathname === '/api/session' && request.method === 'GET') {
-        if (!fixture.state.signedIn || cookies.Session !== fixture.sessionCookie) {
+        if (!fixture.state.signedIn || sessionCookie !== fixture.sessionCookie) {
             json(response, 401, { title: 'Sign in to continue.' })
             return
         }
@@ -254,7 +254,7 @@ async function handleApi(request, response, url, fixture) {
         json(response, 200, { themeId: 'daybreak', mode: 'system', accent: 'theme', liveness: 'trail-ticker' })
         return
     }
-    if (!fixture.state.signedIn || cookies.Session !== fixture.sessionCookie) {
+    if (!fixture.state.signedIn || sessionCookie !== fixture.sessionCookie) {
         json(response, 401, { title: 'Sign in to continue.' })
         return
     }
@@ -389,15 +389,14 @@ function requireAntiforgery(request, fixture) {
     }
 }
 
-function parseCookies(header) {
-    const cookies = {}
+function readSessionCookie(header) {
+    let session
     for (const part of String(header ?? '').split(';')) {
         const trimmed = part.trim()
         const eq = trimmed.indexOf('=')
-        if (eq <= 0) continue
-        cookies[trimmed.slice(0, eq)] = trimmed.slice(eq + 1)
+        if (eq > 0 && trimmed.slice(0, eq) === 'Session') session = trimmed.slice(eq + 1)
     }
-    return cookies
+    return session
 }
 
 function readJson(request) {

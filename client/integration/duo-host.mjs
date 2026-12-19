@@ -78,7 +78,7 @@ async function main() {
     watchServer()
     await waitForReady(origin, owned.server)
     const setupCode = await waitForSetupCode(serverLog)
-    const seeded = await seedSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
+    await seedSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
     const statePath = path.join(owned.work, 'state.json')
     await fs.writeFile(
         statePath,
@@ -89,9 +89,6 @@ async function main() {
                 password: samplePassword,
                 displayName: sampleName,
                 bot: sampleBot,
-                botId: seeded.botId,
-                space: seeded.space,
-                connection: seeded.connection,
                 model: sampleModelId,
                 altModel: sampleAltModelId,
                 work: owned.work,
@@ -164,7 +161,6 @@ async function seedSampleSpace(origin, setupCode, password, modelBaseUrl) {
     })
     check(bot.status === 201, 'create bot status', 201, bot.status)
     check(typeof bot.value?.id === 'string', 'create bot id', 'bot id')
-    return { space, connection, botId: bot.value.id }
 }
 
 async function issueAntiforgery(origin, jar) {
