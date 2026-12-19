@@ -73,15 +73,14 @@ These two packages are runtime dependencies of `react-native-web@0.21.2`. Unlike
 
 ## Output inclusion
 
-This checkout has no `client/dist` tree. This audit did not rebuild native or web bundles.
+A follow-up at staging revision `2abbfb499` verified the five installed packages against their pins and rebuilt all three Metro entries locally with source maps enabled. The native builds used one worker. The web build used the pinned scratch installation.
 
-The PR 1858 body recorded an earlier local observation at `37a8cfe`: Metro native source maps listed 17 runtime packages each for iOS and Android, a browser build with source maps listed 447 sections, and none of `caniuse-lite`, `jsc-safe-url`, or `unicode-match-property-value-ecmascript` appeared as runtime modules. That observation is consistent with the transform-time and bundler-time roles above. It is not a current rebuild, and it does not cover `css-in-js-utils` or `inline-style-prefixer`.
+| Entry | Mapped sources | Matches among the five packages |
+| --- | ---: | --- |
+| iOS | 691 | None |
+| Android | 674 | None |
+| Browser | 449 | 13 JavaScript sources from css-in-js-utils and 12 from inline-style-prefixer |
 
-Source maps cannot rule out transformed or embedded data. The checker therefore also searches generated outputs for packed caniuse feature titles, the Unicode alias `Caucasian_Albanian`, and the jsc-safe-url source comment. A later bundle or map that contains those markers fails the audit.
+The web source map includes code from both libraries. Neither README nor the prefixer's standalone data.js appeared as a source. Each package provides an MIT LICENSE and identifies CC-BY-4.0 for documentation in its README. Review these scopes separately and retain applicable notices. Source maps cannot exclude transformed data.
 
-## What this inspection did not do
-
-- No `npm ci`, Metro rebuild, browser build, device run, or Docker
-- No edit to lockfiles, `licenses/allowed.json`, `licenses/allowed-exceptions.json`, or workflows
-- No license exception, allow-list addition, or `allow-dependencies-licenses` entry
-- No claim that missing source-map modules clear the dependency-review check
+The strict output audit rejected the browser map as expected. A scan of bundle text alone misses these modules when Metro removes the package paths. Use `--output` with saved Metro maps for inclusion checks. No device, signing, policy change or license exception was part of this inspection.

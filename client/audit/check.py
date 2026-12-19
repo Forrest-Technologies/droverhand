@@ -34,7 +34,7 @@ BLOCKED_LICENSE_IDS = (
     "LicenseRef-scancode-unicode",
 )
 NON_APPROVAL = "grants no license approval"
-OUTPUT_SUFFIXES = {".js", ".map", ".json", ".bundle", ".txt"}
+OUTPUT_SUFFIXES = {".js", ".map", ".json", ".bundle", ".jsbundle", ".txt"}
 
 
 def fail(message: str) -> None:
@@ -312,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     print("PR 1858 npm license audit")
     print(package_status)
     if outputs:
-        print(f"scanned {len(outputs)} generated output files; blocked modules and generated-data markers absent")
+        print(f"scanned {len(outputs)} generated output files; no configured markers found in scanned files")
     else:
         print("no generated client outputs in this checkout; source maps and bundles were not rebuilt")
     print("This check grants no license approval.")

@@ -38,11 +38,25 @@ def copy_repo_slice(target: Path) -> None:
 
 
 class AuditCheckTests(unittest.TestCase):
-    def test_current_tree_passes_without_claiming_rebuilt_maps(self) -> None:
-        result = run_check(REPO)
+    def test_clean_checkout_passes_without_claiming_rebuilt_maps(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw)
+            copy_repo_slice(repo)
+            result = run_check(repo)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("This check grants no license approval.", result.stdout)
         self.assertIn("source maps and bundles were not rebuilt", result.stdout)
+
+    def test_native_bundle_in_existing_dist_is_scanned(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw)
+            copy_repo_slice(repo)
+            bundle = repo / "client/dist/ios.jsbundle"
+            bundle.parent.mkdir()
+            bundle.write_text("node_modules/jsc-safe-url")
+            result = run_check(repo, ["--require-outputs"])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ios.jsbundle: node_modules/jsc-safe-url", result.stderr)
 
     def test_policy_allowlist_edit_fails(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -135,7 +149,7 @@ class AuditCheckTests(unittest.TestCase):
             )
             result = run_check(repo, ["--output", str(source_map)])
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("blocked modules and generated-data markers absent", result.stdout)
+            self.assertIn("no configured markers found in scanned files", result.stdout)
 
     def test_require_outputs_fails_when_none_exist(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
