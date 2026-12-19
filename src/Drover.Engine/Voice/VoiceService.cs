@@ -786,6 +786,34 @@ public sealed partial class VoiceService(
     }
 
     /// <summary>
+    /// Whether a live call in this conversation can show a face. Reads the conversation the caller can see, the
+    /// bot's live face, the matching provider key's presence, and <c>AllowLiveAvatars</c>. Opens no provider and
+    /// returns no identifier, credential, or setting. Null when the conversation is not one the caller can read.
+    /// </summary>
+    public Task<CallCapabilitiesResponse?> GetCallCapabilities(
+        Guid spaceId,
+        Guid userId,
+        Guid threadId,
+        CancellationToken cancellationToken) =>
+        scopes.For(spaceId, userId).Transact(
+            async services =>
+            {
+                var thread = await services.GetRequiredService<ThreadRepository>().FindThread(threadId, cancellationToken);
+
+                if (thread is null)
+                {
+                    return null;
+                }
+
+                var bot = await services.GetRequiredService<BotRepository>().FindBot(thread.BotId, cancellationToken);
+                var videoAvailable = Rules.AllowLiveAvatars
+                    && bot is not null
+                    && await FaceProviderConnected(services, bot, cancellationToken);
+                return new CallCapabilitiesResponse(videoAvailable);
+            },
+            cancellationToken);
+
+    /// <summary>
     /// Everything a live call in a conversation needs, read in one short transaction as the caller: whether the
     /// conversation can take a call now, the bot's instructions, the last messages as context, the live model, its
     /// key and the space's rule. Nothing is opened yet.
@@ -1137,6 +1165,26 @@ public sealed partial class VoiceService(
         }
 
         return outcome;
+    }
+
+    /// <summary>
+    /// Whether the space holds the key for the face this bot would show. Talking Avatar is preferred when the bot
+    /// has that id, matching the call. The key itself is not read.
+    /// </summary>
+    private static async Task<bool> FaceProviderConnected(
+        IServiceProvider services,
+        Bot bot,
+        CancellationToken cancellationToken)
+    {
+        var secrets = services.GetRequiredService<SecretRepository>();
+
+        if (bot.Avatar.TalkingAvatarId is not null)
+        {
+            return await secrets.FindAvatarKey(SecretKind.TalkingAvatarKey, cancellationToken) is not null;
+        }
+
+        return bot.Avatar.SimliFaceId is not null
+            && await secrets.FindAvatarKey(SecretKind.SimliKey, cancellationToken) is not null;
     }
 
     #endregion

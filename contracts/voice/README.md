@@ -38,7 +38,7 @@ The current typed client always asks for binary avatar pictures and acknowledgem
 
 Order is `avatar`, then `video`, then `vf`, then `va`. A voice-only call is `vf=bin&va=1`.
 
-Provider accounts are not opened on this socket. A space admin connects them over HTTP, and the response says `available` and `connected`. The key is never returned. The bot stores `simliFaceId` or `talkingAvatarId`. `liveFace` is set by the server when either id is present. See [provider-setup.json](fixtures/provider-setup.json). `AllowLiveAvatars` off, which is the hosted preset, means the client does not send `avatar=1`.
+Provider accounts are not opened on this socket. A space admin connects them over HTTP, and the response says `available` and `connected`. The key is never returned. The bot stores `simliFaceId` or `talkingAvatarId`. `liveFace` is set by the server when either id is present. See [provider-setup.json](fixtures/provider-setup.json). A member reads `GET /api/spaces/{spaceId}/threads/{threadId}/call/capabilities` for `{ "videoAvailable": boolean }` on a conversation they can see. That request names no provider, face, or key, and it does not ask the provider. `AllowLiveAvatars` off, which is the hosted preset, means `videoAvailable` is false and the client does not send `avatar=1`.
 
 ## Frames
 

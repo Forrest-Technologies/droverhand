@@ -1840,6 +1840,18 @@
         ],
         "type": "object"
       },
+      "CallCapabilitiesResponse": {
+        "description": "Whether a live call in this conversation can show a face. The answer names no provider, face, or key.",
+        "properties": {
+          "videoAvailable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "videoAvailable"
+        ],
+        "type": "object"
+      },
       "CardAnswer": {
         "description": "What a person chose and typed on a card. It names the call and carries indexes and typed words, never a value a\nclient could use to make a press say something other than the card showed. The server writes the words from the\nstored card through string CardText.Words(CardSpec card, CardAnswer answer). `otherFields` identifies form choice fields answered\nwith Something else. Its values still live in `values`.",
         "properties": {
@@ -18940,6 +18952,41 @@
           }
         },
         "summary": "A live spoken conversation with the thread's bot, as a WebSocket. Binary frames are audio; text frames are JSON.",
+        "tags": [
+          "VoiceCallEndpoint"
+        ]
+      }
+    },
+    "/api/spaces/{spaceId}/threads/{threadId}/call/capabilities": {
+      "get": {
+        "operationId": "GetCallCapabilities",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallCapabilitiesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        },
+        "summary": "Whether a live call in this conversation can show a face. The answer is one boolean and names no provider, face, or key.",
         "tags": [
           "VoiceCallEndpoint"
         ]
