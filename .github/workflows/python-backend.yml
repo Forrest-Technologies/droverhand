@@ -2,10 +2,10 @@ name: Python backend
 
 on:
   pull_request:
-    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]
+    paths: ["backend/**", "contracts/**", "client/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]
   push:
     branches: [feature/python-backend-implementation, feature/python-backend, develop, main]
-    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]
+    paths: ["backend/**", "contracts/**", "client/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]
 
 permissions: {}
 
@@ -59,6 +59,8 @@ jobs:
           export DROVER_WIRE_REPORT="$RUNNER_TEMP/wire.json"
           # The sandbox conformance suite runs in the next step, as root.
           python -m pytest -q --tb=short --ignore=tests/conformance/test_sandbox_conformance.py
+      - name: Voice protocol contract fixtures
+        run: node --test ../contracts/voice/protocol.test.mjs
       - name: Sandbox conformance
         # The Docker engine stand-in makes namespaces and mounts, which needs root.
         run: sudo --preserve-env=PATH "$PWD/.venv/bin/python" -m pytest -q --tb=short -p no:cacheprovider tests/conformance/test_sandbox_conformance.py
