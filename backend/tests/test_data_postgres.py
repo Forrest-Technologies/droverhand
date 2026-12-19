@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
+from test_run_stream import until
 
 from drover.data import (
     APPLICATION_ROLE,
@@ -228,6 +229,62 @@ async def test_cancelled_scope_rolls_back_and_releases_its_identity(
                 await work.connection.fetchval("SELECT current_setting('drover.space_id', true)")
                 == ""
             )
+            await work.commit()
+
+
+async def test_a_cancel_that_lands_during_commit_still_cancels_and_keeps_nothing(
+    database: asyncpg.Connection[asyncpg.Record],
+    isolated_table: None,
+) -> None:
+    # A cancel during COMMIT leaves asyncpg's transaction failed, so its rollback raises.
+    # That error once replaced the cancel: a stopping worker caught it as a failed claim and
+    # kept running. The commit is held at a deferred trigger so the cancel lands inside it.
+    del isolated_table
+    await database.execute(
+        """
+        CREATE FUNCTION py_hold_commit() RETURNS trigger LANGUAGE plpgsql AS
+        $$BEGIN PERFORM pg_advisory_xact_lock(4242); RETURN NULL; END$$;
+        CREATE CONSTRAINT TRIGGER hold_commit AFTER INSERT ON py_tenant_items
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION py_hold_commit();
+        GRANT EXECUTE ON FUNCTION py_hold_commit() TO drover_app;
+        """
+    )
+    space_id, user_id = uuid4(), uuid4()
+    async with _application_pool(database) as pool:
+
+        async def insert_and_commit() -> None:
+            async with TenantScope(pool, TenantContext(space_id, user_id)).begin() as work:
+                await work.connection.execute(
+                    "INSERT INTO py_tenant_items VALUES ($1, $2, $3, 'held')",
+                    uuid4(),
+                    space_id,
+                    user_id,
+                )
+                await work.commit()
+
+        async with database.transaction():
+            await database.execute("SELECT pg_advisory_xact_lock(4242)")
+            committing = asyncio.create_task(insert_and_commit())
+
+            async def held_at_commit() -> bool:
+                # The activity view is read once per transaction unless its snapshot is cleared.
+                return bool(
+                    await database.fetchval(
+                        "SELECT count(*) FROM pg_stat_clear_snapshot(),pg_stat_activity "
+                        "WHERE wait_event='advisory' AND query LIKE 'COMMIT%'"
+                    )
+                )
+
+            async with asyncio.timeout(30):
+                await until(held_at_commit)
+            committing.cancel()
+            async with asyncio.timeout(30):
+                with pytest.raises(asyncio.CancelledError):
+                    await committing
+
+        assert not tenant_scope_is_open()
+        async with TenantScope(pool, TenantContext(space_id, user_id)).begin() as work:
+            assert await work.connection.fetchval("SELECT count(*) FROM py_tenant_items") == 0
             await work.commit()
 
 
