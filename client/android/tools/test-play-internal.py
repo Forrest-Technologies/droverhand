@@ -129,11 +129,20 @@ class WorkflowRulesTest(unittest.TestCase):
     def setUpClass(cls):
         cls.text = WORKFLOW.read_text()
 
-    def test_runs_only_on_manual_dispatch(self):
+    def test_runs_on_develop_pushes_and_manual_dispatch_only(self):
         triggers = self.text.split("\npermissions:", 1)[0]
         self.assertIn("workflow_dispatch:", triggers)
-        for forbidden in ("pull_request", "push:", "schedule:", "workflow_run", "tags:"):
+        self.assertRegex(triggers, r"(?m)^  push:\n    branches: \[develop\]$")
+        self.assertEqual(triggers.count("branches:"), 1)
+        for forbidden in ("pull_request", "schedule:", "workflow_run", "tags:"):
             self.assertNotIn(forbidden, triggers)
+
+    def test_push_runs_use_the_manual_defaults(self):
+        self.assertIn("OFFSET: ${{ inputs.version_code_offset || '0' }}", self.text)
+        self.assertIn("RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}", self.text)
+
+    def test_a_newer_merge_does_not_cancel_an_upload_in_progress(self):
+        self.assertRegex(self.text, r"(?ms)^concurrency:\n\s+group: android-play-internal\n\s+cancel-in-progress: false$")
 
     def test_permissions_start_from_none_and_are_minimal(self):
         self.assertRegex(self.text, r"(?m)^permissions: \{\}$")

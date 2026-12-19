@@ -1,9 +1,12 @@
 # Builds the push-enabled, signed ai.droverhand.client app bundle and rolls it out to the
-# Google Play internal testing track. Run by hand only. It never runs on a pull request, a push or a tag.
+# Google Play internal testing track on every push to develop (each merge), or by hand.
+# It never runs on a pull request or a tag.
 # Local builders run the same tools/build-signed-aab.sh and stop before the upload.
 name: android-play-internal
 
 on:
+  push:
+    branches: [develop]
   workflow_dispatch:
     inputs:
       version_code_offset:
@@ -53,7 +56,7 @@ jobs:
         id: version
         env:
           RUN_NUMBER: ${{ github.run_number }}
-          OFFSET: ${{ inputs.version_code_offset }}
+          OFFSET: ${{ inputs.version_code_offset || '0' }}
         run: |
           if [[ ! "$OFFSET" =~ ^[0-9]{1,7}$ ]]; then
             echo "::error::version_code_offset must be a whole number up to seven digits."
@@ -85,7 +88,7 @@ jobs:
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
-          RELEASE_STATUS: ${{ inputs.release_status }}
+          RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}
         run: |
           python3 client/android/tools/play_internal_upload.py \
             client/android/app/build/outputs/bundle/release/app-release.aab \

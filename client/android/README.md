@@ -86,7 +86,7 @@ The script fails closed. It refuses to run unless all five push values are prese
 
 ### Run it in CI
 
-Run the `android-play-internal` workflow by hand (Actions, `android-play-internal`, Run workflow), or with `gh workflow run android-play-internal.yml --ref <branch>`. It never runs on a pull request, push or tag. It runs on a GitHub-hosted runner in the `android-play-internal` environment and needs:
+The `android-play-internal` workflow runs automatically on every push to `develop`, so each merge triggers a build and rollout of a new internal test bundle. You can also run it by hand (Actions, `android-play-internal`, Run workflow), or with `gh workflow run android-play-internal.yml --ref <branch>`. It never runs on a pull request or tag. It runs on a GitHub-hosted runner in the `android-play-internal` environment and needs:
 
 | Kind | Name | Used for |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ Run the `android-play-internal` workflow by hand (Actions, `android-play-interna
 | Variable | `ANDROID_PLAY_UPLOAD_CERT_SHA256` | Expected upload certificate fingerprint |
 | Variable | `ANDROID_PLAY_WIF_PROVIDER`, `ANDROID_PLAY_SERVICE_ACCOUNT` | Workload Identity Federation. There is no JSON key |
 
-The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. The version name is `0.1.0-internal.<code>`. Raise the offset if Play already holds a higher code. Choose `release_status` `draft` while Play Console has never published the app; `completed` rolls out to internal testers. The upload fails, with its Play edit discarded, if the internal track already has an equal or higher version code. Restrict the environment's deployment branches in repository settings, because anyone who can run the workflow from a branch can read the environment's secrets.
+The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. The version name is `0.1.0-internal.<code>`. Raise the offset on a manual run if Play already holds a higher code. Manual runs can choose `release_status` `draft` while Play Console has never published the app; automatic runs and the manual default use `completed`, which rolls out to internal testers. The upload fails, with its Play edit discarded, if the internal track already has an equal or higher version code. Restrict the environment's deployment branches in repository settings to `develop` (and `main` only if you want manual runs from there), because anyone who can run the workflow from a branch can read the environment's secrets.
 
 ### Build it locally
 
