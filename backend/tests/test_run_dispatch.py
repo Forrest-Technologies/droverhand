@@ -32,6 +32,18 @@ from drover.worker.options import RunOptions
 DEADLINE = 30
 
 
+async def settled(condition: Callable[[], Awaitable[bool]]) -> None:
+    """Wait for real workers under load: bounded by the caller's DEADLINE, not a count of checks.
+
+    ``until`` allows a fixed number of checks, which a slow runner can use up while several
+    runs are still writing well inside the deadline.
+    """
+    for _ in iter(int, 1):  # until the caller's timeout
+        if await condition():
+            return
+        await asyncio.sleep(0.01)
+
+
 async def second_pool(database: asyncpg.Connection) -> asyncpg.Pool:
     """Another process's pool on the same database."""
     name = str(await database.fetchval("SELECT current_database()"))
@@ -219,7 +231,7 @@ async def test_two_workers_on_one_database_never_run_the_same_run(
             return await statuses(database) == ["completed"] * 24
 
         async with asyncio.timeout(DEADLINE):
-            await until(all_done)
+            await settled(all_done)
     finally:
         for task in tasks:
             await stop(task)
@@ -269,7 +281,7 @@ async def test_events_are_gapless_with_several_runs_writing_at_once(
             return await statuses(database) == ["completed"] * 6
 
         async with asyncio.timeout(DEADLINE):
-            await until(all_done)
+            await settled(all_done)
     finally:
         await stop(task)
 
