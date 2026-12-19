@@ -22,7 +22,7 @@ from drover.accounts.service import Accounts
 from drover.app import create_app
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem, problem_reply
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.vault import Vault
 from drover.voice import calls
 from drover.voice.protocols import LiveCallInput, LiveCallOutput
@@ -179,6 +179,21 @@ async def test_realtime_guard_rechecks_original_connection_model_credential_and_
     plan = await resolver.call(space, owner.user_id, thread)
     assert plan.authorization is not None
     await resolver.revalidate(plan.authorization)
+    # A bot with a live face is told the person can see it; one without, or where the server does
+    # not allow live faces, is not.
+    seen = "The person can see your live face when video is on in this call."
+    assert seen not in plan.instructions
+    await database.execute(
+        """UPDATE bots SET avatar=jsonb_build_object('simli_face_id',$2::text) WHERE id=$1""",
+        bot,
+        "00000000-0000-0000-0000-0000000000fa",
+    )
+    assert seen in (await resolver.call(space, owner.user_id, thread)).instructions
+    without_faces = RealtimeResolver(
+        app_pool, vault, Policy.resolve(overrides={"AllowLiveAvatars": "false"})
+    )
+    assert seen not in (await without_faces.call(space, owner.user_id, thread)).instructions
+    await database.execute("UPDATE bots SET avatar='{}' WHERE id=$1", bot)
 
     alternate_connection = UUID("00000000-0000-0000-0000-000000000123")
     await database.execute(

@@ -285,8 +285,21 @@ class _Resolver:
         del space, user, thread
         return self.plan
 
-    async def cellular(self, identity: ConnectorIdentity, offer: CellularOffer) -> RealtimePlan:
-        del identity, offer
+    async def cellular_allowed(
+        self, identity: ConnectorIdentity, offer: CellularOffer, context: object
+    ) -> bool:
+        del identity, offer, context
+        return True
+
+    async def cellular(
+        self,
+        identity: ConnectorIdentity,
+        offer: CellularOffer,
+        request: object = None,
+        prior_consent: bool = False,
+        announce_as_ai: bool = True,
+    ) -> RealtimePlan:
+        del identity, offer, request, prior_consent, announce_as_ai
         return self.plan
 
     async def sample(
@@ -730,6 +743,12 @@ async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> Non
     path = directory / "cellular.sock"
     queue = CellularQueue(DEFAULT)
     connection = uuid4()
+
+    async def reach(identity: ConnectorIdentity, context: PhoneToolContext) -> bool:
+        del identity, context
+        return True
+
+    queue.bind_reach(reach)
 
     async def choice(context: PhoneToolContext) -> tuple[UUID, str, str]:
         del context
