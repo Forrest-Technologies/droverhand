@@ -8,7 +8,7 @@ The shipped client stays `com.forresttechnologies.drover.client`. This host uses
 
 `client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), and `appleAttachmentFetch` for file bytes. The entry binds NativeModules.DroverHttp before the first request and NativeModules.DroverSocket before the first call. It does not fall back to a sample fixture or to React Native's default fetch. A live call is not a transport action: a later screen hook uses `createAppleCall`.
 
-Keychain uses the development bundle identifier as the service name, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and fails closed to `sessionOnly` when the Keychain is unavailable. Status probes the store before the first secret write. A session-only store refuses `set` of a refresh token, so a volatile session is not treated as saved. Local drafts stay in process memory until sign-out or quit.
+Keychain uses the bundle identifier as the service name and `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` for stored items. Before the first secret write, the host writes and removes a probe item. Missing entitlements result in `sessionOnly` storage, as on the unsigned Catalyst host. Drafts can stay in memory, but a refresh token cannot be reported as saved. A locked or temporarily unavailable Keychain can recover on the next access. A failed individual item write does not disable the store.
 
 The root view is pinned to the keyboard layout guide. Hardware Command+Return and Control+Return send the focused `chat-composer` field. React Native `AppState` follows the scene lifecycle. Shared screens keep using `SafeAreaView`.
 
