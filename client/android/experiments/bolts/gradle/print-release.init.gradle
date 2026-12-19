@@ -1,0 +1,14 @@
+allprojects {
+    afterEvaluate {
+        if (name == "app") {
+            tasks.register("printReleaseRuntimeArtifacts") {
+                doLast {
+                    def config = configurations.getByName("releaseRuntimeClasspath")
+                    config.incoming.artifactView { }.artifacts.each { artifact ->
+                        println "ARTIFACT ${artifact.id.componentIdentifier.displayName} ${artifact.file.name} ${artifact.file.absolutePath}"
+                    }
+                }
+            }
+        }
+    }
+}
