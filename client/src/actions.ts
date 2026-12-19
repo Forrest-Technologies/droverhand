@@ -9,6 +9,10 @@ import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
 import { projectActions } from './projectHandlers.ts'
+import { toolConnectionActions } from './toolConnectionHandlers.ts'
+import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
+import { crewUsageActions } from './crewUsageHandlers.ts'
+import { exchangeActions } from './exchangeHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { conversationModelActions } from './conversationModelHandlers.ts'
@@ -36,6 +40,10 @@ export const implementedActions = [
     ...botRoutineActions,
     ...memoryActions,
     ...projectActions,
+    ...toolConnectionActions,
+    ...catalogRefreshActions,
+    ...crewUsageActions,
+    ...exchangeActions,
     ...runDetailActions,
     ...conversationModelActions,
     ...threadActions,
@@ -133,6 +141,10 @@ async function dispatch(
     if (botRoutineActions.some((name) => name === action)) return client.botRoutines(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
     if (projectActions.some((name) => name === action)) return client.projects(action, args)
+    if (toolConnectionActions.some((name) => name === action)) return client.toolConnections(action, args)
+    if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)
+    if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
+    if (exchangeActions.some((name) => name === action)) return client.exchanges(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
     if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)
