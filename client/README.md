@@ -15,6 +15,8 @@ The check runs strict TypeScript, Node tests and Metro release bundling for iOS,
 
 The shared-client smoke against a disposable server is separate: see [integration/README.md](integration/README.md). It is not part of `npm run check`.
 
+The isolated browser rendering proof for the shared App is also separate: see [browser/README.md](browser/README.md). It is not part of `npm run check`.
+
 ## Integration rules
 
 - Use this baseline commit as the common parent while #1838 is under review. Keep one branch and PR per issue. Target the dependency branch until it merges, then retarget to develop. Coordinate lockfile, root registration and shared types with the integration owner.
