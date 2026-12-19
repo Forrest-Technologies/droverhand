@@ -98,6 +98,7 @@ class RuleToolHandlers:
                 self._work,
                 bot_id=target,
                 rule_id=rule_id,
+                actor_user_id=self._acting_user_id,
                 managing_bot_id=self._acting_bot_id,
             ):
                 raise RuleProblem("That rule is not the selected bot's own rule.")

@@ -3,6 +3,7 @@
 import asyncio
 import re
 from dataclasses import dataclass
+from functools import partial
 from http import HTTPStatus
 from urllib.parse import urlsplit
 
@@ -43,7 +44,11 @@ _SIGN_IN_PATHS = _ACCOUNT_PATHS - {
     "/api/account/appearance",
     "/api/account/style",
 }
+# These two need a session. Their attempts are counted by their routes once the session is
+# known to be good, so a caller without one is answered 401 and spends nothing.
+_SIGNED_IN_ATTEMPTS = frozenset({"/api/account/password", "/api/native/session"})
 _SIGN_IN_RETURN = "/api/model-sign-in/return/"
+_ASK_EVERY_TIME = "no-cache, no-store"
 
 
 @dataclass
@@ -139,7 +144,9 @@ class Boundary:
         if path == "/preview" or path.startswith("/preview/"):
             await Response(status_code=404)(scope, receive, send)
             return
-        api = path.lstrip("/").lower().split("/", 1)[0] == "api"
+        first = path.lstrip("/").lower().split("/", 1)[0]
+        api = first == "api"
+        health = first == "health"
 
         async def respond(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -148,7 +155,12 @@ class Boundary:
                 headers["x-content-type-options"] = "nosniff"
                 headers["referrer-policy"] = "no-referrer"
                 headers["x-frame-options"] = "DENY"
-                if api:
+                if not api:
+                    # The previous server said this of everything that was not the API, a health
+                    # check, or a client file that chose a policy of its own.
+                    if not health:
+                        headers.setdefault("cache-control", _ASK_EVERY_TIME)
+                else:
                     headers.setdefault("cache-control", "no-store")
                     # An explicit sign-out, stamp change or antiforgery rotation takes priority.
                     if message["status"] < 400 and "set-cookie" not in headers:
@@ -171,9 +183,14 @@ class Boundary:
             else scope["method"] == "GET"
             and scope["path"].startswith(_SIGN_IN_RETURN)
             and "/" not in scope["path"][len(_SIGN_IN_RETURN) :]
-        ) and not self._sign_ins.permit(address):
-            await Response(status_code=429)(scope, receive, respond)
-            return
+        ):
+            if scope["path"] in _SIGNED_IN_ATTEMPTS:
+                scope.setdefault("state", {})["sign_in_attempt"] = partial(
+                    self._sign_ins.permit, address
+                )
+            elif not self._sign_ins.permit(address):
+                await Response(status_code=429)(scope, receive, respond)
+                return
         if scope["method"] == "POST" and re.fullmatch(
             r"/api/spaces/[a-fA-F0-9-]{32,36}/(?:(?:threads|projects)/[a-fA-F0-9-]{32,36}/files|bots/[a-fA-F0-9-]{32,36}/look/picture)",
             scope["path"],

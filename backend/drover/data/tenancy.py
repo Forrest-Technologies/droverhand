@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from types import TracebackType
@@ -12,6 +14,21 @@ import asyncpg
 from asyncpg.transaction import Transaction
 
 _open_scopes: ContextVar[int] = ContextVar("drover_open_tenant_scopes", default=0)
+_rehearsing: ContextVar[bool] = ContextVar("drover_tenant_scope_rehearsal", default=False)
+
+
+@contextmanager
+def rehearsal() -> Iterator[None]:
+    """Nothing a scope does inside the block is kept: its commit rolls back instead.
+
+    A scope can still read, and lock what it reads, so a caller can be checked exactly as usual.
+    A scope that changed something says so when it tries to commit, which stops the work there.
+    """
+    token = _rehearsing.set(True)
+    try:
+        yield
+    finally:
+        _rehearsing.reset(token)
 
 
 class TenantScopeError(RuntimeError):
@@ -96,6 +113,15 @@ class TenantWork:
             raise TenantScopeError("The TenantScope is not open.")
         if self._committed:
             raise TenantScopeError("The TenantScope was already committed.")
+        if _rehearsing.get():
+            changed = self._connection is not None and await self._connection.fetchval(
+                "SELECT pg_current_xact_id_if_assigned() IS NOT NULL"
+            )
+            await self._transaction.rollback()
+            self._committed = True
+            if changed:
+                raise TenantScopeError("A rehearsed TenantScope keeps no change.")
+            return
         await self._transaction.commit()
         self._committed = True
 

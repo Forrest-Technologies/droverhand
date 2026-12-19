@@ -62,10 +62,9 @@ def push_routes(
 
     @router.post("/push/device/move", status_code=204)
     async def move(request: Request, body: Move) -> None:
+        current = await devices(request)
         d = body.device
-        await (await devices(request)).set_device(
-            d.endpoint, d.publicKey, d.authSecret, body.previousEndpoint
-        )
+        await current.set_device(d.endpoint, d.publicKey, d.authSecret, body.previousEndpoint)
 
     @router.post("/push/device/off", status_code=204)
     async def remove(request: Request, body: Query) -> None:

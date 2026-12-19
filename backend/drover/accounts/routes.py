@@ -11,11 +11,13 @@ from drover.accounts.credentials import LIFETIME, Identity, Tickets
 from drover.accounts.service import Accounts
 from drover.http import Problem
 from drover.policy import DEFAULT, Policy
+from drover.precedence import admitted
 
 _SESSION = "__Host-Drover.Session"
 _BROWSER = "__Host-Drover.Known"
 _ANTIFORGERY = "__Host-Drover.Antiforgery"
 _ANONYMOUS = UUID(int=0)
+_ROLES = frozenset({"member", "owner", "admin"})
 
 
 class SignIn(BaseModel):
@@ -59,15 +61,21 @@ class Authentication:
         return identity
 
     async def require_member(self, request: Request, space: UUID) -> tuple[Identity, str]:
-        identity, role = await self._identify(request, space=space)
+        identity, role = await self._identify(request, space=space, required=True)
         if not identity:
             raise Problem(401)
-        if not space.int or role not in {"member", "owner", "admin"} or role is None:
+        if not space.int or role not in _ROLES or role is None:
             raise Problem(404)
+        admitted.set(role)
         return identity, role
 
     async def _identify(
-        self, request: Request, *, cookie_only: bool = False, space: UUID | None = None
+        self,
+        request: Request,
+        *,
+        cookie_only: bool = False,
+        space: UUID | None = None,
+        required: bool = False,
     ) -> tuple[Identity | None, str | None]:
         authorization = request.headers.get("authorization", "")
         if not cookie_only and authorization.lower().startswith("bearer "):
@@ -86,6 +94,13 @@ class Authentication:
             valid, role = await self.accounts.check_session(identity, space=space, renew=renew)
             if not valid:
                 identity = None
+        # Where a person must be signed in, and a member of the space, the previous server said so
+        # (UseAuthorization, then SpaceMembershipMiddleware) before its antiforgery filter ran.
+        if required:
+            if not identity:
+                raise Problem(401)
+            if space is not None and (not space.int or role not in _ROLES):
+                raise Problem(404)
         if request.scope["type"] == "http" and request.method not in {"GET", "HEAD", "OPTIONS"}:
             proof = self.tickets.read("csrf", request.headers.get("x-xsrf-token"))
             browser = request.cookies.get(_ANTIFORGERY, "")
@@ -121,7 +136,14 @@ class Authentication:
         return identity, role
 
     async def require(self, request: Request) -> Identity:
-        identity = await self.identify(request)
+        identity, _ = await self._identify(request, required=True)
+        if not identity:
+            raise Problem(401)
+        return identity
+
+    async def require_browser(self, request: Request) -> Identity:
+        """The person signed in to this browser. A native credential does not stand in."""
+        identity, _ = await self._identify(request, cookie_only=True, required=True)
         if not identity:
             raise Problem(401)
         return identity
@@ -163,6 +185,16 @@ class Authentication:
             "expiresIn": LIFETIME["access"],
             "refreshToken": self.tickets.issue("refresh", identity),
         }
+
+
+def _counted(request: Request) -> bool:
+    """Spends one of the address's sign-in attempts, now that the person is known to be signed in.
+
+    The previous server limited these operations after authorization: someone with no session is
+    answered 401 and is never counted, so they cannot use up the allowance of an address they share.
+    """
+    attempt = getattr(request.state, "sign_in_attempt", None)
+    return attempt is None or bool(attempt())
 
 
 def account_routes(
@@ -249,11 +281,11 @@ def account_routes(
         await auth.accounts.end(await auth.require(request))
         response.delete_cookie(_SESSION, secure=True, httponly=True)
 
-    @router.post("/native/session")
-    async def native(request: Request) -> dict[str, object]:
-        identity = await auth.identify(request, cookie_only=True)
-        if not identity:
-            raise Problem(401)
+    @router.post("/native/session", response_model=None)
+    async def native(request: Request) -> dict[str, object] | Response:
+        identity = await auth.require_browser(request)
+        if not _counted(request):
+            return Response(status_code=429)
         return auth.native(identity)
 
     @router.post("/native/refresh")
@@ -263,13 +295,18 @@ def account_routes(
             raise Problem(401)
         return auth.native(identity)
 
-    @router.post("/account/password", status_code=204)
-    async def change_password(request: Request, response: Response, body: PasswordChange) -> None:
+    @router.post("/account/password", status_code=204, response_model=None)
+    async def change_password(
+        request: Request, response: Response, body: PasswordChange
+    ) -> Response | None:
         identity = await auth.require(request)
+        if not _counted(request):
+            return Response(status_code=429)
         renewed = await auth.accounts.change_password(
             identity, body.currentPassword.get_secret_value(), body.newPassword.get_secret_value()
         )
         auth.cookies(response, renewed)
+        return None
 
     @router.post("/password-reset", status_code=204)
     async def reset_password(request: Request, body: Reset) -> None:

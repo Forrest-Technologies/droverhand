@@ -7,6 +7,7 @@ from uuid import UUID
 import asyncpg
 from fastapi import APIRouter, Request, Response
 
+from drover import audit
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.extensions.package import Connect, Package, Text, fill, local, parse
@@ -155,13 +156,15 @@ def extension_routes(
             )
             if not row:
                 raise Problem(409)
-            await db.execute(
-                """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id)
-                VALUES ($1,$2,'user',$3,'extension.imported','extension',$4)""",
-                uuid7(),
+            await audit.record(
+                db,
                 space_id,
                 user,
+                "extension.imported",
+                "extension",
                 uid,
+                None,
+                _snapshot(row),
             )
             result = await _describe(work, row, policy)
             await work.commit()
@@ -202,7 +205,8 @@ def extension_routes(
         user, scope = await access(request, space_id)
         async with scope.begin() as work:
             row = await work.connection.fetchrow(
-                "SELECT tool_connection_id FROM extension_installs WHERE id=$1 FOR UPDATE",
+                """SELECT tool_connection_id,package_id,name,content_hash
+                   FROM extension_installs WHERE id=$1 FOR UPDATE""",
                 extension_id,
             )
             if not row:
@@ -211,6 +215,16 @@ def extension_routes(
             if not cid:
                 await work.connection.execute(
                     "DELETE FROM extension_installs WHERE id=$1", extension_id
+                )
+                await audit.record(
+                    work.connection,
+                    space_id,
+                    user,
+                    "extension.removed",
+                    "extension",
+                    extension_id,
+                    _snapshot(row),
+                    None,
                 )
                 await work.commit()
                 return
@@ -221,6 +235,15 @@ def extension_routes(
             raise Problem(409) from None
 
     return router
+
+
+def _snapshot(row: asyncpg.Record) -> dict[str, object]:
+    """An installed extension as the audit log keeps it."""
+    return {
+        "package_id": row["package_id"],
+        "name": row["name"],
+        "content_hash": row["content_hash"],
+    }
 
 
 def _connection(package: Package, body: Connect) -> tuple[ConnectionBody, dict[str, str]]:

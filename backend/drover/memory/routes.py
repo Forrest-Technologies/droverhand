@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import UUID
@@ -115,11 +116,12 @@ def memory_routes(
         space_id: UUID,
         bot_id: UUID,
         note_id: UUID,
-        expected: str | None,
+        expected: Callable[[], str | None],
     ) -> RemovedNoteResponse:
+        # The caller is checked before anything they sent is read.
         current_access = await access(request, space_id)
         try:
-            removed = await service.remove_note(current_access, bot_id, note_id, expected)
+            removed = await service.remove_note(current_access, bot_id, note_id, expected())
         except MemoryProblem as error:
             raise problem(error) from error
         if removed is None:
@@ -139,7 +141,7 @@ def memory_routes(
     async def remove_note(
         request: Request, space_id: UUID, bot_id: UUID, note_id: UUID
     ) -> RemovedNoteResponse:
-        return await remove(request, space_id, bot_id, note_id, None)
+        return await remove(request, space_id, bot_id, note_id, lambda: None)
 
     @router.post(
         "/{bot_id:uuid}/memory/notes/{note_id:uuid}/forget",
@@ -152,7 +154,7 @@ def memory_routes(
         note_id: UUID,
         body: ForgetNoteRequest,
     ) -> RemovedNoteResponse:
-        return await remove(request, space_id, bot_id, note_id, body.text or "")
+        return await remove(request, space_id, bot_id, note_id, lambda: body.text or "")
 
     @router.post("/{bot_id:uuid}/memory/notes/restore", response_model=MemoryNoteResponse)
     async def restore_note(

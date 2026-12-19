@@ -12,6 +12,7 @@ from drover.accounts.credentials import Identity
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.http import Problem
+from drover.precedence import admitted
 
 
 async def lock_membership(work: TenantWork, space: UUID, user: UUID) -> str:
@@ -38,6 +39,7 @@ async def require_space(pool: DatabasePool, identity: Identity, space_id: UUID) 
         await work.commit()
     if not isinstance(role, str) or role not in {"member", "admin", "owner"}:
         raise Problem(404)
+    admitted.set(role)
     return role
 
 

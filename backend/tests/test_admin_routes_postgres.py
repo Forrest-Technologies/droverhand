@@ -160,3 +160,82 @@ async def test_member_is_refused_every_admin_operation(
                     wrong.append((name, method.upper(), path, response.status_code, expected[name]))
     assert answered == expected.keys()
     assert not wrong, wrong
+
+
+async def test_who_is_asking_is_settled_before_what_they_sent(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """SpaceMembershipMiddleware (Program.cs:112) ran before a body was bound: a stranger to the
+    space was answered 404 and a member without the role 403 (404 where the operation is hidden),
+    whatever the body held. Only someone who was let in heard that their body was wrong."""
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets, vault=Vault([os.urandom(32)]))
+    accounts = Accounts(app_pool)
+    owner = await accounts.create_first(f"{uuid4()}@example.test", "A", secrets.token_urlsafe(24))
+    member, stranger = [
+        await accounts._create(
+            f"{uuid4()}@example.test", "C", secrets.token_urlsafe(24), first=False, terms=None
+        )
+        for _ in range(2)
+    ]
+    space = await database.fetchval(
+        "SELECT space_id FROM memberships WHERE user_id=$1", owner.user_id
+    )
+    await database.execute(
+        "INSERT INTO memberships(id,space_id,user_id,role) VALUES($1,$2,$3,'member')",
+        uuid4(),
+        space,
+        member.user_id,
+    )
+    admin_only = json.loads((_REFERENCE / "admin_operations.json").read_bytes())
+    names = {
+        (method, _shape(row["path"])): row["name"]
+        for row in json.loads((_REFERENCE / "contracts.json").read_bytes())
+        for method in row["methods"] or []
+    }
+
+    def bearer(identity: Any) -> dict[str, str]:
+        return {
+            "Authorization": "Bearer " + tickets.issue("access", identity),
+            "Content-Type": "application/json",
+        }
+
+    def fill(match: re.Match[str]) -> str:
+        return str(space if match.group(1).split(":")[0] == "space_id" else uuid4())
+
+    wrong = []
+    checked = admins = 0
+    before = await database.fetchval("SELECT count(*) FROM audit_log")
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+        ) as client,
+    ):
+        for path, item in sorted(app.openapi()["paths"].items()):
+            if not path.startswith("/api/spaces/{space_id}/"):
+                continue
+            for method, operation in sorted(item.items()):
+                if "requestBody" not in operation:
+                    continue
+                name = names[method.upper(), _shape(path)]
+                url = re.sub(r"\{([^}]+)\}", fill, path)
+                checked += 1
+                admins += name in admin_only
+                for who, identity, expected in (
+                    ("stranger", stranger, 404),
+                    ("member", member, admin_only.get(name)),
+                    ("owner", owner, 400),
+                ):
+                    for body in (b"{", b"[1]"):
+                        if expected is None:
+                            continue
+                        response = await client.request(
+                            method.upper(), url, content=body, headers=bearer(identity)
+                        )
+                        if response.status_code != expected:
+                            wrong.append((who, name, body, response.status_code, expected))
+    assert (checked, admins) == (92, 61)
+    assert not wrong, wrong
+    # Nothing a refused or invalid request tried was kept.
+    assert await database.fetchval("SELECT count(*) FROM audit_log") == before

@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 import asyncpg
 from pydantic import BaseModel, ConfigDict, Field
 
+from drover import audit
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError
 from drover.mcp.names import names as model_names
@@ -144,6 +145,16 @@ class McpConnections:
                 )
                 if linked is None:
                     raise ValueError("The extension is missing or already connected.")
+                await audit.record(
+                    work.connection,
+                    space,
+                    user,
+                    "extension.connected",
+                    "extension",
+                    install_id,
+                    {"tool_connection_id": None},
+                    {"tool_connection_id": str(identifier)},
+                )
             await work.commit()
         if auth_kind == "oauth":
             return McpRefresh(
@@ -413,14 +424,25 @@ class McpConnections:
             ):
                 raise ValueError("Remove the extension that owns this tool connection.")
             if install_id is not None:
-                removed_install = await work.connection.fetchval(
+                removed_install = await work.connection.fetchrow(
                     """DELETE FROM extension_installs
-                        WHERE id=$1 AND tool_connection_id=$2 RETURNING id""",
+                        WHERE id=$1 AND tool_connection_id=$2
+                        RETURNING package_id,name,content_hash""",
                     install_id,
                     connection_id,
                 )
                 if removed_install is None:
                     raise ValueError("The extension does not own this tool connection.")
+                await audit.record(
+                    work.connection,
+                    space,
+                    user,
+                    "extension.removed",
+                    "extension",
+                    install_id,
+                    dict(removed_install),
+                    None,
+                )
             oauth = connection["oauth"]
             if isinstance(oauth, str):
                 oauth = json.loads(oauth)

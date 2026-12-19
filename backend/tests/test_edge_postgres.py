@@ -139,3 +139,78 @@ async def test_push_test_limit_is_the_persons_own_and_answers_as_before(
             "/api/sign-in", json={"email": "x@example.test", "password": "y"}
         )
         assert attempt.status_code != 429
+
+
+async def test_signed_in_attempts_are_counted_once_the_session_is_known(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """Changing a password and starting a native session need a session (AccountEndpoints.cs:30,
+    NativeSessionEndpoints.cs:9) and the previous server limited them after authorization: a
+    signed-in person's attempts are counted with the address's sign-ins, a stranger's are not."""
+    tickets = Tickets([Fernet.generate_key()])
+    password = secrets.token_urlsafe(24)
+    email = f"{uuid4()}@example.test"
+    person = await Accounts(app_pool).create_first(email, "P", password)
+    bearer = {"Authorization": "Bearer " + tickets.issue("access", person)}
+    wrong = {"currentPassword": secrets.token_urlsafe(24), "newPassword": secrets.token_urlsafe(24)}
+    app = create_app(app_pool, tickets, limits=RateLimits(sign_in=Limit(3)))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+    ) as client:
+        path = "/api/account/password"
+        for _ in range(6):
+            assert (await client.post(path, json=wrong)).status_code == 401
+            assert (await client.post("/api/native/session")).status_code == 401
+            # A native credential does not start a native session, and is refused before counting.
+            assert (await client.post("/api/native/session", headers=bearer)).status_code == 401
+        counted = [await client.post(path, json=wrong, headers=bearer) for _ in range(3)]
+        assert all(response.status_code == 400 for response in counted)
+        refused = await client.post(path, json=wrong, headers=bearer)
+        assert refused.status_code == 429 and not refused.content
+        assert "retry-after" not in refused.headers
+        # One allowance for the address: its sign-ins are refused too, and a stranger is still 401.
+        attempt = {"email": "x@example.test", "password": "y"}
+        assert (await client.post("/api/sign-in", json=attempt)).status_code == 429
+        assert (await client.post(path, json=wrong)).status_code == 401
+        # A body that is wrong is counted as well: the limit ran before the body was bound.
+        assert (await client.post(path, content=b"{", headers=bearer)).status_code == 429
+
+    app = create_app(app_pool, tickets, limits=RateLimits(sign_in=Limit(3)))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+    ) as client:
+        assert (await client.get("/api/antiforgery")).status_code == 204
+        signed_in = await client.post(
+            "/api/sign-in",
+            json={"email": email, "password": password},
+            headers={"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]},
+        )
+        assert signed_in.status_code == 200
+        proof = {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
+        started = [await client.post("/api/native/session", headers=proof) for _ in range(2)]
+        assert all(response.status_code == 200 for response in started)
+        refused = await client.post("/api/native/session", headers=proof)
+        assert refused.status_code == 429 and not refused.content
+
+
+async def test_the_api_fallback_answers_a_signed_in_native_client(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """AntiforgeryFilter.cs:21-25 lets a request with a good bearer credential past without a
+    token, on the fallback as on any operation, and the fallback answers an empty 404."""
+    tickets = Tickets([Fernet.generate_key()])
+    person = await Accounts(app_pool).create_first(
+        f"{uuid4()}@example.test", "P", secrets.token_urlsafe(24)
+    )
+    bearer = {"Authorization": "Bearer " + tickets.issue("access", person)}
+    app = create_app(app_pool, tickets)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+    ) as client:
+        for method, path in (("POST", "/api/nope"), ("DELETE", "/api/session"), ("PUT", "/api")):
+            response = await client.request(method, path, headers=bearer)
+            assert response.status_code == 404 and not response.content
+            assert "content-type" not in response.headers and "allow" not in response.headers
+            refused = await client.request(method, path)
+            assert refused.status_code == 400
+            assert refused.json()["title"] == "The antiforgery token is missing or invalid."

@@ -10,6 +10,7 @@ from pathlib import Path
 import asyncpg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse, Response
 
 from drover.accounts.credentials import Tickets
@@ -43,6 +44,7 @@ from drover.models.discovery import discovery_routes
 from drover.models.fallbacks import fallback_routes
 from drover.models.picker import picker_routes
 from drover.policy import DEFAULT, Policy
+from drover.precedence import refused_first
 from drover.projects import project_routes
 from drover.proxies import TrustedProxies
 from drover.push.channel import Channel
@@ -146,10 +148,45 @@ def create_app(
         limits=limits,
     )
     app.add_exception_handler(Problem, problem_reply)
+    auth = Authentication(Accounts(pool), tickets)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_body(request: Request, error: RequestValidationError) -> Response:
-        return problem_reply(request, Problem(400))
+        # A path value of the wrong kind never matched a route of the previous server's: each of
+        # them is constrained there (reference/contracts.json), so the fallback answered.
+        if any(found["loc"][:1] == ("path",) for found in error.errors()):
+            return await unmapped(request, StarletteHTTPException(404))
+        first = await refused_first(request, auth.require_member)
+        return (
+            first if isinstance(first, Response) else problem_reply(request, first or Problem(400))
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def unmapped(request: Request, error: StarletteHTTPException) -> Response:
+        """Answers an address nothing is mapped at, and a method a mapped address does not take.
+
+        The previous server mapped a fallback for every method: under /api, behind its antiforgery
+        filter, one that answered an empty 404; everywhere else the client's page, which this
+        server does not hold. Neither fallback matched an address whose last part looks like a
+        file name, so only there is a wrong method answered 405.
+        """
+        if error.status_code not in {404, 405}:
+            return Response(status_code=error.status_code, headers=error.headers)
+        path = request.scope["path"]
+        if "." in path.rsplit("/", 1)[-1]:
+            return Response(status_code=error.status_code, headers=error.headers)
+        if path.lstrip("/").lower().split("/", 1)[0] == "api" and request.method not in {
+            "GET",
+            "HEAD",
+            "OPTIONS",
+        }:
+            try:
+                await auth.identify(request)
+            except Problem:
+                return problem_reply(
+                    request, Problem(400, "The antiforgery token is missing or invalid.")
+                )
+        return Response(status_code=404)
 
     @app.get("/health/live")
     async def live() -> Response:
@@ -166,7 +203,6 @@ def create_app(
             pass
         return PlainTextResponse("Unhealthy", status_code=503)
 
-    auth = Authentication(Accounts(pool), tickets)
     app.include_router(account_routes(auth, setup_code, policy))
     app.include_router(
         status_routes(

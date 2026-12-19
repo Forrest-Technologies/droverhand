@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 
+from drover import audit
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
 from drover.memory.contracts import PlanEntryBody
@@ -119,6 +120,29 @@ SELECT s.*,s.call_auth::text call_auth_text,s.event_filter::text event_filter_te
        (p.settings->>'max_call_deliveries_per_routine_per_day')::int space_call_cap
 FROM bot_schedules s JOIN spaces p ON p.id=s.space_id LEFT JOIN runs r ON r.id=s.last_run_id
 """
+
+
+def _snapshot(row: asyncpg.Record) -> dict[str, object]:
+    """A schedule as the audit log keeps it. Never the call address, the secret or its hash."""
+    return {
+        "trigger": row["trigger"],
+        "cron": row["cron"],
+        "time_zone": row["time_zone"],
+        "prompt": row["prompt"],
+        "thread_mode": row["thread_mode"],
+        "enabled": row["enabled"],
+        "accepting_calls": row["accepting_calls"],
+        "max_calls_per_day": row["max_calls_per_day"],
+    }
+
+
+_NO_FILTER = RoutineEventFilter().model_dump()
+
+
+def _filter_of(stored: object) -> object:
+    """A stored event filter for comparison. One that filters nothing is no filter."""
+    value = json.loads(stored) if isinstance(stored, str) else stored
+    return None if value == _NO_FILTER else value
 
 
 def _clean_text(value: str | None) -> str:
@@ -427,6 +451,29 @@ class Schedules:
     def _scope(self, access: Access) -> TenantScope:
         return TenantScope(self.pool.raw_pool, TenantContext(access.space_id, access.user_id))
 
+    @staticmethod
+    async def _audit(
+        db: DbConnection,
+        access: Access,
+        actor_bot: UUID | None,
+        action: str,
+        schedule: asyncpg.Record,
+        before: dict[str, object] | None = None,
+        after: dict[str, object] | None = None,
+    ) -> None:
+        await audit.record(
+            db,
+            access.space_id,
+            access.user_id,
+            action,
+            "bot",
+            schedule["bot_id"],
+            before,
+            after,
+            {"schedule_id": str(schedule["id"])},
+            bot=actor_bot,
+        )
+
     async def _bot(self, db: DbConnection, bot_id: UUID) -> bool:
         return bool(
             await db.fetchval("SELECT true FROM bots WHERE id=$1 AND status<>'removed'", bot_id)
@@ -534,14 +581,29 @@ class Schedules:
         if limit is not None and limit < 1:
             raise ScheduleProblem("Set a positive number of calls a day or use the server's limit.")
         async with self._scope(access).begin() as work:
-            changed = await work.connection.fetchval(
-                """UPDATE spaces SET settings=jsonb_set(settings,'{max_call_deliveries_per_routine_per_day}',
-                   $2::jsonb,true) WHERE id=$1 RETURNING true""",
+            # The earlier limit comes back with the update, so the entry costs no read of its own.
+            changed = await work.connection.fetchrow(
+                """WITH old AS (SELECT id,(settings->>'max_call_deliveries_per_routine_per_day')::int
+                   AS was FROM spaces WHERE id=$1 FOR UPDATE)
+                   UPDATE spaces s SET settings=jsonb_set(s.settings,
+                   '{max_call_deliveries_per_routine_per_day}',$2::jsonb,true)
+                   FROM old WHERE s.id=old.id RETURNING old.was""",
                 access.space_id,
                 json.dumps(limit),
             )
+            if changed is not None:
+                await audit.record(
+                    work.connection,
+                    access.space_id,
+                    access.user_id,
+                    "space.routine_call_limit_changed",
+                    "space",
+                    access.space_id,
+                    {"max_calls_per_day": changed["was"]},
+                    {"max_calls_per_day": limit},
+                )
             await work.commit()
-        return bool(changed)
+        return changed is not None
 
     async def create(
         self,
@@ -550,6 +612,7 @@ class Schedules:
         body: BotScheduleBody,
         *,
         active: TenantWork | None = None,
+        actor_bot: UUID | None = None,
     ) -> BotScheduleResponse | None:
         now = datetime.now(UTC)
         trigger, occurrences, auth = _validate_body(
@@ -624,10 +687,15 @@ class Schedules:
                 body.maxCallsPerDay,
             )
             row = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
+            if row is None:
+                raise RuntimeError("The inserted schedule could not be read.")
+            if _filter_of(row["event_filter_text"]) is not None:
+                await self._audit(db, access, actor_bot, "routine.filter_changed", row)
+            await self._audit(
+                db, access, actor_bot, "bot.schedule_added", row, None, _snapshot(row)
+            )
             if active is None:
                 await work.commit()
-        if row is None:
-            raise RuntimeError("The inserted schedule could not be read.")
         shown_secret = None if body.callAuth and body.callAuth.secret is not None else secret
         return _schedule(row, shown_secret, self._daily_cap(row))
 
@@ -639,6 +707,7 @@ class Schedules:
         body: BotScheduleBody,
         *,
         active: TenantWork | None = None,
+        actor_bot: UUID | None = None,
     ) -> BotScheduleResponse | None:
         now = datetime.now(UTC)
         async with (
@@ -704,10 +773,19 @@ class Schedules:
                         schedule_id,
                     )
                 changed = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
-                if active is None:
-                    await work.commit()
                 if changed is None:
                     raise RuntimeError("The updated schedule could not be read.")
+                await self._audit(
+                    db,
+                    access,
+                    actor_bot,
+                    "bot.schedule_changed",
+                    changed,
+                    _snapshot(row),
+                    _snapshot(changed),
+                )
+                if active is None:
+                    await work.commit()
                 return _schedule(changed, cap=self._daily_cap(changed))
             if trigger != row["trigger"]:
                 raise ScheduleProblem(
@@ -757,38 +835,80 @@ class Schedules:
                 maximum,
             )
             changed = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
+            if changed is None:
+                raise RuntimeError("The updated schedule could not be read.")
+            if _filter_of(stored_filter) != _filter_of(changed["event_filter_text"]):
+                await self._audit(db, access, actor_bot, "routine.filter_changed", changed)
+            await self._audit(
+                db,
+                access,
+                actor_bot,
+                "bot.schedule_changed",
+                changed,
+                _snapshot(row),
+                _snapshot(changed),
+            )
             if active is None:
                 await work.commit()
-        if changed is None:
-            raise RuntimeError("The updated schedule could not be read.")
         return _schedule(changed, cap=self._daily_cap(changed))
 
     async def delete(
-        self, access: Access, bot_id: UUID, schedule_id: UUID, *, active: TenantWork | None = None
+        self,
+        access: Access,
+        bot_id: UUID,
+        schedule_id: UUID,
+        *,
+        active: TenantWork | None = None,
+        actor_bot: UUID | None = None,
     ) -> bool:
         async with (
             nullcontext(active) if active is not None else self._scope(access).begin()
         ) as work:
-            result = await work.connection.execute(
-                "DELETE FROM bot_schedules WHERE id=$1 AND bot_id=$2", schedule_id, bot_id
+            removed = await work.connection.fetchrow(
+                "DELETE FROM bot_schedules WHERE id=$1 AND bot_id=$2 RETURNING *",
+                schedule_id,
+                bot_id,
             )
+            if removed is not None:
+                await self._audit(
+                    work.connection,
+                    access,
+                    actor_bot,
+                    "bot.schedule_removed",
+                    removed,
+                    _snapshot(removed),
+                    None,
+                )
             if active is None:
                 await work.commit()
-        return result == "DELETE 1"
+        return removed is not None
 
     async def turn_off(self, access: Access, schedule_id: UUID) -> BotScheduleResponse | None:
         async with self._scope(access).begin() as work:
+            # The row as it was comes back with the update: the entry needs what changed.
             row = await work.connection.fetchrow(
-                "UPDATE bot_schedules SET enabled=false,next_run_at=NULL WHERE id=$1 AND owner_user_id=$2 RETURNING id",
+                """WITH old AS (SELECT * FROM bot_schedules WHERE id=$1 AND owner_user_id=$2
+                   FOR UPDATE)
+                   UPDATE bot_schedules s SET enabled=false,next_run_at=NULL FROM old
+                   WHERE s.id=old.id RETURNING old.*""",
                 schedule_id,
                 access.user_id,
             )
             if not row:
                 return None
             found = await work.connection.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
+            if found is None:
+                raise RuntimeError("The disabled schedule could not be read.")
+            await self._audit(
+                work.connection,
+                access,
+                None,
+                "bot.schedule_changed",
+                found,
+                _snapshot(row),
+                _snapshot(found),
+            )
             await work.commit()
-        if found is None:
-            raise RuntimeError("The disabled schedule could not be read.")
         return _schedule(found, cap=self._daily_cap(found))
 
     async def accepting(
@@ -796,8 +916,10 @@ class Schedules:
     ) -> BotScheduleResponse | None:
         async with self._scope(access).begin() as work:
             row = await work.connection.fetchrow(
-                """UPDATE bot_schedules SET accepting_calls=$4 WHERE id=$1 AND bot_id=$2
-                   AND trigger='call' AND (owner_user_id=$3 OR NOT $4) RETURNING id""",
+                """WITH old AS (SELECT * FROM bot_schedules WHERE id=$1 AND bot_id=$2
+                   AND trigger='call' AND (owner_user_id=$3 OR NOT $4) FOR UPDATE)
+                   UPDATE bot_schedules s SET accepting_calls=$4 FROM old
+                   WHERE s.id=old.id RETURNING old.*""",
                 schedule_id,
                 bot_id,
                 access.user_id,
@@ -806,9 +928,18 @@ class Schedules:
             if not row:
                 return None
             found = await work.connection.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
+            if found is None:
+                raise RuntimeError("The call routine could not be read.")
+            await self._audit(
+                work.connection,
+                access,
+                None,
+                "routine.accepting_calls_changed",
+                found,
+                _snapshot(row),
+                _snapshot(found),
+            )
             await work.commit()
-        if found is None:
-            raise RuntimeError("The call routine could not be read.")
         return _schedule(found, cap=self._daily_cap(found))
 
     async def replace_secret(
@@ -866,9 +997,16 @@ class Schedules:
                 if old is not None:
                     await db.execute("DELETE FROM secrets WHERE id=$1", old)
             found = await db.fetchrow(_SCHEDULE_SELECT + " WHERE s.id=$1", schedule_id)
+            if found is None:
+                raise RuntimeError("The call routine could not be read.")
+            await self._audit(
+                db,
+                access,
+                None,
+                "bot.schedule_secret_replaced" if auth is None else "routine.secret_replaced",
+                found,
+            )
             await work.commit()
-        if found is None:
-            raise RuntimeError("The call routine could not be read.")
         return _schedule(found, secret, self._daily_cap(found))
 
     async def deliveries(
