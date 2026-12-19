@@ -58,7 +58,14 @@ from drover.worker.guardrails import (
 )
 from drover.worker.ledger import Claim
 from drover.worker.mentions import Mentions, mention_sources
-from drover.worker.meter import Meter, MeteredUsage, Refused
+from drover.worker.meter import (
+    BOT_UNAVAILABLE,
+    MODEL_UNAVAILABLE,
+    THREAD_NOT_VISIBLE,
+    Meter,
+    MeteredUsage,
+    Refused,
+)
 from drover.worker.notes import recall
 from drover.worker.options import RunOptions
 from drover.worker.recall import recall as recall_plan
@@ -316,20 +323,30 @@ class Runtime:
                 """SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
                 b.name AS bot_name,b.model_settings,b.memory_settings,b.memory_settings::text memory_settings_text,
                 t.origin AS thread_origin,b.initiative_allowed,t.audience_user_id thread_audience,
+                b.status='active' AS bot_active,m.user_id IS NOT NULL AS visible,
+                c.id IS NOT NULL AS connected,
                 (SELECT instructions FROM projects WHERE id=t.project_id) project_instructions,
                 (SELECT text FROM user_output_styles WHERE user_id=$3) AS style
-                FROM threads t JOIN bots b ON b.id=t.bot_id AND b.status='active'
-                JOIN model_connections c ON c.id=coalesce(t.model_connection_id,b.model_connection_id)
-                JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$3
-                WHERE t.id=$1 AND b.id=$2""",
+                FROM threads t
+                LEFT JOIN bots b ON b.id=t.bot_id
+                LEFT JOIN memberships m ON m.space_id=t.space_id AND m.user_id=$3
+                LEFT JOIN model_connections c
+                  ON c.id=coalesce(t.model_connection_id,b.model_connection_id)
+                WHERE t.id=$1 AND t.bot_id=$2""",
                 claim.thread,
                 claim.bot,
                 claim.user,
             )
+            # RunExecutor's Load names which of the things the run needs is gone, as the
+            # meter does before a call, so the error is the reference's sentence and code.
             if not row:
-                raise ValueError("Bot unavailable")
-            if not self.policy.offers(row["kind"]):
-                raise ValueError("Unavailable provider")
+                raise Refused(*THREAD_NOT_VISIBLE)
+            if not row["bot_active"]:
+                raise Refused(*BOT_UNAVAILABLE)
+            if not row["visible"]:
+                raise Refused(*THREAD_NOT_VISIBLE)
+            if not row["connected"] or not self.policy.offers(row["kind"]):
+                raise Refused(*MODEL_UNAVAILABLE)
             if row["auth_kind"] == "sign_in":
                 await require_sign_in(work, claim, row["id"], row["name"], row["bot_name"])
             config = (

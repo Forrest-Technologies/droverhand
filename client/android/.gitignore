@@ -10,3 +10,4 @@ push.properties
 .cxx/
 *.iml
 .idea/
+play-signing.properties

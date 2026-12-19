@@ -1,0 +1,221 @@
+package com.forresttechnologies.drover.companion.core
+
+import kotlinx.serialization.Serializable
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Shared user-facing sentences referenced by both the Android UI and connector error replies.
+ */
+object PhoneGuide {
+    const val CHOOSE_FOLDER_WORDS = "Choose folder"
+    const val NOTIFICATION_ACCESS_SENTENCE =
+        "This phone has not allowed DroverHand Companion to read its notifications. " +
+            "Its person turns that on in the phone's settings: Settings, Apps, Special app access, Notification access, then DroverHand Companion."
+    const val CLIPBOARD_READ_REFUSAL =
+        "Android lets only the app in front, or the keyboard, read the clipboard, so this phone cannot give a bot what it holds. Ask the person to paste it into the conversation."
+    const val SHELL_REFUSAL = "A shell is not offered on an Android phone."
+    const val AGENT_REFUSAL = "This computer has no agent."
+    const val PAUSED_SENTENCE = "Paused. No bot can use this screen."
+    const val OVERLAY_COVERED_SENTENCE = "Something else is over that point now. Look at the window again."
+    const val STALE_ELEMENT_SENTENCE = "That element is no longer on the screen. Look at the window again."
+}
+
+@Serializable
+data class OfferedFolder(
+    val uri: String,
+    val name: String,
+)
+
+@Serializable
+data class PhoneSettings(
+    val fullAuto: Boolean = false,
+    val allowSensitiveApps: Boolean = false,
+    val pauseOnTouch: Boolean = true,
+    val allowedApps: List<String> = emptyList(),
+    val offeredFolder: OfferedFolder? = null,
+) {
+    fun toScreenChoices(): ScreenChoices = ScreenChoices(
+        askForEachApp = !fullAuto,
+        refuseApps = !allowSensitiveApps,
+        refuseKeys = true,
+        refuseText = true,
+        askOnceForTheScreen = true,
+    )
+}
+
+object PhoneKeys {
+    val supportedKeys: Set<String> = setOf(
+        "enter",
+        "backspace",
+        "escape",
+        "super",
+        "home",
+        "menu",
+        "page_up",
+        "page_down",
+    )
+
+    fun normalize(keys: List<String>): Result<String> {
+        val cleaned = keys.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) {
+            return Result.failure(ConnectorRefusedException("A key name is needed."))
+        }
+        if (cleaned.size > 1) {
+            return Result.failure(
+                ConnectorRefusedException("A phone has no key combination like that. Send one key at a time."),
+            )
+        }
+        val key = if (cleaned[0] == "home") "super" else cleaned[0]
+        if (key !in supportedKeys) {
+            return Result.failure(
+                ConnectorRefusedException(
+                    "A phone has no key like that (${cleaned[0]}). Available keys: enter, backspace, escape, super, menu, page_up, page_down.",
+                ),
+            )
+        }
+        return Result.success(key)
+    }
+}
+
+data class RectInt(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width: Int get() = max(0, right - left)
+    val height: Int get() = max(0, bottom - top)
+    val centerX: Int get() = left + width / 2
+    val centerY: Int get() = top + height / 2
+    fun contains(x: Int, y: Int): Boolean = x in left until right && y in top until bottom
+}
+
+/**
+ * Maps coordinates between display pixels and scaled screenshot picture pixels.
+ */
+object PhonePicture {
+    data class PictureScale(
+        val crop: RectInt,
+        val pictureWidth: Int,
+        val pictureHeight: Int,
+        val scale: Double,
+    )
+
+    fun computeScale(crop: RectInt, maxSide: Int = ConnectorLimits.DEFAULT_PICTURE_SIDE): PictureScale {
+        val boundedMax = maxSide.coerceIn(256, 2048)
+        val w = max(1, crop.width)
+        val h = max(1, crop.height)
+        val longest = max(w, h)
+        val scale = if (longest > boundedMax) boundedMax.toDouble() / longest.toDouble() else 1.0
+        val outW = max(1, (w * scale).roundToInt())
+        val outH = max(1, (h * scale).roundToInt())
+        return PictureScale(crop, outW, outH, scale)
+    }
+
+    fun inPicture(displayX: Int, displayY: Int, scale: PictureScale): Pair<Int, Int> {
+        val px = ((displayX - scale.crop.left) * scale.scale).roundToInt().coerceIn(0, scale.pictureWidth - 1)
+        val py = ((displayY - scale.crop.top) * scale.scale).roundToInt().coerceIn(0, scale.pictureHeight - 1)
+        return px to py
+    }
+
+    fun onDisplay(pictureX: Int, pictureY: Int, scale: PictureScale): Pair<Int, Int> {
+        val dx = scale.crop.left + (pictureX / scale.scale).roundToInt()
+        val dy = scale.crop.top + (pictureY / scale.scale).roundToInt()
+        return dx.coerceIn(scale.crop.left, max(scale.crop.left, scale.crop.right - 1)) to
+            dy.coerceIn(scale.crop.top, max(scale.crop.top, scale.crop.bottom - 1))
+    }
+}
+
+/**
+ * Computes edge-safe swipe coordinates so scrolls never trigger Android system Back/Home/Notification gestures.
+ */
+object PhoneSwipe {
+    data class SwipePoints(val startX: Int, val startY: Int, val endX: Int, val endY: Int)
+
+    fun compute(
+        displayWidth: Int,
+        displayHeight: Int,
+        window: RectInt,
+        direction: String,
+        clicks: Int,
+        anchorX: Int? = null,
+        anchorY: Int? = null,
+    ): SwipePoints {
+        val marginX = max(1, (displayWidth * 0.10).roundToInt())
+        val marginY = max(1, (displayHeight * 0.10).roundToInt())
+        val safeLeft = max(window.left, marginX)
+        val safeRight = min(window.right, displayWidth - marginX).coerceAtLeast(safeLeft + 1)
+        val safeTop = max(window.top, marginY)
+        val safeBottom = min(window.bottom, displayHeight - marginY).coerceAtLeast(safeTop + 1)
+
+        val safeW = max(1, safeRight - safeLeft)
+        val safeH = max(1, safeBottom - safeTop)
+        val boundedClicks = clicks.coerceIn(1, 7)
+        val fraction = (0.30 + (boundedClicks - 1) * 0.10).coerceAtMost(0.90)
+
+        val cx = (anchorX ?: ((safeLeft + safeRight) / 2)).coerceIn(safeLeft, safeRight)
+        val cy = (anchorY ?: ((safeTop + safeBottom) / 2)).coerceIn(safeTop, safeBottom)
+
+        return when (direction.lowercase()) {
+            "down" -> {
+                val dist = (safeH * fraction).roundToInt()
+                val startY = (cy + dist / 2).coerceIn(safeTop, safeBottom)
+                val endY = (startY - dist).coerceIn(safeTop, safeBottom)
+                SwipePoints(cx, startY, cx, endY)
+            }
+            "up" -> {
+                val dist = (safeH * fraction).roundToInt()
+                val startY = (cy - dist / 2).coerceIn(safeTop, safeBottom)
+                val endY = (startY + dist).coerceIn(safeTop, safeBottom)
+                SwipePoints(cx, startY, cx, endY)
+            }
+            "right" -> {
+                val dist = (safeW * fraction).roundToInt()
+                val startX = (cx + dist / 2).coerceIn(safeLeft, safeRight)
+                val endX = (startX - dist).coerceIn(safeLeft, safeRight)
+                SwipePoints(startX, cy, endX, cy)
+            }
+            "left" -> {
+                val dist = (safeW * fraction).roundToInt()
+                val startX = (cx - dist / 2).coerceIn(safeLeft, safeRight)
+                val endX = (startX + dist).coerceIn(safeLeft, safeRight)
+                SwipePoints(startX, cy, endX, cy)
+            }
+            else -> throw ConnectorRefusedException("Direction must be up, down, left, or right.")
+        }
+    }
+}
+
+/**
+ * Strict GitHub release update helper: constructs the APK URL from repository + tag
+ * and never follows arbitrary URLs returned in JSON responses.
+ */
+object CompanionUpdates {
+    const val REPOSITORY = "Forrest-Technologies/droverhand"
+    const val ASSET_NAME = "droverhand-companion.apk"
+
+    data class UpdateAvailable(val version: String, val downloadUrl: String)
+
+    private val semverPattern = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-[A-Za-z0-9.]+)?$")
+
+    fun compareVersions(a: String, b: String): Int {
+        val pa = parseTuple(a) ?: return 0
+        val pb = parseTuple(b) ?: return 0
+        for (i in 0..2) {
+            if (pa[i] != pb[i]) return pa[i].compareTo(pb[i])
+        }
+        return 0
+    }
+
+    fun buildDownloadUrl(tagName: String): String? {
+        val cleanTag = tagName.trim()
+        if (!semverPattern.matches(cleanTag)) return null
+        return "https://github.com/$REPOSITORY/releases/download/$cleanTag/$ASSET_NAME"
+    }
+
+    private fun parseTuple(version: String): IntArray? {
+        val match = semverPattern.matchEntire(version.trim()) ?: return null
+        return intArrayOf(
+            match.groupValues[1].toInt(),
+            match.groupValues[2].toInt(),
+            match.groupValues[3].toInt(),
+        )
+    }
+}

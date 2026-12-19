@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DroverHand Companion</string>
+    <string name="screen_service_summary">Let bots you allow see and use this phone\'s screen</string>
+    <string name="screen_service_description">DroverHand Companion lets bots you approve read and interact with apps on this phone. You can pause at any time from the notification or by touching the screen.</string>
+</resources>
