@@ -15,7 +15,13 @@ from conftest import connect_test_database
 from drover import schema
 from drover.config import Database
 from drover.data import migration_readiness_problem, read_migration_state
-from drover.schema import MIGRATION_IDS, StartupMigration, migrate_at_start, startup_migration
+from drover.schema import (
+    MIGRATION_IDS,
+    PYTHON_MIGRATIONS,
+    StartupMigration,
+    migrate_at_start,
+    startup_migration,
+)
 from drover.startup import (
     SetupCode,
     migration_failure,
@@ -85,7 +91,9 @@ async def test_with_only_the_owner_password_a_database_behind_is_migrated_and_th
                     earlier.setattr(schema, "_STEPS", schema._STEPS[:-1])
                     await schema.migrate(behind)
                 await behind.execute("RESET ROLE")
-                state = await read_migration_state(behind, MIGRATION_IDS[-1])
+                state = await read_migration_state(
+                    behind, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS
+                )
                 assert state.applied == MIGRATION_IDS[-2]
                 assert migration_readiness_problem(state) is not None
             finally:
@@ -118,7 +126,9 @@ async def test_with_only_the_owner_password_a_database_behind_is_migrated_and_th
             assert len(asked) == 2
             check = await connect_test_database(name)
             try:
-                state = await read_migration_state(check, MIGRATION_IDS[-1])
+                state = await read_migration_state(
+                    check, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS
+                )
                 assert state.applied == MIGRATION_IDS[-1]
                 assert migration_readiness_problem(state) is None
             finally:

@@ -10,7 +10,7 @@ import uvicorn
 
 from drover.accounts.service import Accounts
 from drover.app import create_app
-from drover.config import Database, ticket_keys
+from drover.config import Database, ReferenceSettingError, accept_reference_names, ticket_keys
 from drover.data import (
     DatabasePool,
     inspect_database_role,
@@ -19,13 +19,14 @@ from drover.data import (
     require_safe_runtime_role,
 )
 from drover.data.pool import API_POOL_SIZE, pool_size, worker_pool_size
-from drover.policy import Policy, PolicyError
+from drover.policy import PolicyError
 from drover.proxies import ProxySettingError, TrustedProxies
 from drover.push.channel import Channel
 from drover.sandboxes.host import SandboxSettingError, guarded_range, sandbox_host
 from drover.sandboxes.network_guard import guard_connections
 from drover.schema import (
     MIGRATION_IDS,
+    PYTHON_MIGRATIONS,
     StartupMigration,
     initialize,
     migrate_at_start,
@@ -35,6 +36,7 @@ from drover.startup import (
     ListeningServer,
     SettingError,
     SetupCode,
+    load_policy,
     migration_failure,
     setup_addresses,
     setup_announcement,
@@ -42,6 +44,9 @@ from drover.startup import (
 )
 from drover.throttle import RateLimits
 from drover.vault import Vault
+from drover.vault_protection import KeyProtectionError
+from drover.websearch.searxng import SearchSettingError
+from drover.websearch.tool import configured as web_search_configured
 from drover.worker.host import serve
 from drover.worker.options import RunOptions
 from drover.worker.runtime import Runtime
@@ -57,7 +62,7 @@ async def run() -> int:
     if args.initialize_database:
         await initialize(Database.load("postgres"), Database.load("drover_owner"), Database.load())
         return 0
-    policy = Policy.load(os.environ)
+    policy, protection = load_policy(os.environ)
     if not args.reset_password:
         mode = startup_migration(
             os.environ, allowed=policy.enabled("AllowMigrationCredentialInServer")
@@ -92,7 +97,9 @@ async def run() -> int:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
             try:
-                state = await read_migration_state(connection, MIGRATION_IDS[-1])
+                state = await read_migration_state(
+                    connection, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS
+                )
                 problem = migration_readiness_problem(state)
             except (asyncpg.PostgresError, OSError):
                 problem = "The database migration state could not be checked."
@@ -101,7 +108,7 @@ async def run() -> int:
                 if args.worker:
                     return 1
         if args.worker:
-            await serve(Runtime(pool, Vault.load(), policy))
+            await serve(Runtime(pool, Vault.load(protection), policy))
             return 0
         accounts = Accounts(pool)
         if args.reset_password:
@@ -126,6 +133,7 @@ async def run() -> int:
         setup = SetupCode.load(os.environ) if await accounts.setup_open() else None
         # A malformed entry stops the server here, before it listens.
         proxies = TrustedProxies.load(os.environ)
+        web_search_configured()
         if not proxies:
             sys.stderr.write(
                 "No reverse proxy is trusted. Behind one, set Drover__Proxy__TrustedAddresses__0 "
@@ -133,14 +141,15 @@ async def run() -> int:
                 "limit and every call to a routine shares one address limit.\n"
             )
         async with sandbox_host(pool, policy, listen=True) as provider:
+            vault = Vault.load(protection)
             app = create_app(
                 pool,
-                ticket_keys(),
-                vault=Vault.load(),
+                ticket_keys(protection),
+                vault=vault,
                 policy=policy,
                 setup_code=setup.value if setup else None,
                 sandbox_provider=provider,
-                push=Channel.load(),
+                push=Channel.load(vault),
                 proxies=proxies,
                 limits=RateLimits.load(os.environ),
             )
@@ -177,8 +186,18 @@ async def run() -> int:
 
 def main() -> int:
     try:
+        # Before anything reads the environment, so a reference server's names are honored.
+        accept_reference_names(os.environ)
         return asyncio.run(run())
-    except (ProxySettingError, PolicyError, SandboxSettingError, SettingError) as error:
+    except (
+        ReferenceSettingError,
+        ProxySettingError,
+        PolicyError,
+        SandboxSettingError,
+        SettingError,
+        KeyProtectionError,
+        SearchSettingError,
+    ) as error:
         sys.stderr.write(f"Drover startup failed. {error}\n")
         return 1
     except (KeyError, ValueError, OSError, asyncpg.PostgresError, RuntimeError) as error:

@@ -104,8 +104,9 @@ class Policy:
         """The preset with the operator's rules, or every reason the server may not start.
 
         ``protected_keys`` and ``holds_migration_credential`` are facts about this server: whether
-        its stored keys are protected by a certificate or a key service, and whether the serving
-        process was given a credential only database initialization needs.
+        its key files are protected by a certificate it loaded (``drover.startup.load_policy``
+        passes ``KeyProtection.protected``), and whether the serving process was given a
+        credential only database initialization needs.
         """
         if preset not in {"self_hosted", "hosted"}:
             # The preset decides what every other message would mean, so this one stands alone.
@@ -141,11 +142,10 @@ class Policy:
             defaults["KeyRingProtection"] != "FilePermissions"
             or values["KeyRingProtection"] != "FilePermissions"
         ) and not protected_keys:
+            # The reference server's sentence, with the settings as environment variables.
             problems.append(
-                "KeyRingProtection requires the stored keys to be protected by a certificate or a "
-                "key service. This server protects its key files by file permissions only and "
-                "has no certificate or key service protection yet, so it cannot run under this "
-                "rule."
+                "KeyRingProtection requires a certificate: set DataProtection__CertificatePath "
+                "and DataProtection__CertificateKeyPath."
             )
         if (
             defaults["AllowMigrationCredentialInServer"] != "true"

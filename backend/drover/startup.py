@@ -9,8 +9,9 @@ from urllib.parse import urlsplit
 
 import uvicorn
 
-from drover.policy import held_migration_settings
+from drover.policy import Policy, held_migration_settings
 from drover.schema import StartupMigration
+from drover.vault_protection import KeyProtection
 
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _SETTING = "DROVER_SETUP_CODE"
@@ -49,6 +50,18 @@ class SetupCode:
     @property
     def display(self) -> str:
         return f"{self.value[:4]}-{self.value[4:8]}-{self.value[8:]}"
+
+
+def load_policy(env: Mapping[str, str]) -> tuple[Policy, KeyProtection]:
+    """The deployment policy, checked against the certificate this server's key files are under.
+
+    Like DeploymentPolicySetup.Validate, KeyRingProtection is met by DataProtection settings;
+    here the certificate and its key are also read and matched before the policy is checked, and
+    the key files are then read through them, so a server that starts under the rule has its
+    keys protected in fact. Every key file is loaded with the protection returned here.
+    """
+    protection = KeyProtection.load(env)
+    return Policy.load(env, protected_keys=protection.protected), protection
 
 
 def setup_addresses(public_url: str | None, listening: Iterable[tuple[str, int]]) -> list[str]:

@@ -175,13 +175,15 @@ def _failure(start: Callable[[], Policy]) -> str:
 
 
 def test_hosted_without_key_ring_protection_does_not_start_and_names_the_rule() -> None:
-    # This server has no certificate or key service protection, so this is every hosted start.
     message = _failure(lambda: Policy.load({"DROVER_POLICY": "hosted"}))
 
-    assert "KeyRingProtection" in message
-    assert "certificate" in message
+    assert message == (
+        "KeyRingProtection requires a certificate: set DataProtection__CertificatePath and "
+        "DataProtection__CertificateKeyPath."
+    )
     assert _failure(lambda: Policy.load({"Drover__Policy__Preset": "hosted"})) == message
-    # Nothing the operator can set makes an unprotected server count as protected.
+    # The fact comes from the certificate the server loaded (drover.startup.load_policy, ported in
+    # test_key_protection.py), never from a setting read here: naming a path is not protection.
     for setting in ("DataProtection__CertificatePath", "DROVER_PROTECTED_KEYS"):
         with pytest.raises(PolicyError, match="KeyRingProtection"):
             Policy.load({"DROVER_POLICY": "hosted", setting: "/x"})

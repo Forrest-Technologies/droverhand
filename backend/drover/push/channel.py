@@ -143,7 +143,7 @@ class Channel:
         return encode(_public(self.key.public_key()))
 
     @classmethod
-    def load(cls) -> "Channel|None":
+    def load(cls, vault: Vault | None = None) -> "Channel|None":
         """The server's push channel, with its key made at first start; None when push is off.
 
         As the previous server: push needs the public https address, which is the contact a
@@ -152,6 +152,9 @@ class Channel:
         there is never replaced: a new key would cut off every device that subscribed with
         the old one. One that cannot be read stops the start and is never made again behind
         the operator's back.
+
+        ``vault`` is the vault the process already loaded, so its keys and the certificate that
+        protects them are read once at start. Without it they are read here.
         """
         public = os.getenv("DROVER_PUBLIC_URL", "").strip()
         if not public.lower().startswith("https://"):
@@ -163,7 +166,8 @@ class Channel:
         subject = str(address(public).origin())
         named = os.getenv("DROVER_PUSH_KEY_FILE")
         path = Path(named) if named else Path(os.environ["DROVER_VAULT_KEYS_FILE"]).parent / _FILE
-        vault = Vault.load()
+        if vault is None:
+            vault = Vault.load()
         if not os.path.lexists(path):
             try:
                 _create(path, vault)

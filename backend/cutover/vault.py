@@ -17,6 +17,7 @@ import asyncpg
 from cutover.checks import RehearsalBlockedError, require_none
 from drover.config import Database
 from drover.vault import Vault
+from drover.vault_protection import CERTIFICATE, CERTIFICATE_KEY, setting_path
 
 _MAX = 8 * 1024 * 1024
 
@@ -181,8 +182,9 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--framework", required=True, type=Path)
     parser.add_argument("--ring", required=True, type=Path)
-    parser.add_argument("--certificate", type=Path)
-    parser.add_argument("--private-key", type=Path)
+    # The reference server's own settings name the ring's certificate unless given here.
+    parser.add_argument("--certificate", type=Path, default=setting_path(CERTIFICATE))
+    parser.add_argument("--private-key", type=Path, default=setting_path(CERTIFICATE_KEY))
     parser.add_argument("--reverse", action="store_true")
     parser.add_argument("--apply-to-clone", action="store_true")
     parser.add_argument("--clone-name", required=True)

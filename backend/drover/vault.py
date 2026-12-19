@@ -9,7 +9,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from drover.data import TenantWork
-from drover.keys import private_bytes
+from drover.vault_protection import KeyProtection
 
 _SHARED = UUID(int=0)
 _VERSION = b"DHV1"
@@ -22,12 +22,16 @@ class Vault:
         self._keys = tuple(AESGCM(k) for k in keys)
 
     @classmethod
-    def load(cls) -> "Vault":
+    def load(cls, protection: KeyProtection | None = None) -> "Vault":
+        """The keys in DROVER_VAULT_KEYS_FILE, through the certificate that protects them if any.
+
+        Without ``protection`` the DataProtection settings are read from the environment.
+        """
+        if protection is None:
+            protection = KeyProtection.load(os.environ)
         path = Path(os.environ["DROVER_VAULT_KEYS_FILE"])
-        raw = private_bytes(path)
-        return cls(
-            [base64.b64decode(line, altchars=b"-_", validate=True) for line in raw.splitlines()]
-        )
+        lines = protection.read("DROVER_VAULT_KEYS_FILE", path)
+        return cls([base64.b64decode(line, altchars=b"-_", validate=True) for line in lines])
 
     @staticmethod
     def _context(space: UUID, secret: UUID, audience: UUID, kind: str) -> bytes:

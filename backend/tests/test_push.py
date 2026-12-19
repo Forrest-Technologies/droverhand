@@ -266,3 +266,20 @@ def test_a_push_key_that_cannot_be_stored_or_read_is_never_made_again(
         Channel.load()
     assert stored.is_symlink() and not (tmp_path / "nowhere").exists()
     assert sorted(item.name for item in folder.iterdir()) == ["vault", "web-push-keys"]
+
+
+def test_the_push_key_is_opened_with_the_vault_the_server_already_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The vault's keys, and the certificate that may protect them, are read once at start: the
+    # push channel is handed the loaded vault and never reads them a second time.
+    _fresh(tmp_path, monkeypatch)
+    vault = Vault.load()
+    first = Channel.load(vault)
+
+    def again(*_: object, **__: object) -> Vault:
+        raise AssertionError("the vault's keys were read a second time")
+
+    monkeypatch.setattr(Vault, "load", again)
+    loaded = Channel.load(vault)
+    assert first is not None and loaded is not None and loaded.public == first.public

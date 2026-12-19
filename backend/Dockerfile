@@ -18,6 +18,9 @@ RUN uv sync --locked --no-dev --extra media --no-install-project --no-build --no
 # OpenH264 (BSD-2-Clause) decodes avatar video. It is built from its pinned source and kept a
 # separate library: docs/architecture/05-dependencies.md says why, and what that means for patents.
 FROM python AS openh264
+# Debian serves only the current build of each package, so an exact pin breaks the build when it moves. The base
+# image is pinned by digest, and these build tools stay out of every runtime image.
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git g++ make nasm \
     && rm -rf /var/lib/apt/lists/*
 COPY --chmod=0755 build-openh264.sh /usr/local/bin/build-openh264
@@ -35,6 +38,9 @@ COPY --from=dependencies /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 
 FROM runtime AS claude-runner
+# curl fetches the installer; ca-certificates lets it and the tool check the provider's certificates. Unpinned for
+# the reason the openh264 stage gives.
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 1654 -g 1654 -m 0700 /opt/claude /var/lib/claude-runner/profiles
