@@ -18,8 +18,10 @@ export type BrowserFileHost = {
 const unavailable = 'The file picker is unavailable on this page.'
 const unreadable = 'The file could not be read.'
 const badName = 'This file name cannot be sent.'
+const cannotKeep = 'This page cannot keep that file.'
 const portraitMaxBytes = 4 * 1024 * 1024
 const portraitTypes = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const downloadHoldMs = 60_000
 
 export function createBrowserFileOperations(host: BrowserFileHost = {}): HostFileOperations {
     return {
@@ -90,18 +92,26 @@ async function pickBrowserFile(request: { purpose: 'attachment' | 'portrait' | '
     const input = document.createElement('input') as InputLike
     input.type = 'file'
     input.accept = request.purpose === 'portrait' ? 'image/png,image/jpeg,image/webp' : '*/*'
+    input.hidden = true
+    document.body?.appendChild(input)
     return new Promise((resolve, reject) => {
+        let settled = false
         const finish = (file: BrowserFile | null) => {
+            if (settled) return
+            settled = true
             input.onchange = null
+            input.oncancel = null
+            input.remove?.()
             resolve(file)
         }
         input.onchange = () => {
-            const file = input.files?.[0]
-            finish(file ?? null)
+            finish(input.files?.[0] ?? null)
         }
+        input.oncancel = () => finish(null)
         try {
             input.click()
         } catch (error) {
+            input.remove?.()
             reject(error instanceof Error ? error : new Error(unavailable))
         }
     })
@@ -112,7 +122,7 @@ function saveBrowserFile(file: { name: string; contentType: string; bytes: Uint8
     const BlobCtor = (globalThis as { Blob?: new (parts: unknown[], options?: { type?: string }) => unknown }).Blob
     const urls = (globalThis as { URL?: { createObjectURL(blob: unknown): string; revokeObjectURL(url: string): void } }).URL
     if (!document?.createElement || !BlobCtor || !urls?.createObjectURL) {
-        throw new Error('This page cannot keep that file.')
+        throw new Error(cannotKeep)
     }
     const blob = new BlobCtor([file.bytes], { type: file.contentType || 'application/octet-stream' })
     const href = urls.createObjectURL(blob)
@@ -120,10 +130,16 @@ function saveBrowserFile(file: { name: string; contentType: string; bytes: Uint8
     link.href = href
     link.download = file.name
     link.rel = 'noopener'
+    link.hidden = true
     document.body?.appendChild(link)
-    link.click()
-    link.remove()
-    urls.revokeObjectURL(href)
+    try {
+        link.click()
+    } finally {
+        link.remove()
+        // Keep the blob URL until the browser has consumed the click.
+        const timer = setTimeout(() => urls.revokeObjectURL(href), downloadHoldMs) as { unref?: () => void }
+        timer.unref?.()
+    }
 }
 
 function safeDownloadName(name: string | null): string {
@@ -144,15 +160,19 @@ function pageDocument():
 type InputLike = {
     type: string
     accept: string
+    hidden: boolean
     files?: ArrayLike<BrowserFile>
     onchange: (() => void) | null
+    oncancel: (() => void) | null
     click(): void
+    remove?(): void
 }
 
 type AnchorLike = {
     href: string
     download: string
     rel: string
+    hidden: boolean
     click(): void
     remove(): void
 }

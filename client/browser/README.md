@@ -1,23 +1,35 @@
-# Browser rendering proof
+# Browser static web build
 
-This is a local check for the shared React `App` on the bridge-free browser transport from #1844. It is not part of `npm test` or `npm run check`, and it does not change native defaults or shipping workflows.
+This is the opt-in static web build for the shared React `App` on the bridge-free browser transport from #1844. It is not part of `npm test` or `npm run check`, and it does not change native defaults or shipping workflows.
 
-The candidate at `15336c79` registered the browser entry and tested transport. Registration alone does not draw. This proof mounts that same `App` into a page root, serves it under the server content security policy, and drives a labeled sample sign-in and chat in Chromium.
+The live browser entry is `index.browser.js`. It mounts the shared `App` into a page root, keeps requests on the page origin, and uses the page file picker and download save.
 
-## Run
+## Static build
 
-From the repository root, with Node 26, the client packages installed, and the Playwright Chromium already used by the native browser checks:
+From the repository root, with Node 26 and the client packages installed:
 
 ```sh
 npm ci --prefix client --ignore-scripts --no-audit --no-fund
+npm run browser --prefix client
+```
+
+That writes `client/dist/browser/index.html`, `app.js`, and `manifest.json`. Pass `--out` after `node client/browser/build.mjs` to choose another directory.
+
+The build installs the pinned scratch packages in [scratch/package-lock.json](scratch/package-lock.json): `react@19.3.0`, `react-dom@19.3.0`, and `react-native-web@0.21.2`. It checks those package licenses against `licenses/allowed.json` before bundling. The bundle uses the client's existing `react@19.3.0`. Metro runs with one worker. The scratch packages stay out of `client/package.json`.
+
+Serve the output from the same origin as the API. The page expects `/app.js` and a `#root` element. A production host still has to send the server content security policy.
+
+## Rendering proof
+
+The Chromium rendering proof is a separate local check. It consumes this static build, serves it under the server content security policy, and drives a labeled sample sign-in and chat:
+
+```sh
 node client/browser/run.mjs
 ```
 
-The script installs `react-native-web@0.21.2` and `react-dom@19.3.0` into a temporary directory and checks their package licenses against `licenses/allowed.json` before bundling. The bundle uses the client's existing `react@19.3.0`. It does not add them to `client/package.json`. It starts its own loopback sample server, generates its sample password and cookie values, and removes the temporary directory when it finishes.
+Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Tests` output, or the restored `Microsoft.Playwright` 1.65.1 package. Chromium comes from `PLAYWRIGHT_CHROMIUM_EXECUTABLE` or the matching Playwright cache. The proof starts its own loopback sample server, generates its sample password and cookie values, and removes the temporary directory when it finishes.
 
-Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Tests` output, or the restored `Microsoft.Playwright` 1.65.1 package. Chromium comes from `PLAYWRIGHT_CHROMIUM_EXECUTABLE` or the matching Playwright cache.
-
-## What it checks
+## What the rendering proof checks
 
 1. The Metro web bundle of `index.browser.js` does not include the managed gateway and does not use `eval`.
 2. The page is served with the current `SecurityHeaders` policy.
@@ -29,10 +41,12 @@ Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Test
 
 The sample server is a labeled fixture for this proof. The reduced viewport checks layout only. A native keyboard still needs a device or simulator check.
 
-## Gaps this proof does not cover
+## Gaps this work does not cover
 
 - A production browser host, service worker, or Uno replacement
 - Same-origin cookies against a real `Drover.Server`
-- File pickers, live calls, and push
+- Live calls and push
+- File picker and save against a real page, including a cancelled system dialog
 - Sending a message in light mode
 - Shipping `react-native-web` as a product dependency
+- Serving the static files from `Drover.Server`

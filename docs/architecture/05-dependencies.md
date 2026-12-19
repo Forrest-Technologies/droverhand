@@ -164,6 +164,7 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 | React 19.3.0 and React Native 0.88.2 | MIT | React and React Native contributors | Direct shared views and host registration |
 | Metro 0.87.4, @react-native/metro-config and @react-native/babel-preset 0.88.2 | MIT | Metro and React Native contributors | Direct development bundler, resolver and transforms |
 | TypeScript 5.9.3 and @types/react 19.3.4 | Apache-2.0 and MIT respectively | Microsoft and DefinitelyTyped contributors | Direct static checks and React declarations |
+| Scratch `react-native-web` 0.21.2 and `react-dom` 19.3.0 for the opt-in browser build | MIT | React Native for Web and React contributors | Isolated Metro web bundle only. Pinned in `client/browser/scratch/package-lock.json`. Not added to `client/package.json` and not a shipping dependency |
 
 ## Android host for the shared React client
 
