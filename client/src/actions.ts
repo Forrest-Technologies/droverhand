@@ -4,7 +4,9 @@ import { botEditorActions } from './botEditorHandlers.ts'
 import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
+import { replyStyleActions } from './accountStyleHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
+import { voiceOptionActions } from './voiceOptionsHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient, type DroverClientOptions } from './api.ts'
 import { isPushAction, pushActions } from './pushHandlers.ts'
@@ -17,6 +19,8 @@ export const implementedActions = [
     ...botLifecycleActions,
     ...memoryActions,
     ...spaceInstructionActions,
+    ...replyStyleActions,
+    ...voiceOptionActions,
     'address',
     'appearance',
     'attach',
@@ -97,7 +101,9 @@ async function dispatch(
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
-    if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action)
+    if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
+    if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
+    if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {
         return client.setAppearance({
