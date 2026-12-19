@@ -63,11 +63,22 @@ async def app_pool(database: asyncpg.Connection) -> AsyncIterator[DatabasePool]:
     async def setup(connection: asyncpg.pool.PoolConnectionProxy) -> None:
         await connection.execute("SET ROLE drover_app")
 
+    class SidedPool(DatabasePool):
+        # The fixture's pool connects through a function, not a connection string, so the
+        # side pools the sandbox command locks ask for are opened the same way here.
+        async def side_pool(self, max_size: int) -> "asyncpg.Pool[asyncpg.Record]":
+            side = await asyncpg.create_pool(
+                connect=connect, setup=setup, min_size=0, max_size=max_size
+            )
+            self._side_pools.append(side)
+            return side
+
     pool = await asyncpg.create_pool(connect=connect, setup=setup, min_size=1, max_size=4)
+    owner = SidedPool(pool)
     try:
-        yield DatabasePool(pool)
+        yield owner
     finally:
-        await pool.close()
+        await owner.close()
 
 
 @pytest.fixture(autouse=True)

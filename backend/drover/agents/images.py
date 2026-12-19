@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
@@ -10,7 +9,7 @@ from uuid import UUID
 
 from drover.agents.history import CanonicalMessage, ImagePart
 from drover.data import DatabasePool, TenantContext, TenantScope
-from drover.files.model_images import fit_for_model
+from drover.files.model_images import fit_image
 from drover.files.service import Files, StoredFile
 from drover.files.settings import FileSettings
 from drover.policy import Policy
@@ -186,7 +185,7 @@ async def _hydrate(
         content = await files.read_bounded(stored, settings.max_file_bytes)
         if content is None:
             continue
-        fitted = await asyncio.to_thread(fit_for_model, content)
+        fitted = await fit_image(content)
         if fitted is None:
             continue
         data, media_type, width, height = fitted

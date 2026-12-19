@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import struct
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -30,6 +31,7 @@ from drover.sandboxes.holds import (
     Press,
 )
 from drover.sandboxes.limits import sandbox_file_bytes
+from drover.sandboxes.locks import COMMANDS, SandboxBusyError
 from drover.sandboxes.protocol import (
     Command,
     Handle,
@@ -41,6 +43,8 @@ from drover.sandboxes.protocol import (
     Spec,
 )
 from drover.vault import Vault
+
+_LOG = logging.getLogger(__name__)
 
 _SHARED = UUID(int=0)
 _TOKEN_KIND = "sandbox_token"  # noqa: S105 - vault discriminator, not a credential
@@ -109,7 +113,6 @@ _KEY_NAMES = frozenset(
     }
 )
 _LOCKS: WeakValueDictionary[tuple[UUID, UUID], asyncio.Lock] = WeakValueDictionary()
-_OPERATIONS = asyncio.Semaphore(4)
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,53 +126,19 @@ class RawSandboxResult:
 
 
 def sandbox_lock(space_id: UUID, identifier: UUID) -> asyncio.Lock:
+    """The gate of one sandbox's screen in this process.
+
+    Everything that sends a screen an event, or reads or changes what is noted as held on it,
+    runs under it: a person's input, the power controls, a hand-back, and the timed release of
+    a held button. It is not the command lock. A long command holds the command lock and not
+    this, so a button's deadline never waits behind a command.
+    """
     key = (space_id, identifier)
     lock = _LOCKS.get(key)
     if lock is None:
         lock = asyncio.Lock()
         _LOCKS[key] = lock
     return lock
-
-
-@asynccontextmanager
-async def sandbox_operation(
-    pool: DatabasePool, space_id: UUID, identifier: UUID, *, secret_run: UUID | None = None
-) -> AsyncIterator[None]:
-    async with _OPERATIONS, sandbox_lock(space_id, identifier), pool.acquire() as connection:
-        await connection.execute(
-            "SELECT pg_advisory_lock(hashtextextended($1::text,$2))",
-            str(identifier),
-            _LOCK_SEED,
-        )
-        try:
-            # sys.claim_runs probes this same run-specific lock before recovering
-            # an interrupted secret input. Keep it across the external call.
-            if secret_run:
-                await connection.execute(
-                    "SELECT pg_advisory_lock(hashtextextended($1::text,4923084574618157069))",
-                    str(secret_run),
-                )
-            try:
-                yield
-            finally:
-                if secret_run:
-                    await connection.execute(
-                        "SELECT pg_advisory_unlock(hashtextextended($1::text,4923084574618157069))",
-                        str(secret_run),
-                    )
-        finally:
-            unlock = asyncio.create_task(
-                connection.execute(
-                    "SELECT pg_advisory_unlock(hashtextextended($1::text,$2))",
-                    str(identifier),
-                    _LOCK_SEED,
-                )
-            )
-            try:
-                await asyncio.shield(unlock)
-            except asyncio.CancelledError:
-                await unlock
-                raise
 
 
 class SandboxRefusal(ValueError):
@@ -183,6 +152,42 @@ class HeldForBot(SandboxRefusal):
 
     def __init__(self) -> None:
         super().__init__(409, _HELD_FOR_BOT)
+
+
+class SandboxBusy(SandboxRefusal):
+    """Too many commands hold or wait for the sandbox. The sentence is the server's own."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(409, message)
+
+
+@asynccontextmanager
+async def sandbox_operation(
+    pool: DatabasePool,
+    space_id: UUID,
+    identifier: UUID,
+    *,
+    secret_run: UUID | None = None,
+    screen: bool = True,
+    idle_only: bool = False,
+) -> AsyncIterator[None]:
+    """Hold the sandbox's command lock, within its bounds, and with it the screen's gate.
+
+    ``screen=False`` is for a command that may run for minutes: it takes the screen's gate
+    itself, for the moment it needs it.
+    """
+    async with AsyncExitStack() as stack:
+        try:
+            await stack.enter_async_context(
+                COMMANDS.hold(
+                    pool, space_id, identifier, secret_run=secret_run, idle_only=idle_only
+                )
+            )
+        except SandboxBusyError as busy:
+            raise SandboxBusy(str(busy)) from None
+        if screen:
+            await stack.enter_async_context(sandbox_lock(space_id, identifier))
+        yield
 
 
 @dataclass(frozen=True, slots=True)
@@ -645,8 +650,10 @@ class SandboxRuntime:
         return "released"
 
     def _gate(self, sandbox: UUID) -> Callable[[], AbstractAsyncContextManager[None]]:
-        pool, space = self._pool, self._space
-        return lambda: sandbox_operation(pool, space, sandbox)
+        # A button's deadline takes the screen's gate and no command lock: it waits on no
+        # command, and on no bound a command can fill.
+        space = self._space
+        return lambda: sandbox_lock(space, sandbox)
 
     def _releaser(self) -> Callable[[Press], Awaitable[Outcome]]:
         pool, vault, provider = self._pool, self._vault, self._provider_required()
@@ -706,14 +713,17 @@ class SandboxRuntime:
             request.working_directory,
             request.environment,
         )
-        async with sandbox_operation(self._pool, self._space, row["id"]):
-            if self._of_a_run:
-                await self._let_go_for_bot(row["id"])
-            if row["state"] == "paused":
-                handle = await self._call(
-                    self._provider_required().resume(handle, await self._idle(bot_id))
-                )
-                await self._replace_handle(row, handle, "running", None)
+        async with sandbox_operation(self._pool, self._space, row["id"], screen=False):
+            # The screen's gate is held only while this looks at what is held and wakes the
+            # sandbox, never for the length of the command.
+            async with sandbox_lock(self._space, row["id"]):
+                if self._of_a_run:
+                    await self._let_go_for_bot(row["id"])
+                if row["state"] == "paused":
+                    handle = await self._call(
+                        self._provider_required().resume(handle, await self._idle(bot_id))
+                    )
+                    await self._replace_handle(row, handle, "running", None)
             sent = replace(handle, for_bot=True) if self._of_a_run else handle
             try:
                 async with asyncio.timeout(timeout + 5):
@@ -1215,16 +1225,28 @@ async def _release_press(
             or (press.provider_id and row["provider_sandbox_id"] != press.provider_id)
         ):
             return "gone"
-        if (
-            row["state"] not in {"running", "retiring"}
-            or not row["access_secret_id"]
-            or not row["provider_sandbox_id"]
-        ):
+        if not row["access_secret_id"] or not row["provider_sandbox_id"]:
             return "unreachable"
         token = await vault.reveal(work, press.space_id, row["access_secret_id"], _TOKEN_KIND)
     handle = Handle(row["provider_sandbox_id"], press.space_id, row["owner_bot_id"], token)
+    expires = row["expires_at"]
+    if row["state"] != "running" or expires is None or expires <= datetime.now(UTC):
+        # A running row is sent the release at once. Any other (paused, creating, expired,
+        # retiring) is asked about at the provider first, which wakes nothing: a press may
+        # have woken a sandbox its row still calls paused, and a retiring one may not have
+        # been destroyed yet.
+        try:
+            state = await provider.describe(handle)
+        except SandboxGoneError:
+            return "gone"
+        except Exception as failure:  # noqa: BLE001 - a provider that cannot say is asked again.
+            _LOG.info("A held sandbox could not be described: %s", type(failure).__name__)
+            return "unreachable"
+        if state != "running":
+            return "gone" if state == "gone" else "unreachable"
     try:
-        await provider.input(handle, {"kind": "up", "button": press.button})
+        # Only a button the sandbox still records as pressed is lifted: see the adapter.
+        await provider.input(handle, {"kind": "up", "button": press.button, "recorded": True})
     except SandboxGoneError:
         # The provider no longer has it (a retiring sandbox already destroyed, or one removed
         # under the server): the display went with it, so there is nothing left to let go of.

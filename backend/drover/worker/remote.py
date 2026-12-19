@@ -170,8 +170,8 @@ class Remote:
 
             async def execute_sandbox() -> ToolOutcome | PendingFile:
                 answer = await executor.invoke(job)
-                # A failed read still carries what the sandbox printed.
-                self.taints = answer.taints_run or (answer.is_error and job.taints_reads)
+                # The sandbox layer marks a failure that carries what the sandbox printed.
+                self.taints = answer.taints_run
                 if answer.file or answer.picture:
                     from drover.sandboxes.publication import stage
 

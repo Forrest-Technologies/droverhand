@@ -27,6 +27,7 @@ from drover.sandboxes.protocol import (
     Handle,
     Output,
     Picture,
+    ProviderState,
     SecretPayload,
     Spec,
 )
@@ -51,6 +52,7 @@ class SyntheticProvider:
         self.down: set[str] = set()
         self.destroyed: list[str] = []
         self.paused: set[str] = set()
+        self.described: list[str] = []
         self.token = "synthetic-access-token"  # noqa: S105 - inert test credential
         self.secret_submissions: list[tuple[int, int, bool]] = []
         self.block_secret = False
@@ -67,6 +69,12 @@ class SyntheticProvider:
             spec.group_id,
             self.token,
         )
+
+    async def describe(self, handle: Handle) -> ProviderState:
+        self.described.append(handle.provider_id)
+        if handle.provider_id in self.destroyed:
+            return "gone"
+        return "stopped" if handle.provider_id in self.paused else "running"
 
     async def pause(self, handle: Handle) -> None:
         self.paused.add(handle.provider_id)
@@ -259,7 +267,15 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         assert initial.status_code == 200
         assert initial.json()["state"] == "none"
         assert initial.json()["hasSandbox"] is True
-        assert (await member_client.get(path)).status_code == 403
+        refused = await member_client.get(path)
+        # The reference server's own default body for a role that is too low, and an empty
+        # answer for a bot that is not here.
+        assert refused.status_code == 403
+        assert refused.json() == {"status": 403, "title": "Forbidden"}
+        missing = await owner_client.get(path.replace(str(bot), str(uuid4())))
+        assert (missing.status_code, missing.content) == (404, b"")
+        absent = await owner_client.post(path.replace(str(bot), str(uuid4())) + "/pause")
+        assert (absent.status_code, absent.content) == (404, b"")
         # The previous server keeps the options under the bot editor, for owners and admins.
         assert (await member_client.get(path + "/options")).status_code == 403
         options = await owner_client.get(path + "/options")

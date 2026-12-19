@@ -18,6 +18,7 @@ from uuid import UUID
 
 import aiohttp
 
+from drover.providers.transport import guarded_connector
 from drover.sandboxes.docker_networks import (
     DockerNetworkSettler,
     NetworkError,
@@ -30,6 +31,7 @@ from drover.sandboxes.protocol import (
     HeldButtonsError,
     Output,
     Picture,
+    ProviderState,
     SandboxGoneError,
     SecretPayload,
     Spec,
@@ -41,29 +43,67 @@ _MAX_FRAME = 1024 * 1024
 _PROXY_NAMES = frozenset(
     {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy"}
 )
-_WRAP = (
-    'mkdir -p /run/drover && echo $$ > "/run/drover/$0.pid" && '
-    '{ "$@"; code=$?; rm -f "/run/drover/$0.pid"; exit $code; }'
-)
+# Everything in a sandbox runs as the one sandbox user: a person's input, a bot's command and
+# these scripts. The container profile (no new privileges, every capability dropped, a gate that
+# refuses any other exec user) leaves no second account to keep state under, so nothing in
+# /run/drover is proof against the sandbox itself. What the scripts below do hold to:
+#   - they name their tools by full path or set PATH themselves, and bash runs with -p, so a
+#     program or start-up file planted in the home folder is never run in their place;
+#   - anything standing where a marker or the folder should be, whatever its kind or mode, is
+#     cleared instead of failing every later call;
+#   - a lock somebody else keeps is waited for briefly and then passed, so it delays and
+#     never blocks.
+_SHELL = ("/bin/bash", "-p", "-c")
+_SETSID = "/usr/bin/setsid"
+_XDOTOOL = "/usr/bin/xdotool"
+_TOOL_PATH = "PATH=/usr/sbin:/usr/bin:/sbin:/bin\n"
+# Record this call's process id so that a cancelled call can be killed. The first try is one
+# shell builtin. Only when it fails is the folder looked at and put right.
+_RECORD_PID = """
+drover_pid() {
+  [ ! -L /run/drover ] && { echo $$ > "/run/drover/$0.pid"; } 2>/dev/null && return 0
+  if [ -L /run/drover ] || { [ -e /run/drover ] && [ ! -d /run/drover ]; }; then
+    /usr/bin/rm -f /run/drover
+  fi
+  /usr/bin/mkdir -p /run/drover && /usr/bin/chmod u+rwx /run/drover \\
+    && /usr/bin/rm -rf -- "/run/drover/$0.pid" && echo $$ > "/run/drover/$0.pid"
+}
+drover_pid || exit 1
+"""
+_WRAP = _RECORD_PID + '"$@"; code=$?; /usr/bin/rm -f "/run/drover/$0.pid"; exit $code\n'
 _KILL = (
-    'for _ in $(seq 20); do [ -s "/run/drover/$0.pid" ] && break; sleep 0.1; done; '
+    _TOOL_PATH + 'for _ in $(seq 20); do [ -s "/run/drover/$0.pid" ] && break; sleep 0.1; done; '
     'p=$(cat "/run/drover/$0.pid" 2>/dev/null) && [ -n "$p" ] || exit 0; '
+    'case "$p" in *[!0-9]*|0|1) exit 0;; esac; '
     'kill -s KILL -- "-$p" 2>/dev/null; rm -f "/run/drover/$0.pid"; exit 0'
 )
 # The independent watchdog cannot take the server's advisory lock. Serialize
 # marker checks and X11 events on the runtime directory inode inside the guest.
-_POINTER_LOCK = """
+# A marker is a regular file. `held` is true for anything at its path, `real` only for a
+# marker, and `gone` removes whatever is there: a folder, a link, a tree without permissions.
+_POINTER_LOCK = (
+    _TOOL_PATH
+    + """
+held() { [ -e "$1" ] || [ -L "$1" ]; }
+real() { [ -f "$1" ] && [ ! -L "$1" ]; }
+gone() {
+  rm -rf -- "$1" 2>/dev/null && return 0
+  chmod -R u+rwx -- "$1" 2>/dev/null
+  rm -rf -- "$1" 2>/dev/null && return 0
+  mv -T -- "$1" "/run/drover/.junk-$$-$RANDOM" 2>/dev/null
+}
 exec 9</run/drover || exit 1
-flock -w 5 9 || exit 1
+flock -w 2 9 || :
 """
+)
 _RELEASE_HELD = (
     _POINTER_LOCK
     + """
 for button in 1 2 3; do
   file="/run/drover/pointer-$button.pid"
-  [ -e "$file" ] || continue
+  held "$file" || continue
   timeout -k 1 2 xdotool mouseup "$button" || exit 1
-  rm -f -- "$file" || exit 1
+  gone "$file" || exit 1
 done
 """
 )
@@ -75,13 +115,17 @@ done
 # write anything: 0 nothing was held, 1 it was let go of, 2 it could not be and nothing ran.
 # The process id is written first, as in _WRAP, so a cancelled call is killed while it
 # lets go and never goes on to run its command.
+# The head is the sandbox's own account of itself. It keeps an ordinary bot's call from landing
+# on a person's drag. It is not evidence against a bot that works against it: earlier commands
+# of that bot ran as the same user, and could have removed a marker or pressed a button
+# themselves. Nothing that needs to be true whatever the bot does may rest on it.
 _HELD_HEAD = b"\x1edrover-held "
 _WRAP_FOR_BOT = (
-    """
-mkdir -p /run/drover && echo $$ > "/run/drover/$0.pid" || exit 1
+    _RECORD_PID
+    + """
 held=0
 for file in /run/drover/pointer-[123].pid; do
-  [ -e "$file" ] || continue
+  [ -e "$file" ] || [ -L "$file" ] || continue
   held=2
   if (
     export DISPLAY=:0
@@ -92,9 +136,10 @@ for file in /run/drover/pointer-[123].pid; do
   break
 done
 printf '\\036drover-held %s\\n' "$held"
-if [ "$held" = 2 ]; then rm -f "/run/drover/$0.pid"; exit 0; fi
+if [ "$held" = 2 ]; then /usr/bin/rm -f "/run/drover/$0.pid"; exit 0; fi
 unset held file
-"$@"; code=$?; rm -f "/run/drover/$0.pid"; exit $code
+unset -f drover_pid
+"$@"; code=$?; /usr/bin/rm -f "/run/drover/$0.pid"; exit $code
 """
 )
 # Succeeds only when the sandbox records no press of the button: a record of one in this
@@ -102,7 +147,7 @@ unset held file
 _POINTER_FREE = (
     _POINTER_LOCK
     + """
-[ ! -e "/run/drover/pointer-$1.pid" ]
+! real "/run/drover/pointer-$1.pid"
 """
 )
 # Start the independent release before sending input. Keep the marker on a
@@ -115,12 +160,14 @@ _POINTER_DOWN = (
     _POINTER_LOCK
     + """
 file="/run/drover/pointer-$3.pid"
-setsid bash -c '
+real "$file" || gone "$file" || exit 1
+setsid bash -p -c '
+  PATH=/usr/sbin:/usr/bin:/sbin:/bin
   born=$(date +%s)
   sleep 15
   while :; do
     exec 9</run/drover || exit 1
-    flock 9 || exit 1
+    flock -w 5 9 || :
     [ "$(cat "$2" 2>/dev/null)" = "$$" ] || exit 0
     now=$(date +%s)
     kept=$(stat -c %Y "$2") || exit 1
@@ -147,7 +194,7 @@ shift 2
 timeout -k 1 2 xdotool mousemove "$x" "$y" || exit 1
 for button in "$@"; do
   file="/run/drover/pointer-$button.pid"
-  [ -e "$file" ] && touch -- "$file"
+  real "$file" && touch -- "$file"
 done
 exit 0
 """
@@ -157,7 +204,18 @@ _POINTER_UP = (
     + """
 file="/run/drover/pointer-$1.pid"
 shift
-timeout -k 1 2 xdotool "$@" && rm -f -- "$file"
+timeout -k 1 2 xdotool "$@" && gone "$file"
+"""
+)
+# A deadline's release: it lifts only a button the sandbox still records as pressed. A bot's
+# call may have let go of it already from another process, and the bot may be using that
+# button now, so a lift that nothing calls for is never sent.
+_POINTER_LET_GO = (
+    _POINTER_LOCK
+    + """
+file="/run/drover/pointer-$1.pid"
+held "$file" || exit 0
+timeout -k 1 2 xdotool mouseup "$1" && gone "$file"
 """
 )
 _KEY_SYMBOLS = {
@@ -280,7 +338,10 @@ class EngineGateTransport:
         if self._client is None or self._client.closed:
             self._client = aiohttp.ClientSession(
                 base_url=self._address,
-                connector=aiohttp.TCPConnector(limit=32, limit_per_host=32),
+                # The gate is a sidecar on the deployment's own private network and its address
+                # comes only from the operator's environment, so private addresses are allowed.
+                # The shared connector is still used: one place builds every connector.
+                connector=guarded_connector(True, limit=32, limit_per_host=32),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 timeout=aiohttp.ClientTimeout(total=120),
                 trust_env=False,
@@ -296,6 +357,8 @@ class EngineGateTransport:
         reader: asyncio.StreamReader
         writer: asyncio.StreamWriter
         try:
+            # A raw stream to the same operator-configured gate as `request`: the engine's
+            # exec stream is an HTTP upgrade that the HTTP client cannot carry.
             reader, writer = await asyncio.open_connection(self._host, self._port)
             request = (
                 f"POST {path} HTTP/1.1\r\nHost: {self._authority}\r\n"
@@ -482,13 +545,20 @@ class DockerSandboxProvider:
     async def restart(self, handle: Handle, idle_seconds: int) -> Handle:
         del idle_seconds
         await self._verified(handle)
-        await self._expect(
-            await self._engine.request(
-                "POST", f"{_API}/containers/{_segment(handle.provider_id)}/restart?t=10"
-            ),
-            {204},
-        )
+        # Stop, then start: the two calls the engine gate and the socket proxy allow. The engine's
+        # own restart call is not on either list.
+        container = f"{_API}/containers/{_segment(handle.provider_id)}"
+        await self._expect(await self._engine.request("POST", f"{container}/stop?t=10"), {204, 304})
+        await self._expect(await self._engine.request("POST", f"{container}/start"), {204, 304})
         return handle
+
+    async def describe(self, handle: Handle) -> ProviderState:
+        found = await self._inspect(handle.provider_id)
+        if found is None:
+            return "gone"
+        if not _matches(found, handle.space_id, handle.group_id, handle.access_token):
+            raise DockerAdapterError("The sandbox identity did not match its provider record.")
+        return "running" if _running(found) else "stopped"
 
     async def destroy(self, handle: Handle) -> None:
         found = await self._inspect(handle.provider_id)
@@ -667,10 +737,9 @@ class DockerSandboxProvider:
         await self._verified(handle, running=True)
         run_token = secrets.token_hex(16)
         wrapped = (
-            "setsid",
+            _SETSID,
             "-w",
-            "bash",
-            "-c",
+            *_SHELL,
             _WRAP_FOR_BOT if handle.for_bot else _WRAP,
             run_token,
             command.program,
@@ -722,8 +791,10 @@ class DockerSandboxProvider:
             Command(
                 "/bin/bash",
                 (
+                    "-p",
                     "-c",
-                    "export DISPLAY=:0; scrot --pointer /tmp/drover-screen.png && cat /tmp/drover-screen.png; rm -f /tmp/drover-screen.png",
+                    _TOOL_PATH
+                    + "export DISPLAY=:0; scrot --pointer /tmp/drover-screen.png && cat /tmp/drover-screen.png; rm -f /tmp/drover-screen.png",
                 ),
                 30,
             ),
@@ -742,9 +813,10 @@ class DockerSandboxProvider:
 
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
         arguments = (
+            "-p",
             "-c",
             (
-                'export DISPLAY=:0; xdotool mousemove "$1" "$2" click 1; '
+                _TOOL_PATH + 'export DISPLAY=:0; xdotool mousemove "$1" "$2" click 1; '
                 "xdotool type --clearmodifiers --delay 12 --file -; "
                 '[ "$3" = 1 ] && xdotool key Return || true'
             ),
@@ -903,8 +975,8 @@ class DockerSandboxProvider:
     async def _kill_quietly(self, handle: Handle, token: str) -> None:
         try:
             async with asyncio.timeout(10):
-                command = Command("bash", ("-c", _KILL, token), 10)
-                exec_id = await self._create_exec(handle, ("bash", "-c", _KILL, token), command)
+                command = Command(_SHELL[0], (*_SHELL[1:], _KILL, token), 10)
+                exec_id = await self._create_exec(handle, (*_SHELL, _KILL, token), command)
                 async for _ in self._engine.hijack(
                     f"{_API}/exec/{exec_id}/start", {"Detach": False, "Tty": False}, None
                 ):
@@ -1101,11 +1173,11 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
     kind = action["kind"]
     display = {"DISPLAY": ":0"}
     if kind == "release_held":
-        return Command("/bin/bash", ("-c", _RELEASE_HELD), 10, environment=display)
+        return Command("/bin/bash", ("-p", "-c", _RELEASE_HELD), 10, environment=display)
     if kind == "free":
         return Command(
             "/bin/bash",
-            ("-c", _POINTER_FREE, "bash", _button(action.get("button"))),
+            ("-p", "-c", _POINTER_FREE, "bash", _button(action.get("button"))),
             10,
             environment=display,
         )
@@ -1124,6 +1196,7 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
         return Command(
             "/bin/bash",
             (
+                "-p",
                 "-c",
                 _POINTER_DOWN,
                 "bash",
@@ -1136,6 +1209,10 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
         )
     elif kind == "up":
         button = _button(action.get("button"))
+        if action.get("recorded"):
+            return Command(
+                "/bin/bash", ("-p", "-c", _POINTER_LET_GO, "bash", button), 10, environment=display
+            )
         move = (
             ("mousemove", str(action["x"]), str(action["y"]))
             if "x" in action and "y" in action
@@ -1143,7 +1220,7 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
         )
         return Command(
             "/bin/bash",
-            ("-c", _POINTER_UP, "bash", button, *move, "mouseup", button),
+            ("-p", "-c", _POINTER_UP, "bash", button, *move, "mouseup", button),
             10,
             environment=display,
         )
@@ -1155,6 +1232,7 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
             return Command(
                 "/bin/bash",
                 (
+                    "-p",
                     "-c",
                     _POINTER_MOVE,
                     "bash",
@@ -1223,15 +1301,17 @@ def _desktop_command(action: Mapping[str, object]) -> Command:
         return Command(
             "/bin/bash",
             (
+                "-p",
                 "-c",
-                'terminal=$(command -v xfce4-terminal || command -v x-terminal-emulator) || exit 127; setsid -f "$terminal" </dev/null >/dev/null 2>&1',
+                _TOOL_PATH
+                + 'terminal=$(command -v xfce4-terminal || command -v x-terminal-emulator) || exit 127; setsid -f "$terminal" </dev/null >/dev/null 2>&1',
             ),
             30,
             environment=display,
         )
     else:
         raise DockerAdapterError("The desktop adapter does not support this action.")
-    return Command("xdotool", args, 30, environment=display)
+    return Command(_XDOTOOL, args, 30, environment=display)
 
 
 def _button(value: object) -> str:

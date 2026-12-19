@@ -16,6 +16,7 @@ from agent_framework import (
 from pydantic import BaseModel
 
 from drover.agents.events import ApprovalRule
+from drover.redaction import redact_json
 
 type JsonScalar = str | int | float | bool | None
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
@@ -96,7 +97,7 @@ class ToolGate(FunctionMiddleware):
             call_id=call_id,
             tool_id=definition.tool_id,
             tool_name=definition.name,
-            arguments=_arguments_object(arguments),
+            arguments=_without_credentials(_arguments_object(arguments)),
             approved=False,
         )
         decision = await self._governor.decide(request)
@@ -124,7 +125,7 @@ class ToolGate(FunctionMiddleware):
                 call_id=call_id,
                 tool_id=definition.tool_id,
                 tool_name=definition.name,
-                arguments=_arguments(context.arguments),
+                arguments=_without_credentials(_arguments(context.arguments)),
                 approved=definition.requires_approval,
             )
             decision = await self._governor.decide(request)
@@ -145,7 +146,11 @@ class ToolGate(FunctionMiddleware):
         except Exception:  # noqa: BLE001 -- the provider boundary must redact unknown failures.
             context.result = _error("The tool failed.")
             return
-        context.result = _result(outcome)
+        # The seatbelt the reference server wears at the same place: whatever a tool answers,
+        # nothing shaped like a credential is stored, emitted or shown to the model.
+        context.result = _result(
+            ToolOutcome(cast("JsonValue", redact_json(outcome.result)), outcome.is_error)
+        )
 
 
 class ToolCallSanitizer(ChatMiddleware):
@@ -202,6 +207,13 @@ async def _unreachable_tool(**arguments: JsonValue) -> str:
 def _arguments(value: BaseModel | Mapping[str, object]) -> Mapping[str, JsonValue]:
     raw = value.model_dump(mode="json") if isinstance(value, BaseModel) else dict(value)
     return cast("Mapping[str, JsonValue]", raw)
+
+
+def _without_credentials(arguments: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
+    """Arguments as they are decided on, run, stored and shown: with nothing shaped like a
+    credential in a key or a value. A secret reaches a tool by its own path, never by the
+    model writing it into a call."""
+    return cast("Mapping[str, JsonValue]", redact_json(arguments))
 
 
 def _arguments_object(value: object) -> Mapping[str, JsonValue]:

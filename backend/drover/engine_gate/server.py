@@ -16,15 +16,38 @@ REFUSAL_SENTENCE = (
     "The docker gate refused this request. It only allows the calls the sandbox "
     "adapter makes, with the settings it uses."
 )
-_VERSION = re.compile(r"^/v[0-9]+\.[0-9]+(?=/)", re.ASCII)
+# The engine routes on the decoded, cleaned path: `/containers/%63reate`, `/v1/containers/create`
+# and `/containers/./create` all reach the create handler. The gate does not try to decode the
+# way the engine does. It accepts only a path that is already in the one plain spelling the
+# adapter sends, so the text it checks is the text the engine routes.
+_PLAIN_PATH = re.compile(r"^(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$", re.ASCII)
+_VERSION = re.compile(r"^/v[0-9.]+(?=/)", re.ASCII)
 _NAME = re.compile(r"^name=(drover-[0-9a-f]{32})$", re.ASCII)
 _CONTAINER_EXEC = re.compile(r"^/containers/drover-[0-9a-f]{32}/exec$", re.ASCII)
 _EXEC_START = re.compile(r"^/exec/[0-9a-f]{64}/start$", re.ASCII)
 _NETWORK_ACTION = re.compile(r"^/networks/drover-net-[0-9a-f]{32}/(connect|disconnect)$", re.ASCII)
+_RENAME = re.compile(r"^/containers/drover-[0-9a-f]{32}/rename$", re.ASCII)
+# Every call without a body rule that the sandbox adapter makes. Anything else is refused here,
+# whatever stands behind the gate.
+_FORWARDED = {
+    "GET": re.compile(
+        r"^/(?:_ping|version|containers/json|containers/drover-[0-9a-f]{32}/json"
+        r"|volumes/drover-[0-9a-f]{32}|networks|networks/drover-net-[0-9a-f]{32}"
+        r"|exec/[0-9a-f]{64}/json)$",
+        re.ASCII,
+    ),
+    "POST": re.compile(r"^/containers/drover-[0-9a-f]{32}/(?:start|stop)$", re.ASCII),
+    "DELETE": re.compile(
+        r"^/(?:(?:containers|volumes)/drover-[0-9a-f]{32}|networks/drover-net-[0-9a-f]{32})$",
+        re.ASCII,
+    ),
+}
 
 
 class Route(Enum):
+    REFUSED = "refused"
     FORWARD = "forward"
+    RENAME = "rename"
     CONTAINER_CREATE = "container_create"
     EXEC_CREATE = "exec_create"
     EXEC_START = "exec_start"
@@ -132,6 +155,10 @@ class GateServer:
             return
 
     def _check(self, kind: Route, head: GateHead, name: str, body: bytes) -> str | None:
+        if kind is Route.REFUSED:
+            return "route"
+        if kind is Route.RENAME:
+            return None if _NAME.fullmatch(head.query) and not body else "name"
         if kind is Route.CONTAINER_CREATE:
             if head.query != f"name={name}" or not bodies.is_container_name(name):
                 return "name"
@@ -160,9 +187,15 @@ class GateServer:
 
 
 def _classify(head: GateHead) -> tuple[Route, str]:
-    if head.method != "POST":
-        return Route.FORWARD, ""
+    if "%" in head.path or _PLAIN_PATH.fullmatch(head.path) is None:
+        return Route.REFUSED, ""
+    if any(segment in {".", ".."} for segment in head.path.split("/")):
+        return Route.REFUSED, ""
     path = _VERSION.sub("", head.path)
+    if head.method != "POST":
+        allowed = _FORWARDED.get(head.method)
+        known = allowed is not None and allowed.fullmatch(path) is not None
+        return (Route.FORWARD if known else Route.REFUSED), ""
     if path == "/containers/create":
         match = _NAME.fullmatch(head.query)
         return Route.CONTAINER_CREATE, match.group(1) if match else ""
@@ -178,7 +211,11 @@ def _classify(head: GateHead) -> tuple[Route, str]:
     if action:
         route = Route.NETWORK_CONNECT if action.group(1) == "connect" else Route.NETWORK_DISCONNECT
         return route, ""
-    return Route.FORWARD, ""
+    if _RENAME.fullmatch(path):
+        return Route.RENAME, ""
+    if _FORWARDED["POST"].fullmatch(path):
+        return Route.FORWARD, ""
+    return Route.REFUSED, ""
 
 
 async def _read_head(reader: asyncio.StreamReader) -> tuple[bytes, bytes]:

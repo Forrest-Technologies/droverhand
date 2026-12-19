@@ -20,16 +20,23 @@ from drover.accounts.credentials import Identity, Tickets
 from drover.data import DatabasePool
 from drover.policy import DEFAULT
 from drover.sandboxes.contracts import SandboxInput
-from drover.sandboxes.holds import PointerHolds, PointerOwner
+from drover.sandboxes.holds import Outcome, PointerHolds, PointerOwner, Press
 from drover.sandboxes.protocol import (
     Command,
     Handle,
     HeldButtonsError,
     Output,
     Picture,
+    ProviderState,
     SandboxGoneError,
 )
-from drover.sandboxes.runtime import HeldForBot, SandboxRefusal, SandboxRuntime
+from drover.sandboxes.runtime import (
+    HeldForBot,
+    SandboxRefusal,
+    SandboxRuntime,
+    _release_press,
+    sandbox_lock,
+)
 from drover.vault import Vault
 
 _TAKEN = "Another person is holding that mouse button on this screen."
@@ -42,7 +49,8 @@ _NOT_RESTARTED = (
     "A mouse button on this screen could not be let go of, so nothing was stopped. "
     "Try again or rebuild it."
 )
-_LIFT = {"kind": "up", "button": "left"}
+# What a release sends: a lift of the button only if the sandbox still records it as pressed.
+_LIFT = {"kind": "up", "button": "left", "recorded": True}
 
 
 class RecordingProvider(SyntheticProvider):
@@ -190,9 +198,10 @@ async def test_losing_the_role_lets_go_at_the_next_input(
             )
         refused = await client.post(path, json={"kind": "move", "x": 6, "y": 7})
         if lost == "demoted":
-            assert refused.status_code == 403 and refused.json()["title"] == _ADMINS
+            # The role check ahead of the route answers as the reference server's does.
+            assert refused.status_code == 403 and refused.json()["title"] == "Forbidden"
         else:
-            assert refused.status_code == 404
+            assert refused.status_code == 404 and refused.content == b""
     assert provider.log == ["down", "up"]
     assert provider.inputs[-1] == _LIFT
 
@@ -758,3 +767,132 @@ async def test_a_sandbox_gone_at_the_provider_holds_nothing_any_more(
         provider.gone = True
         assert await HOLDS.release_each(space, sandbox)
     assert provider.log == ["down", "gone"] and not HOLDS.is_held_on(space, sandbox)
+
+
+def _fake_timers() -> tuple[list[float], list[tuple[float, Any]], PointerHolds]:
+    now = [0.0]
+    timers: list[tuple[float, Any]] = []
+
+    class Timer:
+        def cancel(self) -> None:
+            return None
+
+    def schedule(delay: float, callback: Any) -> Timer:
+        timers.append((now[0] + delay, callback))
+        return Timer()
+
+    return now, timers, PointerHolds(lambda: now[0], schedule)
+
+
+def _press(space: UUID, sandbox: UUID, user: UUID, provider_id: str) -> Press:
+    async def release(press: Press) -> Outcome:
+        raise AssertionError(press)
+
+    return Press(
+        space,
+        sandbox,
+        "left",
+        PointerOwner(user, uuid4()),
+        provider_id,
+        release,
+        lambda: sandbox_lock(space, sandbox),
+        0,
+        0,
+    )
+
+
+async def test_a_buttons_deadline_does_not_wait_behind_a_running_command(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    finish = asyncio.Event()
+
+    class SlowProvider(RecordingProvider):
+        async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+            self.run_started.set()
+            await finish.wait()
+            yield Output("exit", exit_code=0)
+
+    provider = SlowProvider()
+    finish.set()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    finish.clear()
+    provider.run_started.clear()
+    now, timers, api = _fake_timers()
+    person = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id, api)
+    await person.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    command = asyncio.create_task(person.execute(bot, Command("/bin/sleep", ("300",), 300)))
+    await provider.run_started.wait()
+    now[0] = 10.0
+    _, callback = timers[-1]
+    callback()
+    async with asyncio.timeout(5):
+        await api.quiet()
+    # The command still runs and holds the command lock; the button is up all the same.
+    assert not command.done()
+    assert not api.is_held_on(space, sandbox) and not provider.down
+    assert provider.inputs[-1] == _LIFT
+    finish.set()
+    assert (await command).exit_code == 0
+
+
+@pytest.mark.parametrize(
+    ("state", "at_provider", "outcome", "lifted"),
+    [
+        ("paused", "running", "released", True),
+        ("creating", "running", "released", True),
+        ("retiring", "running", "released", True),
+        ("paused", "stopped", "unreachable", False),
+        ("paused", "gone", "gone", False),
+        ("retiring", "gone", "gone", False),
+        ("paused", "unknown", "unreachable", False),
+        ("running", "never asked", "released", True),
+    ],
+)
+async def test_a_row_that_is_not_running_is_asked_about_at_the_provider(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    state: str,
+    at_provider: str,
+    outcome: str,
+    lifted: bool,
+) -> None:
+    class Described(RecordingProvider):
+        async def describe(self, handle: Handle) -> ProviderState:
+            self.log.append("describe")
+            if at_provider == "unknown":
+                raise OSError("Synthetic: the provider did not answer")
+            if at_provider == "gone":
+                return "gone"
+            return "running" if at_provider == "running" else "stopped"
+
+    provider = Described()
+    owner, _, space, bot, vault, sandbox = await _started(database, app_pool, provider)
+    _, _, api = _fake_timers()
+    person = SandboxRuntime(app_pool, vault, provider, DEFAULT, space, owner.user_id, api)
+    await person.input(bot, SandboxInput(kind="down", x=4, y=5), operator=True)
+    provider_id = await database.fetchval(
+        "SELECT provider_sandbox_id FROM sandboxes WHERE id=$1", sandbox
+    )
+    await database.execute("UPDATE sandboxes SET state=$2 WHERE id=$1", sandbox, state)
+    provider.log.clear()
+    press = _press(space, sandbox, owner.user_id, provider_id)
+    assert await _release_press(app_pool, vault, provider, press) == outcome
+    asked = [] if state == "running" else ["describe"]
+    assert provider.log == asked + (["up"] if lifted else [])
+    # Asking woke nothing: no resume, restart or pause was sent to find out.
+    assert not {"resume", "restart", "pause"} & set(provider.log)
+
+
+async def test_an_expired_running_row_is_asked_about_too(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    provider = RecordingProvider()
+    owner, _, space, _, vault, sandbox = await _started(database, app_pool, provider)
+    row = await database.fetchrow("SELECT * FROM sandboxes WHERE id=$1", sandbox)
+    assert row is not None
+    await database.execute(
+        "UPDATE sandboxes SET expires_at=now()-interval '1 minute' WHERE id=$1", sandbox
+    )
+    press = _press(space, sandbox, owner.user_id, row["provider_sandbox_id"])
+    assert await _release_press(app_pool, vault, provider, press) == "released"
+    assert provider.described == [row["provider_sandbox_id"]]

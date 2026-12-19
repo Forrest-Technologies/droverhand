@@ -4,8 +4,9 @@ import base64
 import json
 import os
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -13,7 +14,9 @@ import aiohttp
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from drover.git.command import GitCredential
 from drover.git.hosts import GitHostError, HostAccount, Repository, SignInPoll, SignInStep
+from drover.providers.transport import guarded_connector, outbound_host
 
 _MAX_ANSWER = 1024 * 1024
 _PAGE_SIZE = 100
@@ -56,6 +59,13 @@ class GitHubHost:
 
     def __init__(self, settings: GitHubSettings | None = None) -> None:
         self._settings = settings or GitHubSettings.from_environment()
+        # GitHub's own addresses are public. A private address is reachable only when the
+        # operator named another host (their own GitHub server) in the settings.
+        defaults = GitHubSettings()
+        self._allow_private = (self._settings.web_address, self._settings.api_address) != (
+            defaults.web_address,
+            defaults.api_address,
+        )
         self._validate_address(self._settings.web_address)
         self._validate_address(self._settings.api_address)
         self.git_host = self._settings.git_host
@@ -177,16 +187,45 @@ class GitHubHost:
                 accounts.append(HostAccount(str(identifier), login, kind))
         return tuple(sorted(accounts, key=lambda item: item.login))
 
+    async def issue_credential(
+        self, account_id: str, repositories: Sequence[str], access: Literal["read", "write"]
+    ) -> GitCredential:
+        """A short-lived credential for one bot: no wider than its access and repository list."""
+        permissions = (
+            {"contents": "write", "pull_requests": "write", "metadata": "read"}
+            if access == "write"
+            else {"contents": "read", "metadata": "read"}
+        )
+        body: dict[str, object] = {"permissions": permissions}
+        if repositories:
+            body["repositories"] = list(repositories)
+        return await self._installation_credential(account_id, body)
+
     async def _installation_token(self, account_id: str) -> str:
+        return (await self._installation_credential(account_id, None)).password
+
+    async def _installation_credential(
+        self, account_id: str, body: dict[str, object] | None
+    ) -> GitCredential:
+        self._ready()
+        if not account_id.isascii() or not account_id.isdigit():
+            raise GitHostError("That account is not one this server connected.")
         value = await self._request(
             "POST",
-            self._api(f"app/installations/{quote(account_id, safe='')}/access_tokens"),
+            self._api(f"app/installations/{int(account_id)}/access_tokens"),
             token=self._app_jwt(),
+            payload=body,
         )
         token = self._text(value, "token")
-        if not token:
+        try:
+            expires = datetime.fromisoformat(self._text(value, "expires_at") or "")
+        except ValueError:
+            expires = None
+        if not token or expires is None:
             raise GitHostError("GitHub answered in a way this server does not read.")
-        return token
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=UTC)
+        return GitCredential("x-access-token", token, expires.timestamp())
 
     async def _pages(
         self, path: str, token: str, *, member: str | None = None
@@ -213,6 +252,7 @@ class GitHubHost:
         *,
         token: str | None = None,
         form: dict[str, str] | None = None,
+        payload: dict[str, object] | None = None,
     ) -> dict[str, object]:
         headers = {
             "Accept": "application/json",
@@ -224,8 +264,16 @@ class GitHubHost:
         timeout = aiohttp.ClientTimeout(total=30)
         try:
             async with (
-                aiohttp.ClientSession(timeout=timeout, headers=headers) as session,
-                session.request(method, address, data=form, allow_redirects=False) as response,
+                aiohttp.ClientSession(
+                    connector=guarded_connector(self._allow_private, limit=4),
+                    cookie_jar=aiohttp.DummyCookieJar(),
+                    timeout=timeout,
+                    headers=headers,
+                    trust_env=False,
+                ) as session,
+                session.request(
+                    method, address, data=form, json=payload, allow_redirects=False
+                ) as response,
             ):
                 body = await response.content.read(_MAX_ANSWER + 1)
                 if len(body) > _MAX_ANSWER:
@@ -281,13 +329,13 @@ class GitHubHost:
     def _api(self, path: str) -> str:
         return urljoin(self._settings.api_address, path)
 
-    @staticmethod
-    def _validate_address(value: str) -> None:
+    def _validate_address(self, value: str) -> None:
         parsed = urlsplit(value)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError(
                 "GitHub addresses must be absolute HTTPS addresses without credentials."
             )
+        outbound_host(value, allow_private_network=self._allow_private)
 
     @staticmethod
     def _b64(value: bytes) -> str:

@@ -14,6 +14,7 @@ from uuid import UUID
 
 import asyncpg
 
+from cutover.checks import RehearsalBlockedError, require_none
 from drover.config import Database
 from drover.vault import Vault
 
@@ -131,6 +132,10 @@ async def convert(
         await db.execute("SET LOCAL lock_timeout='3s'")
         await db.execute("SET LOCAL row_security=off")
         await db.execute("LOCK TABLE secrets IN ACCESS EXCLUSIVE MODE")
+        if not reverse:
+            # A clone with rows the cutover must not carry over fails before anything is
+            # rewrapped. Going back to the earlier server is never held up by them.
+            await require_none(db)
         expected = await db.fetchval("SELECT count(*) FROM secrets")
         count = 0
         async for row in db.cursor(
@@ -203,6 +208,8 @@ async def main() -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(main())
+    except RehearsalBlockedError as blocked:
+        sys.exit(f"Vault rehearsal failed: {blocked}")
     except (
         KeyError,
         RuntimeError,

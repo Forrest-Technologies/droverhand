@@ -361,3 +361,130 @@ async def test_header_and_body_share_one_read_deadline() -> None:
         await server.wait_closed()
 
     assert not opened
+
+
+async def _refused(raw_request: bytes) -> bytes:
+    async def no_upstream(_: asyncio.StreamReader, __: asyncio.StreamWriter) -> None:
+        raise AssertionError("A refused request reached the upstream server")
+
+    return await exchange(raw_request, no_upstream)
+
+
+def _privileged() -> bytes:
+    body = json.loads(container())
+    body["HostConfig"]["Privileged"] = True
+    return json.dumps(body).encode()
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/containers/%63reate?name={name}",
+        "/containers/creat%65?name={name}",
+        "/%63ontainers/create?name={name}",
+        "/containers%2Fcreate?name={name}",
+        "/containers/./create?name={name}",
+        "/containers/x/../create?name={name}",
+        "//containers/create?name={name}",
+        "/containers//create?name={name}",
+        "/containers/create/?name={name}",
+        "/containers/create;x?name={name}",
+        "/containers/create#x?name={name}",
+        "/containers\\create?name={name}",
+        "/v1/containers/create?name={name}",
+        "/v1.2.3/containers/create?name={name}",
+        "/v./containers/create?name={name}",
+        "/v1.45/v1.45/containers/create?name={name}",
+        "/V1.45/containers/create?name={name}",
+        "/Containers/Create?name={name}",
+        "/v1.45/containers/%63reate?name={name}",
+        "/v1%2E45/containers/create?name={name}",
+    ],
+)
+async def test_no_other_spelling_of_the_create_path_skips_the_body_rules(target: str) -> None:
+    answer = await _refused(post(target.format(name=NAME), _privileged()))
+
+    assert answer.startswith(b"HTTP/1.1 403")
+    assert answer.endswith(REFUSAL_SENTENCE.encode())
+
+
+@pytest.mark.parametrize(
+    "raw_request",
+    [
+        post(f"/containers/drover-{'a' * 32}/%65xec", b'{"Cmd":["id"],"Privileged":true}'),
+        post(f"/v1/containers/drover-{'a' * 32}/exec", b'{"Cmd":["id"],"Privileged":true}'),
+        post("/containers/drover/exec", b'{"Cmd":["id"]}'),
+        post(f"/containers/{'b' * 64}/exec", b'{"Cmd":["id"]}'),
+        post("/volumes/%63reate", b'{"Name":"x","Driver":"local"}'),
+        post("/networks/%63reate", b'{"Name":"x","Driver":"host"}'),
+        post(f"/networks/drover-net-{'a' * 32}/%63onnect", b'{"Container":"db"}'),
+        post("/build?networkmode=host", b""),
+        post("/images/create?fromImage=evil", b""),
+        post("/commit?container=db", b""),
+        post("/swarm/init", b"{}"),
+        post("/services/create", b"{}"),
+        post("/plugins/pull?remote=evil", b""),
+        post("/containers/db/start", b""),
+        post("/containers/db/kill", b""),
+        post(f"/containers/drover-{'a' * 32}/update", b'{"Memory":0}'),
+        post(f"/containers/drover-{'a' * 32}/rename?name=docker-proxy", b""),
+        post(f"/containers/drover-{'a' * 32}/rename", b""),
+        post("/containers/prune", b""),
+        b"PUT /containers/drover-"
+        + b"a" * 32
+        + b"/archive?path=/ HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
+        b"GET /containers/db/json HTTP/1.1\r\n\r\n",
+        b"GET /containers/drover-" + b"a" * 32 + b"/archive?path=/etc HTTP/1.1\r\n\r\n",
+        b"GET /containers/drover-" + b"a" * 32 + b"/%6Ason HTTP/1.1\r\n\r\n",
+        b"GET /secrets HTTP/1.1\r\n\r\n",
+        b"GET /info HTTP/1.1\r\n\r\n",
+        b"GET /events HTTP/1.1\r\n\r\n",
+        b"GET /images/x/get HTTP/1.1\r\n\r\n",
+        b"DELETE /containers/db?force=true HTTP/1.1\r\n\r\n",
+        b"DELETE /images/x HTTP/1.1\r\n\r\n",
+        b"DELETE /networks/bridge HTTP/1.1\r\n\r\n",
+        b"HEAD /containers/db/archive?path=/ HTTP/1.1\r\n\r\n",
+        b"PATCH /_ping HTTP/1.1\r\n\r\n",
+    ],
+)
+async def test_a_call_the_adapter_never_makes_is_refused(raw_request: bytes) -> None:
+    answer = await _refused(raw_request)
+
+    assert answer.startswith(b"HTTP/1.1 403")
+    assert answer.endswith(REFUSAL_SENTENCE.encode())
+
+
+@pytest.mark.parametrize(
+    "raw_request",
+    [
+        b"GET /_ping HTTP/1.1\r\n\r\n",
+        b"GET /v1.47/containers/drover-" + b"a" * 32 + b"/json HTTP/1.1\r\n\r\n",
+        b"GET /v1.47/volumes/drover-" + b"a" * 32 + b" HTTP/1.1\r\n\r\n",
+        b"GET /v1.47/networks?filters=%7B%22label%22%3A%5B%22drover.managed%3Dtrue%22%5D%7D HTTP/1.1"
+        + b"\r\n\r\n",
+        b"GET /v1.47/networks/drover-net-" + b"a" * 32 + b" HTTP/1.1\r\n\r\n",
+        b"GET /v1.47/exec/" + b"c" * 64 + b"/json HTTP/1.1\r\n\r\n",
+        post(f"/v1.47/containers/drover-{'a' * 32}/start", b""),
+        post(f"/v1.47/containers/drover-{'a' * 32}/stop?t=10", b""),
+        post(f"/v1.47/containers/drover-{'a' * 32}/rename?name=drover-{'b' * 32}", b""),
+        b"DELETE /v1.47/containers/drover-" + b"a" * 32 + b"?force=true HTTP/1.1\r\n\r\n",
+        b"DELETE /v1.47/volumes/drover-" + b"a" * 32 + b" HTTP/1.1\r\n\r\n",
+        b"DELETE /v1.47/networks/drover-net-" + b"a" * 32 + b" HTTP/1.1\r\n\r\n",
+    ],
+)
+async def test_every_call_without_a_body_rule_that_the_adapter_makes_goes_on(
+    raw_request: bytes,
+) -> None:
+    seen: asyncio.Future[tuple[bytes, bytes]] = asyncio.get_running_loop().create_future()
+
+    async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        seen.set_result(await read_request(reader))
+        writer.write(b"HTTP/1.1 204 No Content\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    answer = await exchange(raw_request, upstream)
+    head, _ = await seen
+
+    assert head.split(b"\r\n")[0] == raw_request.split(b"\r\n")[0]
+    assert answer.startswith(b"HTTP/1.1 204")

@@ -287,10 +287,15 @@ def test_names_and_public_literals_pass_validation() -> None:
 
 
 def test_every_outbound_session_uses_the_guarded_connector() -> None:
-    # Each entry is a client whose address only the operator can set.
-    operator_only = {
-        "git/github.py",  # GitHub's own addresses, or the operator's override of them
-        "sandboxes/docker_adapter.py",  # the container engine gate the operator configured
+    # No client is exempt. A raw stream is allowed only where it is listed with its reason.
+    operator_only: set[str] = set()
+    raw_streams = {
+        # The engine's exec upgrade to the gate the operator configured.
+        "sandboxes/docker_adapter.py",
+        # The gate's one upstream, the socket proxy the operator configured.
+        "engine_gate/__main__.py",
+        # The sandbox egress proxy: connects to an address it resolved and judged itself.
+        "egress/proxy.py",
     }
     violations = []
     for path in sorted(ROOT.rglob("*.py")):
@@ -310,7 +315,10 @@ def test_every_outbound_session_uses_the_guarded_connector() -> None:
                     violations.append(f"{local}:{node.lineno} opens an unguarded session")
             elif name in {"aiohttp.request", "urllib.request.urlopen", "urlopen"}:
                 violations.append(f"{local}:{node.lineno} makes an unguarded request")
-    violations = [item for item in violations if not item.startswith(tuple(operator_only))]
+            elif name.endswith((".open_connection", ".create_connection")) and (
+                local not in raw_streams and "asyncio" in name
+            ):
+                violations.append(f"{local}:{node.lineno} opens a raw stream")
     assert not violations, violations
 
 
@@ -400,3 +408,33 @@ def test_public_addresses_stay_usable_at_every_check() -> None:
     assert not _private("https://[2606:4700:4700::1111]/v1")
     assert _private("https://speech.internal/v1") and _private("https://speech/v1")
     assert model_address("http://localhost:11434/v1") == "http://localhost:11434/v1"
+
+
+def test_github_reaches_a_private_address_only_when_the_operator_named_another_host() -> None:
+    from drover.git.github import GitHubHost, GitHubSettings
+
+    assert GitHubHost(GitHubSettings())._allow_private is False
+    own = GitHubSettings(
+        web_address="https://github.internal.example/",
+        api_address="https://github.internal.example/api/v3/",
+    )
+    assert GitHubHost(own)._allow_private is True
+    with pytest.raises(ValueError, match="plain digits"):
+        GitHubHost(GitHubSettings(api_address="https://\u2460\u2461\u2466.0.0.1/"))
+
+
+async def test_github_refuses_its_own_name_when_it_resolves_to_a_private_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from drover.git.github import GitHubHost, GitHubSettings
+    from drover.git.hosts import GitHostError
+
+    async def poisoned(host: str, port: int, family: int) -> list[tuple[str, int, int]]:
+        del host, family
+        return [("127.0.0.1", port, socket.AF_INET)]
+
+    monkeypatch.setattr(transport, "_resolve", poisoned)
+    github = GitHubHost(GitHubSettings())
+
+    with pytest.raises(GitHostError, match="could not be reached"):
+        await github._request("GET", "https://api.github.com/user", token=None)

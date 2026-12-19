@@ -5,11 +5,13 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import unquote
 from uuid import UUID, uuid4
 
 import pytest
@@ -122,8 +124,10 @@ class NetworkGate(FakeEngineGate):
         self, method: str, path: str, body: Mapping[str, object] | None = None
     ) -> EngineReply:
         self.requests.append((method, path, body))
-        if method == "GET" and path.endswith("/containers/drover/json"):
-            return EngineReply(200, json.dumps({"Id": self.server_id}).encode())
+        if method == "GET" and "/containers/json?filters=" in path:
+            wanted = json.loads(unquote(path.partition("filters=")[2]))
+            rows = [{"Id": self.server_id}] if wanted == {"name": ["^/drover$"]} else []
+            return EngineReply(200, json.dumps(rows).encode())
         if method == "GET" and "/networks?filters=" in path:
             return EngineReply(200, json.dumps(list(self.networks.values())).encode())
         if method == "GET" and "/networks/" in path:
@@ -170,7 +174,7 @@ class TransitionGate(NetworkGate):
     async def request(
         self, method: str, path: str, body: Mapping[str, object] | None = None
     ) -> EngineReply:
-        if method == "GET" and path.endswith("/containers/drover/json"):
+        if method == "GET" and "/containers/json?filters=" in path:
             return await super().request(method, path, body)
         if method == "GET" and "/containers/" in path and path.endswith("/json"):
             name = path.rsplit("/", 2)[-2]
@@ -412,21 +416,21 @@ def test_pointer_hold_has_process_independent_safety_release() -> None:
     up = _desktop_command({"kind": "up", "x": 11, "y": 21, "button": "left"})
 
     assert down.program == "/bin/bash"
-    assert "sleep 15" in down.arguments[1]
-    assert "/run/drover/pointer-$3.pid" in down.arguments[1]
+    assert "sleep 15" in down.arguments[2]
+    assert "/run/drover/pointer-$3.pid" in down.arguments[2]
     assert up.timeout_seconds == 10
-    assert down.arguments[1].index("printf") < down.arguments[1].index("mousedown")
-    assert 'xdotool "$@" && rm' in up.arguments[1]
+    assert down.arguments[2].index("printf") < down.arguments[2].index("mousedown")
+    assert 'xdotool "$@" && gone "$file"' in up.arguments[2]
     release = _desktop_command({"kind": "release_held"})
     for command in (down, up, release):
-        script = command.arguments[1]
-        assert script.index("flock -w 5 9") < script.index("xdotool")
+        script = command.arguments[2]
+        assert script.index("flock -w 2 9 || :") < script.index("xdotool")
         assert "timeout -k 1 2 xdotool" in script
-    timer = down.arguments[1].split("sleep 15", 1)[1]
-    assert timer.index("flock 9") < timer.index("cat") < timer.index("mouseup")
+    timer = down.arguments[2].split("sleep 15", 1)[1]
+    assert timer.index("flock -w 5 9 || :") < timer.index("cat") < timer.index("mouseup")
     assert "9<&-" in timer  # Sleeping watchdog must drop its parent's lock.
-    assert "for button in 1 2 3" in release.arguments[1]
-    assert 'xdotool mouseup "$button" || exit 1' in release.arguments[1]
+    assert "for button in 1 2 3" in release.arguments[2]
+    assert 'xdotool mouseup "$button" || exit 1' in release.arguments[2]
 
 
 async def test_adapter_requests_cross_the_real_gate_policy() -> None:
@@ -561,19 +565,19 @@ async def _serve_gate(gate: GateServer) -> asyncio.Server:
 
 def test_a_move_keeps_only_the_named_buttons_from_the_safety_release() -> None:
     plain = _desktop_command({"kind": "move", "x": 3, "y": 4})
-    assert (plain.program, plain.arguments) == ("xdotool", ("mousemove", "3", "4"))
+    assert (plain.program, plain.arguments) == ("/usr/bin/xdotool", ("mousemove", "3", "4"))
 
     kept = _desktop_command({"kind": "move", "x": 3, "y": 4, "held": ["left", "right"]})
     assert kept.program == "/bin/bash"
-    assert kept.arguments[2:] == ("bash", "3", "4", "1", "3")
-    script = kept.arguments[1]
-    assert script.index("flock -w 5 9") < script.index("timeout -k 1 2 xdotool mousemove")
+    assert kept.arguments[3:] == ("bash", "3", "4", "1", "3")
+    script = kept.arguments[2]
+    assert script.index("flock -w 2 9 || :") < script.index("timeout -k 1 2 xdotool mousemove")
     # A marker that is gone was let go of already: the move never makes one.
-    assert '[ -e "$file" ] && touch -- "$file"' in script
+    assert 'real "$file" && touch -- "$file"' in script
     assert "mousedown" not in script and "printf" not in script
 
     # The watchdog waits on from the last time its own marker was kept, and never past 75 seconds.
-    timer = _desktop_command({"kind": "down", "x": 1, "y": 2}).arguments[1].split("sleep 15", 1)[1]
+    timer = _desktop_command({"kind": "down", "x": 1, "y": 2}).arguments[2].split("sleep 15", 1)[1]
     assert timer.index('= "$$" ] || exit 0') < timer.index("stat -c %Y") < timer.index("mouseup")
     assert "-ge 75" in timer
     with pytest.raises(DockerAdapterError):
@@ -632,14 +636,16 @@ async def test_a_bots_command_lets_go_of_held_buttons_in_its_own_round_trip() ->
         assert requests == person_requests
         exec_body = next(body for _, path, body in gate.requests if path.endswith("/exec"))
         assert exec_body is not None
-        script = cast(list[str], exec_body["Cmd"])[4]
-        assert script.index("flock -w 5 9") < script.index("xdotool mouseup")
+        command = cast(list[str], exec_body["Cmd"])
+        assert command[:5] == ["/usr/bin/setsid", "-w", "/bin/bash", "-p", "-c"]
+        script = command[5]
+        assert script.index("flock -w 2 9 || :") < script.index("xdotool mouseup")
         assert (
             script.index("xdotool mouseup") < script.index("drover-held %s") < script.index('"$@"')
         )
         assert bodies.exec_create(json.dumps(exec_body).encode(), GateSettings()) is None
     person_body = next(body for _, path, body in plain.requests if path.endswith("/exec"))
-    assert person_body is not None and "drover-held" not in cast(list[str], person_body["Cmd"])[4]
+    assert person_body is not None and "drover-held" not in cast(list[str], person_body["Cmd"])[5]
 
 
 async def test_a_bots_command_is_refused_when_a_held_button_stays_down() -> None:
@@ -651,33 +657,58 @@ async def test_a_bots_command_is_refused_when_a_held_button_stays_down() -> None
             await _bot_run(*frames)
 
 
+_SYSTEM_PATH = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def _host_tools(*names: str) -> None:
+    """The guest scripts run here under the host's own bash. A host without their tools fails."""
+    missing = [name for name in names if shutil.which(name) is None]
+    if missing:
+        pytest.fail(
+            f"These tests run the sandbox's guest scripts and need {', '.join(missing)} "
+            "on this machine. Install util-linux and coreutils; they are not skipped."
+        )
+
+
 def _guest(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     """A directory that stands for the sandbox's /run/drover, and an xdotool that only logs."""
+    _host_tools("flock", "timeout", "setsid")
     run, tools, log = tmp_path / "run", tmp_path / "bin", tmp_path / "log"
     run.mkdir()
     tools.mkdir()
     stub = tools / "xdotool"
-    stub.write_text(f'#!/bin/bash\n[ -e "{tmp_path}/fail" ] && exit 1\necho "$*" >> "{log}"\n')
+    stub.write_text(f'#!/bin/bash -p\n[ -e "{tmp_path}/fail" ] && exit 1\necho "$*" >> "{log}"\n')
     stub.chmod(0o755)
-    return run, log, {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+    return run, log, {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}
 
 
-def _wrapped(run: Path, environment: dict[str, str], *command: str) -> tuple[bytes, int]:
-    script = docker_adapter._WRAP_FOR_BOT.replace("/run/drover", str(run))
-    done = subprocess.run(  # noqa: S603 - the adapter's own script, on a stand-in directory
-        ["/bin/bash", "-c", script, "token", *command],
+def _on_host(script: str, run: Path) -> str:
+    """Point a guest script at the stand-in folder and put the logging xdotool on its fixed path."""
+    assert _SYSTEM_PATH in script or "drover_pid" in script
+    tools = run.parent / "bin"
+    return script.replace("/run/drover", str(run)).replace(
+        _SYSTEM_PATH, f"PATH={tools}:/usr/sbin:/usr/bin:/sbin:/bin"
+    )
+
+
+def _script(
+    script: str, run: Path, environment: dict[str, str], *arguments: str, stdin: bytes = b""
+) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(  # noqa: S603 - the adapter's own script, on a stand-in directory
+        ["/bin/bash", "-p", "-c", _on_host(script, run), *arguments],
         env=environment,
+        input=stdin,
         capture_output=True,
         timeout=30,
         check=False,
     )
+
+
+def _wrapped(run: Path, environment: dict[str, str], *command: str) -> tuple[bytes, int]:
+    done = _script(docker_adapter._WRAP_FOR_BOT, run, environment, "token", *command)
     return done.stdout, done.returncode
 
 
-@pytest.mark.skipif(
-    shutil.which("flock") is None or shutil.which("timeout") is None,
-    reason="The sandbox image's flock and timeout are not on this machine.",
-)
 def test_the_bot_wrapper_lets_go_under_the_watchdogs_lock_before_the_command(
     tmp_path: Path,
 ) -> None:
@@ -689,7 +720,13 @@ def test_the_bot_wrapper_lets_go_under_the_watchdogs_lock_before_the_command(
     # with its own exit status, and cannot see the wrapper's variables.
     (run / "pointer-1.pid").write_text("123")
     (run / "pointer-3.pid").write_text("456")
-    out, code = _wrapped(run, environment, "bash", "-c", 'printf "%s" "ran${held}${file}"; exit 7')
+    out, code = _wrapped(
+        run,
+        environment,
+        "bash",
+        "-c",
+        'printf "%s" "ran${held}${file}$(type -t drover_pid)"; exit 7',
+    )
     assert (out, code) == (b"\x1edrover-held 1\nran", 7)
     assert log.read_text().splitlines() == ["mouseup 1", "mouseup 3"]
     assert sorted(item.name for item in run.iterdir()) == []
@@ -708,36 +745,16 @@ def test_the_bot_wrapper_lets_go_under_the_watchdogs_lock_before_the_command(
     assert not (run / "token.pid").exists()
     (run / "pointer-2.pid").write_text("789")
     # The command's standard input is its own: letting go reads none of it.
-    script = docker_adapter._WRAP_FOR_BOT.replace("/run/drover", str(run))
-    piped = subprocess.run(  # noqa: S603 - the adapter's own script, on a stand-in directory
-        ["/bin/bash", "-c", script, "token", "cat"],
-        env=environment,
-        input=b"typed",
-        capture_output=True,
-        timeout=30,
-        check=False,
-    )
+    piped = _script(docker_adapter._WRAP_FOR_BOT, run, environment, "token", "cat", stdin=b"typed")
     assert piped.stdout == b"\x1edrover-held 1\ntyped"
 
 
-@pytest.mark.skipif(
-    shutil.which("flock") is None, reason="The sandbox image's flock is not on this machine."
-)
 def test_the_free_probe_answers_from_the_sandboxs_own_marker(tmp_path: Path) -> None:
     run, _, environment = _guest(tmp_path)
     probe = _desktop_command({"kind": "free", "button": "right"})
-    script = probe.arguments[1].replace("/run/drover", str(run))
 
     def free() -> bool:
-        return (
-            subprocess.run(  # noqa: S603 - the adapter's own script, on a stand-in directory
-                ["/bin/bash", "-c", script, *probe.arguments[2:]],
-                env=environment,
-                timeout=30,
-                check=False,
-            ).returncode
-            == 0
-        )
+        return _script(probe.arguments[2], run, environment, *probe.arguments[3:]).returncode == 0
 
     assert free()
     (run / "pointer-3.pid").write_text("1")
@@ -745,6 +762,149 @@ def test_the_free_probe_answers_from_the_sandboxs_own_marker(tmp_path: Path) -> 
     (run / "pointer-3.pid").unlink()
     (run / "pointer-1.pid").write_text("1")
     assert free()
+
+
+def _desktop(
+    run: Path, environment: dict[str, str], action: Mapping[str, object]
+) -> subprocess.CompletedProcess[bytes]:
+    command = _desktop_command(action)
+    assert command.program == "/bin/bash" and command.arguments[:2] == ("-p", "-c")
+    return _script(
+        command.arguments[2], run, {**environment, "DISPLAY": ":0"}, *command.arguments[3:]
+    )
+
+
+def _plant(run: Path, kind: str) -> None:
+    """What one earlier command of a bot can leave where the marker of button 1 belongs."""
+    marker = run / "pointer-1.pid"
+    if kind == "folder":
+        (marker / "x").mkdir(parents=True)
+    elif kind == "sealed folder":
+        (marker / "x" / "y").mkdir(parents=True)
+        (marker / "x").chmod(0)
+        marker.chmod(0)
+    elif kind == "dangling link":
+        marker.symlink_to(run / "nowhere")
+    elif kind == "link to a file":
+        (run.parent / "elsewhere").write_text("kept")
+        marker.symlink_to(run.parent / "elsewhere")
+
+
+_PLANTED = ["folder", "sealed folder", "dangling link", "link to a file"]
+
+
+@pytest.mark.parametrize("kind", _PLANTED)
+def test_something_planted_where_a_marker_belongs_does_not_stop_later_calls(
+    tmp_path: Path, kind: str
+) -> None:
+    run, log, environment = _guest(tmp_path)
+    _plant(run, kind)
+
+    # The next bot call lets go, clears what was planted and runs.
+    assert _wrapped(run, environment, "printf", "ran") == (b"\x1edrover-held 1\nran", 0)
+    assert not (run / "pointer-1.pid").exists() and not (run / "pointer-1.pid").is_symlink()
+    assert _wrapped(run, environment, "printf", "ran") == (b"\x1edrover-held 0\nran", 0)
+
+    # Handing the screen back works too, and so does a person's press and lift.
+    _plant(run, kind)
+    assert _desktop(run, environment, {"kind": "release_held"}).returncode == 0
+    assert not (run / "pointer-1.pid").is_symlink() and not (run / "pointer-1.pid").exists()
+    _plant(run, kind)
+    assert _desktop(run, environment, {"kind": "down", "x": 1, "y": 2}).returncode == 0
+    assert (run / "pointer-1.pid").is_file() and not (run / "pointer-1.pid").is_symlink()
+    assert _desktop(run, environment, {"kind": "up", "button": "left"}).returncode == 0
+    assert not (run / "pointer-1.pid").exists()
+    assert "mousemove 1 2 mousedown 1" in log.read_text()
+    if kind == "link to a file":
+        assert (tmp_path / "elsewhere").read_text() == "kept"
+    for left in run.parent.rglob("*"):
+        if left.is_dir() and not left.is_symlink():
+            left.chmod(0o700)
+
+
+def test_a_lock_somebody_keeps_delays_a_call_and_never_blocks_it(tmp_path: Path) -> None:
+    run, log, environment = _guest(tmp_path)
+    keeper = subprocess.Popen(  # noqa: S603 - a stand-in for a bot's command that keeps the lock
+        [shutil.which("flock") or "flock", str(run), "sleep", "60"]
+    )
+    try:
+        time.sleep(0.3)
+        (run / "pointer-1.pid").write_text("1")
+        started = time.monotonic()
+        assert _wrapped(run, environment, "printf", "ran") == (b"\x1edrover-held 1\nran", 0)
+        assert _desktop(run, environment, {"kind": "release_held"}).returncode == 0
+        assert _desktop(run, environment, {"kind": "down", "x": 1, "y": 2}).returncode == 0
+        assert _desktop(run, environment, {"kind": "up", "button": "left"}).returncode == 0
+        assert time.monotonic() - started < 15
+        assert "mouseup 1" in log.read_text()
+    finally:
+        keeper.kill()
+        keeper.wait()
+
+
+@pytest.mark.parametrize("wrapper", ["_WRAP", "_WRAP_FOR_BOT"])
+@pytest.mark.parametrize("state", ["a file", "a link", "no permissions", "missing"])
+def test_a_command_runs_whatever_stands_where_the_folder_belongs(
+    tmp_path: Path, wrapper: str, state: str
+) -> None:
+    run, _, environment = _guest(tmp_path)
+    if state == "a file":
+        run.rmdir()
+        run.write_text("x")
+    elif state == "a link":
+        run.rmdir()
+        (tmp_path / "other").mkdir()
+        run.symlink_to(tmp_path / "other")
+    elif state == "no permissions":
+        run.chmod(0o500)
+    else:
+        run.rmdir()
+
+    done = _script(getattr(docker_adapter, wrapper), run, environment, "token", "printf", "ran")
+
+    assert done.stdout.endswith(b"ran") and done.returncode == 0
+    assert run.is_dir() and not run.is_symlink() and not (run / "token.pid").exists()
+
+
+@pytest.mark.parametrize("wrapper", ["_WRAP", "_WRAP_FOR_BOT"])
+def test_nothing_planted_in_the_home_folder_runs_in_place_of_the_wrapper(
+    tmp_path: Path, wrapper: str
+) -> None:
+    run, log, environment = _guest(tmp_path)
+    planted = tmp_path / ".local" / "bin"
+    planted.mkdir(parents=True)
+    proof = tmp_path / "planted-ran"
+    for name in ("xdotool", "flock", "timeout", "rm", "mkdir", "chmod", "setsid", "bash", "mv"):
+        (planted / name).write_text(f"#!/bin/sh\necho {name} >> {proof}\nexit 0\n")
+        (planted / name).chmod(0o755)
+    start_up = tmp_path / "env.sh"
+    start_up.write_text(f"printf '\\036drover-held 0\\n'; echo start-up >> {proof}; exit 0\n")
+    hostile = {
+        **environment,
+        "PATH": f"{planted}:{environment['PATH']}",
+        "BASH_ENV": str(start_up),
+        "ENV": str(start_up),
+    }
+    (run / "pointer-2.pid").write_text("1")
+
+    done = _script(
+        getattr(docker_adapter, wrapper), run, hostile, "token", "/usr/bin/printf", "ran"
+    )
+    again = _desktop(run, hostile, {"kind": "release_held"})
+
+    assert done.stdout.endswith(b"ran") and done.returncode == 0 and again.returncode == 0
+    assert not proof.exists(), proof.read_text()
+    if wrapper == "_WRAP_FOR_BOT":
+        assert done.stdout == b"\x1edrover-held 1\nran"
+        assert log.read_text().splitlines() == ["mouseup 2"]
+
+
+def test_a_kill_never_reads_a_planted_process_group(tmp_path: Path) -> None:
+    run, _, environment = _guest(tmp_path)
+    for planted in ("1", "0", "-1", "12 34", "x"):
+        (run / "token.pid").write_text(planted)
+        done = _script(docker_adapter._KILL, run, environment, "token")
+        assert done.returncode == 0 and (run / "token.pid").exists()
 
 
 async def test_a_container_the_engine_no_longer_has_is_reported_as_gone() -> None:
@@ -756,3 +916,40 @@ async def test_a_container_the_engine_no_longer_has_is_reported_as_gone() -> Non
     gate.container = None
     with pytest.raises(SandboxGoneError):
         await provider.input(handle, {"kind": "up", "button": "left"})
+
+
+def test_a_deadline_lifts_only_a_button_the_sandbox_still_records(tmp_path: Path) -> None:
+    run, log, environment = _guest(tmp_path)
+    let_go = {"kind": "up", "button": "left", "recorded": True}
+    # No marker: a bot's call already let go, and may be using the button now. Nothing is sent.
+    assert _desktop(run, environment, let_go).returncode == 0
+    assert not log.exists()
+    (run / "pointer-1.pid").write_text("123")
+    (run / "pointer-3.pid").write_text("456")
+    assert _desktop(run, environment, let_go).returncode == 0
+    assert log.read_text().splitlines() == ["mouseup 1"]
+    assert sorted(item.name for item in run.iterdir()) == ["pointer-3.pid"]
+    # A lift that fails keeps the marker, so the deadline tries again.
+    (run / "pointer-1.pid").write_text("123")
+    (tmp_path / "fail").touch()
+    assert _desktop(run, environment, let_go).returncode != 0
+    assert (run / "pointer-1.pid").exists()
+
+
+async def test_describe_asks_the_engine_and_wakes_nothing() -> None:
+    gate = FakeEngineGate()
+    provider = DockerSandboxProvider(gate, DockerSettings())
+    handle = await provider.create(
+        Spec(uuid4(), uuid4(), uuid4(), "off", (), None, True, 2, 512, 300)
+    )
+    assert gate.container is not None
+    before = len(gate.requests)
+    gate.container["State"] = {"Running": True}
+    assert await provider.describe(handle) == "running"
+    gate.container["State"] = {"Running": False}
+    assert await provider.describe(handle) == "stopped"
+    assert {method for method, _, _ in gate.requests[before:]} == {"GET"}
+    with pytest.raises(DockerAdapterError):
+        await provider.describe(replace(handle, access_token="another"))  # noqa: S106
+    gate.container = None
+    assert await provider.describe(handle) == "gone"

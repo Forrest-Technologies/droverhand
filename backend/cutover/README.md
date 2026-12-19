@@ -12,6 +12,8 @@ uv run --locked python -m cutover.vault --framework "$FRAMEWORK" --ring "$RING" 
 
 The default pass takes an exclusive table lock, rewraps each row, verifies its contents and count, then rolls back. The source helper exchanges bounded binary values through anonymous pipes. No plaintext staging files are required. Any failure before commit aborts the whole transaction. A lost connection around commit requires inspecting the encrypted clone before retrying.
 
+The pass first counts existing rows the new server must not carry over, and fails with their count if it finds any: today, tool grants a bot issued that are marked direct (`tool_grants.is_direct` with `granted_by_bot_id` set), which would keep a tool for a bot whatever an admin later narrows above it. Nothing is changed for you. Correct them on the source, take a new clone and repeat. The same check runs alone with `uv run --locked python -m cutover.checks --clone-name "$Database__Database"`. A reverse pass skips it.
+
 For an isolated rehearsal only, repeat with --apply-to-clone. Check application reads with synthetic users. Repeat with --reverse to verify rollback and add --apply-to-clone to commit the reverse conversion. Restore the encrypted snapshot if verification fails. These operations deliberately reject mixed input formats.
 
 For an existing Web Push identity, convert the copied web-push-keys file to a new, encrypted file. The tool verifies that the derived public key matches, refuses to replace an existing target, and leaves the original intact.

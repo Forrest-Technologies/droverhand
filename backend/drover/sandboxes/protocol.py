@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 
@@ -93,6 +93,9 @@ class SandboxGoneError(RuntimeError):
     """The provider no longer has the sandbox the handle names, so its display is gone too."""
 
 
+ProviderState = Literal["running", "stopped", "gone"]
+
+
 class SandboxProvider(Protocol):
     kind: str
     capabilities: Capabilities
@@ -113,6 +116,10 @@ class SandboxProvider(Protocol):
         network: str,
         allowed_hosts: tuple[str, ...],
     ) -> Handle: ...
+
+    async def describe(self, handle: Handle) -> ProviderState:
+        """What the provider says of this exact sandbox now. It wakes nothing and changes nothing."""
+        ...
 
     def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]: ...
 

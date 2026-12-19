@@ -26,7 +26,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.decisions.client import KINDS, Failure, best, box, choice, probability
 from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
-from drover.files.model_images import fit_for_model
+from drover.files.model_images import fit_image
 from drover.http import Problem
 from drover.policy import Policy
 from drover.redaction import redact
@@ -731,7 +731,7 @@ class _BrokerTransport:
         tree = value.get("tree")
         frame = None
         if picture and answer.picture:
-            fitted = await asyncio.to_thread(fit_for_model, answer.picture)
+            fitted = await fit_image(answer.picture)
             if fitted and fitted[1] in {"image/png", "image/jpeg"}:
                 frame = fitted[0]
         if not isinstance(tree, str) and frame is None:

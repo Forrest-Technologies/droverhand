@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import unicodedata
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import cast
 from uuid import UUID
 
 from drover.catalog import Builtin
 from drover.data import TenantWork
+from drover.git.command import GrantedAccount, scrub
 from drover.sandboxes.broker import SandboxBroker
 from drover.sandboxes.contracts import SandboxInput
 from drover.sandboxes.limits import sandbox_file_bytes
@@ -18,6 +20,7 @@ from drover.sandboxes.protocol import Command, Picture
 from drover.sandboxes.runtime import (
     HeldForBot,
     RawSandboxResult,
+    SandboxBusy,
     SandboxRefusal,
     SandboxRuntime,
 )
@@ -82,6 +85,7 @@ class PreparedSandboxInvocation:
     context: SandboxRunContext
     arguments: dict[str, object] = field(repr=False)
     taints_reads: bool = False
+    git: tuple[GrantedAccount, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +147,26 @@ class GovernedSandbox:
                         JOIN bot_ancestors ancestor ON ancestor.ancestor_bot_id=review.bot_id
                          AND ancestor.space_id=review.space_id
                         WHERE ancestor.descendant_bot_id=$2 AND review.tool_id=t.id
-                          AND review.review_state<>'current') AS reviewed
+                          AND review.review_state<>'current') AS reviewed,
+                      -- The git accounts a command's bot was given, read here so a command
+                      -- costs no second round trip. A token private to another person is not
+                      -- selected: it is theirs, and the vault would not open it here anyway.
+                      CASE WHEN $6='sandbox.run' THEN (
+                        SELECT jsonb_agg(jsonb_build_object(
+                                 'id',a.id,'host',a.host,'external_id',a.external_id,
+                                 'login',a.login,'access',g.access,'repositories',g.repositories,
+                                 'uses_token',a.token_secret_id IS NOT NULL,'secret',k.id,
+                                 'audience',k.audience_user_id,
+                                 'sealed',encode(k.ciphertext,'base64'))
+                               ORDER BY a.host,a.login)
+                          FROM git_access g
+                          JOIN git_accounts a ON a.space_id=g.space_id AND a.id=g.git_account_id
+                          LEFT JOIN secrets k ON k.space_id=a.space_id AND k.id=a.token_secret_id
+                           AND k.kind='git_token'
+                           AND (NOT a.token_is_personal OR a.connected_by_user_id=$10)
+                           AND k.audience_user_id=CASE WHEN a.token_is_personal THEN $10
+                             ELSE '00000000-0000-0000-0000-000000000000'::uuid END
+                         WHERE g.bot_id=$2 AND g.space_id=$9) END AS git
                  FROM tool_calls tc
                  JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
                  JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
@@ -197,6 +220,7 @@ class GovernedSandbox:
             context,
             arguments,
             settings.get("network", "off") != "off",
+            self._broker.git.granted(self._broker.vault, context.space_id, item["git"]),
         )
 
     async def bind_pending_hold(
@@ -289,16 +313,30 @@ class GovernedSandbox:
         runtime = self._broker.for_run(prepared.context.space_id, prepared.context.user_id)
         name, arguments = prepared.tool.name, prepared.arguments
         max_file_bytes = sandbox_file_bytes(self._broker.policy)
+        git = self._broker.git
+        space, bot = prepared.context.space_id, prepared.context.bot_id
         try:
             if name == "sandbox.run":
-                result = await runtime.execute(
-                    prepared.context.bot_id,
-                    Command(
-                        "/bin/bash",
-                        ("-l", "-c", _text(arguments, "command", maximum=4000)),
-                        _integer(arguments, "timeout_seconds", default=60, minimum=1, maximum=300),
-                        working_directory=_optional_text(arguments, "cwd", maximum=_MAX_PATH_BYTES),
+                # Git credentials go in this one process's environment, never into the command
+                # text or a file. The host is asked here, outside the transaction that read
+                # what the bot was given.
+                access = await git.for_command(space, bot, prepared.git)
+                result = _scrubbed(
+                    await runtime.execute(
+                        bot,
+                        Command(
+                            "/bin/bash",
+                            ("-l", "-c", _text(arguments, "command", maximum=4000)),
+                            _integer(
+                                arguments, "timeout_seconds", default=60, minimum=1, maximum=300
+                            ),
+                            working_directory=_optional_text(
+                                arguments, "cwd", maximum=_MAX_PATH_BYTES
+                            ),
+                            environment=access.environment,
+                        ),
                     ),
+                    git.delivered(space, bot),
                 )
                 return _command_result(result, prepared.taints_reads)
             if name == "sandbox.read_file":
@@ -306,13 +344,14 @@ class GovernedSandbox:
                 result = await _file_command(
                     runtime,
                     prepared,
+                    git.delivered(space, bot),
                     _READ,
                     path,
                     max_file_bytes=max_file_bytes,
                     output_limit=min(max_file_bytes + 1, 2_147_483_647),
                 )
                 if result.exit_code != 0:
-                    return _failed_command(result)
+                    return _failed_command(result, prepared.taints_reads)
                 if result.truncated or len(result.stdout) > max_file_bytes:
                     return _file_too_large()
                 try:
@@ -334,23 +373,29 @@ class GovernedSandbox:
                 result = await _file_command(
                     runtime,
                     prepared,
+                    git.delivered(space, bot),
                     _WRITE,
                     path,
                     max_file_bytes=max_file_bytes,
                     stdin=content.encode("utf-8"),
                 )
                 if result.exit_code != 0:
-                    return _failed_command(result)
+                    return _failed_command(result, prepared.taints_reads)
                 return SandboxInvocationResult(
                     _with_note({"path": path, "bytes": len(content.encode("utf-8"))}, result)
                 )
             if name == "sandbox.list_files":
                 path = _path(arguments)
                 result = await _file_command(
-                    runtime, prepared, _LIST, path, max_file_bytes=max_file_bytes
+                    runtime,
+                    prepared,
+                    git.delivered(space, bot),
+                    _LIST,
+                    path,
+                    max_file_bytes=max_file_bytes,
                 )
                 if result.exit_code != 0:
-                    return _failed_command(result)
+                    return _failed_command(result, prepared.taints_reads)
                 entries, truncated = _entries(result.stdout)
                 value = {
                     "path": path,
@@ -365,13 +410,14 @@ class GovernedSandbox:
                 result = await _file_command(
                     runtime,
                     prepared,
+                    git.delivered(space, bot),
                     _READ,
                     path,
                     max_file_bytes=max_file_bytes,
                     output_limit=min(max_file_bytes + 1, 2_147_483_647),
                 )
                 if result.exit_code != 0:
-                    return _failed_command(result)
+                    return _failed_command(result, prepared.taints_reads)
                 if result.truncated or len(result.stdout) > max_file_bytes:
                     return _file_too_large()
                 shared = SandboxSharedFile(
@@ -403,9 +449,10 @@ class GovernedSandbox:
             action = _input(name, arguments)
             await runtime.input(prepared.context.bot_id, action)
             return SandboxInvocationResult({"done": True})
-        except HeldForBot as held:
-            # The one refusal the bot is told in full, as the reference server tells it.
-            return SandboxInvocationResult({"error": str(held)}, True)
+        except (HeldForBot, SandboxBusy) as told:
+            # The refusals the bot is told in full, as the reference server tells them. Both
+            # are this server's own sentences, so neither taints the run.
+            return SandboxInvocationResult({"error": str(told)}, True)
         except (SandboxRefusal, ValueError, UnicodeError):
             return SandboxInvocationResult(
                 {"error": "The sandbox could not complete this call."}, True
@@ -550,6 +597,7 @@ def _input(name: str, arguments: dict[str, object]) -> SandboxInput:
 async def _file_command(
     runtime: SandboxRuntime,
     prepared: PreparedSandboxInvocation,
+    secrets: Sequence[str],
     script: str,
     path: str,
     *,
@@ -557,15 +605,33 @@ async def _file_command(
     output_limit: int = _MAX_ARGUMENT_BYTES,
     stdin: bytes | None = None,
 ) -> RawSandboxResult:
-    return await runtime.execute(
-        prepared.context.bot_id,
-        Command(
-            "/bin/bash",
-            ("-c", script, "drover-file", path, str(max_file_bytes)),
-            60,
-            stdin,
+    return _scrubbed(
+        await runtime.execute(
+            prepared.context.bot_id,
+            Command(
+                "/bin/bash",
+                ("-c", script, "drover-file", path, str(max_file_bytes)),
+                60,
+                stdin,
+            ),
+            output_limit=output_limit,
         ),
-        output_limit=output_limit,
+        secrets,
+    )
+
+
+def _scrubbed(result: RawSandboxResult, secrets: Sequence[str]) -> RawSandboxResult:
+    """What the sandbox printed, without the git credentials this bot's commands were given.
+
+    Everything a sandbox tool returns is built from these bytes, so a credential a command
+    printed or wrote to a file never reaches a tool result, a run event or a shared file.
+    """
+    if not secrets:
+        return result
+    return replace(
+        result,
+        stdout=scrub(result.stdout, secrets, cut=result.truncated),
+        stderr=scrub(result.stderr, secrets, cut=result.truncated),
     )
 
 
@@ -585,9 +651,12 @@ def _command_result(result: RawSandboxResult, taints_reads: bool) -> SandboxInvo
     )
 
 
-def _failed_command(result: RawSandboxResult) -> SandboxInvocationResult:
+def _failed_command(result: RawSandboxResult, taints_reads: bool) -> SandboxInvocationResult:
+    """Report a failed file command. Text the sandbox printed taints; this server's sentence does not."""
     message = result.stderr.decode("utf-8", "replace").strip()
-    return SandboxInvocationResult({"error": message[:500] or "The sandbox command failed."}, True)
+    if not message:
+        return SandboxInvocationResult({"error": "The sandbox command failed."}, True)
+    return SandboxInvocationResult({"error": message[:500]}, True, taints_reads)
 
 
 def _file_too_large() -> SandboxInvocationResult:

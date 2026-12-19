@@ -52,7 +52,7 @@ def sandbox_routes(
     async def runtime(request: Request, space: UUID) -> SandboxRuntime:
         identity = await auth.require(request)
         if await require_space(pool, identity, space) not in {"owner", "admin"}:
-            raise Problem(403, "Owners and admins of this space use its bots' sandboxes.")
+            raise Problem(403)
         return SandboxRuntime(pool, vault, provider, policy, space, identity.user_id)
 
     async def member_runtime(request: Request, space: UUID) -> SandboxRuntime:
@@ -64,7 +64,7 @@ def sandbox_routes(
         try:
             return await operation  # type: ignore[misc]
         except SandboxRefusal as error:
-            raise Problem(error.status, str(error)) from error
+            raise _problem(error) from error
 
     @router.get("/options")
     async def options(request: Request, space_id: UUID, bot_id: UUID) -> dict[str, object]:
@@ -168,7 +168,7 @@ def sandbox_routes(
         current = SandboxRuntime(pool, vault, provider, policy, space_id, identity.user_id)
         try:
             if await require_space(pool, identity, space_id) not in {"owner", "admin"}:
-                raise Problem(403, "Owners and admins of this space use its bots' sandboxes.")
+                raise Problem(403)
         except Problem as refused:
             if refused.status in {403, 404}:
                 # The person may no longer use this space's sandboxes: what they hold is let
@@ -189,7 +189,7 @@ def sandbox_routes(
         except SandboxRefusal as error:
             if error.status in {403, 404}:
                 await current.release_held_by_person()
-            raise Problem(error.status, str(error)) from error
+            raise _problem(error) from error
         finally:
             in_flight[key] -= 1
             if not in_flight[key]:
@@ -228,3 +228,9 @@ def sandbox_routes(
 
 def _limit_or_none(value: str) -> int | None:
     return None if value == "No limit" else int(value)
+
+
+def _problem(error: SandboxRefusal) -> Problem:
+    # The reference server answers a bot or a secret request that is not here with an empty
+    # 404, as it does for a space the person is not in, so the two cannot be told apart.
+    return Problem(404) if error.status == 404 else Problem(error.status, str(error))

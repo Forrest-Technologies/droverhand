@@ -12,6 +12,7 @@ from drover.sandboxes.protocol import (
     Handle,
     Output,
     Picture,
+    ProviderState,
     SecretPayload,
     Spec,
 )
@@ -56,6 +57,10 @@ class SyntheticProvider:
         return Handle(
             "synthetic-" + spec.idempotency_key.hex, spec.space_id, spec.group_id, "token"
         )
+
+    async def describe(self, handle: Handle) -> ProviderState:
+        del handle
+        return "running"
 
     async def pause(self, handle: Handle) -> None:
         del handle

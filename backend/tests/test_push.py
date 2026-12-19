@@ -2,6 +2,10 @@
 
 import os
 import secrets
+import stat
+import subprocess
+import sys
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
@@ -146,5 +150,119 @@ def test_signing_key_is_read_only_in_its_sealed_form(
     target.write_bytes(Vault.load().seal(empty, empty, empty, "model_api_key", private))
     with pytest.raises(ValueError):
         Channel.load()
-    monkeypatch.delenv("DROVER_PUSH_KEY_FILE")
+    # Neither was replaced by a new key: the operator decides what happens to a stored one.
+    assert target.read_bytes().startswith(b"DHV1") and loaded.public != ""
+    monkeypatch.delenv("DROVER_PUBLIC_URL")
     assert Channel.load() is None
+
+
+def _fresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "keys"
+    folder.mkdir(mode=0o700)
+    keys = folder / "vault"
+    keys.write_text(encode(os.urandom(32)) + "=", encoding="ascii")
+    keys.chmod(0o600)
+    monkeypatch.setenv("DROVER_VAULT_KEYS_FILE", str(keys))
+    monkeypatch.setenv("DROVER_PUBLIC_URL", "https://public.example.test")
+    monkeypatch.delenv("DROVER_PUSH_KEY_FILE", raising=False)
+    return folder
+
+
+def test_first_start_makes_the_sealed_push_key_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    folder = _fresh(tmp_path, monkeypatch)
+    caplog.set_level("DEBUG")
+    first = Channel.load()
+    # Beside the vault's keys, sealed under them, and for the service account alone.
+    stored = folder / "web-push-keys"
+    assert first is not None and sorted(item.name for item in folder.iterdir()) == [
+        "vault",
+        "web-push-keys",
+    ]
+    sealed = stored.read_bytes()
+    assert sealed.startswith(b"DHV1") and stat.S_IMODE(stored.stat().st_mode) == 0o600
+    empty = UUID(int=0)
+    private = Vault.load().open(empty, empty, empty, "web_push_signing_key", sealed)
+    assert len(decode(private)) == 32 and first.subject == "https://public.example.test"
+    # The key is in no log line and no representation.
+    assert private not in caplog.text and private not in repr(first)
+    assert first.public not in caplog.text
+    # Every later start reads the same key and leaves the file as it is.
+    again = Channel.load()
+    assert again is not None and again.public == first.public
+    assert stored.read_bytes() == sealed
+    # A named place is used instead when the operator gives one.
+    named = tmp_path / "elsewhere"
+    monkeypatch.setenv("DROVER_PUSH_KEY_FILE", str(named))
+    other = Channel.load()
+    assert other is not None and other.public != first.public and named.exists()
+
+
+def test_processes_starting_together_end_with_one_push_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = _fresh(tmp_path, monkeypatch)
+    code = (
+        "import sys, time\n"
+        "from drover.push.channel import Channel\n"
+        "time.sleep(max(0, float(sys.argv[1]) - time.time()))\n"
+        "print(Channel.load().public)\n"
+    )
+    start = str(time.time() + 3)
+    environment = {
+        "PATH": os.environ["PATH"],
+        "DROVER_VAULT_KEYS_FILE": os.environ["DROVER_VAULT_KEYS_FILE"],
+        "DROVER_PUBLIC_URL": os.environ["DROVER_PUBLIC_URL"],
+    }
+    started = [
+        subprocess.Popen(  # noqa: S603 - this interpreter, on the test's own folder
+            [sys.executable, "-c", code, start],
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        for _ in range(8)
+    ]
+    answers = [process.communicate(timeout=60) for process in started]
+    assert all(process.returncode == 0 for process in started), answers
+    assert len({out for out, _ in answers}) == 1 and answers[0][0].strip()
+    # No draft is left behind, and a later start reads the key they all read.
+    assert sorted(item.name for item in folder.iterdir()) == ["vault", "web-push-keys"]
+    later = Channel.load()
+    assert later is not None and later.public.encode() == answers[0][0].strip()
+
+
+def test_a_push_key_that_cannot_be_stored_or_read_is_never_made_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    folder = _fresh(tmp_path, monkeypatch)
+    # Nowhere to write it: push is off and the server still starts.
+    blocked = tmp_path / "a-file"
+    blocked.write_text("x")
+    monkeypatch.setenv("DROVER_PUSH_KEY_FILE", str(blocked / "web-push-keys"))
+    assert Channel.load() is None and "cannot write" in caplog.text
+    # No public https address: push is off and no key is made.
+    monkeypatch.delenv("DROVER_PUSH_KEY_FILE")
+    for unusable in ("", "http://public.example.test"):
+        monkeypatch.setenv("DROVER_PUBLIC_URL", unusable)
+        assert Channel.load() is None
+    assert sorted(item.name for item in folder.iterdir()) == ["vault"]
+    monkeypatch.setenv("DROVER_PUBLIC_URL", "https://public.example.test")
+    # Something stored that cannot be read is left exactly as it is, whatever it is.
+    stored = folder / "web-push-keys"
+    for content in (b"", b"DHV1" + os.urandom(60), b"not a key"):
+        stored.write_bytes(content)
+        stored.chmod(0o600)
+        with pytest.raises(ValueError):
+            Channel.load()
+        assert stored.read_bytes() == content
+    stored.chmod(0o644)
+    with pytest.raises(PermissionError):
+        Channel.load()
+    stored.unlink()
+    stored.symlink_to(tmp_path / "nowhere")
+    with pytest.raises(OSError):
+        Channel.load()
+    assert stored.is_symlink() and not (tmp_path / "nowhere").exists()
+    assert sorted(item.name for item in folder.iterdir()) == ["vault", "web-push-keys"]

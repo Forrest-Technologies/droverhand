@@ -1,9 +1,10 @@
 """Shared broker facade used by HTTP controls and worker tool execution."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from drover.data import DatabasePool
+from drover.git.command import GitCommands
 from drover.policy import Policy
 from drover.sandboxes.protocol import SandboxProvider
 from drover.sandboxes.runtime import SandboxRuntime
@@ -16,6 +17,7 @@ class SandboxBroker:
     vault: Vault
     provider: SandboxProvider | None
     policy: Policy
+    git: GitCommands = field(default_factory=GitCommands, compare=False)
 
     def for_user(self, space_id: UUID, user_id: UUID) -> SandboxRuntime:
         return SandboxRuntime(
