@@ -109,8 +109,10 @@ jobs:
       - name: Verify a target-less build is the platform image, with PostgreSQL 17 backup tools
         run: |
           docker build -t drover-python:default .
-          test "$(docker image inspect --format '{{.Id}}' drover-python:default)" = \
-            "$(docker image inspect --format '{{.Id}}' drover-python:platform)"
+          # Image ids differ by their provenance, which names the target; the layers and config must not.
+          same='{{json .RootFS.Layers}} {{json .Config}}'
+          test "$(docker image inspect --format "$same" drover-python:default)" = \
+            "$(docker image inspect --format "$same" drover-python:platform)"
           docker run --rm --network none --read-only --entrypoint sh drover-python:platform -euc '
             for tool in pg_dump pg_dumpall pg_restore psql; do "$tool" --version | grep -q " 17\."; done
             test -d /var/lib/drover/upgrade-backup && test "$(stat -c %u:%a /var/lib/drover/upgrade-backup)" = 1654:700'
