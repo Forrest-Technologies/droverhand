@@ -9,7 +9,7 @@ export type HostPickedFile = ScopedFileHandle
 export type HostPickResult = HostPickedFile | { problem: string } | null
 
 export type HostFileOperations = {
-    pick(request: { ticket?: number; purpose: 'attachment' }): Promise<HostPickResult>
+    pick(request: { ticket?: number; purpose: 'attachment' | 'portrait' }): Promise<HostPickResult>
     save?(file: { name: string | null; contentType: string; bytes: Uint8Array }): Promise<void>
 }
 

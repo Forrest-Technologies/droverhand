@@ -2,7 +2,7 @@
 
 Date: 2026-12-18  
 Issue: `#1841`  
-Audited commit: `71fa5ad6` (`feat/react-wave-three` dependency baseline)<br>
+Audited commit: `5af61062` (`feat/react-wave-three` plus portrait mapping f3173ada)<br>
 Inventory: [bot-editor-inventory.json](bot-editor-inventory.json) (74 entries; inventory baseline remains `2d9283c7`)  
 Prior matrix: [bot-editor-parity.md](bot-editor-parity.md)  
 Coverage check: [tests/bot-editor-react-audit.test.mjs](tests/bot-editor-react-audit.test.mjs)
@@ -15,9 +15,9 @@ This audit reads current React screens, registered TypeScript actions on `create
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 22 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 23 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 23 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
-| `pilot_only` | 3 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
+| `pilot_only` | 2 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
 | `missing` | 26 | No current React screen performs the inventoried job, and the TypeScript client does not preserve a dedicated write path for it. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
@@ -27,8 +27,8 @@ Reachability across the same 74 entries:
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 35 |
-| All required TypeScript actions registered | 45 |
-| Reachable on a live `createApiTransport` host | 22 |
+| All required TypeScript actions registered | 46 |
+| Reachable on a live `createApiTransport` host | 23 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -65,7 +65,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `model.structured_output` | preserved | no | yes | no | Same preservation path. |
 | `model.screen_reader` | preserved | no | yes | no | Lives on `sandboxSettings`. Unchanged sandbox settings stay `null` on save. |
 | `model.fallbacks_and_chain` | preserved | no | yes | no | TypeScript merge keeps `fallbacks` and `useSpaceFallbacks`. Native `BotDraft` still omits them. |
-| `look.picture_upload` | pilot_only | partial | no | no | Crew Choose picture calls `choosePortrait`, which is not registered. TypeScript `updateBot` treats `portrait` as a file id and does not upload. |
+| `look.picture_upload` | editable | partial | yes | yes | Requires a host file picker and binary transfer. Apple supplies these ports. Android live wiring remains pending. The server crops the image. |
 | `look.picture_generate` | missing | no | no | no | Server look options/generate remain. No React control. |
 | `look.avatar_emoji` | editable | yes | yes | yes | Look symbol presets and custom input. Hidden when `sheetFileId` or `liveFace` is set. |
 | `look.retired_sprite_animation` | preserved | partial | yes | no | Look editor stays closed when `sheetFileId` is set. Save copies the stored sheet. Create/start/accept remain `410 Gone`. |
@@ -128,7 +128,7 @@ These are the gaps that block ordinary admin and member work on a live TypeScrip
 2. **Accept a changed MCP tool.** Tools and Connections mark Needs review. Nobody can confirm the new definition, so those tools stay gated.
 3. **Rules.** There is no bot-rule list, sentence draft, trial, or space-rule opt-out. Suggest-rules can be turned off, but the rules themselves cannot be managed.
 4. **Routines.** Time and call routines, one-time secrets, and run-once are absent. Member `404` handling is untested in this client because the screens do not exist.
-5. **Live-host holes on screens that already exist.** Picture upload, per-thread model override and project bot scope still call unregistered actions. On Apple/Android live transport those screens fail closed even though the UI is present.
+5. **Live-host holes on screens that already exist.** Per-thread model override and project bot scope still call unregistered actions. On Apple/Android live transport those screens fail closed even though the UI is present.
 6. **Model capability settings.** Reasoning effort, web search, structured output, and screen reader cannot be set on the bot. Thread override covers effort and search only on the pilot gateway.
 7. **Sandbox, voice overrides, compaction, and run/build limits.** Values survive a TypeScript save, but an admin cannot change them here.
 8. **Space Bot Defaults and first-run MeetBot.** New bots do not inherit the defaults screen, and an empty space has no guided first bot.
@@ -139,7 +139,7 @@ Secondary paths that members use every day — thread model and project bot scop
 
 Keep the inventory slices, and put live-host holes on already-drawn screens first so daily work does not depend on `pilotRequest`.
 
-1. **Close live-host holes on existing screens.** Map `choosePortrait` plus picture upload/rollback, `models` / `choose`, and project read/write. Until then, treat those three `pilot_only` rows as unreachable on Apple/Android live entries.
+1. **Close live-host holes on existing screens.** Map `models` / `choose`, and project read/write. Until then, treat those two `pilot_only` rows as unreachable on Apple/Android live entries.
 2. **Finish S1 safety.** Add guarded remove (`beneath=remove|keep`), inline space-instruction preview, empty-instruction create, tool reload after move, and MeetBot. Keep the TypeScript lossless round-trip; do not copy the native fallback wipe.
 3. **Finish S3 grants.** Disable grant buttons above the ceiling, group tools, add bulk `PUT /tools`, and add definition review with hash confirm.
 4. **S8 rules, then S9 routines and remaining secondary screens.** These are high-frequency admin jobs and still fully missing.
@@ -163,19 +163,19 @@ The coverage check reads this block. Status totals must stay equal to section 1.
 {
   "date": "2026-12-18",
   "issue": 1841,
-  "auditedCommit": "71fa5ad6",
+  "auditedCommit": "5af61062",
   "inventoryBaseline": "2d9283c7",
   "deviceVerification": false,
   "totals": {
     "entries": 74,
-    "editable": 22,
+    "editable": 23,
     "preserved": 23,
-    "pilot_only": 3,
+    "pilot_only": 2,
     "missing": 26,
     "serverPresent": 74,
     "screenPresent": 35,
-    "tsComplete": 45,
-    "liveReachable": 22
+    "tsComplete": 46,
+    "liveReachable": 23
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -198,7 +198,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"model.structured_output","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"model.screen_reader","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"model.fallbacks_and_chain","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"look.picture_upload","status":"pilot_only","screen":"partial","ts":"no","server":"yes","live":"no","actions":["choosePortrait","updateBot"]},
+    {"id":"look.picture_upload","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["choosePortrait","updateBot"]},
     {"id":"look.picture_generate","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"look.avatar_emoji","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"look.retired_sprite_animation","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},

@@ -20,6 +20,7 @@ import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
+import { createPictureHandlers } from './pictureHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { parseOrigin } from './origin.ts'
@@ -79,12 +80,12 @@ export function createDroverClient(options: DroverClientOptions) {
         ? createExpoPush({ configured: false, readToken: async () => null, ...options.push, session, store: options.store })
         : undefined
     const local = createLocalStore(options.store)
-    const attachments = createAttachmentHandlers(
-        createAttachmentGateway(session, {
-            fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
-            timeoutMs: options.timeoutMs,
-        }),
-    )
+    const filesGateway = createAttachmentGateway(session, {
+        fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
+        timeoutMs: options.timeoutMs,
+    })
+    const attachments = createAttachmentHandlers(filesGateway)
+    const pictures = createPictureHandlers(filesGateway, options.files)
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
     session.onReset(() => {
@@ -109,7 +110,22 @@ export function createDroverClient(options: DroverClientOptions) {
             session.bind(next)
         },
         async botDefinition(action: string, args: Record<string, unknown>) {
-            return handleBotDefinition(scopedHttp(), action, args)
+            if (action !== 'updateBot') return handleBotDefinition(scopedHttp(), action, args)
+            const prepared = await pictures.prepareSave(args)
+            try {
+                const saved = await handleBotDefinition(scopedHttp(), action, prepared.args)
+                pictures.keepSave(prepared)
+                return saved
+            } catch (error) {
+                await pictures.rollbackSave(prepared)
+                throw error
+            }
+        },
+        picture(args: Record<string, unknown>) {
+            return pictures.picture(args)
+        },
+        choosePortrait(args: Record<string, unknown> = {}) {
+            return pictures.choosePortrait(args)
         },
         async botEditor(action: string, args: Record<string, unknown>) {
             return handleBotEditor(scopedHttp(), action, args)
