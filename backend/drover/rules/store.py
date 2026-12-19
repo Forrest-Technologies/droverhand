@@ -13,7 +13,7 @@ from drover import audit
 from drover.data import TenantWork
 from drover.policy import Policy
 from drover.rules.runtime import RuleRuntime, RuleSet
-from drover.rules.types import RuleBody, RuleCondition
+from drover.rules.types import RuleBody, RuleCondition, parse_stored_condition
 
 
 class RuleProblem(ValueError):
@@ -481,8 +481,7 @@ def _row_snapshot(row: asyncpg.Record) -> dict[str, object]:
         checkpoint=row["checkpoint"],
         effect=row["effect"],
         conditions=[
-            RuleCondition.model_validate(condition, strict=False)
-            for condition in json.loads(row["conditions_text"])
+            parse_stored_condition(condition) for condition in json.loads(row["conditions_text"])
         ],
         managing_bot_id=row["managing_bot_id"],
         locked=row["locked"],

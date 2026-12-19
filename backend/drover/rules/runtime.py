@@ -16,11 +16,11 @@ from drover.rules.types import (
     Checkpoint,
     Effect,
     Rule,
-    RuleCondition,
     RuleDecision,
     RuleEnforcementError,
     RuleSubject,
     ToolKind,
+    parse_stored_condition,
 )
 
 
@@ -184,9 +184,7 @@ def _row(row: asyncpg.Record) -> Rule:
     item = dict(row)
     raw = item["conditions"]
     values = json.loads(raw) if isinstance(raw, str) else raw
-    conditions = tuple(
-        RuleCondition.model_validate(value) for value in cast("list[object]", values)
-    )
+    conditions = tuple(parse_stored_condition(value) for value in cast("list[object]", values))
     return Rule(
         id=cast(UUID, item["id"]),
         space_id=cast(UUID, item["space_id"]),
