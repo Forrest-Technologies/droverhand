@@ -6,6 +6,7 @@ import {
     type DefinitionEdits,
     type DefinitionLocks,
     type Draft,
+    type RunLimitCeilings,
     DefinitionProblem,
     StaleDefinition,
     createBotRequest,
@@ -19,6 +20,7 @@ import {
     toCrewDefinition,
     validateDefinition,
 } from './botDefinition.ts'
+import { readRunLimitOptions } from './botLimits.ts'
 import { loadSpaceLocks } from './botEditorHandlers.ts'
 import {
     applyKnownCapabilities,
@@ -52,24 +54,40 @@ export class CreateBotError extends Error {
     }
 }
 
-export async function loadBotDefinition(http: ScopedHttp, botId: string, locks?: DefinitionLocks): Promise<Draft> {
+export async function loadBotDefinition(
+    http: ScopedHttp,
+    botId: string,
+    locks?: DefinitionLocks,
+    runCeilings?: RunLimitCeilings,
+): Promise<Draft> {
     const value = await call(http, 'GET', botPath(http, botId, '/definition'))
-    return draftFrom(readBotDetail(value), locks)
+    return draftFrom(readBotDetail(value), locks, runCeilings)
+}
+
+export async function loadRunLimitCeilings(http: ScopedHttp, botId: string): Promise<RunLimitCeilings | undefined> {
+    try {
+        return readRunLimitOptions(await call(http, 'GET', botPath(http, botId, '/limits/options')))
+    } catch (error) {
+        if (error instanceof ApiError || error instanceof TypeError || error instanceof DefinitionProblem) return undefined
+        if (error instanceof Error && error.message === 'Couldn’t connect. Try again.') return undefined
+        throw error
+    }
 }
 
 export async function saveBotDefinition(http: ScopedHttp, draft: Draft, context?: ModelContext): Promise<Draft> {
     const touched = modelFieldsTouched(draft.edits)
     const edits = context?.catalog && touched ? applyKnownCapabilities(draft.saved, draft.edits, context.catalog) : draft.edits
+    const ceilings = draft.runCeilings ?? (edits.runLimits ? await loadRunLimitCeilings(http, draft.saved.id) : undefined)
     const problem =
-        validateDefinition(draft.saved, edits, draft.locks) ??
+        validateDefinition(draft.saved, edits, draft.locks, ceilings) ??
         (context && touched ? modelSaveProblem(draft.saved, edits, context) : null)
     if (problem) throw new DefinitionProblem(problem)
     const current = readBotDetail(await call(http, 'GET', botPath(http, draft.saved.id, '/definition')))
     const plan = planSave(draft.saved, current, edits)
     if (!plan.ok) throw new StaleDefinition(plan.fields)
-    if (plan.empty) return draftFrom(current, draft.locks)
+    if (plan.empty) return draftFrom(current, draft.locks, ceilings)
     const saved = readBotDetail(await call(http, 'PUT', botPath(http, draft.saved.id, '/definition'), plan.body))
-    return draftFrom(saved, draft.locks)
+    return draftFrom(saved, draft.locks, ceilings)
 }
 
 export async function createBot(
