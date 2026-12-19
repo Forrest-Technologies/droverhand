@@ -17,6 +17,9 @@ import { turnActions } from './turnActionHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
 import { voiceOptionActions } from './voiceOptionsHandlers.ts'
 import { pictureActions } from './pictureHandlers.ts'
+import { conversationActions } from './conversationHandlers.ts'
+import { conversationExportActions } from './conversationExport.ts'
+import { typingActions } from './chatTyping.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient, type DroverClientOptions } from './api.ts'
 import { isPushAction, pushActions } from './pushHandlers.ts'
@@ -41,6 +44,9 @@ export const implementedActions = [
     ...replyStyleActions,
     ...voiceOptionActions,
     ...pictureActions,
+    ...conversationActions,
+    ...conversationExportActions,
+    ...typingActions,
     'address',
     'appearance',
     'attach',
@@ -96,6 +102,7 @@ async function dispatch(
 ): Promise<unknown> {
     if (action === 'address') return client.origin()
     if (action === 'themes') return client.themes()
+    if (typingActions.some((name) => name === action)) return client.typing(args)
     if (action === 'login') {
         const address = text(args, 'address', 'Choose a server first.')
         const email = text(args, 'email', 'Enter an email and a password.')
@@ -133,6 +140,8 @@ async function dispatch(
     if (threadActions.some((name) => name === action)) return client.threadAction(action, args)
     if (conversationModelActions.some((name) => name === action)) return client.conversationModel(action, args)
     if (turnActions.some((name) => name === action)) return client.turnAction(action, args)
+    if (conversationActions.some((name) => name === action)) return client.conversation(action, args)
+    if (conversationExportActions.some((name) => name === action)) return client.exportConversation(args)
     if (action === 'picture') return client.picture(args)
     if (action === 'choosePortrait') return client.choosePortrait(args)
     if (action === 'appearance') return client.appearance()
