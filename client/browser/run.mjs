@@ -1,19 +1,14 @@
 // Isolated browser rendering proof for the shared App and browser transport.
-// Scratch react-native-web stays in a temporary directory. This is not part of
-// npm test, npm run check, or a shipping workflow.
+// It consumes the opt-in static web build. This is not part of npm test,
+// npm run check, or a shipping workflow.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { buildStaticWeb, html, repository } from './build.mjs'
 
-const client = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const repository = path.resolve(client, '..')
-const require = createRequire(path.join(client, 'package.json'))
 const sampleEmail = 'sample.1844@example.test'
 const sampleName = 'Sample 1844'
 const sampleSpace = 'Sample space 1844'
@@ -21,14 +16,9 @@ const sampleBot = 'Sample bot 1844'
 const sampleHello = 'Sample 1844 hello'
 const sampleReply = 'Sample 1844 reply'
 const sampleHistory = 'Sample 1844 earlier message'
-const scratchPackages = {
-    'react-native-web': '0.21.2',
-    'react-dom': '19.3.0',
-}
 
 const owned = {
     work: null,
-    scratch: null,
     server: null,
     browser: null,
 }
@@ -45,17 +35,13 @@ try {
 
 async function main() {
     owned.work = await fs.mkdtemp(path.join(os.tmpdir(), 'drover-1844-browser-'))
-    owned.scratch = path.join(owned.work, 'scratch')
-    const bundle = path.join(owned.work, 'app.js')
-    await installScratch(owned.scratch)
-    await bundleBrowser(owned.scratch, bundle)
+    const built = await buildStaticWeb({ out: owned.work })
     const password = `Sample-1844-${randomBytes(9).toString('base64url')}`
     const fixture = await sampleServer(password)
     owned.server = fixture.server
     await new Promise((resolve) => fixture.server.listen(0, '127.0.0.1', resolve))
     const origin = `http://127.0.0.1:${fixture.server.address().port}`
-    const pageHtml = html()
-    fixture.serve = { html: pageHtml, bundle: await fs.readFile(bundle) }
+    fixture.serve = { html: html(), bundle: await fs.readFile(path.join(built.out, 'app.js')) }
     const { chromium } = await loadPlaywright()
     owned.browser = await chromium.launch({
         executablePath: await chromiumPath(),
@@ -157,114 +143,6 @@ async function checkLayouts(page, field) {
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true)
         }
     }
-}
-
-async function installScratch(scratch) {
-    await fs.mkdir(scratch, { recursive: true })
-    await fs.writeFile(
-        path.join(scratch, 'package.json'),
-        JSON.stringify({ name: 'drover-browser-scratch', private: true }, null, 2),
-    )
-    const specs = Object.entries(scratchPackages).map(([name, version]) => `${name}@${version}`)
-    const installed = spawnSync(
-        'npm',
-        ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', ...specs],
-        { cwd: scratch, encoding: 'utf8' },
-    )
-    assert.equal(installed.status, 0, installed.stderr || installed.stdout)
-    await fs.rm(path.join(scratch, 'node_modules/react'), { recursive: true, force: true })
-    await assertScratchLicenses(scratch)
-}
-
-async function assertScratchLicenses(scratch) {
-    const allowed = new Set(JSON.parse(await fs.readFile(path.join(repository, 'licenses/allowed.json'), 'utf8')))
-    const pending = [path.join(scratch, 'node_modules')]
-    while (pending.length) {
-        const directory = pending.pop()
-        let entries = []
-        try {
-            entries = await fs.readdir(directory, { withFileTypes: true })
-        } catch {
-            continue
-        }
-        for (const entry of entries) {
-            const next = path.join(directory, entry.name)
-            if (entry.isDirectory()) {
-                if (entry.name === '.bin') continue
-                pending.push(next)
-                continue
-            }
-            if (entry.name !== 'package.json') continue
-            const manifest = JSON.parse(await fs.readFile(next, 'utf8'))
-            if (!manifest.name) continue
-            const license = licenseOf(manifest.license)
-            assert.equal(allowed.has(license), true, `Review scratch dependency: ${manifest.name}@${manifest.version} ${license}`)
-        }
-    }
-}
-
-function licenseOf(license) {
-    if (typeof license === 'string') return license
-    if (license && typeof license === 'object' && typeof license.type === 'string') return license.type
-    return ''
-}
-
-function bundleBrowser(scratch, out) {
-    const { getDefaultConfig } = require('@react-native/metro-config')
-    const { runBuild } = require('metro')
-    const config = getDefaultConfig(client)
-    config.watchFolders = [client, scratch]
-    config.maxWorkers = 2
-    config.resolver.nodeModulesPaths = [path.join(client, 'node_modules'), path.join(scratch, 'node_modules')]
-    const clientReact = path.join(client, 'node_modules/react')
-    config.resolver.extraNodeModules = {
-        'react-native-web': path.join(scratch, 'node_modules/react-native-web'),
-        'react-dom': path.join(scratch, 'node_modules/react-dom'),
-        react: clientReact,
-    }
-    const web = path.join(scratch, 'node_modules/react-native-web/dist/index.js')
-    const previous = config.resolver.resolveRequest
-    config.resolver.resolveRequest = (context, moduleName, platform) => {
-        if (moduleName === 'react-native') return { type: 'sourceFile', filePath: web }
-        if (moduleName === 'react' || moduleName.startsWith('react/')) {
-            return context.resolveRequest(
-                { ...context, originModulePath: path.join(client, 'index.browser.js') },
-                moduleName,
-                platform,
-            )
-        }
-        if (previous) return previous(context, moduleName, platform)
-        return context.resolveRequest(context, moduleName, platform)
-    }
-    return runBuild(config, {
-        entry: 'index.browser.js',
-        sourceMap: false,
-        dev: false,
-        minify: false,
-        platform: 'web',
-    }).then(async ({ code }) => {
-        assert.equal(code.includes('pilotRequest'), false)
-        assert.equal(code.includes('NativeModules.Drover'), false)
-        assert.equal(/\beval\(/.test(code), false)
-        await fs.writeFile(out, code)
-    })
-}
-
-function html() {
-    return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DroverHand sample 1844</title>
-<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}#root>div{flex:1;min-height:100%}</style>
-</head>
-<body>
-<div id="root"></div>
-<script src="/app.js"></script>
-</body>
-</html>
-`
 }
 
 async function sampleServer(password) {

@@ -175,6 +175,45 @@ test('browser sign-in uses same-origin cookies and the antiforgery header', asyn
     }
 })
 
+test('browser attach uses the live entry file picker', async () => {
+    const server = await listen(async (req, res) => {
+        if (req.url === '/api/antiforgery') {
+            res.writeHead(204, { 'set-cookie': 'XSRF-TOKEN=anti; Path=/' })
+            res.end()
+            return
+        }
+        if (req.url === '/api/sign-in' || req.url === '/api/session') {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            res.end(JSON.stringify(user))
+            return
+        }
+        res.writeHead(404)
+        res.end()
+    })
+    try {
+        let picks = 0
+        const transport = createBrowserEntryTransport({
+            pageOrigin: server.origin,
+            store: browserDraftStore(),
+            readCookie: () => 'XSRF-TOKEN=anti',
+            pick: async () => {
+                picks += 1
+                return null
+            },
+            fetch: async (url, init) => fetch(url, init),
+        })
+        await transport('login', {
+            address: server.origin,
+            email: user.email,
+            password: 'correct-horse-battery',
+        })
+        assert.equal(await transport('attach', { account: user.email, space: 'space-a', thread: 'thread-a', count: 0 }), null)
+        assert.equal(picks, 1)
+    } finally {
+        await server.close()
+    }
+})
+
 test('browser fetch feeds the shared SSE reader', async () => {
     const frames = [
         'id: 1\nevent: run.delta\ndata: {"seq":1,"runId":"run-1","type":"run.delta","data":"{\\"text\\":\\"Hi\\"}"}\n\n',
@@ -255,6 +294,7 @@ test('the browser entry does not load the managed gateway', () => {
     const transport = readFileSync(resolve(root, 'src/browserLiveEntry.ts'), 'utf8')
     const bridge = readFileSync(resolve(root, 'src/bridge.web.ts'), 'utf8')
     assert.match(entry, /createBrowserEntryTransport/)
+    assert.match(entry, /createBrowserFileOperations/)
     assert.match(entry, /runApplication\('Drover'/)
     assert.match(entry, /getElementById\('root'\)/)
     assert.doesNotMatch(entry, /pilotRequest/)
