@@ -20,6 +20,10 @@ WORKDIR /app
 # script that writes client/dist/browser, and checks scratch dependencies against licenses/allowed.json.
 FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS web
 WORKDIR /src
+# client/browser/build.mjs runs client/audit/npm_notices.py with python3 to emit THIRD-PARTY-NOTICES.txt.
+# hadolint ignore=DL3008
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
 COPY licenses/allowed.json licenses/allowed.json
 COPY client client
 RUN install -d /web \
