@@ -11,14 +11,14 @@ Expo SDK 58 documents `expo-notifications` on React Native 0.88. That package is
 - React Native 0.88.2 still contains `PushNotificationIOS` sources as a separate `React-RCTPushNotification` pod. Those objects are not in the prebuilt `React.xcframework` this host links. The leftover headers cannot register for remote notifications.
 - Adding `expo`, `expo-notifications`, or `@react-native-community/push-notification-ios` would be an unreviewed package and would break the current unsigned development build.
 
-The supported path is therefore:
+The custom host takes these steps.
 
 1. Ask for notification permission only when the person turns notifications on.
 2. Register with Apple Push Notification service through `UserNotifications` and `UIApplication`.
-3. Exchange the APNs token for an Expo push token at the documented endpoint `https://exp.host/--/api/v2/push/getExpoPushToken`, using the same body `expo-notifications` sends: `type`, `deviceId`, `development`, `appId`, `deviceToken`, and `projectId`.
+3. Exchange the APNs token for an Expo push token at the endpoint used by the [Expo SDK implementation](https://github.com/expo/expo/blob/main/packages/expo-notifications/src/getExpoPushTokenAsync.ts) `https://exp.host/--/api/v2/push/getExpoPushToken`, using the same body `expo-notifications` sends: `type`, `deviceId`, `development`, `appId`, `deviceToken`, and `projectId`.
 4. Leave delivery, receipts, and server subscription to the sibling push lifecycle and the server channel.
 
-No private Expo endpoint is used. Tests never call Expo.
+The direct token exchange depends on the SDK wire format. Recheck it on SDK upgrades and verify registration on a signed device before release. Offline tests never call Expo.
 
 ## What this host does today
 
