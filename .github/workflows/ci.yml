@@ -58,3 +58,88 @@ jobs:
         run: |
           test "$OPENAPI_RESULT" = "success"
           test "$CLIENT_RESULT" = "success"
+
+  compose:
+    name: Compose builds and starts within budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the compose file, alone and with every overlay
+        env:
+          DROVER_DOMAIN: drover.example.org
+          DROVER_PREVIEW_DOMAIN: preview.example.org
+        run: |
+          docker compose config --quiet
+          docker compose --profile push config --quiet
+          docker compose -f compose.yaml -f compose.proxy.yaml config --quiet
+          docker compose -f compose.yaml -f compose.proxy.yaml -f compose.preview.yaml config --quiet
+          docker compose -f compose.yaml -f compose.voice.yaml config --quiet
+          docker compose -f compose.yaml -f compose.proxy.yaml -f compose.preview.yaml -f compose.voice.yaml config --quiet
+      - name: Build and start, and wait for health
+        run: |
+          docker compose build
+          docker compose up -d --wait --wait-timeout 300 --no-build
+          curl --fail --silent --show-error http://localhost:8080/health/live
+          curl --fail --silent --show-error http://localhost:8080/health/ready
+      - name: A new install backs nothing up and converts nothing
+        run: |
+          for service in upgrade-backup upgrade; do
+            test "$(docker compose ps --all --format '{{.ExitCode}}' "$service")" = 0
+          done
+          docker compose logs --no-color upgrade-backup upgrade | grep --quiet 'there is no earlier data to back up'
+          test "$(docker compose exec -T db psql -U postgres -tAc 'select state from sys.dotnet_upgrade')" = fresh
+      - name: The worker stays up beside the API and shares the socket volume
+        run: |
+          # Longer than the engine gate remembers its callers' addresses, so a worker that cannot reach it has failed.
+          sleep 40
+          for service in drover worker; do
+            state=$(docker compose ps --format '{{.State}} {{.RunningFor}}' "$service")
+            restarts=$(docker inspect --format '{{.RestartCount}}' "$(docker compose ps --quiet "$service")")
+            echo "$service: $state, $restarts restarts"
+            test "${state%% *}" = running
+            test "$restarts" = 0
+          done
+          docker compose exec -T worker python -c \
+            "import os, stat; assert stat.S_ISSOCK(os.stat('/run/drover/pictures.sock').st_mode); assert stat.S_IMODE(os.stat('/run/drover').st_mode) == 0o700"
+      - name: The serving processes run as a non-root user on a read-only root and hold only the app password
+        run: |
+          for service in drover worker; do
+            test "$(docker compose exec -T "$service" id -u)" != 0
+            if docker compose exec -T "$service" sh -c 'touch /app/probe' 2>/dev/null; then
+              echo "the root filesystem of $service is writable"
+              exit 1
+            fi
+            docker compose exec -T "$service" sh -c 'test -r /run/secrets/app_password && test ! -e /run/secrets/postgres_password && test ! -e /run/secrets/owner_password && test ! -e /var/run/docker.sock'
+          done
+      - name: The engine gate answers the sandbox calls and refuses the rest
+        run: |
+          docker compose exec -T drover python - <<'PY'
+          import http.client
+
+          expected = {"/_ping": 200, "/containers/json": 200, "/images/json": 403, "/volumes": 403, "/info": 403}
+          for path, status in expected.items():
+              connection = http.client.HTTPConnection("docker-gate", 2375, timeout=10)
+              connection.request("GET", path)
+              answer = connection.getresponse().status
+              print(path, answer)
+              assert answer == status, path
+          PY
+      - name: PostgreSQL allows the connections every process can hold
+        run: |
+          test "$(docker compose exec -T db psql -U postgres -tAc 'show max_connections')" -ge 85
+      - name: Keys and passwords survive container replacement
+        run: |
+          read_hashes() { docker compose exec -T drover sh -c 'cat /var/lib/drover/keys/tickets /var/lib/drover/keys/vault /var/lib/drover/keys/egress | sha256sum'; }
+          before=$(read_hashes)
+          docker compose up -d --wait --wait-timeout 180 --no-build --force-recreate
+          after=$(read_hashes)
+          test "$before" = "$after"
+          curl --fail --silent --show-error http://localhost:8080/health/ready
+      - name: Show the logs
+        if: failure()
+        run: docker compose logs --no-color
