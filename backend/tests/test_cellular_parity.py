@@ -867,3 +867,20 @@ async def test_a_handset_that_stops_taking_audio_ends_the_call_as_failed(
         await serving
     assert world.wire.closed
     assert await world.status() == "failed"
+
+
+async def test_a_call_that_reaches_its_time_limit_is_cancelled_and_recorded_as_failed() -> None:
+    # CellularEndpoint: the time limit cancels the call (ending.CancelAfter), the cancellation
+    # leaves `failed` true, and Finish records the call as failed, not completed.
+    timing, wire, calls = FakeTiming(), Wire(), _Calls(_BOT_REQUEST)
+    wire.events.put_nowait(_audio(b"a" * _FRAME))
+    plan = replace(_plan(_END_TOOL), max_seconds=0.2)
+    outputs = _session(wire, calls, timing, plan).connect(*_offer(), _answering(asyncio.Event()))
+    # The voice was heard before the limit, so only the limit can fail this call.
+    assert [await anext(outputs) for _ in range(3)] == [b"\x02", b"\x04", b"a" * _FRAME]
+
+    rest = [item async for item in outputs]
+
+    # Cancelled: no goodbye is played and no disconnect is asked of the handset.
+    assert rest == []
+    assert calls.failed is True and wire.closed

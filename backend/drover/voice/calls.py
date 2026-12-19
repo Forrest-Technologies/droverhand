@@ -199,7 +199,14 @@ def call_routes(
                     model_value = frame.get("model")
                     if frame.get("type") == "ready" and isinstance(model_value, str):
                         model = model_value
-                    exchange = transcript.add(frame)
+                    # A call that hands work over or shows cards has its words written by its
+                    # provider, which keeps them in order with the work and the cards.
+                    exchange = (
+                        None
+                        if isinstance(source, RealtimeCallProvider)
+                        and source.records_words(space_id, access.identity.user_id, thread_id)
+                        else transcript.add(frame)
+                    )
                     if exchange is not None:
                         await _persist_exchange(
                             pool,

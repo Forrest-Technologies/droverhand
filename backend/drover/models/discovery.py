@@ -17,6 +17,35 @@ from drover.spaces import require_space
 from drover.vault import Vault
 
 
+def speech_marks(model: str) -> dict[str, bool]:
+    """KnownVoices.Mark: the speech marks a model's name implies. Conservative: an unknown name
+    gets none, and keeps what the catalog already says. A speech model does not chat, so a bot is
+    never offered it for tools."""
+    name = model.lower()
+    # As the reference reads it: "grok-voice" is the one name the transcribe exception applies to.
+    realtime = (
+        "realtime" in name
+        or (name.startswith("gpt-live") and "transcribe" not in name)
+        or (name.startswith("grok-voice") and "transcribe" not in name)
+    )
+    transcribes = not realtime and any(
+        part in name for part in ("whisper", "transcribe", "speech-to-text", "stt", "parakeet")
+    )
+    speaks = (
+        not realtime
+        and not transcribes
+        and any(part in name for part in ("tts", "kokoro", "orpheus", "phonon", "text-to-speech"))
+    )
+    if not (realtime or transcribes or speaks):
+        return {}
+    return {
+        "speech_to_text": transcribes,
+        "text_to_speech": speaks,
+        "realtime_voice": realtime,
+        "tool_calling": False,
+    }
+
+
 async def provider_config(
     work: TenantWork,
     space: UUID,
@@ -141,12 +170,15 @@ def discovery_routes(
                     names,
                 )
                 await db.execute(
-                    """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,last_seen_at)
-                    SELECT $1,$2,n,n,'available',now() FROM unnest($3::text[]) AS n
-                    ON CONFLICT(space_id,model_connection_id,model) DO UPDATE SET state='available',last_seen_at=now()""",
+                    """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,
+                                                capabilities,last_seen_at)
+                    SELECT $1,$2,n,n,'available',m,now() FROM unnest($3::text[],$4::jsonb[]) AS f(n,m)
+                    ON CONFLICT(space_id,model_connection_id,model) DO UPDATE SET state='available',
+                      last_seen_at=now(),capabilities=model_catalog.capabilities||EXCLUDED.capabilities""",
                     space,
                     connection,
                     names,
+                    [json.dumps(speech_marks(name)) for name in names],
                 )
             result: dict[str, object] = {
                 "succeeded": success,

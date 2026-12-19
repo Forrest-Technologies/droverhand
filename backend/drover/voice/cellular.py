@@ -295,6 +295,16 @@ class CellularQueue:
             guidance, state.guidance = state.guidance, None
             return guidance
 
+    def call_seconds(self, offer: CellularOffer) -> float:
+        """How long a call on this offer may last from the moment its socket was accepted
+        (CellularEndpoint: the shorter of the phone and call limits and what is left of the offer)."""
+        minutes = min(
+            _limit(self._policy.values["MaxPhoneCallMinutes"]),
+            _limit(self._policy.values["MaxCallMinutes"]),
+        )
+        remaining = (datetime.fromisoformat(offer.expires_at) - self._clock()).total_seconds()
+        return min(minutes * 60.0, remaining)
+
     async def standing(self, offer: CellularOffer) -> CellularStanding | None:
         """The claimed offer's standing, or None once the policy, the clock or the call ended it."""
         async with self._lock:
@@ -625,6 +635,8 @@ def cellular_routes(
             return
         live, checker = sessions, authority
         await websocket.accept()
+        # CellularEndpoint: the time limit counts from here, before the offer is even read.
+        accepted = asyncio.get_running_loop().time()
         claimed: CellularOffer | None = None
         try:
             raw = await asyncio.wait_for(websocket.receive_json(), timeout=10)
@@ -639,6 +651,10 @@ def cellular_routes(
                 await websocket.close(code=1008)
                 return
             offer = claimed
+            seconds = queue.call_seconds(offer)
+            if seconds <= 0:
+                await websocket.close(code=1008)
+                return
 
             async def incoming() -> AsyncIterator[bytes]:
                 while True:
@@ -672,7 +688,9 @@ def cellular_routes(
             call = asyncio.create_task(carry())
             guard = asyncio.create_task(watch())
             try:
-                await asyncio.wait({call, guard}, return_when=asyncio.FIRST_COMPLETED)
+                # Reaching the limit cancels the call (ending.CancelAfter): it is recorded failed.
+                async with asyncio.timeout_at(accepted + seconds):
+                    await asyncio.wait({call, guard}, return_when=asyncio.FIRST_COMPLETED)
                 revoked = not call.done()
             finally:
                 # The watcher and the conversation never outlive this socket, whichever ended first.

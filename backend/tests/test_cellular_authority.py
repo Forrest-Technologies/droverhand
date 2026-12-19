@@ -857,3 +857,54 @@ async def test_both_live_wires_declare_the_hang_up_tool_say_the_opening_and_repo
     )
     with pytest.raises(ValueError, match="malformed"):
         wire._translate_native({"toolCall": {"functionCalls": [{"id": "", "name": "end_call"}]}})
+
+
+async def test_the_call_limit_counts_from_the_accepted_socket_and_ends_the_call_as_failed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CellularEndpoint: ending.CancelAfter(min(limit, what is left of the offer)) right after the
+    # socket is accepted, before the offer is even read; the cancelled call is recorded failed.
+    world = await _world(database, app_pool)
+    offer = await world.place()
+    # An unclaimed offer lapses in 20 s, so a short limit is set here rather than waited for.
+    monkeypatch.setattr(world.queue, "call_seconds", lambda _: 0.8)
+    loop = asyncio.get_running_loop()
+    serving = world.phone.serve(world.app)
+    accepted = loop.time()
+    # The phone takes its time to name the offer: that wait counts against the call too.
+    await asyncio.sleep(0.3)
+    world.phone.offer(offer)
+    await world.phone.until(lambda: b"\x02" in world.phone.received)
+    world.phone.say(b"\x03")
+    await world.phone.until(lambda: b"\x04" in world.phone.received)
+    world.wire.events.put_nowait(_audio(b"a" * _FRAME))
+    await world.phone.until(lambda: b"a" * _FRAME in world.phone.received)
+
+    async with asyncio.timeout(5):
+        await serving
+    ended = loop.time() - accepted
+
+    assert 0.8 <= ended < 1.3
+    assert world.phone.sent[-1] == {"type": "websocket.close", "code": 1008, "reason": ""}
+    assert world.wire.closed
+    assert await world.status() == "failed"
+
+
+@pytest.mark.parametrize(
+    ("phone", "call", "left", "seconds"),
+    [
+        ("5", "10", 600, 300.0),
+        ("10", "3", 600, 180.0),
+        ("5", "NoLimit", 90, 90.0),
+        ("5", "5", 0, 0.0),
+    ],
+)
+def test_a_call_lasts_the_shorter_of_the_phone_and_call_limits_and_what_is_left_of_its_offer(
+    phone: str, call: str, left: int, seconds: float
+) -> None:
+    clock = Clock()
+    values = {**DEFAULT.values, "MaxPhoneCallMinutes": phone, "MaxCallMinutes": call}
+    queue = CellularQueue(Policy(DEFAULT.preset, values, DEFAULT.terms), clock)
+    offer = SimpleNamespace(expires_at=(clock.now + timedelta(seconds=left)).isoformat())
+
+    assert queue.call_seconds(cast("CellularOffer", offer)) == seconds

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import json
 import re
 from collections import deque
@@ -19,6 +20,7 @@ from uuid import UUID
 import aiohttp
 import asyncpg
 
+from drover.catalog import sync_builtins_once
 from drover.connectors.auth import ConnectorIdentity
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.models.discovery import provider_config
@@ -26,6 +28,15 @@ from drover.policy import Policy
 from drover.providers import ProviderConfig, ProviderError
 from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
 from drover.vault import Vault
+from drover.voice.call_work import (
+    CARD_CALL_GUIDANCE,
+    CARD_MODEL_NAME,
+    CARD_RUN_GUIDANCE,
+    CARD_TOOL,
+    CallScope,
+    CallWords,
+    CallWork,
+)
 from drover.voice.cellular import (
     CellularQueue,
     CellularRefused,
@@ -34,6 +45,7 @@ from drover.voice.cellular import (
     sanitize_cellular_guidance,
     sanitize_cellular_task,
 )
+from drover.voice.live_wire import WORK_HANDED_OVER, LiveRefused, LiveWire, describe_error, is_live
 from drover.voice.protocols import (
     CellularOffer,
     LiveCallInput,
@@ -46,6 +58,7 @@ from drover.voice.tools import PhoneToolContext
 
 _MAX_PROVIDER_EVENT = 4 * 1024 * 1024
 _MAX_AUDIO_FRAME = 256 * 1024
+_REALTIME_AUDIO_PREFIX = b'{"type":"input_audio_buffer.append","audio":"'
 _CELLULAR_FRAME_BYTES = 960
 _CELLULAR_FRAME_SECONDS = 0.02
 # As .NET CellularMedia: at most 30 seconds of provider audio waits for the handset, and a late frame may catch
@@ -157,12 +170,50 @@ _OPENAI_LIVE_VOICES = (
     "vesper",
     "willow",
 )
-_CALL_INSTRUCTIONS = (
-    "You are speaking for the configured bot in a live voice conversation. "
-    "Answer in short plain sentences. Do not use lists, tables, code, or links unless asked."
+# VoiceService.SpokenReplyInstruction: every call's instructions end with it.
+SPOKEN_REPLY_INSTRUCTION = (
+    "The person is hearing this reply, not reading it. Answer in short plain sentences. "
+    "No lists, tables, code or links unless asked."
 )
 # As .NET CallInstructions: a bot with a live face is told it has one, so it does not deny it.
 _LIVE_FACE_INSTRUCTIONS = "The person can see your live face when video is on in this call."
+
+
+def call_instructions(
+    name: str,
+    description: str | None,
+    instructions: str | None,
+    *,
+    live_face: bool = False,
+    hands_over: bool = False,
+    offers_card: bool = False,
+) -> str:
+    """VoiceService.CallInstructions: who the voice speaks for, what the bot is for, the bot's own
+    instructions, the card guidance when the call offers the card tool, whether the person can see
+    its face, then how a spoken reply is given.
+
+    A model that hands its work over is not given the bot's instructions: they stay with its runs.
+    """
+    name = name.strip()
+    parts = [
+        (
+            f"You are {name}, the bot this person called. Speak in the first person as {name}.\n"
+            f"Use {name} when asked who you are. The speech model and its provider are separate "
+            "from your identity."
+        )
+    ]
+    if description and description.strip():
+        parts.append(f"Bot description (use this to explain your role):\n{description.strip()}")
+    if instructions and instructions.strip() and not hands_over:
+        parts.append(f"Bot instructions:\n{instructions.strip()}")
+    if offers_card:
+        parts.append(f"{CARD_RUN_GUIDANCE}\n{CARD_CALL_GUIDANCE}")
+    if live_face:
+        parts.append(_LIVE_FACE_INSTRUCTIONS)
+    parts.append(SPOKEN_REPLY_INSTRUCTION)
+    return "\n\n".join(parts)
+
+
 _CELLULAR_INSTRUCTIONS = (
     "You are speaking on a cellular call with a consenting participant. Start by saying that you "
     "are an AI voice.\nKeep the conversation brief. Do not claim to be a person, record the call, "
@@ -209,6 +260,16 @@ class RealtimePlan:
     opening: str | None = None
     # A bot-placed call opens its live voice before dialing and holds the greeting until the answer.
     defer_opening: bool = False
+    # A voice sample speaks this once and listens to silence (RealtimeVoiceOptions.SampleText).
+    sample_text: str | None = None
+    # The model holds the conversation and hands the substance to the bot's runs (live protocol).
+    hands_over: bool = False
+
+    @property
+    def records_words(self) -> bool:
+        """The call loop, not the socket route, writes this call's words: it hands work over or
+        may show a card, and either has to keep its place among the words."""
+        return self.authorization is not None and (self.hands_over or bool(self.tools))
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +281,8 @@ class RealtimeAuthorization:
     connection_id: UUID
     model: str
     config: ProviderConfig
+    # A call that hands work over goes on while the bot's run does.
+    hands_over: bool = False
 
 
 @runtime_checkable
@@ -238,6 +301,13 @@ class RealtimeWire(Protocol):
 
 
 type RealtimeWireFactory = Callable[[RealtimePlan], Awaitable[RealtimeWire]]
+
+
+@runtime_checkable
+class AudioWire(Protocol):
+    """A wire that writes the person's audio straight into its frame."""
+
+    async def send_audio(self, samples: bytes) -> None: ...
 
 
 class QueryConnection(Protocol):
@@ -264,18 +334,27 @@ class RealtimeResolver:
 
     async def call(self, space: UUID, user: UUID, thread: UUID) -> RealtimePlan:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
+            # The card tool is read from the catalog, so its row is this server's definition.
+            await sync_builtins_once(work, space)
             row = await work.connection.fetchrow(
                 """SELECT t.origin,t.bot_id,b.status,b.instructions,b.voice::text bot_voice,
+                          b.name bot_name,b.description_for_bots,
                           EXISTS(SELECT 1 FROM runs r WHERE r.thread_id=t.id
                                  AND r.status IN ('queued','running','waiting')) active_run,
                           s.settings::text space_settings,
                           COALESCE(b.avatar->>'talking_avatar_id',b.avatar->>'simli_face_id')
-                            IS NOT NULL AS live_face
+                            IS NOT NULL AS live_face,
+                          (SELECT row(o.description,o.input_schema::text) FROM tools o
+                             JOIN effective_grants(t.bot_id) g
+                               ON g.tool_id=o.id AND g.effect='allow'
+                            WHERE o.name=$2 AND o.source_kind='builtin' AND o.state='available'
+                            LIMIT 1) card
                      FROM threads t
                      JOIN bots b ON b.id=t.bot_id
                      JOIN spaces s ON s.id=t.space_id
                     WHERE t.id=$1 AND t.archived_at IS NULL""",
                 thread,
+                CARD_TOOL,
             )
             if row is None or row["origin"] == "delegation":
                 raise RealtimeUnavailable("This conversation cannot take a live call.")
@@ -303,14 +382,20 @@ class RealtimeResolver:
             listening = _choice(row["space_settings"], "voice", "listen")
             transcription = _same_connection_model(listening, connection["id"])
             live_face = row["live_face"] and self._policy.enabled("AllowLiveAvatars")
-            instructions = "\n\n".join(
-                part
-                for part in (
-                    row["instructions"],
-                    _LIVE_FACE_INSTRUCTIONS if live_face else None,
-                    _CALL_INSTRUCTIONS,
-                )
-                if part
+            hands_over = config.kind in {"openai", "openai_compatible"} and is_live(model)
+            # A model that hands its work over shows cards through the run it hands the work to.
+            tools = (
+                (RealtimeTool(CARD_MODEL_NAME, row["card"][0], json.loads(row["card"][1] or "{}")),)
+                if row["card"] is not None and not hands_over
+                else ()
+            )
+            instructions = call_instructions(
+                row["bot_name"],
+                row["description_for_bots"],
+                row["instructions"],
+                live_face=live_face,
+                hands_over=hands_over,
+                offers_card=bool(tools),
             )
         max_minutes = _nullable_limit(self._policy.values["MaxCallMinutes"])
         return RealtimePlan(
@@ -330,8 +415,14 @@ class RealtimeResolver:
                 connection["id"],
                 model,
                 config,
+                hands_over,
             ),
+            tools=tools,
+            hands_over=hands_over,
         )
+
+    def call_work(self) -> CallWork:
+        return CallWork(self._pool, self._policy)
 
     async def revalidate(
         self,
@@ -381,7 +472,7 @@ class RealtimeResolver:
             or row["origin"] == "delegation"
             or row["bot_id"] != authorization.bot_id
             or row["status"] != "active"
-            or row["active_run"]
+            or (row["active_run"] and not authorization.hands_over)
         ):
             raise RealtimeUnavailable("This live call is no longer authorized.")
         choice = _choice(row["bot_voice"], "live") or _choice(
@@ -561,6 +652,7 @@ class RealtimeResolver:
             chosen,
             "Read the requested voice sample once in English.",
             max_seconds=20,
+            sample_text="This is a sample of this voice.",
         )
 
 
@@ -573,6 +665,14 @@ class RealtimeCallProvider:
         self._resolver = resolver
         self._wire = wire or open_realtime_wire
         self._active: dict[tuple[UUID, UUID, UUID], dict[object, RealtimePlan]] = {}
+        self._work: CallWork | None = None
+
+    def records_words(self, space_id: UUID, user_id: UUID, thread_id: UUID) -> bool:
+        """True when this provider writes the call's words itself (see RealtimePlan.records_words)."""
+        return any(
+            plan.records_words
+            for plan in self._active.get((space_id, user_id, thread_id), {}).values()
+        )
 
     async def check_call(self, space: UUID, user: UUID, thread: UUID) -> None:
         try:
@@ -640,7 +740,7 @@ class RealtimeCallProvider:
         try:
             plan = await self._resolver.call(space_id, user_id, thread_id)
             self._active.setdefault(key, {})[token] = plan
-            conversation = _conversation(plan, incoming, self._wire)
+            conversation = _conversation(plan, incoming, self._wire, words=self._words(plan))
             try:
                 async for output in conversation:
                     yield output
@@ -660,6 +760,30 @@ class RealtimeCallProvider:
         ) as error:
             yield {"type": "failed", "message": _safe_failure(error)}
             yield {"type": "ended", "reason": "provider"}
+
+    def _words(self, plan: RealtimePlan) -> CallWords | None:
+        authorization = plan.authorization
+        if authorization is None or not plan.records_words:
+            return None
+        if self._work is None:
+            self._work = self._resolver.call_work()
+        resolver = self._resolver
+
+        async def check(work: TenantWork) -> None:
+            await resolver.revalidate(authorization, work)
+
+        return CallWords(
+            self._work,
+            CallScope(
+                authorization.space_id,
+                authorization.user_id,
+                authorization.thread_id,
+                authorization.bot_id,
+                authorization.model,
+            ),
+            check,
+            plan.hands_over,
+        )
 
 
 class CellularTiming(Protocol):
@@ -952,6 +1076,8 @@ class RealtimeCellularSession:
                 elif kind == "failed":
                     # As .NET CellularMedia: a provider error fails the call. Its text stays here.
                     raise RealtimeUnavailable("The live voice provider reported an error.")
+                elif kind == "work_handed_over":
+                    raise RealtimeUnavailable(_REFUSED_TOOL)
                 elif kind == "tool_requested":
                     # The model decides nothing: only the bot-placed call's own empty hang-up
                     # request is honoured, and anything else ends the call as a failure.
@@ -965,8 +1091,13 @@ class RealtimeCellularSession:
                     playback.complete()
                     return True
                 elif kind == "ended":
+                    if output.get("reason") == "time_limit":
+                        # As .NET CellularEndpoint: the limit cancels the call, which leaves it
+                        # failed. Nothing more is played and no goodbye is asked of the handset.
+                        playback.stop()
+                        raise TimeoutError("The call reached its time limit.")
                     if output.get("reason") != "provider":
-                        # The handset hung up or the time ran out: nothing more is played.
+                        # The handset hung up: nothing more is played.
                         playback.stop()
                         return False
                 elif kind in {"person_said", "bot_said"}:
@@ -1039,6 +1170,8 @@ class RealtimeUnavailable(RuntimeError):
 async def open_realtime_wire(plan: RealtimePlan) -> RealtimeWire:
     if plan.config.kind == "gemini":
         return await GeminiRealtimeWire.open(plan)
+    if plan.config.kind in {"openai", "openai_compatible"} and is_live(plan.model):
+        return await LiveWire.open(plan)
     return await OpenAIRealtimeWire.open(plan)
 
 
@@ -1096,6 +1229,15 @@ class OpenAIRealtimeWire:
     async def send(self, value: Mapping[str, object]) -> None:
         async with asyncio.timeout(10):
             await self._socket.send_json(value, dumps=_compact)
+
+    async def send_audio(self, samples: bytes) -> None:
+        """The person's audio as one text frame with no JSON round trip (#1627). See
+        LiveWire.send_audio for the measurement."""
+        frame = b"".join(
+            (_REALTIME_AUDIO_PREFIX, binascii.b2a_base64(samples, newline=False), b'"}')
+        )
+        async with asyncio.timeout(10):
+            await self._socket.send_frame(frame, aiohttp.WSMsgType.TEXT)
 
     async def receive(self) -> Mapping[str, object] | None:
         message = await self._socket.receive()
@@ -1200,6 +1342,8 @@ class GeminiRealtimeWire:
         self._socket = socket
         self._pending: deque[Mapping[str, object]] = deque()
         self._person: list[str] = []
+        # The tool calls the model is waiting on, by id: Gemini's answer names the function again.
+        self._tool_calls: dict[str, str] = {}
 
     @classmethod
     async def open(cls, plan: RealtimePlan) -> GeminiRealtimeWire:
@@ -1244,6 +1388,8 @@ class GeminiRealtimeWire:
                 native = {
                     "realtimeInput": {"audio": {"data": audio, "mimeType": "audio/pcm;rate=24000"}}
                 }
+        elif kind == "conversation.item.create" and _is_tool_output(value.get("item")):
+            await self._send_tool_result(cast("Mapping[str, object]", value["item"]))
         elif kind == "conversation.item.create":
             item = value.get("item")
             content = item.get("content") if isinstance(item, dict) else None
@@ -1267,6 +1413,24 @@ class GeminiRealtimeWire:
             native = {"realtimeInput": {"activityEnd": {}}}
         if native is not None:
             await self._send_native(native)
+
+    async def _send_tool_result(self, item: Mapping[str, object]) -> None:
+        """GeminiLiveSession.SendToolResult. Gemini goes on by itself, so a "response.create"
+        that follows is not sent."""
+        call_id, output = str(item.get("call_id")), item.get("output")
+        name = self._tool_calls.get(call_id)
+        if name is None or not isinstance(output, str):
+            raise ValueError("The Gemini tool call is no longer active.")
+        await self._send_native(
+            {
+                "toolResponse": {
+                    "functionResponses": [
+                        {"id": call_id, "name": name, "response": json.loads(output)}
+                    ]
+                }
+            }
+        )
+        del self._tool_calls[call_id]
 
     async def receive(self) -> Mapping[str, object] | None:
         while not self._pending:
@@ -1372,6 +1536,9 @@ class GeminiRealtimeWire:
                     or not isinstance(arguments, dict)
                 ):
                     raise ValueError("Gemini returned a malformed live tool request.")
+                if identifier in self._tool_calls:
+                    raise ValueError("Gemini returned a malformed live tool request.")
+                self._tool_calls[identifier] = name
                 results.append(
                     {
                         "type": "response.function_call_arguments.done",
@@ -1434,14 +1601,18 @@ async def _conversation(
     factory: RealtimeWireFactory,
     *,
     cellular: bool = False,
+    words: CallWords | None = None,
 ) -> AsyncGenerator[LiveCallOutput]:
     wire = await factory(plan)
+    if words is not None:
+        words.wire = wire
     stop = asyncio.Event()
     sender = asyncio.create_task(_send_inputs(wire, incoming, stop, cellular=cellular))
     spoken: list[str] = []
     deadline = plan.max_seconds
     receiving = None
     ended_by_user = False
+    ended_by_server = False
     try:
         yield {
             "type": "ready",
@@ -1466,13 +1637,33 @@ async def _conversation(
                 if event is None:
                     break
                 for output in _translate(event, spoken):
+                    if words is not None and isinstance(output, dict):
+                        # Audio never comes here: it is passed on before any words or card work.
+                        kind = output.get("type")
+                        if kind == "work_handed_over":
+                            words.handed_over(str(output.get("id")))
+                            continue
+                        if kind == "tool_requested":
+                            ended_by_server = not await words.tool_requested(
+                                str(output.get("id")),
+                                str(output.get("name")),
+                                str(output.get("arguments")),
+                            )
+                        else:
+                            yield output
+                            ended_by_server = not await _words_after(words, output)
+                        if ended_by_server:
+                            break
+                        continue
                     if isinstance(output, dict) and (
                         output.get("type") not in _CELLULAR_OUTPUTS
                         if cellular
-                        else output.get("type") == "tool_requested"
+                        else output.get("type") in {"tool_requested", "work_handed_over"}
                     ):
                         continue
                     yield output
+                if ended_by_server:
+                    break
     except TimeoutError:
         yield {"type": "ended", "reason": "time_limit"}
         return
@@ -1483,12 +1674,34 @@ async def _conversation(
             if not task.done():
                 task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
-        await wire.close()
-    yield {"type": "ended", "reason": "hung_up" if ended_by_user else "provider"}
+        try:
+            if words is not None:
+                # What was said last is still the person's to keep when the call is cut off.
+                await asyncio.shield(words.finish())
+        finally:
+            await wire.close()
+    if words is not None and words.failure is not None:
+        yield {"type": "failed", "message": words.failure}
+    yield {
+        "type": "ended",
+        "reason": "server" if ended_by_server else "hung_up" if ended_by_user else "provider",
+    }
+
+
+async def _words_after(words: CallWords, output: Mapping[str, object]) -> bool:
+    """What the words just passed to the person change in the conversation. False ends the call."""
+    kind, text = output.get("type"), output.get("text")
+    if kind == "person_started":
+        return await words.person_started()
+    if kind == "person_said" and isinstance(text, str):
+        return await words.person_said(text)
+    if kind == "bot_said" and isinstance(text, str):
+        return await words.bot_said(text)
+    return True
 
 
 _CELLULAR_OUTPUTS = frozenset(
-    {"person_started", "person_said", "bot_said", "tool_requested", "failed"}
+    {"person_started", "person_said", "bot_said", "tool_requested", "work_handed_over", "failed"}
 )
 
 
@@ -1523,12 +1736,15 @@ async def _send_inputs(
                 continue
             if cellular and len(item) != _CELLULAR_FRAME_BYTES:
                 raise ValueError("A cellular audio frame must hold exactly 20 ms of PCM audio.")
-            await wire.send(
-                {
-                    "type": "input_audio_buffer.append",
-                    "audio": base64.b64encode(item).decode("ascii"),
-                }
-            )
+            if isinstance(wire, AudioWire):
+                await wire.send_audio(item)
+            else:
+                await wire.send(
+                    {
+                        "type": "input_audio_buffer.append",
+                        "audio": base64.b64encode(item).decode("ascii"),
+                    }
+                )
             continue
         command = item.get("type")
         if command == "hangup":
@@ -1538,7 +1754,13 @@ async def _send_inputs(
             await wire.send({"type": "response.cancel", "event_id": "drover_interrupt"})
         if command == "guidance":
             guidance = item.get("text")
-            if isinstance(guidance, str) and 0 < len(guidance) <= 1_000:
+            if (
+                isinstance(guidance, str)
+                and 0 < len(guidance) <= 1_000
+                and isinstance(wire, LiveWire)
+            ):
+                await wire.send_guidance(guidance)
+            elif isinstance(guidance, str) and 0 < len(guidance) <= 1_000:
                 await wire.send(
                     {
                         "type": "conversation.item.create",
@@ -1596,9 +1818,16 @@ def _translate(event: Mapping[str, object], spoken: list[str]) -> tuple[LiveCall
                 },
             )
         return ()
+    if kind == WORK_HANDED_OVER:
+        work = event.get("id")
+        return ({"type": "work_handed_over", "id": work},) if isinstance(work, str) else ()
     if kind == "error":
         return ({"type": "failed", "message": _provider_error(event)},)
     return ()
+
+
+def _is_tool_output(item: object) -> bool:
+    return isinstance(item, dict) and item.get("type") == "function_call_output"
 
 
 def _empty_arguments(arguments: object) -> bool:
@@ -1853,17 +2082,12 @@ def _base64(value: object) -> bytes | None:
 
 
 def _provider_error(event: Mapping[str, object]) -> str:
-    value = event.get("error")
-    code = value.get("code") if isinstance(value, dict) else None
-    if code in {"invalid_api_key", "authentication_error"}:
-        return "The provider rejected the API key. Check the connection and save it again."
-    if code in {"rate_limit_exceeded", "insufficient_quota"}:
-        return "The provider is limiting live voice requests. Try again later."
-    return "The live voice provider could not continue the call."
+    """VoiceSocket.DescribeError: the provider's code decides the sentence; its text is dropped."""
+    return describe_error(event).message
 
 
 def _safe_failure(error: BaseException) -> str:
-    if isinstance(error, RealtimeUnavailable):
+    if isinstance(error, (RealtimeUnavailable, LiveRefused)):
         return str(error)
     return "The live voice provider could not be reached."
 

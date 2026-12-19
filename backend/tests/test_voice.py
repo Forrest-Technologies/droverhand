@@ -792,3 +792,24 @@ async def test_cellular_unix_relay_is_owner_only_and_cross_process_safe() -> Non
             await server.close()
     finally:
         os.rmdir(directory)
+
+
+def test_call_instructions_name_the_bot_then_its_role_then_its_rules_and_end_with_speech() -> None:
+    # VoiceService.CallInstructions, as VoiceCallWorkTests reads it.
+    from drover.voice.realtime import SPOKEN_REPLY_INSTRUCTION, call_instructions
+
+    full = call_instructions(
+        " Inbox Desk ", "Helps triage the inbox.", "Answer briefly.", live_face=True
+    )
+    assert full == (
+        "You are Inbox Desk, the bot this person called. Speak in the first person as Inbox Desk.\n"
+        "Use Inbox Desk when asked who you are. The speech model and its provider are separate "
+        "from your identity.\n\n"
+        "Bot description (use this to explain your role):\nHelps triage the inbox.\n\n"
+        "Bot instructions:\nAnswer briefly.\n\n"
+        "The person can see your live face when video is on in this call.\n\n"
+        + SPOKEN_REPLY_INSTRUCTION
+    )
+    bare = call_instructions("Helper", "  ", None)
+    assert "Bot description" not in bare and "Bot instructions" not in bare
+    assert bare.endswith("separate from your identity.\n\n" + SPOKEN_REPLY_INSTRUCTION)
