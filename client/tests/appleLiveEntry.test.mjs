@@ -97,3 +97,30 @@ test('session-only Apple hosts retain drafts until sign-out', async () => {
     assert.equal(await local.read(scope, 'draft'), null)
     assert.equal(storage.values.size, 0)
 })
+
+test('a write that falls back to session-only storage is not treated as saved', async () => {
+    const storage = memoryStorage(false)
+    const original = storage.set.bind(storage)
+    storage.set = async (key, value) => {
+        await original(key, value)
+        storage.status = async () => ({ available: false, sessionOnly: true })
+    }
+    const store = appleDeviceStore(storage)
+    await assert.rejects(() => store.set('drover.native.refresh:https://example.test/', 'refresh-token'), /unavailable/)
+})
+
+test('a locked Apple store refuses secret writes without looking session-only', async () => {
+    const storage = memoryStorage(false)
+    storage.status = async () => ({ available: false, sessionOnly: false })
+    const store = appleDeviceStore(storage)
+    await assert.rejects(() => store.set('drover.native.refresh:https://example.test/', 'refresh-token'), /unavailable/)
+    await assert.rejects(() => store.set('drover.local.v1:https://example.test:u:index', '[]'), /unavailable/)
+    assert.equal(storage.values.size, 0)
+})
+
+test('Apple origin restore keys stay refused while storage is session-only', async () => {
+    const storage = memoryStorage(true)
+    const store = appleDeviceStore(storage)
+    await assert.rejects(() => store.set('drover.native.origin', 'https://example.test'), /unavailable/)
+    assert.equal(storage.values.size, 0)
+})

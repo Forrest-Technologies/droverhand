@@ -83,7 +83,7 @@ export function createAppleSecureStorage(): AppleSecureStorage {
     }
     return {
         async status() {
-            if (!native.secureStatus) return { available: true, sessionOnly: false }
+            if (!native.secureStatus) return { available: false, sessionOnly: true }
             return native.secureStatus()
         },
         get: (key) => native.secureGet!(key),

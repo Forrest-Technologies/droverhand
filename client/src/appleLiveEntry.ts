@@ -45,6 +45,16 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
     })
 }
 
+function draftKey(key: string): boolean {
+    return key.startsWith('drover.local.v1:')
+}
+
+function refuseSecret(status: AppleSecureStorageStatus): void {
+    if (!status.available || status.sessionOnly) {
+        throw new Error('Secure storage is unavailable for this session.')
+    }
+}
+
 /** A session-only store must not look like a saved refresh token. */
 export function appleDeviceStore(storage: AppleSecureStorage): SecretStore {
     return {
@@ -52,11 +62,11 @@ export function appleDeviceStore(storage: AppleSecureStorage): SecretStore {
         async set(key, value) {
             const status = await storage.status()
             // The native store keeps local drafts in memory when Keychain is unavailable.
-            if (status.sessionOnly && key.startsWith('drover.local.v1:')) return storage.set(key, value)
-            if (!status.available || status.sessionOnly) {
-                throw new Error('Secure storage is unavailable for this session.')
-            }
+            if (status.sessionOnly && draftKey(key)) return storage.set(key, value)
+            refuseSecret(status)
             await storage.set(key, value)
+            if (draftKey(key)) return
+            refuseSecret(await storage.status())
         },
         remove: (key) => storage.remove(key),
     }
