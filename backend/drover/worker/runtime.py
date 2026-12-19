@@ -170,6 +170,15 @@ async def signed_in_events[T](events: AsyncIterator[T], connection: str) -> Asyn
         raise _sign_in_refusal(failure, connection) from None
 
 
+def screens(claim: Claim) -> bool:
+    """Whether this execution screens the run for a rule suggestion.
+
+    .NET screens once, when the run is queued. A run taken up again after a step (a resume
+    or a reclaimed lease) was screened then, so it costs no second model call.
+    """
+    return claim.placed is None
+
+
 class Runtime:
     def __init__(self, pool: DatabasePool, vault: Vault, policy: Policy = DEFAULT) -> None:
         self.pool = pool
@@ -192,7 +201,8 @@ class Runtime:
         ).run(claim)
 
     async def execute(self, claim: Claim) -> AsyncIterator[AgentEvent]:
-        self.suggestions.screen_later(claim.space, claim.user, claim.run)
+        if screens(claim):
+            self.suggestions.screen_later(claim.space, claim.user, claim.run)
         service = Decisions(
             self.pool, self.policy, self.vault, claim.space, claim.user, claim=claim
         )
