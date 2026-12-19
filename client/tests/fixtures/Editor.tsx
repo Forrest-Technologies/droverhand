@@ -18,6 +18,7 @@ import {
     readBotDetail,
     toCrewDefinition,
 } from '../../src/botDefinition'
+import { readBotModelChain, resolveFallbacks } from '../../src/botModelFallbacks'
 import { readerChoices } from '../../src/botModel'
 import { descendantsOf } from '../../src/botLifecycle'
 
@@ -100,6 +101,7 @@ export default function Editor({
     empty = false,
     loading = false,
     sandboxMode,
+    fallbackMode,
     limitMode,
     ...scenario
 }: Scenario & {
@@ -107,6 +109,7 @@ export default function Editor({
     failSave?: boolean
     loading?: boolean
     limitMode?: 'locked' | 'unavailable' | 'unlimited'
+    fallbackMode?: 'empty' | 'failure' | 'loading' | 'unavailable' | 'skipped'
     sandboxMode?: 'limited' | 'unavailable' | 'loading' | 'failure' | 'retired' | 'screen'
 }) {
     const locked = limitMode === 'locked'
@@ -130,6 +133,7 @@ export default function Editor({
     const [bots, setBots] = useState<Bot[]>(() => sandboxMode === 'retired'
         ? crew.map(bot => ({ ...bot, sandboxSettings: { ...bot.sandboxSettings, network: 'open' } }))
         : locked ? crew.map(bot => ({ ...bot, memorySettings: { ...bot.memorySettings, enabled: false } })) : crew)
+    const fallbackError = useRef(fallbackMode === 'failure' || fallbackMode === 'unavailable')
     const sandboxError = useRef(sandboxMode === 'failure')
     const [other, show] = useState('')
     const loadError = useRef(failLoad),
@@ -180,6 +184,46 @@ export default function Editor({
                 ) as T
             case 'catalog':
                 return catalog as T
+            case 'botFallbacks': {
+                if (fallbackMode === 'loading') return new Promise<T>(() => {})
+                const fail = fallbackError.current
+                fallbackError.current = false
+                if (fail && fallbackMode === 'failure') throw new Error('Sample fallback order failed to load.')
+                const saved = (await request<ReturnType<typeof toCrewDefinition>>('definition', args)).saved
+                const models = [
+                    ...catalog.map(item => ({ connectionId, model: item.model, name: item.displayName })),
+                    ...['Moon guide', 'Sky reader', 'Star chart', 'Trail guide'].map(name => ({
+                        connectionId, name, model: name.toLowerCase().replace(' ', '-'),
+                    })),
+                    { connectionId, name: 'Wide field', model: 'observatory/' + 'deep-sky-imaging-'.repeat(7) },
+                ]
+                const spaceFallbacks = fallbackMode === 'empty' ? [] : [
+                    { connectionId, model: 'star-map' },
+                    { connectionId, model: 'moon-guide' },
+                ]
+                const order = [
+                    { connectionId: saved.modelConnectionId, model: saved.model },
+                    ...resolveFallbacks(saved.modelSettings, spaceFallbacks),
+                ]
+                const chain = readBotModelChain({
+                    models: order.filter(item => fallbackMode !== 'skipped' || item.model !== 'star-map').map(item => ({
+                        ...item,
+                        connectionName: 'Observatory',
+                        connectionStatus: 'ready',
+                        displayName: models.find(entry => entry.model === item.model)?.name ?? item.model,
+                        capabilities: {},
+                        prices: {},
+                        mismatches: item.model === 'moon-guide' ? ['Cannot read images.'] : [],
+                    })),
+                })
+                return {
+                    chain, spaceFallbacks, connections: await request('connections'),
+                    spaceModels: fail ? undefined : {
+                        models: models.filter(item => fallbackMode !== 'skipped' || item.model !== 'star-map'),
+                        unavailable: [],
+                    },
+                } as T
+            }
             case 'modelOptions':
                 if (empty) return { catalog: [], readers: [] } as T
                 return {

@@ -11,6 +11,7 @@ const marks = {
     voice: 'Chats',
     avatar: 'Expand',
     model: 'Connections',
+    fallbacks: 'Refresh',
     limits: 'Controls',
     behavior: 'Reply',
     compaction: 'Chats',
@@ -62,7 +63,7 @@ export default function BotProfile({
     const active = selected ?? (split ? 'instructions' : undefined)
     const detail = !split && !!selected
     const matches = findSections(query, summaries).filter(
-        (key) => hasDefinition || (!['rules', 'routines', 'sandbox', 'runs', 'compaction'].includes(key)),
+        (key) => hasDefinition || (!['rules', 'routines', 'sandbox', 'runs', 'compaction', 'fallbacks'].includes(key)),
     )
     const destination = useRef<React.ComponentRef<typeof View>>(null)
     const origin = useRef<React.ComponentRef<typeof View>>(null)

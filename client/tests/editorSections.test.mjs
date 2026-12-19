@@ -14,6 +14,8 @@ test('the unfiltered profile exposes every section and supports finding hidden f
         'read aloud': 'voice',
         video: 'avatar',
         connection: 'model',
+        'model chain': 'fallbacks',
+        'backup order': 'fallbacks',
         'MAX tokens': 'limits',
         'recent messages': 'compaction',
         'sliding window': 'compaction',

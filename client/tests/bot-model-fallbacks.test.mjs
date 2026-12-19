@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
+import { handleBotDefinition } from '../src/botDefinitionHandlers.ts'
 import { ApiError } from '../src/http.ts'
 import { DefinitionProblem, StaleDefinition, draftFrom, previewDefinition, readBotDetail, updateRequest } from '../src/botDefinition.ts'
 import {
@@ -419,4 +420,38 @@ test('fallback actions are registered and a 400 keeps the server sentence', asyn
     const body = updateRequest(saved(), { modelSettings: { fallbacks: [own[1], own[0]], useSpaceFallbacks: false } })
     assert.deepEqual(body.modelSettings.fallbacks, [own[1], own[0]])
     assert.equal(body.modelSettings.temperature, 0.7)
+})
+
+test('the editor checks the draft primary and keeps chain labels when choices fail', () => {
+    const bot = saved()
+    const context = { chain: chain([{ ...own[0], displayName: 'First fallback' }]) }
+    const draft = previewDefinition(bot, { modelConnectionId: own[0].connectionId, model: own[0].model })
+    const view = projectBotFallbacks(draft, context, bot)
+    assert.equal(view.problem, 'A fallback model cannot repeat the primary model.')
+    assert.equal(view.rows[0].label, 'First fallback')
+    assert.equal(view.rows[0].connectionName, 'Night')
+    assert.equal(view.dirty, false)
+    const removed = applyBotFallbackEdit(bot, {}, { remove: 0 })
+    assert.equal(projectBotFallbacks(previewDefinition(draft, removed), context, bot).problem, null)
+})
+
+test('Crew saves the fallback order and other profile changes in a single definition write', async () => {
+    const state = { bot: detail(), space: spaceList, writes: [] }
+    const http = fallbackHttp(state)
+    const bot = saved()
+    const view = await handleBotModelFallbacks(http, 'botFallbacks', { bot: bot.id })
+    const edit = applyBotFallbackEdit(bot, {}, { move: { from: 1, to: 0 } }, view.spaceFallbacks)
+    await handleBotDefinition(http, 'updateBot', {
+        bot: bot.id, saved: bot, ...edit, temperature: '0.4', reasoningEffort: 'high', instructions: 'Check moonrise.',
+    })
+    assert.equal(state.writes.length, 1)
+    const [{ path, body }] = state.writes
+    assert.equal(path, definitionPath)
+    assert.deepEqual(body.modelSettings, {
+        ...bot.modelSettings, fallbacks: [own[1], own[0]], temperature: 0.4, reasoningEffort: 'high',
+    })
+    assert.equal(body.instructions, 'Check moonrise.')
+    assert.equal(body.sandboxSettings, null)
+    assert.equal(body.memorySettings, null)
+    assert.deepEqual(state.space, spaceList)
 })

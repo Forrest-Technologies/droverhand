@@ -40,6 +40,7 @@ test('audit covers every inventory id once and totals match the counted statuses
     assert.match(auditDoc, /no live account, server or external provider/)
     assert.match(auditDoc, /360 and 1280 px in Daybreak light, Daybreak dark and Night Yard dark/)
     for (const id of ['model.reasoning_effort', 'model.web_search', 'model.structured_output', 'model.screen_reader',
+        'model.fallbacks_and_chain',
         'look.live_avatar_simli', 'look.live_avatar_talking_avatar', 'voice.speak', 'voice.live', 'bot.lifecycle.remove',
         'sandbox.policy_and_sharing', 'sandbox.network_and_hosts', 'sandbox.idle_timeout_minutes', 'sandbox.desktop',
         'sandbox.staged_tool_grants', 'tools.definition_review_confirm', 'rules.space_rule_bot_toggle',
@@ -114,8 +115,8 @@ test('audit covers every inventory id once and totals match the counted statuses
         counted.editable + counted.preserved + counted.pilot_only + counted.missing,
         74,
     )
-    assert.match(auditDoc, /\| `editable` \| 51 \|/)
-    assert.match(auditDoc, /\| `preserved` \| 4 \|/)
+    assert.match(auditDoc, /\| `editable` \| 52 \|/)
+    assert.match(auditDoc, /\| `preserved` \| 3 \|/)
     assert.match(auditDoc, /\| `pilot_only` \| 0 \|/)
     assert.match(auditDoc, /\| `missing` \| 19 \|/)
     assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*74\*\* \|/)

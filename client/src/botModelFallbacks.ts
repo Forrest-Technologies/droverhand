@@ -467,7 +467,7 @@ export function projectBotFallbacks(
         maxFallbacks,
         canAdd: !inheritsSpace && stored.length < maxFallbacks,
         dirty,
-        problem: botFallbackSaveProblem(saved ?? bot, saved ? { modelSettings: bot.modelSettings } : {}, context),
+        problem: listProblem(stored, primary) ?? catalogProblem(stored, context),
     }
 }
 
@@ -555,13 +555,14 @@ function rowsOf(fallbacks: ModelFallback[], context: FallbackContext, locked: bo
     const models = context.spaceModels?.models ?? []
     return fallbacks.map((item, index) => {
         const listed = models.find((entry) => entry.connectionId === item.connectionId && entry.model === item.model)
+        const entry = context.chain?.models.find(entry => entry.connectionId === item.connectionId && entry.model === item.model)
         return {
             index,
             connectionId: item.connectionId,
             model: item.model,
             key: fallbackKey(item.connectionId, item.model),
-            label: listed?.name || item.model,
-            connectionName: names.get(item.connectionId) ?? listed?.kindName ?? null,
+            label: listed?.name || entry?.displayName || item.model,
+            connectionName: names.get(item.connectionId) ?? entry?.connectionName ?? listed?.kindName ?? null,
             canMoveUp: !locked && index > 0,
             canMoveDown: !locked && index < fallbacks.length - 1,
             canRemove: !locked,
