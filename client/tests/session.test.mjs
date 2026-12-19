@@ -450,6 +450,173 @@ test('the attachment gateway reads scope from the session and authorizes through
     }
 })
 
+test('sign-out during refresh does not rewrite the saved token', async () => {
+    let release
+    const held = new Promise((resolve) => {
+        release = resolve
+    })
+    let entered
+    const started = new Promise((resolve) => {
+        entered = resolve
+    })
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (url.pathname === '/api/antiforgery') {
+            send(res, 204, '', { cookies: ['XSRF-TOKEN=anti; Path=/'] })
+            return
+        }
+        if (url.pathname === '/api/sign-in') {
+            send(res, 200, user, { cookies: ['Session=signed; Path=/'] })
+            return
+        }
+        if (url.pathname === '/api/native/session') {
+            send(res, 200, { accessToken: 'access-1', refreshToken: 'refresh-1', expiresIn: 600 })
+            return
+        }
+        if (url.pathname === '/api/native/refresh') {
+            entered()
+            await held
+            send(res, 200, { accessToken: 'access-2', refreshToken: 'refresh-2', expiresIn: 600 })
+            return
+        }
+        if (url.pathname === '/api/session') {
+            send(res, 200, user)
+            return
+        }
+        if (url.pathname === '/api/sign-out') {
+            send(res, 204, '')
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const store = memoryStore()
+    try {
+        const first = createSession({ mode: 'device', store })
+        first.bind(server.origin)
+        await first.signIn(user.email, password)
+        const session = createSession({ mode: 'device', store })
+        session.bind(server.origin)
+        const pending = session.restore()
+        await started
+        await session.signOut()
+        release()
+        assert.equal(await pending, null)
+        assert.equal(session.person, null)
+        assert.equal(await store.get(refreshKey(server.origin)), null)
+        assert.equal(await store.get(originKey()), null)
+        const restarted = createSession({ mode: 'device', store })
+        assert.equal(await restarted.address(), null)
+    } finally {
+        release()
+        await server.close()
+    }
+})
+
+test('a later sign-in during refresh keeps the new refresh token', async () => {
+    let release
+    const held = new Promise((resolve) => {
+        release = resolve
+    })
+    let entered
+    const started = new Promise((resolve) => {
+        entered = resolve
+    })
+    let issued = 0
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (url.pathname === '/api/antiforgery') {
+            send(res, 204, '', { cookies: ['XSRF-TOKEN=anti; Path=/'] })
+            return
+        }
+        if (url.pathname === '/api/sign-in') {
+            send(res, 200, user, { cookies: ['Session=signed; Path=/'] })
+            return
+        }
+        if (url.pathname === '/api/native/session') {
+            issued += 1
+            send(res, 200, { accessToken: `access-s${issued}`, refreshToken: `refresh-s${issued}`, expiresIn: 600 })
+            return
+        }
+        if (url.pathname === '/api/native/refresh') {
+            entered()
+            await held
+            send(res, 200, { accessToken: 'access-old', refreshToken: 'refresh-old', expiresIn: 600 })
+            return
+        }
+        if (url.pathname === '/api/session') {
+            send(res, 200, user)
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const store = memoryStore()
+    try {
+        const first = createSession({ mode: 'device', store })
+        first.bind(server.origin)
+        await first.signIn(user.email, password)
+        const session = createSession({ mode: 'device', store })
+        session.bind(server.origin)
+        const pending = session.restore()
+        await started
+        const signed = await session.signIn(user.email, password)
+        release()
+        await pending
+        assert.equal(signed.email, user.email)
+        assert.equal(await store.get(refreshKey(server.origin)), 'refresh-s2')
+        const restarted = createSession({ mode: 'device', store })
+        restarted.bind(server.origin)
+        assert.equal((await restarted.restore())?.email, user.email)
+    } finally {
+        release()
+        await server.close()
+    }
+})
+
+test('an origin that cannot be saved is session-only, and a 429 refresh keeps the stored token', async () => {
+    const server = await serveAuth()
+    const memory = memoryStore()
+    const store = {
+        get: (key) => memory.get(key),
+        set: async (key, value) => {
+            if (key === originKey()) throw new Error('full')
+            await memory.set(key, value)
+        },
+        remove: (key) => memory.remove(key),
+    }
+    try {
+        const session = createSession({ mode: 'device', store })
+        session.bind(server.origin)
+        const person = await session.signIn(user.email, password)
+        assert.equal(person.sessionOnly, true)
+        assert.equal(await memory.get(refreshKey(server.origin)), 'refresh-1')
+        const restarted = createSession({ mode: 'device', store })
+        assert.equal(await restarted.address(), null)
+    } finally {
+        await server.close()
+    }
+
+    const limited = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (url.pathname === '/api/native/refresh') {
+            send(res, 429, { title: 'Too many requests.' }, { type: 'application/problem+json' })
+            return
+        }
+        send(res, 404, { title: 'Missing.' }, { type: 'application/problem+json' })
+    })
+    const saved = memoryStore()
+    await saved.set(refreshKey(limited.origin), 'refresh-kept')
+    await saved.set(originKey(), limited.origin)
+    try {
+        const session = createSession({ mode: 'device', store: saved })
+        session.bind(limited.origin)
+        await assert.rejects(session.restore(), (error) => error.status === 429)
+        assert.equal(await saved.get(refreshKey(limited.origin)), 'refresh-kept')
+        assert.equal(await saved.get(originKey()), limited.origin)
+    } finally {
+        await limited.close()
+    }
+})
+
 test('logout during restore does not revive the previous person', async () => {
     let release
     const held = new Promise((resolve) => {
