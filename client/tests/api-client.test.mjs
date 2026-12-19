@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
+import { botRuleActions } from '../src/botRulesHandlers.ts'
 import { pushActions } from '../src/pushHandlers.ts'
 import { memoryStore, refreshKey } from '../src/session.ts'
 
@@ -458,7 +459,7 @@ test('an unmapped pilot action never reaches the network', async () => {
     assert.equal(new Set(actions).size, actions.length)
     assert.equal(actions.length, 92)
     for (const action of implementedActions) {
-        if (pushActions.includes(action)) continue
+        if (pushActions.includes(action) || botRuleActions.includes(action)) continue
         assert.equal(actions.includes(action), true)
     }
     let calls = 0

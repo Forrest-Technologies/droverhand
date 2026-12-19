@@ -15,6 +15,7 @@ import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import { handleBotEditor } from './botEditorHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
+import { handleBotRules } from './botRulesHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
@@ -119,6 +120,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botLifecycle(action: string, args: Record<string, unknown>) {
             return handleBotLifecycle(scopedHttp(), action, args)
+        },
+        async botRules(action: string, args: Record<string, unknown>) {
+            return handleBotRules(scopedHttp(), action, args)
         },
         async botMemory(action: string, args: Record<string, unknown>) {
             return handleMemory(scopedHttp(), action, args)

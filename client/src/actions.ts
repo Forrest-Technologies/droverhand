@@ -3,6 +3,7 @@ import { botDefinitionActions } from './botDefinitionHandlers.ts'
 import { botEditorActions } from './botEditorHandlers.ts'
 import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
+import { botRuleActions } from './botRulesHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
@@ -18,6 +19,7 @@ export const implementedActions = [
     ...botEditorActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
+    ...botRuleActions,
     ...memoryActions,
     ...runDetailActions,
     ...spaceInstructionActions,
@@ -102,6 +104,7 @@ async function dispatch(
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
+    if (botRuleActions.some((name) => name === action)) return client.botRules(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
