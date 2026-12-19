@@ -1,0 +1,133 @@
+#!/bin/bash
+set -euo pipefail
+apple_root=$(cd "$(dirname "$0")/.." && pwd)
+client_root=$(cd "$apple_root/.." && pwd)
+# shellcheck source=sdk.sh
+source "$apple_root/tools/sdk.sh"
+
+rid=${1:-}
+case $rid in
+  iossimulator-arm64) sdkname=iphonesimulator; abi=ios-arm64_x86_64-simulator; hermes_abi=ios-arm64-simulator; target=arm64-apple-ios17.0-simulator; platform=iPhoneSimulator;;
+  ios-arm64) sdkname=iphoneos; abi=ios-arm64; hermes_abi=ios-arm64; target=arm64-apple-ios17.0; platform=iPhoneOS;;
+  maccatalyst-arm64) sdkname=macosx; abi=ios-arm64_x86_64-maccatalyst; hermes_abi=ios-arm64_x86_64-maccatalyst; target=arm64-apple-ios17.0-macabi; platform=MacOSX;;
+  *) echo "Choose iossimulator-arm64, ios-arm64, or maccatalyst-arm64" >&2; exit 1;;
+esac
+
+sdk=$(drover_apple_sdk)
+drover_require_sdk "$sdk"
+sysroot=$(xcrun --sdk "$sdkname" --show-sdk-path)
+out="$apple_root/build/$rid"
+obj="$out/obj"
+rm -rf "$out"
+mkdir -p "$obj"
+
+if [[ ! -f "$apple_root/build/main.jsbundle" ]]; then
+  "$apple_root/tools/bundle.sh"
+fi
+
+sources=("$apple_root/main.mm" "$apple_root/Host.mm" "$apple_root/Bridge.mm" "$apple_root/Keychain.mm" "$apple_root/UpgradeSession.mm")
+shopt -s nullglob
+# #1851 drops self-registering modules here. #1853 drops Media modules here.
+for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root"/Files/*.mm "$apple_root"/Push/*.mm; do
+  sources+=("$extra")
+done
+shopt -u nullglob
+
+hermes_fw="$sdk/local/hermesvm.xcframework"
+if [[ $rid == maccatalyst-arm64 ]]; then
+  hermes_fw="$sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework"
+fi
+
+includes=(
+  -isystem "$sdk/core/ReactNativeHeaders.xcframework/$abi/Headers"
+  -isystem "$sdk/core/React.xcframework/$abi/React.framework/Headers"
+  -isystem "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependenciesHeaders.xcframework/$abi/Headers"
+  -F "$sdk/core/React.xcframework/$abi"
+  -F "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework/$abi"
+  -F "$hermes_fw/$hermes_abi"
+)
+catalyst=()
+if [[ $rid == maccatalyst-arm64 ]]; then
+  catalyst=(
+    -iframework "$sysroot/System/iOSSupport/System/Library/Frameworks"
+    -isystem "$sysroot/System/iOSSupport/usr/include"
+  )
+fi
+
+objects=()
+for source in "${sources[@]}"; do
+  object="$obj/$(basename "$source" .mm).o"
+  xcrun --sdk "$sdkname" clang++ \
+    -target "$target" -isysroot "$sysroot" ${catalyst[@]+"${catalyst[@]}"} \
+    -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
+    -Wno-deprecated-declarations \
+    -I "$apple_root" \
+    "${includes[@]}" \
+    -c "$source" -o "$object"
+  objects+=("$object")
+done
+
+if [[ $rid == maccatalyst-arm64 ]]; then
+  app="$out/DroverHand Dev.app"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+  binary="$app/Contents/MacOS/DroverHandDev"
+  rpath="@executable_path/../Frameworks"
+  cp "$apple_root/Info.plist" "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :LSRequiresIPhoneOS false" "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 14.0" "$app/Contents/Info.plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 14.0" "$app/Contents/Info.plist"
+  printf 'APPL????' > "$app/Contents/PkgInfo"
+  ditto "$apple_root/build/main.jsbundle" "$app/Contents/Resources/main.jsbundle"
+  ditto "$sdk/core/React.xcframework/$abi/React.framework" "$app/Contents/Frameworks/React.framework"
+  ditto "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework/$abi/ReactNativeDependencies.framework" "$app/Contents/Frameworks/ReactNativeDependencies.framework"
+  ditto "$hermes_fw/$hermes_abi/hermesvm.framework" "$app/Contents/Frameworks/hermesvm.framework"
+else
+  app="$out/DroverHand Dev.app"
+  mkdir -p "$app/Frameworks"
+  binary="$app/DroverHandDev"
+  rpath="@executable_path/Frameworks"
+  cp "$apple_root/Info.plist" "$app/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms array" "$app/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms:0 string $platform" "$app/Info.plist"
+  printf 'APPL????' > "$app/PkgInfo"
+  ditto "$apple_root/build/main.jsbundle" "$app/main.jsbundle"
+  ditto "$sdk/core/React.xcframework/$abi/React.framework" "$app/Frameworks/React.framework"
+  ditto "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework/$abi/ReactNativeDependencies.framework" "$app/Frameworks/ReactNativeDependencies.framework"
+  ditto "$hermes_fw/$hermes_abi/hermesvm.framework" "$app/Frameworks/hermesvm.framework"
+fi
+
+# Simulator entitlements belong in the simulated executable's Mach-O sections.
+# The ad-hoc host signature must not request restricted macOS entitlements.
+if [[ $rid == iossimulator-arm64 ]]; then
+  entitlements="$apple_root/Simulator.entitlements"
+  derq query -f xml -i "$entitlements" -o "$obj/entitlements.der" --raw
+  objects+=("-Wl,-sectcreate,__TEXT,__entitlements,$entitlements"
+            "-Wl,-sectcreate,__TEXT,__ents_der,$obj/entitlements.der")
+fi
+
+xcrun --sdk "$sdkname" clang++ \
+  -target "$target" -isysroot "$sysroot" ${catalyst[@]+"${catalyst[@]}"} \
+  -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
+  "${objects[@]}" \
+  "${includes[@]}" \
+  -framework AVFoundation -framework AVFAudio -framework AudioToolbox -framework ImageIO -framework UniformTypeIdentifiers -framework UIKit -framework Foundation -framework Security -framework CoreGraphics -framework UserNotifications \
+  -framework React -framework ReactNativeDependencies -framework hermesvm \
+  -ObjC \
+  -Wl,-rpath,"$rpath" \
+  -o "$binary"
+
+# Simulator Keychain needs an ad-hoc signature and the development access group.
+# This uses no Apple account, certificate, or provisioning profile. Device builds
+# stay unsigned. Catalyst keeps the toolchain linker signature.
+if [[ $rid == iossimulator-arm64 ]]; then
+  for framework in "$app/Frameworks/"*.framework; do
+    codesign --force --sign - --timestamp=none "$framework"
+  done
+  codesign --force --sign - --timestamp=none \
+    --identifier ai.droverhand.client.dev \
+    "$app"
+  codesign --verify --deep --strict "$app"
+fi
+
+python3 "$apple_root/tools/verify-payload.py" "$app"
+echo "Built $app"

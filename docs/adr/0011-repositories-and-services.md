@@ -1,6 +1,6 @@
 # 0011. Repositories store and retrieve; services hold business logic
 
-- Status: Accepted; superseded for the Python server by [0054](0054-the-python-server-writes-its-own-sql-in-the-tenant-scope.md)
+- Status: Accepted; superseded for the Python server by [0056](0056-the-python-server-writes-its-own-sql-in-the-tenant-scope.md)
 - Date: 2026-11-11
 - Source: [01-solution-layout.md](../architecture/01-solution-layout.md)
 

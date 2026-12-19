@@ -1,0 +1,35 @@
+[versions]
+# Android SDK and build tooling (pinned to match react-native 0.88.2)
+minSdk = "24"
+targetSdk = "36"
+compileSdk = "37"
+buildTools = "37.0.0"
+ndk = "27.1.12297006"
+agp = "9.2.1"
+
+# Runtime libraries (exact pinned versions; native C++ notices tracked under #1836)
+reactAndroid = "0.88.2"
+hermesAndroid = "260318099.0.5"
+androidxActivity = "1.10.1"
+androidxAppcompat = "1.7.0"
+androidxCore = "1.16.0"
+androidxWindow = "1.5.1"
+
+# Same OkHttp version already resolved by react-android 0.88.2. Direct so the host can stream.
+okhttp = "4.9.2"
+
+# JVM unit test libraries (Apache-2.0 / MIT only)
+testng = "7.11.0"
+
+[libraries]
+react-android = { module = "com.facebook.react:react-android", version.ref = "reactAndroid" }
+hermes-android = { module = "com.facebook.hermes:hermes-android", version.ref = "hermesAndroid" }
+androidx-activity-ktx = { module = "androidx.activity:activity-ktx", version.ref = "androidxActivity" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "androidxAppcompat" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
+androidx-window = { module = "androidx.window:window", version.ref = "androidxWindow" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+testng = { module = "org.testng:testng", version.ref = "testng" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

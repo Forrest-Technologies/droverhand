@@ -1,0 +1,66 @@
+{
+  "grantsApproval": false,
+  "issue": "https://github.com/Forrest-Technologies/droverhand/issues/1836",
+  "items": [
+    {
+      "id": "bolts-patents-v2",
+      "component": "com.parse.bolts:bolts-tasks:1.4.0",
+      "reason": "The 1.4.0 tag carries Facebook Additional Grant of Patent Rights Version 2, which is not on licenses/allowed.json."
+    },
+    {
+      "id": "hermes-boost-context",
+      "component": "hermes-android 260318099.0.5 libhermesvm.so",
+      "reason": "Boost 1.86.0 Context is exported as hoost_*; Boost Software License 1.0 is not on the allowlist."
+    },
+    {
+      "id": "hermes-llvh",
+      "component": "hermes-android 260318099.0.5 LLVH Support",
+      "reason": "Apache-2.0 WITH LLVM-exception is not the same SPDX identifier as Apache-2.0. Include the legacy NCSA, Unicode, regular expression and Solar Designer notices in the review."
+    },
+    {
+      "id": "hermes-dragonbox",
+      "component": "hermes-android 260318099.0.5 Dragonbox",
+      "reason": "Dual Apache-2.0 WITH LLVM-exception or Boost Software License 1.0; no recorded selection."
+    },
+    {
+      "id": "hermes-lucent-dtoa",
+      "component": "hermes-android 260318099.0.5 dtoa.c and g_fmt.c",
+      "reason": "Lucent permissive terms are not on licenses/allowed.json."
+    },
+    {
+      "id": "hermes-zip-unproven",
+      "component": "hermes-android 260318099.0.5 ZIP/miniz",
+      "reason": "Review the pinned Hermes binary evidence in experiments/hermes/evidence/RESULTS.md in place of a release link map. Only debug references to ZIP were found."
+    },
+    {
+      "id": "reactnative-boost-headers",
+      "component": "react-android 0.88.2 libreactnative.so",
+      "reason": "Boost 1.83.0 headers remain Boost Software License 1.0."
+    },
+    {
+      "id": "okhttp-public-suffix-mpl",
+      "component": "com.squareup.okhttp3:okhttp:4.9.2 publicsuffixes.gz",
+      "reason": "The bundled Public Suffix List is under the Mozilla Public License 2.0, which the repository policy excludes."
+    },
+    {
+      "id": "fresco-libjpeg-turbo-ijg",
+      "component": "Fresco 3.7.0 libnative-imagetranscoder.so",
+      "reason": "libjpeg-turbo 2.1.5.1 carries IJG terms that are not on the allowlist."
+    },
+    {
+      "id": "ndk-libcxx-llvm-exception",
+      "component": "libc++_shared.so",
+      "reason": "Android LLVM libc++ uses Apache-2.0 WITH LLVM-exception."
+    },
+    {
+      "id": "fast-float-boost-option",
+      "component": "fast_float 8.0.0 in React Native and 8.1.0 in Hermes",
+      "reason": "fast_float is Apache-2.0 or MIT or BSL-1.0; no recorded selection, and BSL-1.0 is not on the allowlist."
+    },
+    {
+      "id": "fresco-libjpeg-turbo-simd-zlib",
+      "component": "libjpeg-turbo 2.1.5.1 Arm NEON SIMD",
+      "reason": "Review Zlib terms for the ARM implementations in Fresco 3.7.0. Zlib is outside the current allowlist."
+    }
+  ]
+}

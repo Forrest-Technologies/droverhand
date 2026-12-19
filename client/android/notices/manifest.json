@@ -1,0 +1,224 @@
+{
+  "schema": 1,
+  "grantsApproval": false,
+  "applicationId": "ai.droverhand.client",
+  "evidence": "client/android/audit",
+  "texts": [
+    {
+      "file": "texts/androidx-LICENSE.txt",
+      "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
+      "source": "androidx.core:core:1.16.0 META-INF/androidx/core/core/LICENSE.txt",
+      "bytes": 10175
+    },
+    {
+      "file": "texts/apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "source": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "bytes": 11358
+    },
+    {
+      "file": "texts/mit-react-native.txt",
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93",
+      "source": "https://github.com/facebook/react-native/blob/v0.88.2/LICENSE",
+      "bytes": 1088
+    },
+    {
+      "file": "texts/mit-fresco.txt",
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93",
+      "source": "https://github.com/facebook/fresco/blob/v3.7.0/LICENSE",
+      "bytes": 1088
+    },
+    {
+      "file": "texts/mit-hermes.txt",
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/LICENSE",
+      "bytes": 1088
+    },
+    {
+      "file": "texts/mit-yoga.txt",
+      "sha256": "52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85",
+      "source": "Yoga headers in react-native 0.88.2; MIT text from facebook/yoga",
+      "bytes": 1086
+    },
+    {
+      "file": "texts/mit-infer-annotation.txt",
+      "sha256": "52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85",
+      "source": "https://github.com/facebook/infer/blob/infer-annotation-0.18.0/LICENSE",
+      "bytes": 1086
+    },
+    {
+      "file": "texts/mit-fmt.txt",
+      "sha256": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+      "source": "https://github.com/fmtlib/fmt/blob/12.1.0/LICENSE",
+      "bytes": 1431
+    },
+    {
+      "file": "texts/bolts-1.4.0-LICENSE.txt",
+      "sha256": "9e69750c616877af2dec86f961a53e39324c3655e25b1d6ceed06e9661ec072b",
+      "source": "https://github.com/BoltsFramework/Bolts-Android/blob/1.4.0/LICENSE",
+      "bytes": 1525
+    },
+    {
+      "file": "texts/bolts-1.4.0-PATENTS.txt",
+      "sha256": "3771c3a91bc856f48304c6ac6be2bc07fc6c4826c2f6cdf9a5acc63e7982dcbe",
+      "source": "https://github.com/BoltsFramework/Bolts-Android/blob/1.4.0/PATENTS",
+      "bytes": 1973
+    },
+    {
+      "file": "texts/boost-BSL-1.0.txt",
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+      "source": "https://www.boost.org/LICENSE_1_0.txt",
+      "bytes": 1338
+    },
+    {
+      "file": "texts/llvh-LICENSE.txt",
+      "sha256": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/external/llvh/LICENSE.txt",
+      "bytes": 15141
+    },
+    {
+      "file": "texts/dragonbox-NOTICE.txt",
+      "sha256": "e8e65ed24ea27ce2b6740f1c2f83c17486a823f662afa0a6a2ad52946418c9ff",
+      "source": "hermes-v260318099.0.5 external/dragonbox/dragonbox/dragonbox.h header",
+      "bytes": 682
+    },
+    {
+      "file": "texts/dtoa-NOTICE.txt",
+      "sha256": "d04360743ae3338bb08ab2106b51e24309e3ca4b1c6b1186139531ade351b7e3",
+      "source": "hermes-v260318099.0.5 external/dtoa/dtoa.c notice",
+      "bytes": 862
+    },
+    {
+      "file": "texts/gfmt-NOTICE.txt",
+      "sha256": "e2cc16ec0bf4b3529332893608c3e347d3defb958e9f30d14cd3d815519b524b",
+      "source": "hermes-v260318099.0.5 external/dtoa/g_fmt.c notice",
+      "bytes": 856
+    },
+    {
+      "file": "texts/zip-UNLICENSE.txt",
+      "sha256": "6a872e74952f8f332fc8eec087bf08ada61c4ef5cab5266de3a6dfb3e0ee309e",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/external/zip/UNLICENSE",
+      "bytes": 1257
+    },
+    {
+      "file": "texts/mpl-2.0.txt",
+      "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
+      "source": "https://www.mozilla.org/media/MPL/2.0/index.txt",
+      "bytes": 16726
+    },
+    {
+      "file": "texts/okhttp-publicsuffix-NOTICE.txt",
+      "sha256": "8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a",
+      "source": "okhttp-4.9.2.jar okhttp3/internal/publicsuffix/NOTICE",
+      "bytes": 218
+    },
+    {
+      "file": "texts/okhttp-LICENSE.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "source": "https://github.com/square/okhttp/blob/parent-4.9.2/LICENSE.txt",
+      "bytes": 11358
+    },
+    {
+      "file": "texts/okio-LICENSE.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "source": "https://github.com/square/okio/blob/parent-2.9.0/LICENSE.txt",
+      "bytes": 11358
+    },
+    {
+      "file": "texts/libjpeg-turbo-LICENSE.md",
+      "sha256": "60c756742db3ad1913304e8b13f0e86e22e51adb50cc0b3333c163f7e45ceec1",
+      "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/blob/2.1.5.1/LICENSE.md",
+      "bytes": 5213
+    },
+    {
+      "file": "texts/ijg-README",
+      "sha256": "4b7b9f8c03bb8d60270dfd12684e70ab21e4abfd27e73905cd1a7c4cae6f5cdb",
+      "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/blob/2.1.5.1/README.ijg",
+      "bytes": 12732
+    },
+    {
+      "file": "texts/folly-LICENSE.txt",
+      "sha256": "2206c00af7013581ae0d7c8c8a0089f02fab621913daac019b32336bd4d1e1db",
+      "source": "https://github.com/facebook/folly/blob/v2024.11.18.00/LICENSE",
+      "bytes": 11350
+    },
+    {
+      "file": "texts/glog-COPYING.txt",
+      "sha256": "0fc497129c5c69ff6f22da6933c7e4aaef082fde8437fd57680c2780100772a4",
+      "source": "https://github.com/google/glog/blob/v0.3.5/COPYING",
+      "bytes": 3215
+    },
+    {
+      "file": "texts/double-conversion-LICENSE.txt",
+      "sha256": "4af93c12062c58058378de2397dc1c92bbff9ddfb1d583a01c84127557ce97ca",
+      "source": "https://github.com/google/double-conversion/blob/v1.1.6/LICENSE",
+      "bytes": 1527
+    },
+    {
+      "file": "texts/fbjni-LICENSE.txt",
+      "sha256": "f62d190c08e2b300b45780f0b3cabcacc78d0e373f7a0de79d31f82b084d35ea",
+      "source": "https://github.com/facebookincubator/fbjni/blob/v0.7.0/LICENSE",
+      "bytes": 10773
+    },
+    {
+      "file": "texts/soloader-LICENSE.txt",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "source": "https://github.com/facebook/SoLoader/blob/v0.12.1/LICENSE",
+      "bytes": 11357
+    },
+    {
+      "file": "texts/fastfloat-LICENSE-MIT.txt",
+      "sha256": "e562f3f974ced7e69dd1db77b820b36bcf8f30377f1aa105723fba449c53c4e6",
+      "source": "fast_float 8.0.0 (React Native) and 8.1.0 (Hermes) LICENSE-MIT",
+      "bytes": 1079
+    },
+    {
+      "file": "texts/fastfloat-LICENSE-APACHE.txt",
+      "sha256": "097a889aa954d04e088b790b10a4014d6189561d0a6013935a73ce3d4ddaaf06",
+      "source": "fast_float 8.0.0 and 8.1.0 LICENSE-APACHE",
+      "bytes": 10767
+    },
+    {
+      "file": "texts/fastfloat-LICENSE-BOOST.txt",
+      "sha256": "8d8291caf1cee26d23acf3eb67c9f9a2d58f1c681b16a4fbe8cbfb9e3c0b5a9b",
+      "source": "fast_float 8.0.0 and 8.1.0 LICENSE-BOOST",
+      "bytes": 1337
+    },
+    {
+      "file": "texts/ndk-libcxx.txt",
+      "sha256": "84cf80ffc3e22a785267726dcc8acdaa8d59e2706ef842969ca0ff571477b731",
+      "source": "Android NDK 27.1.12297006 NOTICE.toolchain lines 2425-3047",
+      "bytes": 33337
+    },
+    {
+      "file": "texts/dragonbox-LLVM.txt",
+      "sha256": "9e45e856bedccee9f67254082ca11851d954de2fed7448c4bed19ad9aab99a91",
+      "source": "https://github.com/jk-jeon/dragonbox/blob/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44/LICENSE-Apache2-LLVM",
+      "bytes": 12262
+    },
+    {
+      "file": "texts/llvh-unicode.txt",
+      "sha256": "ccaff25f6d669360508b45746123c453da9046ff1e15ae7e5652b6b89faa90f4",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/external/llvh/lib/Support/ConvertUTF.cpp",
+      "bytes": 1184
+    },
+    {
+      "file": "texts/llvh-regex.txt",
+      "sha256": "44988ade80a58015fbc236273afe55e6b67335b60cea16221f039611bc415889",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/external/llvh/lib/Support/regcomp.c",
+      "bytes": 1859
+    },
+    {
+      "file": "texts/llvh-md5.txt",
+      "sha256": "59a0d2fd71bea59e37b3284f962d2a5a7a0cb63290df174801a18212695b2130",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/external/llvh/lib/Support/MD5.cpp",
+      "bytes": 1686
+    },
+    {
+      "file": "texts/jpeg-neon.txt",
+      "sha256": "3a3f1c938c919ef38a07b84db1ca903e84d214f51688f0d48f4357600cf0eb2a",
+      "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/blob/2.1.5.1/simd/arm/jccolor-neon.c",
+      "bytes": 1048
+    }
+  ]
+}

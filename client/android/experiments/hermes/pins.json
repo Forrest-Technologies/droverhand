@@ -1,0 +1,81 @@
+{
+  "evidenceDate": "2026-12-18",
+  "purpose": "Isolated Android Hermes ZIP/miniz and Boost.Context inspection for #1836. Not an approval, rebuild, or policy change.",
+  "hermesAndroid": {
+    "coordinate": "com.facebook.hermes:hermes-android:260318099.0.5",
+    "tag": "hermes-v260318099.0.5",
+    "tagCommit": "9a115f15785851f4ff2747ebb090ddd066fc8ad2",
+    "releaseAar": {
+      "file": "hermes-android-260318099.0.5-release.aar",
+      "sha256": "1c171d2ace4057127a91ee543c3fd17206fce5053c2ea85aa9376473f1e200eb",
+      "mavenUrl": "https://repo1.maven.org/maven2/com/facebook/hermes/hermes-android/260318099.0.5/hermes-android-260318099.0.5-release.aar"
+    },
+    "debugAar": {
+      "file": "hermes-android-260318099.0.5-debug.aar",
+      "sha256": "4dcdb4a0c518e4866ac40afc7c067d5efa3727782e6ca3da8284ff70466bd02c",
+      "mavenUrl": "https://repo1.maven.org/maven2/com/facebook/hermes/hermes-android/260318099.0.5/hermes-android-260318099.0.5-debug.aar"
+    }
+  },
+  "releaseNative": {
+    "arm64-v8a": {
+      "strippedSha256": "692e6644a32faead01e1a06b8b95d49b1c77c0b7e687e8cf09c26f46ff8bf55d",
+      "unstrippedSha256": "920dc4e880be7f896425550f0e3b0e5ea8dd5417455eb81c852c0b0ebf2d925e",
+      "buildId": "9656335ff0a3364f53a068ef9b52be3d68924068"
+    },
+    "armeabi-v7a": {
+      "strippedSha256": "1ef05e2badecc3a6bf9aeba0febe201a5f916a7d8a6b1cd0ac20bdc2cb4be50b",
+      "unstrippedSha256": "c758ba1cb9021e98e9fa960a9d5a8f3a91647617eec31c6032a09d75771629c9",
+      "buildId": "c6ab1ea0b5173eee84473003e3b1f65334b1744e"
+    },
+    "x86": {
+      "strippedSha256": "ecc613baa55e9d954eefc63aa9a4cb2579daa4fb1fbd2eea5dda416e9fe723d6",
+      "unstrippedSha256": "9b321dff09ccfbd6ea73f6305a6f368eb6675ea101907f10759521da769f308e",
+      "buildId": "8b05b5375c81c3bf7cb03edc449752bd70c75d4d"
+    },
+    "x86_64": {
+      "strippedSha256": "aaff59d9a36ed9aeb933186c24ae1bfd0db65cdf7a63c26c53709485662b643f",
+      "unstrippedSha256": "4f3202c49833a615d49b873ab98fcb922cfb9762ba9918e9cca70c84252d5e94",
+      "buildId": "dfce53c7b4868a1e94920e7b2e494edb8ff6dc4a"
+    }
+  },
+  "debugNative": {
+    "arm64-v8a": {
+      "strippedSha256": "3746fede16adc7b214d95a378563ac76dc60912bc20e47aaf311925b0a185cb4",
+      "unstrippedSha256": "49fa34a69bc8f777cf94eccf818d98e61901c9b92d8fc18527d2bcac17a9d3d4",
+      "buildId": "06e775392b75e8ff8b738854d22a2a388f805a17"
+    },
+    "armeabi-v7a": {
+      "strippedSha256": "bb9723d9eaeea09ea8fb20ff6c8516b0688b9c6e2e752075c7fd15bbcf8241f3",
+      "unstrippedSha256": "bd845ab3bcc8ab829c67b0467b6ecaf955b52c703b2ed33a7751e8342775d2d4",
+      "buildId": "9f6d51229ea21cb07708dc5970f72807186defbb"
+    },
+    "x86": {
+      "strippedSha256": "70e210fdb8f33be0935f74b248e8e1b772938f2aa4b44e424b0ae396ffe4992b",
+      "unstrippedSha256": "0e10e49d34b58ac957b20a98e42f66aaa32453a15c379d3092c2fa42fdb777c9",
+      "buildId": "8f4642276ed36cf821298466de96053d8dd2f01e"
+    },
+    "x86_64": {
+      "strippedSha256": "a7491769ad95caabb0e1a932dcdebf72a7d2c1ed4e610e648868778a71e57753",
+      "unstrippedSha256": "a6486220261e349f57bdcc71f542ddc1de01e0e564fc0dec7382ab40921b923c",
+      "buildId": "c3a622e07ed3346e70cc85e992b6a9edd1cc4078"
+    }
+  },
+  "upstreamSourceSha256": {
+    "CMakeLists.txt": "ae124a8b50f14fece21cccc059b82cfb5d493248bf3e817c2f1321a7b0f20beb",
+    "android/build.gradle.kts": "ae2271b80332a262465cfcb2e77dcea6fc5f5216cb6646281186cfdd191ea986",
+    "external/CMakeLists.txt": "73f6924991aa58e4f25085a726cceec5be3ab4ed11d630cb3735af39670a585e",
+    "external/zip/CMakeLists.txt": "764e7ba8abd6fb353c6cf81874c8cdbe43413825edc1f2bbf67ffb98870bebd1",
+    "external/zip/UNLICENSE": "6a872e74952f8f332fc8eec087bf08ada61c4ef5cab5266de3a6dfb3e0ee309e",
+    "external/zip/src/zip.c": "99bfbfa36c0c8444faaca6eaa2fb29bc858c2a981d3b85ef4e8bb25f2afec814",
+    "external/zip/src/zip.h": "9887cf2404f1c3eba505097d5df510a96ee1240d1eb9de9fcc2e4bd5a9bebdf6",
+    "external/zip/src/miniz.h": "ac4fe37e3821b22b1c6af99f122dfd9c6ba9a38eccb532c57bab8d61b84d9f59",
+    "lib/CMakeLists.txt": "1df4026b0d4bb374bae58e67e2d52cacd6a4dd7e71c1fd1340e93e76c3359e5b",
+    "lib/CompilerDriver/CMakeLists.txt": "011dc073d425260646df8f434939c48f0930c49e9c40076f673e0baeef196f5d",
+    "lib/CompilerDriver/CompilerDriver.cpp": "1a410940fd78a68754c59156d82b2d5b90ce86b3e6d4b52dadacfbd8c9e2cfe7",
+    "lib/Support/CMakeLists.txt": "52c5f68bb0b392eb0a127962096c1e9b3556301972d1201b606f175f2a776304",
+    "lib/Support/StackExecutor.cpp": "6d369dc444202c66f6215b389291bfdfd3b6ea2578d8ccc6fdc79eb37affbb54",
+    "external/boost/CMakeLists.txt": "2b39b90197c5fe326d9da41ffb6542fc95928e088dde20ee1ca12ad3b2907b2b",
+    "external/boost/README.md": "6cfefefc5c16dff9a3647f5d83825100f77aeacba1f1e51e629da488501f2995",
+    "utils/build-apple-framework.sh": "75a4b5abbe20e74c91b0e0fca3b4084ddd0e811817a05271d04f24529aaa6295"
+  }
+}

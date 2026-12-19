@@ -257,11 +257,13 @@ public sealed class DeploymentPolicyTests
     }
 
     [Fact]
-    public void Only_written_patterns_may_be_loosened_by_a_self_hosted_operator()
+    public void Only_written_patterns_and_expo_push_may_be_loosened_by_a_self_hosted_operator()
     {
         DeploymentPolicy.Rules.Where(rule => rule.SelfHostedMayLoosen)
             .Select(rule => rule.Name)
-            .Should().Equal(nameof(DeploymentPolicy.AllowWrittenRulePatterns));
+            .Should().BeEquivalentTo(
+                nameof(DeploymentPolicy.AllowWrittenRulePatterns),
+                nameof(DeploymentPolicy.AllowExpoPush));
     }
 
     [Fact]

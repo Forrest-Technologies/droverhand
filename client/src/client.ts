@@ -1,0 +1,136 @@
+export type Space = { id: string; name: string; role: string }
+export type Person = { sessionOnly: boolean; account: string; displayName: string; spaces: Space[] }
+export type Bot = {
+    id: string
+    name: string
+    handle: string
+    status: string
+    model: string
+    purpose?: string
+    emoji?: string
+    parentBotId?: string
+    fileId?: string
+    sheetFileId?: string
+    sheet?: import('./poses').Sheet
+    liveFace?: boolean
+}
+export type Thread = {
+    id: string
+    contextFromPosition?: number | null
+    title?: string
+    botId: string
+    isMain: boolean
+    isShared: boolean
+    activeRunId?: string
+    projectId?: string
+    attention?: { waitingForYou: boolean; hasNew: boolean; failed: boolean }
+    lastActivityAt: string
+}
+export type Reaction = { key: string; count: number; mine: boolean }
+export type StoredFile = {
+    id: string
+    name: string
+    size: number
+    contentType: string
+    kind: string
+    width?: number
+    height?: number
+    caption?: string
+}
+export type Message = {
+    id: string
+    timeLabel: string
+    fullTime: string
+    blocks?: import('./Reply').ReplyBlock[]
+    reactions?: Reaction[]
+    role: string
+    createdAt: string
+    links?: import('./ReplyLinks').ReplyLink[]
+    excerpt?: string
+    quote?: { id: string; author?: string; text?: string }
+    runId?: string
+    text: string
+    files: StoredFile[]
+    pending: boolean
+    steers: boolean
+    owned: boolean
+    versions?: string[]
+    steerableRunId?: string
+    withheld?: boolean
+    scheduled: boolean
+    model?: string
+    tools: string[]
+    edited: boolean
+}
+export type History = {
+    summary: Thread
+    pageSize: number
+    next?: string
+    hasEarlier: boolean
+    messages: Message[]
+}
+export type Project = {
+    id: string
+    botIds?: string[]
+    name: string
+    description: string
+    instructions: string
+}
+export type Connection = {
+    id: string
+    name: string
+    kind: string
+    status: string
+    defaultModel?: string
+    lastCheckedAt?: string
+    hasKey: boolean
+}
+export type Activity = {
+    status: string
+    reconnecting: boolean
+    message?: string
+    text: string
+    tools: {
+        state: string
+        toolName: string
+        title: string
+        arguments?: string
+        toolCallId: string
+        effect: string
+    }[]
+}
+export type Signal = {
+    kind: string
+    sent?: number
+    total?: number
+    threadId?: string
+    messageId?: string
+}
+let subscription = 0
+export function nextSubscription() {
+    return ++subscription
+}
+export type Params = Record<string, unknown>
+export type Request = <T>(
+    action: string,
+    args?: Params,
+    onEvent?: (a: Activity | Signal) => void,
+) => Promise<T>
+export type Scope = { account: string; space: string }
+
+let transport: Request | undefined
+
+// One transport per host. Session and space changes belong inside that transport.
+export function configureTransport(request: Request) {
+    if (transport) throw new Error('Transport already configured')
+    transport = request
+}
+
+export const call: Request = <T>(action: string, args?: Params, onEvent?: (event: Activity | Signal) => void) => {
+    if (!transport) return Promise.reject(new Error('Missing client transport'))
+    return transport<T>(action, args, onEvent)
+}
+export const label = (t: Thread) => (t.isMain ? 'Main chat' : t.title || 'Side chat')
+export function failure(ex: unknown) {
+    return ex instanceof Error ? ex.message : 'Couldn’t connect. Try again.'
+}

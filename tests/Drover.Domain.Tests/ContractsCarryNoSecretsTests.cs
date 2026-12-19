@@ -14,7 +14,7 @@ public sealed class ContractsCarryNoSecretsTests
 
     private static readonly string[] allowedWords = ["hasvalue", "requirescode", "usercode"];
 
-    private static readonly string[] inboundCredentialForms = ["SignInRequest", "SetupRequest", "RegisterRequest", "CreateModelConnectionRequest", "UpdateModelKeyRequest", "CreateToolConnectionRequest", "ConnectExtensionRequest", "ReplaceToolHeaderRequest", "ChangePasswordRequest", "ResetPasswordRequest", "PushDeviceRequest", "MovePushDeviceRequest", "FinishToolSignInRequest", "CreateSandboxSecretRequest", "RotateSandboxSecretRequest", "SetDecisionModelRequest", "ReplaceDecisionKeyRequest", "SetPhoneConnectionRequest", "ReplacePhoneKeyRequest", "CheckGitTokenRequest", "SecretInputRequest", "SetSimliKeyRequest", "SetTalkingAvatarKeyRequest", "RoutineCallAuthRequest", "PairConnectorRequest"];
+    private static readonly string[] inboundCredentialForms = ["SignInRequest", "SetupRequest", "RegisterRequest", "CreateModelConnectionRequest", "UpdateModelKeyRequest", "CreateToolConnectionRequest", "ConnectExtensionRequest", "ReplaceToolHeaderRequest", "ChangePasswordRequest", "ResetPasswordRequest", "PushDeviceRequest", "MovePushDeviceRequest", "ExpoPushDeviceRequest", "FinishToolSignInRequest", "CreateSandboxSecretRequest", "RotateSandboxSecretRequest", "SetDecisionModelRequest", "ReplaceDecisionKeyRequest", "SetPhoneConnectionRequest", "ReplacePhoneKeyRequest", "CheckGitTokenRequest", "SecretInputRequest", "SetSimliKeyRequest", "SetTalkingAvatarKeyRequest", "RoutineCallAuthRequest", "PairConnectorRequest"];
 
     // A card's figure, row and answer values are the words shown on the card, not credentials. Their names are fixed
     // by the card contract; #880 refuses a field label that names a credential, and an answer is the person's message.
@@ -87,6 +87,8 @@ public sealed class ContractsCarryNoSecretsTests
                 "https://push.example.test/a-previous-device",
                 new("https://push.example.test/a-device", "a-device-key", "a-device-secret"))
             .ToString().Should().NotContain("a-device").And.NotContain("a-previous-device");
+        new Drover.Contracts.Push.ExpoPushDeviceRequest("ExponentPushToken[a-device-token]", Guid.CreateVersion7())
+            .ToString().Should().NotContain("a-device-token");
         new Drover.Contracts.Extensions.ConnectExtensionRequest(false, "a-header-value") { Settings = new Dictionary<string, string> { ["token"] = "a-setting-value" } }
             .ToString().Should().NotContain("a-header-value").And.NotContain("a-setting-value");
         new Drover.Contracts.Tools.FinishToolSignInRequest("a-ticket-value").ToString().Should().NotContain("a-ticket-value");

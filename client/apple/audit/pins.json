@@ -1,0 +1,78 @@
+{
+  "evidenceDate": "2026-12-19",
+  "purpose": "Apple Hermes ZIP/miniz and SocketRocket notice inspection for #1836. Not an approval, rebuild, or policy change.",
+  "issue": "https://github.com/Forrest-Technologies/droverhand/issues/1836",
+  "applicationId": "ai.droverhand.client",
+  "reactNative": {
+    "version": "0.88.2",
+    "tag": "v0.88.2",
+    "tagObject": "26c7c1223c377d3362d93524ba763e9672f2b1f1",
+    "commit": "6a619b0c87067440f6641c1a81b555b157263610",
+    "helpersRbSha256": "963bfd52ed990f2608c1b20c667527e9df2bcfc67075eef5248016bb182eecbd",
+    "hermesV1VersionSha256": "463236e697985ff0c8bbea7b072c34bb9b77098dad54796ef78179cf7f4b6bf8",
+    "hermesTag": "hermes-v260318099.0.5"
+  },
+  "archives": {
+    "core.tar.gz": "3f12b81f0a93042351c04ca157625da2eb74de0ddf366930f6184e0105ee0b64",
+    "dependencies.tar.gz": "6de86a937f8cc4d5e88bce23b1237541cdaa898f39e0613850d62e5f214467a7",
+    "hermes.tar.gz": "4e137490ffdf5b145bd629c5cabdfe9aee54573308d7c357bc3300ac78d64507"
+  },
+  "hermes": {
+    "tag": "hermes-v260318099.0.5",
+    "tagCommit": "9a115f15785851f4ff2747ebb090ddd066fc8ad2",
+    "sourceTarballSha256": "3b40de638bb564005618d2fdadb8c0772358fc132fbf506060275fb3cb8891e3",
+    "licenseSha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93",
+    "localIosArm64": {
+      "sha256": "cfeb2bb9b95c1cc365cf09dd618244d32e54908e398029f9b2e8f94c12636ccb",
+      "bytes": 4931120,
+      "uuid": "89D278D8-EC0D-3C78-A1F5-5884A6DD2A62"
+    },
+    "localIosArm64Simulator": {
+      "sha256": "1b2ee3f860abde01346c1688e0d4d42992b93f9096bbe17dc6abc789887d99a9",
+      "bytes": 4954680
+    },
+    "stockIosArm64": {
+      "sha256": "5c91a78e33e5303f195c6879599cd1999bdf17092e8cef7d7f7eab4ebfe20bdd",
+      "bytes": 6360048,
+      "uuid": "4FFF22FD-64C1-3133-AF6A-FB74C1DFFF6F"
+    },
+    "hermescSha256": "692d632cd4093b5225ed9194de0c223a9129b1f852515a0d86907e834c57950e",
+    "rebuildIphoneosArchiveSha256": "072e68d3499b16bfd176abcd7a143d9c7beb183fe756b2bf382820e29e84a185",
+    "rebuildIphoneosZipObjectSha256": "48cac6476d248d1b636db7f6e90cce2372ddb94614095855a7940b18f28e241f",
+    "rebuildIphonesimulatorArchiveSha256": "d363478d438498d9ab086225b314de4cfc195d12c75af1ff7e4a6da88fa99ba4"
+  },
+  "upstreamSourceSha256": {
+    "CMakeLists.txt": "ae124a8b50f14fece21cccc059b82cfb5d493248bf3e817c2f1321a7b0f20beb",
+    "external/CMakeLists.txt": "73f6924991aa58e4f25085a726cceec5be3ab4ed11d630cb3735af39670a585e",
+    "external/zip/CMakeLists.txt": "764e7ba8abd6fb353c6cf81874c8cdbe43413825edc1f2bbf67ffb98870bebd1",
+    "external/zip/UNLICENSE": "6a872e74952f8f332fc8eec087bf08ada61c4ef5cab5266de3a6dfb3e0ee309e",
+    "external/zip/src/zip.c": "99bfbfa36c0c8444faaca6eaa2fb29bc858c2a981d3b85ef4e8bb25f2afec814",
+    "external/zip/src/zip.h": "9887cf2404f1c3eba505097d5df510a96ee1240d1eb9de9fcc2e4bd5a9bebdf6",
+    "external/zip/src/miniz.h": "ac4fe37e3821b22b1c6af99f122dfd9c6ba9a38eccb532c57bab8d61b84d9f59",
+    "lib/CMakeLists.txt": "1df4026b0d4bb374bae58e67e2d52cacd6a4dd7e71c1fd1340e93e76c3359e5b",
+    "lib/CompilerDriver/CMakeLists.txt": "011dc073d425260646df8f434939c48f0930c49e9c40076f673e0baeef196f5d",
+    "lib/CompilerDriver/CompilerDriver.cpp": "1a410940fd78a68754c59156d82b2d5b90ce86b3e6d4b52dadacfbd8c9e2cfe7",
+    "utils/build-apple-framework.sh": "75a4b5abbe20e74c91b0e0fca3b4084ddd0e811817a05271d04f24529aaa6295"
+  },
+  "socketRocket": {
+    "version": "0.7.1",
+    "tag": "0.7.1",
+    "tagCommit": "21ac000390781823dd4bd87fdc419976e05dd7a6",
+    "podspecSha256": "da86830c964ce8b8227c0d200609e67cec31906928a40fe1113db16e23b6208f",
+    "licenseSha256": "41c74b84758ab303b091b0afbf958de909559556c8f1591dc4d687ea184356ab",
+    "patentsSha256": "f610c8f07e895f2ba3063e3e1e0a81c37a636f729a55a414a81d0eafa362995e",
+    "headers": {
+      "NSRunLoop+SRWebSocket.h": "c046fcbcded60e023b76762c40ac318beb08ffeef3a8044224d5b31c5dea54a1",
+      "NSURLRequest+SRWebSocket.h": "1977910368a8ef8d17e6d46e36b475886b2440787337f1f7a5fe17bcd211bb5e",
+      "SRSecurityPolicy.h": "9f843dc17a09c6756ab7ea6d84ea2d2d1b5d42c5fe1875bd40a99ef8f66021ff",
+      "SRWebSocket.h": "92fdd9c14c1c9a64fc77f8b342c53ec9ac0cb9ff6a423666e1f136b7665b50b0",
+      "SocketRocket.h": "7b2cdbb05bb5f54b8febd7f84987e44c561949f1d1365f343c80796fe3d00086"
+    },
+    "iosArm64DependenciesSha256": "22714e51389ca88f44cc38ea1466e21dcb2a9f9b32123468bcd9ba615ca19c78",
+    "iosArm64DependenciesUuid": "76EBC8B2-984D-359D-B460-618AC9BC41C0",
+    "bundleInfoPlistSha256": "06f1c8179917bbcbca074638eaefbf808f756983381d91b802768d5409f04a15",
+    "bundlePrivacyInfoSha256": "97e32f473284df703a5fc921076956ef84a765ca9e7ba2e7ba61350652d12727"
+  },
+  "pendingReviewsSha256": "c6404e66205090bdbf0a2f82c3f152ed6ce8d3a22b43396cc6fa0322193215ff",
+  "zipUnlicenseSha256": "6a872e74952f8f332fc8eec087bf08ada61c4ef5cab5266de3a6dfb3e0ee309e"
+}

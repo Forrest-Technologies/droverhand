@@ -1,0 +1,146 @@
+{
+  "id": "avatar-lifecycle",
+  "summary": "A live face is requested on the call URL, acknowledged picture by picture, held to the voice for at most one second, and restored after a stall. The provider session is opened by the server, not by a picture frame.",
+  "cases": [
+    {
+      "name": "narrow video is a query, and each picture is acknowledged",
+      "session": { "askVideo": true, "offersVideo": true, "narrow": true },
+      "steps": [
+        {
+          "probe": { "status": 426 },
+          "expect": {
+            "upgrade": {
+              "query": "avatar=1&video=narrow&vf=bin&va=1",
+              "avatar": true,
+              "narrow": true,
+              "binaryVideo": true,
+              "avatarAcks": true
+            }
+          }
+        },
+        { "accept": true },
+        {
+          "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9", "answer": 1 },
+          "expect": {
+            "phase": "connecting",
+            "face": "live",
+            "framesTaken": 1,
+            "audio": { "microphone": "closed" },
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"avatar_ack\",\"frames\":1}" }]
+          }
+        },
+        {
+          "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9", "answer": 1, "audioMs": 20 },
+          "expect": {
+            "framesTaken": 2,
+            "face": "live",
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"avatar_ack\",\"frames\":2}" }]
+          }
+        }
+      ]
+    },
+    {
+      "name": "the first sound of an answer waits at most one second for the face",
+      "session": { "askVideo": true, "offersVideo": true },
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9" }, "expect": { "face": "live" } },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "audio", "pcmHex": "01000200" },
+          "expect": { "phase": "speaking", "audio": { "heldBytes": 4, "queuedBytes": 0 } }
+        },
+        { "advance": 999, "expect": { "audio": { "heldBytes": 4, "queuedBytes": 0 }, "face": "live" } },
+        { "advance": 1, "expect": { "audio": { "heldBytes": 0, "queuedBytes": 4 }, "face": "live" } }
+      ]
+    },
+    {
+      "name": "a timed picture releases held voice",
+      "session": { "askVideo": true, "offersVideo": true },
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9" } },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        { "receive": { "kind": "audio", "pcmHex": "0100" }, "expect": { "audio": { "heldBytes": 2 } } },
+        {
+          "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9", "answer": 2, "audioMs": 40 },
+          "expect": { "audio": { "heldBytes": 0, "queuedBytes": 2 }, "face": "live" }
+        }
+      ]
+    },
+    {
+      "name": "four seconds without a picture returns to the still face",
+      "session": { "askVideo": true, "offersVideo": true },
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9" }, "expect": { "face": "live" } },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        { "advance": 3999, "expect": { "face": "live", "videoRequested": true, "phase": "listening" } },
+        {
+          "advance": 1,
+          "expect": {
+            "face": "stalled",
+            "videoRequested": true,
+            "note": "The live avatar is unavailable. You can keep talking.",
+            "phase": "listening",
+            "endReason": null,
+            "audio": { "microphone": "open", "playback": "open" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the next picture restores a stalled face",
+      "session": { "askVideo": true, "offersVideo": true },
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9" } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "avatar_stalled" } },
+          "expect": { "face": "stalled", "videoRequested": true }
+        },
+        {
+          "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9", "audioMs": 0 },
+          "expect": { "face": "live", "note": null, "videoRequested": true }
+        }
+      ]
+    },
+    {
+      "name": "a json picture is still a picture",
+      "session": { "askVideo": true, "offersVideo": true },
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        {
+          "receive": { "kind": "text", "frame": { "type": "avatar_frame", "jpeg": "/9j/2Q==", "avatarAnswer": 3, "avatarAudioMs": 80 } },
+          "expect": {
+            "face": "live",
+            "framesTaken": 1,
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"avatar_ack\",\"frames\":1}" }]
+          }
+        }
+      ]
+    },
+    {
+      "name": "video can be asked for after a voice call has started",
+      "session": { "askVideo": false, "offersVideo": true },
+      "steps": [
+        { "probe": { "status": 426 }, "expect": { "upgrade": { "avatar": false }, "videoRequested": false } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "video": true,
+          "expect": {
+            "videoRequested": true,
+            "face": "still",
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"video_on\"}" }]
+          }
+        }
+      ]
+    }
+  ]
+}

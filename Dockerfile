@@ -16,20 +16,16 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
-# The browser client, when the repository holds it (client/, the shared React Native app). Its package.json names
-# the build as a "build:browser" script that writes client/dist/browser. Without client/ or that script nothing is
-# built, and the server answers 404 at / (drover/web.py). A failing build fails the image.
+# The browser client (client/, the shared React Native app). Its package.json names the build as a "browser"
+# script that writes client/dist/browser, and checks scratch dependencies against licenses/allowed.json.
 FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS web
 WORKDIR /src
-# The pattern matches nothing when client/ is absent; pyproject.toml is always there, so the copy still succeeds.
-COPY backend/pyproject.toml clien[t] client/
+COPY licenses/allowed.json licenses/allowed.json
+COPY client client
 RUN install -d /web \
-    && if [ -f client/package.json ] \
-        && node -e 'process.exit(require("./client/package.json").scripts?.["build:browser"] ? 0 : 1)'; then \
-        npm ci --prefix client --ignore-scripts --no-audit --no-fund \
-        && npm run --prefix client build:browser \
-        && cp -R client/dist/browser/. /web/; \
-    fi
+    && npm ci --prefix client --ignore-scripts --no-audit --no-fund \
+    && npm run --prefix client browser \
+    && cp -R client/dist/browser/. /web/
 
 FROM python AS dependencies
 COPY --from=uv /uv /usr/local/bin/uv

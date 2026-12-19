@@ -25,6 +25,7 @@ All live in `Drover.Domain`. Each has a conformance suite in `Drover.Adapters.Co
 | `ISpeechToText`, `ITextToSpeech`, `IRealtimeVoice` | Write down a recording, read text aloud, and hold a live call with a speech-to-speech model ([15-model-providers.md](15-model-providers.md#voice)) | `Drover.Adapters.OpenAICompatible`, for any endpoint that speaks the compatible audio and realtime protocols, with `HttpClient` and `ClientWebSocket` and no added package; the same adapter on its own client serves the server's own speech service | Venice's speech endpoints |
 | `IGitHost` | Sign a person in at a git host to find the accounts they may connect, list an account's repositories, and issue a short-lived credential narrowed to one bot's repositories and access ([20-git-hosts.md](20-git-hosts.md)) | `Drover.Adapters.GitHub`: the operator's GitHub App, through GitHub's device flow and REST API | A host with a device flow and narrowed, expiring tokens, such as GitLab or Forgejo, as a second adapter |
 | `IPushChannel` | Deliver a wake-up to one subscription | Web Push, which also serves UnifiedPush | Apple relay, Google |
+| `IExpoPushChannel` | Deliver a generic Expo wake-up to one token | `Drover.Adapters.ExpoPush` over Expo's HTTP API, no vendor package | |
 | `IFileStore` | Store and fetch blobs by key | Local volume | S3-compatible through `AWSSDK.S3` |
 | `IEmailSender` | Send account email | SMTP through MailKit (Phase 2) | |
 | `ISecretVault` | Protect and reveal secrets by id | ASP.NET Core Data Protection with rows in PostgreSQL | An external key manager for the hosted service |
@@ -153,6 +154,32 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 | `Microsoft.CodeAnalysis.CSharp.Analyzer.Testing`, `.CSharp.CodeFix.Testing` | MIT | Microsoft (Roslyn SDK) | Run analyzers and code fixes over source samples in `Drover.Analyzers.Tests`. The xUnit verifier packages are v2 only, so the tests use the default verifier. Samples compile against the running runtime, so nothing is downloaded. They pull in `Microsoft.VisualStudio.Validation`, MIT by URL only, mapped in `licenses/url-mappings.json` |
 | `System.Security.Cryptography.Pkcs` | MIT | Microsoft | Not used directly. Pinned to 11.0.0 because the Roslyn testing packages ask for 9.0.6, which has known vulnerabilities |
 | `Microsoft.Bcl.Cryptography` | MIT | Microsoft | Not used directly. Pinned to 11.0.1 because `Microsoft.IdentityModel.Tokens` asks for 10.0.2, which has known vulnerabilities |
+
+## React migration inputs
+
+[Client lockfile](../../client/package-lock.json) inputs for isolated development under [ADR 0053](../adr/0053-shared-react-client.md). These packages do not enter a shipping target. The bundle check examines reachable JavaScript package metadata only. Tooling and native libraries still require separate review before adoption.
+
+| Input | License | Maintainer | Use |
+| --- | --- | --- | --- |
+| React 19.3.0 and React Native 0.88.2 | MIT | React and React Native contributors | Direct shared views and host registration |
+| Metro 0.87.4, @react-native/metro-config and @react-native/babel-preset 0.88.2 | MIT | Metro and React Native contributors | Direct development bundler, resolver and transforms |
+| graceful-fs 4.2.11 | ISC | Isaac Z. Schlueter and contributors | Transitive through jest-util in Metro. Pin the ISC version because 4.2.12 changed to BlueOak-1.0.0. |
+| TypeScript 5.9.3 and @types/react 19.3.4 | Apache-2.0 and MIT respectively | Microsoft and DefinitelyTyped contributors | Direct static checks and React declarations |
+| Scratch `react-native-web` 0.21.2 and `react-dom` 19.3.0 for the opt-in browser build | MIT | React Native for Web and React contributors | Isolated Metro web bundle only. Pinned in `client/browser/scratch/package-lock.json`. Not added to `client/package.json` and not a shipping dependency |
+
+## Android host for the shared React client
+
+Direct Maven dependencies of `client/android`. Versions are pinned in `client/android/gradle/libs.versions.toml`. `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved POM licenses, including parents, against `licenses/allowed.json`. Release and debug builds package `THIRD-PARTY-NOTICES.txt` from the audit inventory and vendored upstream texts. A release build writes a CycloneDX SBOM for that version. Distribution preflight fails closed while any `#1836` review is still pending. None of that packaging grants a license approval.
+
+| Dependency | License | Maintainer and standing | Use | Wrapped? |
+| --- | --- | --- | --- | --- |
+| `com.squareup.okhttp3:okhttp` 4.9.2, with Okio 2.9.0 | Apache-2.0 | Square; this is the version `react-android` 0.88.2 already resolves | Streaming HTTP for the opt-in live Android entry: readable response body, cancellation, no cookie jar, redirects left to the caller | Direct. The platform's `HttpURLConnection` collapses duplicate `Set-Cookie` headers. OkHttp is already on this classpath through React Native. |
+
+## Apple host for the shared React client
+
+The opt-in host in `client/apple` links the same React Native 0.88.2 and Hermes 260318099.0.5 Apple frameworks already reviewed for the isolated pilot. Archive hashes are in `client/apple/frameworks.sha256`. Those binaries stay outside the repository. Native notices and the remaining Boost, LLVM, and Hermes terms stay under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). The development host and the unsigned `ai.droverhand.client` staging candidate package notices for inspection. Neither grants a release exception. Distribution preflight fails closed while any Apple `#1836` review or signing gate remains.
+
+Apple push registration in `client/apple/Push` uses the system `UserNotifications` framework and the documented Expo push-token endpoint. It adds no npm or CocoaPods package. `expo-notifications` is not used: that package needs the Expo modules runtime and CocoaPods, which this custom host does not have.
 
 ## Considered and rejected
 

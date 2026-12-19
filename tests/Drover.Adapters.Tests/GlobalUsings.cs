@@ -44,6 +44,7 @@ global using Drover.Adapters.Conformance.Web;
 global using Drover.Adapters.DataProtection;
 global using Drover.Adapters.Docker;
 global using Drover.Adapters.E2B;
+global using Drover.Adapters.ExpoPush;
 global using Drover.Adapters.Gemini;
 global using Drover.Adapters.GitHub;
 global using Drover.Adapters.Honcho;

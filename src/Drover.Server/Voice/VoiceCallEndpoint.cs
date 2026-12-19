@@ -13,6 +13,9 @@ public static class VoiceCallEndpoint
 
     public static IEndpointRouteBuilder MapVoiceCallEndpoint(this RouteGroupBuilder space)
     {
+        space.MapGet("/threads/{threadId:guid}/call/capabilities", GetCallCapabilities)
+            .WithName("GetCallCapabilities")
+            .WithSummary("Whether a live call in this conversation can show a face. The answer is one boolean and names no provider, face, or key.");
         space.MapGet("/threads/{threadId:guid}/call", Call)
             .WithName("CallBot")
             .WithSummary("A live spoken conversation with the thread's bot, as a WebSocket. Binary frames are audio; text frames are JSON.");
@@ -43,6 +46,17 @@ public static class VoiceCallEndpoint
     #endregion
 
     #region Endpoints
+
+    private static async Task<Results<Ok<CallCapabilitiesResponse>, NotFound>> GetCallCapabilities(
+        Guid threadId,
+        HttpContext context,
+        VoiceService voice)
+    {
+        var access = context.GetSpaceAccess();
+        return await voice.GetCallCapabilities(access.SpaceId, access.UserId, threadId, context.RequestAborted) is { } capabilities
+            ? TypedResults.Ok(capabilities)
+            : TypedResults.NotFound();
+    }
 
     private static async Task Call(
         Guid threadId,

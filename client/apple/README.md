@@ -1,0 +1,82 @@
+# DroverHand Apple host (shared React client)
+
+This directory owns the opt-in Apple development host for [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850). It hosts the shared React screens from `client/src/` with React Native 0.88.2 and Hermes. There is no .NET runtime.
+
+The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Simulator builds embed the development Keychain group in the Mach-O sections `__TEXT,__entitlements` and `__TEXT,__ents_der`. Keep the ad-hoc host signature free of restricted entitlements or macOS refuses to launch the simulator app. Device builds stay unsigned. Mac Catalyst builds keep the toolchain linker signature and no Keychain entitlements. There is no Apple account, certificate, provisioning profile, or distribution step.
+
+## Current mode
+
+`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), and `appleAttachmentFetch` for file bytes. The entry binds NativeModules.DroverHttp before the first request, NativeModules.DroverSocket before the first call, and NativeModules.DroverMedia for the call ports. It does not fall back to a sample fixture or to React Native's default fetch. Live-call actions are `callStatus`, `startCall`, `muteCall`, `videoCall`, and `endCall`. Launch does not start a call or ask for the microphone.
+
+Keychain uses the bundle identifier as the service name and `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` for stored items. Before the first secret write, the host writes and removes a probe item. Missing entitlements result in `sessionOnly` storage, as on the unsigned Catalyst host. Drafts can stay in memory, but a refresh token cannot be reported as saved. A locked or temporarily unavailable Keychain can recover on the next access. A failed individual item write does not disable the store.
+
+The production identity `ai.droverhand.client` can restore a sign-in left by the earlier Apple host. That host stored the HTTPS origin with a trailing slash in UserDefaults `drover.server` and the refresh token at Keychain account `drover.native.refresh:<absolute URI>`. On the first read of `drover.native.origin`, the host copies a matching origin into Keychain without the trailing slash, and only when that exact refresh credential is still present. A development identity never migrates. A leftover pointer after sign-out, a reinstall, a malformed origin, a mismatched credential, or unavailable secure storage stays signed out. Mac Catalyst does not restore a sign-in left by the released Uno macOS desktop client; see [MAC-UPGRADE.md](MAC-UPGRADE.md).
+
+The root view is pinned to the keyboard layout guide. Hardware Command+Return and Control+Return send the focused `chat-composer` field. React Native `AppState` follows the scene lifecycle. Shared screens keep using `SafeAreaView`.
+
+`index.apple.js` binds `NativeModules.DroverPush` and passes the shared push lifecycle into the live transport. The Expo project UUID comes from `DroverExpoProjectId` in `Info.plist` and is unset on this development host, so push stays unconfigured. The host does not ask for notification permission at launch. A tap records `{ kind }` only; JavaScript refreshes the inbox after sign-in and never opens a payload URL.
+
+## Sibling hookup
+
+| Issue | Files this host includes when present | What those files must do |
+| --- | --- | --- |
+| #1851 | `client/apple/Networking/*.mm`, `client/src/appleFetch.ts`, `client/src/appleAttachmentFetch.ts` | `appleFetch` implements `ClientOptions.fetch`. `appleAttachmentFetch` sends and reads attachment bytes. Each `.mm` file is a self-registering React Native module. This host compiles every `Networking/*.mm` into the same binary. |
+| #1853 | `client/apple/Media/*.mm`, `client/apple/Networking/DroverSocket*.mm` | Self-registering microphone, playback, avatar, and authenticated call-socket modules. Compiled when present. |
+| #1856 | `client/apple/Push/*.mm`, `client/src/expoNative.ts`, `client/src/expoNativeRegistration.ts`, `client/src/applePush.ts` | Self-registering `DroverPush` module. Permission is explicit. Unconfigured builds stay disabled. Typed actions live on the shared transport. See [Push/README.md](Push/README.md). |
+
+Keep standalone test executables in subdirectories so the app links only one main function.
+
+## Prerequisites
+
+- Node.js 26 and npm, with `npm ci --ignore-scripts --no-audit --no-fund` in `client/`.
+- Xcode 27.3 with the iOS, Simulator, and Mac Catalyst SDKs.
+- `DROVER_APPLE_SDK` pointing at an already extracted tree of the pinned archives:
+  - React Native artifacts 0.88.2 `core` and `dependencies`
+  - Hermes 260318099.0.5
+  - `local/hermesvm.xcframework` for iOS, built without Boost.Context
+- Archive SHA-256 values are in `frameworks.sha256`. The build reads the frameworks in place. It does not copy the SDK into the repository.
+
+## Build
+
+From `client/apple/`:
+
+```sh
+export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
+./tools/bundle.sh
+./tools/build.sh iossimulator-arm64
+./tools/build.sh ios-arm64
+./tools/build.sh maccatalyst-arm64
+```
+
+Or `./tools/check.sh` to typecheck, run client tests, bundle, and build all three targets.
+
+Outputs:
+
+- `client/apple/build/iossimulator-arm64/DroverHand Dev.app` (ad-hoc signed for simulator Keychain)
+- `client/apple/build/ios-arm64/DroverHand Dev.app` (unsigned)
+- `client/apple/build/maccatalyst-arm64/DroverHand Dev.app` (linker-signed, no Keychain entitlements)
+
+`python3 tools/verify-payload.py` checks the development identifier, embedded React and Hermes frameworks, the Hermes bundle, the absence of .NET assemblies or a provisioning profile, the simulator’s embedded Keychain group and ad-hoc signature, and that device payloads stay unsigned. `./tools/check-keychain.sh` exercises host Keychain storage and compiles the store for each Apple target. `./tools/check-upgrade-session.sh` exercises the production upgrade-session helper with fake stores. Neither check launches a simulator.
+
+## Unsigned TestFlight candidate
+
+The development identity, default simulator build, and Mac Catalyst build stay unchanged. An explicit packaging path builds an unsigned production-identity staging app for `ai.droverhand.client` from the same `index.apple.js` entry. It does not sign, upload, or call Apple.
+
+```sh
+export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
+./tools/package-testflight.sh 0.1.0 1
+python3 tools/verify-testflight.py build/testflight/DroverHand.app --version 0.1.0 --build 1 --require-unsigned
+python3 tools/preflight-distribution.py --app build/testflight/DroverHand.app --version 0.1.0 --build 1 --require-unsigned
+```
+
+Or `./tools/check-testflight.sh` to run the packaging tests, the upgrade-session check, the staging build, and the fail-closed preflight.
+
+The staging app is `client/apple/build/testflight/DroverHand.app`. Version and build are required inputs. The payload includes the brand-kit icon, privacy manifest, usage descriptions, embedded React and Hermes frameworks, and `THIRD-PARTY-NOTICES.txt`. Default packaging leaves `DroverExpoProjectId` and production `aps-environment` unset. Opt in with the Expo project UUID and `DROVER_APPLE_APS_ENVIRONMENT=production` as described in [RELEASE.md](RELEASE.md). A partial or mismatched set fails closed. Distribution preflight is expected to fail while [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) reviews and the signing, profile, and Keychain entitlement gates remain.
+
+## Remaining work
+
+1. Verify the native HTTP module against a live HTTPS session.
+2. Draw the conversation call controls against the typed actions in [src/call/README.md](../src/call/README.md). Mount `LiveAvatar` from `client/src/LiveAvatar.apple.tsx` for the native face. Metro's iOS platforms are `ios` and `native`, so `bundle.cjs --apple-host` maps `./LiveAvatar` to `LiveAvatar.apple.tsx`. Default Metro does not. The fallback `LiveAvatar.tsx` belongs to the screen work. Live faces stay off until a member-readable policy read exists.
+3. Device, simulator, and Catalyst launch checks are separate from this packaging host. This change does not install or start an app.
+4. Native framework licenses remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). Neither the development host nor the unsigned staging candidate grants a release exception.
+5. Production registration of `index.js` stays on the current client until #1844 parity checks. The staging candidate uses the explicit Apple entry and does not replace that registration.

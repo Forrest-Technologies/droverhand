@@ -120,6 +120,7 @@ api.MapModelProviderKindEndpoints();
 api.MapTimeZones();
 api.MapSpaceEndpoints();
 api.MapPushEndpoints();
+api.MapExpoPushEndpoints();
 api.MapAppearanceEndpoints();
 api.MapOutputStyleEndpoints();
 api.MapToolSignInFinish();

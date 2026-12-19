@@ -1,0 +1,18 @@
+{
+  "releaseAarSha256": "1c171d2ace4057127a91ee543c3fd17206fce5053c2ea85aa9376473f1e200eb",
+  "debugAarSha256": "4dcdb4a0c518e4866ac40afc7c067d5efa3727782e6ca3da8284ff70466bd02c",
+  "releaseBuildIds": {
+    "arm64-v8a": "9656335ff0a3364f53a068ef9b52be3d68924068",
+    "armeabi-v7a": "c6ab1ea0b5173eee84473003e3b1f65334b1744e",
+    "x86": "8b05b5375c81c3bf7cb03edc449752bd70c75d4d",
+    "x86_64": "dfce53c7b4868a1e94920e7b2e494edb8ff6dc4a"
+  },
+  "debugBuildIds": {
+    "arm64-v8a": "06e775392b75e8ff8b738854d22a2a388f805a17",
+    "armeabi-v7a": "9f6d51229ea21cb07708dc5970f72807186defbb",
+    "x86": "8f4642276ed36cf821298466de96053d8dd2f01e",
+    "x86_64": "c3a622e07ed3346e70cc85e992b6a9edd1cc4078"
+  },
+  "zipShipsInLoadableImage": false,
+  "boostContextShips": true
+}

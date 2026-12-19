@@ -6,9 +6,9 @@ told to do the things the compose files do for you. This page lists them. The co
 ([architecture/13-deployment-and-push.md](architecture/13-deployment-and-push.md)) is unchanged and still the simplest.
 
 CapRover reads `captain-definition` and builds the root `Dockerfile`, the Python server. The image runs the API and
-the worker together in one container and listens on port 8080. It serves the browser client at `/` when the
-repository holds one (`client/` with a `build:browser` script, built inside the image); without it, `/` answers 404
-and everything else works. Other platforms build the same file: its last stage is the one to run.
+the worker together in one container and listens on port 8080. It serves the browser client at `/` from the static
+bundle built by `client/`'s `browser` script inside the image. Other platforms build the same file: its last stage is
+the one to run.
 
 ## Moving an app that ran the .NET server
 

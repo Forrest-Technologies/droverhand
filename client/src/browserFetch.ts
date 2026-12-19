@@ -1,0 +1,73 @@
+import type { AttachmentPlatformFetch, AttachmentPlatformResponse } from './attachmentFetch.ts'
+import type { FetchLike, FetchResponse } from './http.ts'
+import { pageOriginOf } from './sessionScope.ts'
+
+const unavailable = 'Browser HTTP is unavailable on this host.'
+const missingOrigin = 'The browser page origin is unavailable.'
+const foreign = 'The request did not name an API on the selected DroverHand server.'
+
+export type BrowserFetchHost = {
+    pageOrigin?: string
+    fetch?: FetchLike
+}
+
+export type BrowserAttachmentHost = {
+    pageOrigin?: string
+    fetch?: AttachmentPlatformFetch
+}
+
+/**
+ * Same-origin browser fetch. Cookies travel with the page. A request that
+ * leaves the page origin is refused. Missing fetch or origin fails closed.
+ */
+export function createBrowserFetch(host: BrowserFetchHost = {}): FetchLike {
+    const send = createBrowserPlatformFetch(host)
+    return (url, init) => send(url, init)
+}
+
+/** Same-origin fetch that can carry attachment streams. */
+export function createBrowserAttachmentFetch(host: BrowserAttachmentHost = {}): AttachmentPlatformFetch {
+    return createBrowserPlatformFetch(host)
+}
+
+function createBrowserPlatformFetch(host: {
+    pageOrigin?: string
+    fetch?: AttachmentPlatformFetch | FetchLike
+}): AttachmentPlatformFetch {
+    const pageOrigin = pageOriginOf(host.pageOrigin)
+    if (!pageOrigin) throw new Error(missingOrigin)
+    const fetchImpl = (host.fetch ?? defaultFetch()) as AttachmentPlatformFetch
+    return async (url, init) => {
+        const parsed = sameOriginUrl(url, pageOrigin)
+        const headers = new Headers(init.headers)
+        headers.delete('cookie')
+        headers.delete('authorization')
+        const response = await fetchImpl(parsed.href, {
+            method: init.method,
+            headers,
+            body: init.body,
+            redirect: 'manual',
+            credentials: 'include',
+            signal: init.signal,
+            duplex: init.duplex,
+        })
+        return response as AttachmentPlatformResponse & FetchResponse
+    }
+}
+
+function sameOriginUrl(url: string, pageOrigin: string): URL {
+    let parsed: URL
+    try {
+        parsed = new URL(url)
+    } catch {
+        throw new Error(foreign)
+    }
+    if (parsed.origin !== pageOrigin) throw new Error(foreign)
+    return parsed
+}
+
+function defaultFetch(): AttachmentPlatformFetch {
+    const fetchImpl = (globalThis as { fetch?: AttachmentPlatformFetch }).fetch
+    if (!fetchImpl) throw new Error(unavailable)
+    return fetchImpl.bind(globalThis) as AttachmentPlatformFetch
+}

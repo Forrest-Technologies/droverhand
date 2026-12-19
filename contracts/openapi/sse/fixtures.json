@@ -1,0 +1,716 @@
+{
+  "contractVersion": "1.0.0",
+  "protocol": {
+    "runEventsRoute": "/api/spaces/{spaceId}/runs/{runId}/events",
+    "spaceSignalsRoute": "/api/spaces/{spaceId}/stream",
+    "responseHeaders": {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-store",
+      "X-Accel-Buffering": "no"
+    },
+    "heartbeatFrame": ": keep-alive\n\n",
+    "cursorPrecedence": "Last-Event-ID header wins over ?after= query parameter when both are present; omitting both defaults to after=0.",
+    "cursorError": {
+      "status": 400,
+      "contentType": "application/problem+json",
+      "title": "The cursor must be a sequence number of zero or more."
+    },
+    "terminalRunEventTypes": [
+      "run.completed",
+      "run.failed",
+      "run.cancelled"
+    ]
+  },
+  "cursorResumeAndDelegation": {
+    "spaceId": "0196f1a0-0000-7000-8000-000000000001",
+    "rootRunId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+    "childRunIds": [
+      "01a1e48b-ec23-77e3-9687-970b2c39d930",
+      "01a1e48b-ecb3-77f0-90b5-115e0f409826"
+    ],
+    "nonTerminalChildCompletionSeqs": [
+      25,
+      32
+    ],
+    "terminalRootSeq": 39,
+    "resumeCursor": 26,
+    "expectedEvents": [
+      {
+        "seq": 1,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "run.queued",
+        "data": "{\"error\": null, \"usage\": null, \"reason\": null, \"status\": \"queued\", \"attempt\": 0}",
+        "createdAt": "2026-11-16T13:28:56.821777+00:00"
+      },
+      {
+        "seq": 2,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "run.started",
+        "data": "{\"error\": null, \"usage\": null, \"reason\": null, \"status\": \"running\", \"attempt\": 0}",
+        "createdAt": "2026-11-16T13:28:57.061916+00:00"
+      },
+      {
+        "seq": 3,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "step.started",
+        "data": "{\"step\": 1, \"messageId\": \"01a1e48b-ead9-7c87-9ff4-658e08556497\"}",
+        "createdAt": "2026-11-16T13:28:57.312197+00:00"
+      },
+      {
+        "seq": 4,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "tool.requested",
+        "data": "{\"title\": \"Hand work to a bot\", \"effect\": \"allow\", \"toolName\": \"delegate\", \"arguments\": \"{\\\"bot_id\\\":\\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\",\\\"task\\\":\\\"Find three sources on the topic.\\\\nKeep each to one line.\\\"}\", \"toolCallId\": \"60948add-3041-8558-84be-28dcfcb315cb\"}",
+        "createdAt": "2026-11-16T13:28:57.384167+00:00"
+      },
+      {
+        "seq": 5,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "usage.recorded",
+        "data": "{\"cost\": 40, \"step\": 1, \"input\": 10, \"cached\": 0, \"output\": 5, \"currency\": \"USD\"}",
+        "createdAt": "2026-11-16T13:28:57.449097+00:00"
+      },
+      {
+        "seq": 6,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "message.completed",
+        "data": "{\"message\": {\"id\": \"01a1e48b-ead9-7c87-9ff4-658e08556497\", \"role\": \"assistant\", \"parts\": [{\"file\": null, \"kind\": \"tool_call\", \"text\": null, \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": \"delegate\", \"arguments\": \"{\\\"task\\\": \\\"Find three sources on the topic.\\\\nKeep each to one line.\\\", \\\"bot_id\\\": \\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\"}\", \"mediaType\": null, \"toolCallId\": \"60948add-3041-8558-84be-28dcfcb315cb\"}], \"runId\": \"01a1e48b-e883-79d1-b80e-e2fd125a202d\", \"steers\": false, \"position\": 2, \"threadId\": \"01a1e48b-e80a-77c5-943d-f59cb6395675\", \"withheld\": false, \"createdAt\": \"2026-11-16T13:28:57.359192+00:00\"}}",
+        "createdAt": "2026-11-16T13:28:57.490488+00:00"
+      },
+      {
+        "seq": 7,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "tool.started",
+        "data": "{\"toolCallId\": \"60948add-3041-8558-84be-28dcfcb315cb\"}",
+        "createdAt": "2026-11-16T13:28:57.586596+00:00"
+      },
+      {
+        "seq": 8,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "delegation.started",
+        "data": "{\"childBotId\": \"01a1e48b-e7a7-76eb-a68a-b53245eb954e\", \"childRunId\": \"01a1e48b-ec23-77e3-9687-970b2c39d930\", \"toolCallId\": \"60948add-3041-8558-84be-28dcfcb315cb\", \"childThreadId\": \"01a1e48b-ec22-788e-8590-32c2184bdfef\"}",
+        "createdAt": "2026-11-16T13:28:57.649207+00:00"
+      },
+      {
+        "seq": 9,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "run.started",
+        "data": "{\"error\": null, \"usage\": null, \"reason\": null, \"status\": \"running\", \"attempt\": 0}",
+        "createdAt": "2026-11-16T13:28:57.690253+00:00"
+      },
+      {
+        "seq": 10,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "step.started",
+        "data": "{\"step\": 1, \"messageId\": \"01a1e48b-ec6c-7349-b594-bd43721840b0\"}",
+        "createdAt": "2026-11-16T13:28:57.710978+00:00"
+      },
+      {
+        "seq": 11,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "message.delta",
+        "data": "{\"kind\": \"text\", \"text\": \"Looking them up, and asking Checker about the second.\", \"messageId\": \"01a1e48b-ec6c-7349-b594-bd43721840b0\", \"partIndex\": 0}",
+        "createdAt": "2026-11-16T13:28:57.731096+00:00"
+      },
+      {
+        "seq": 12,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "tool.requested",
+        "data": "{\"title\": \"test.lookup\", \"effect\": \"allow\", \"toolName\": \"test.lookup\", \"arguments\": \"{}\", \"toolCallId\": \"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\"}",
+        "createdAt": "2026-11-16T13:28:57.731911+00:00"
+      },
+      {
+        "seq": 13,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "tool.requested",
+        "data": "{\"title\": \"Hand work to a bot\", \"effect\": \"allow\", \"toolName\": \"delegate\", \"arguments\": \"{\\\"bot_id\\\":\\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\",\\\"task\\\":\\\"Check that the second source holds up.\\\"}\", \"toolCallId\": \"33980c1e-f028-8746-b9c9-f6a29f5f54d4\"}",
+        "createdAt": "2026-11-16T13:28:57.73523+00:00"
+      },
+      {
+        "seq": 14,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "usage.recorded",
+        "data": "{\"cost\": 40, \"step\": 1, \"input\": 10, \"cached\": 0, \"output\": 5, \"currency\": \"USD\"}",
+        "createdAt": "2026-11-16T13:28:57.742894+00:00"
+      },
+      {
+        "seq": 15,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "message.completed",
+        "data": "{\"message\": {\"id\": \"01a1e48b-ec6c-7349-b594-bd43721840b0\", \"role\": \"assistant\", \"parts\": [{\"file\": null, \"kind\": \"text\", \"text\": \"Looking them up, and asking Checker about the second.\", \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": null, \"arguments\": null, \"mediaType\": null, \"toolCallId\": null}, {\"file\": null, \"kind\": \"tool_call\", \"text\": null, \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": \"test_lookup\", \"arguments\": \"{}\", \"mediaType\": null, \"toolCallId\": \"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\"}, {\"file\": null, \"kind\": \"tool_call\", \"text\": null, \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": \"delegate\", \"arguments\": \"{\\\"task\\\": \\\"Check that the second source holds up.\\\", \\\"bot_id\\\": \\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\"}\", \"mediaType\": null, \"toolCallId\": \"33980c1e-f028-8746-b9c9-f6a29f5f54d4\"}], \"runId\": \"01a1e48b-ec23-77e3-9687-970b2c39d930\", \"steers\": false, \"position\": 2, \"threadId\": \"01a1e48b-ec22-788e-8590-32c2184bdfef\", \"withheld\": false, \"createdAt\": \"2026-11-16T13:28:57.72329+00:00\"}}",
+        "createdAt": "2026-11-16T13:28:57.750588+00:00"
+      },
+      {
+        "seq": 16,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "tool.started",
+        "data": "{\"toolCallId\": \"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\"}",
+        "createdAt": "2026-11-16T13:28:57.763469+00:00"
+      },
+      {
+        "seq": 17,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "tool.started",
+        "data": "{\"toolCallId\": \"33980c1e-f028-8746-b9c9-f6a29f5f54d4\"}",
+        "createdAt": "2026-11-16T13:28:57.767081+00:00"
+      },
+      {
+        "seq": 18,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "delegation.started",
+        "data": "{\"childBotId\": \"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\", \"childRunId\": \"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\", \"toolCallId\": \"33980c1e-f028-8746-b9c9-f6a29f5f54d4\", \"childThreadId\": \"01a1e48b-ecb3-787a-ad07-ef43cd140b0d\"}",
+        "createdAt": "2026-11-16T13:28:57.784852+00:00"
+      },
+      {
+        "seq": 19,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "tool.completed",
+        "data": "{\"isError\": false, \"outcome\": \"completed\", \"preview\": \"{\\\"sources\\\":[\\\"one\\\",\\\"two\\\",\\\"three\\\"]}\", \"durationMs\": 11, \"toolCallId\": \"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\"}",
+        "createdAt": "2026-11-16T13:28:57.812367+00:00"
+      },
+      {
+        "seq": 20,
+        "runId": "01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5",
+        "type": "run.started",
+        "data": "{\"error\": null, \"usage\": null, \"reason\": null, \"status\": \"running\", \"attempt\": 0}",
+        "createdAt": "2026-11-16T13:28:57.816173+00:00"
+      },
+      {
+        "seq": 21,
+        "runId": "01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5",
+        "type": "step.started",
+        "data": "{\"step\": 1, \"messageId\": \"01a1e48b-ecea-7e79-b345-e2f4cf291df8\"}",
+        "createdAt": "2026-11-16T13:28:57.837087+00:00"
+      },
+      {
+        "seq": 22,
+        "runId": "01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5",
+        "type": "message.delta",
+        "data": "{\"kind\": \"text\", \"text\": \"The second source holds up.\", \"messageId\": \"01a1e48b-ecea-7e79-b345-e2f4cf291df8\", \"partIndex\": 0}",
+        "createdAt": "2026-11-16T13:28:57.844176+00:00"
+      },
+      {
+        "seq": 23,
+        "runId": "01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5",
+        "type": "usage.recorded",
+        "data": "{\"cost\": 40, \"step\": 1, \"input\": 10, \"cached\": 0, \"output\": 5, \"currency\": \"USD\"}",
+        "createdAt": "2026-11-16T13:28:57.845198+00:00"
+      },
+      {
+        "seq": 24,
+        "runId": "01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5",
+        "type": "message.completed",
+        "data": "{\"message\": {\"id\": \"01a1e48b-ecea-7e79-b345-e2f4cf291df8\", \"role\": \"assistant\", \"parts\": [{\"file\": null, \"kind\": \"text\", \"text\": \"The second source holds up.\", \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": null, \"arguments\": null, \"mediaType\": null, \"toolCallId\": null}], \"runId\": \"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\", \"steers\": false, \"position\": 2, \"threadId\": \"01a1e48b-ecb3-787a-ad07-ef43cd140b0d\", \"withheld\": false, \"createdAt\": \"2026-11-16T13:28:57.849578+00:00\"}}",
+        "createdAt": "2026-11-16T13:28:57.892537+00:00"
+      },
+      {
+        "seq": 25,
+        "runId": "01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5",
+        "type": "run.completed",
+        "data": "{\"error\": null, \"usage\": {\"cost\": 40, \"input\": 10, \"cached\": 0, \"output\": 5}, \"reason\": null, \"status\": \"completed\", \"attempt\": 0}",
+        "createdAt": "2026-11-16T13:28:57.918115+00:00"
+      },
+      {
+        "seq": 26,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "delegation.completed",
+        "data": "{\"outcome\": \"completed\", \"summary\": \"The second source holds up.\", \"childBotId\": \"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\", \"childRunId\": \"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\", \"toolCallId\": \"33980c1e-f028-8746-b9c9-f6a29f5f54d4\"}",
+        "createdAt": "2026-11-16T13:28:57.941287+00:00"
+      },
+      {
+        "seq": 27,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "tool.completed",
+        "data": "{\"isError\": false, \"outcome\": \"completed\", \"preview\": \"The second source holds up.\", \"durationMs\": 181, \"toolCallId\": \"33980c1e-f028-8746-b9c9-f6a29f5f54d4\"}",
+        "createdAt": "2026-11-16T13:28:57.944539+00:00"
+      },
+      {
+        "seq": 28,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "step.started",
+        "data": "{\"step\": 2, \"messageId\": \"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\"}",
+        "createdAt": "2026-11-16T13:28:57.97539+00:00"
+      },
+      {
+        "seq": 29,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "message.delta",
+        "data": "{\"kind\": \"text\", \"text\": \"Three sources, one line each. The second was checked.\", \"messageId\": \"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\", \"partIndex\": 0}",
+        "createdAt": "2026-11-16T13:28:57.985281+00:00"
+      },
+      {
+        "seq": 30,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "usage.recorded",
+        "data": "{\"cost\": 40, \"step\": 2, \"input\": 10, \"cached\": 0, \"output\": 5, \"currency\": \"USD\"}",
+        "createdAt": "2026-11-16T13:28:57.986142+00:00"
+      },
+      {
+        "seq": 31,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "message.completed",
+        "data": "{\"message\": {\"id\": \"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\", \"role\": \"assistant\", \"parts\": [{\"file\": null, \"kind\": \"text\", \"text\": \"Three sources, one line each. The second was checked.\", \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": null, \"arguments\": null, \"mediaType\": null, \"toolCallId\": null}], \"runId\": \"01a1e48b-ec23-77e3-9687-970b2c39d930\", \"steers\": false, \"position\": 4, \"threadId\": \"01a1e48b-ec22-788e-8590-32c2184bdfef\", \"withheld\": false, \"createdAt\": \"2026-11-16T13:28:57.999355+00:00\"}}",
+        "createdAt": "2026-11-16T13:28:58.018452+00:00"
+      },
+      {
+        "seq": 32,
+        "runId": "01a1e48b-ec23-77e3-9687-970b2c39d930",
+        "type": "run.completed",
+        "data": "{\"error\": null, \"usage\": {\"cost\": 80, \"input\": 20, \"cached\": 0, \"output\": 10}, \"reason\": null, \"status\": \"completed\", \"attempt\": 0}",
+        "createdAt": "2026-11-16T13:28:58.02819+00:00"
+      },
+      {
+        "seq": 33,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "delegation.completed",
+        "data": "{\"outcome\": \"completed\", \"summary\": \"Three sources, one line each. The second was checked.\", \"childBotId\": \"01a1e48b-e7a7-76eb-a68a-b53245eb954e\", \"childRunId\": \"01a1e48b-ec23-77e3-9687-970b2c39d930\", \"toolCallId\": \"60948add-3041-8558-84be-28dcfcb315cb\"}",
+        "createdAt": "2026-11-16T13:28:58.039194+00:00"
+      },
+      {
+        "seq": 34,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "tool.completed",
+        "data": "{\"isError\": false, \"outcome\": \"completed\", \"preview\": \"Three sources, one line each. The second was checked.\", \"durationMs\": 457, \"toolCallId\": \"60948add-3041-8558-84be-28dcfcb315cb\"}",
+        "createdAt": "2026-11-16T13:28:58.042583+00:00"
+      },
+      {
+        "seq": 35,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "step.started",
+        "data": "{\"step\": 2, \"messageId\": \"01a1e48b-edc7-7f48-9f38-922a5d4ac128\"}",
+        "createdAt": "2026-11-16T13:28:58.057425+00:00"
+      },
+      {
+        "seq": 36,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "message.delta",
+        "data": "{\"kind\": \"text\", \"text\": \"Scout found three sources.\", \"messageId\": \"01a1e48b-edc7-7f48-9f38-922a5d4ac128\", \"partIndex\": 0}",
+        "createdAt": "2026-11-16T13:28:58.063705+00:00"
+      },
+      {
+        "seq": 37,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "usage.recorded",
+        "data": "{\"cost\": 40, \"step\": 2, \"input\": 10, \"cached\": 0, \"output\": 5, \"currency\": \"USD\"}",
+        "createdAt": "2026-11-16T13:28:58.064483+00:00"
+      },
+      {
+        "seq": 38,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "message.completed",
+        "data": "{\"message\": {\"id\": \"01a1e48b-edc7-7f48-9f38-922a5d4ac128\", \"role\": \"assistant\", \"parts\": [{\"file\": null, \"kind\": \"text\", \"text\": \"Scout found three sources.\", \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": null, \"arguments\": null, \"mediaType\": null, \"toolCallId\": null}], \"runId\": \"01a1e48b-e883-79d1-b80e-e2fd125a202d\", \"steers\": false, \"position\": 4, \"threadId\": \"01a1e48b-e80a-77c5-943d-f59cb6395675\", \"withheld\": false, \"createdAt\": \"2026-11-16T13:28:58.069704+00:00\"}}",
+        "createdAt": "2026-11-16T13:28:58.081734+00:00"
+      },
+      {
+        "seq": 39,
+        "runId": "01a1e48b-e883-79d1-b80e-e2fd125a202d",
+        "type": "run.completed",
+        "data": "{\"error\": null, \"usage\": {\"cost\": 80, \"input\": 20, \"cached\": 0, \"output\": 10}, \"reason\": null, \"status\": \"completed\", \"attempt\": 0}",
+        "createdAt": "2026-11-16T13:28:58.090063+00:00"
+      }
+    ],
+    "streams": {
+      "full": "id: 1\nevent: run.queued\ndata: {\"seq\":1,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"run.queued\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"queued\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:56.821777+00:00\"}\n\nid: 2\nevent: run.started\ndata: {\"seq\":2,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.061916+00:00\"}\n\nid: 3\nevent: step.started\ndata: {\"seq\":3,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1e48b-ead9-7c87-9ff4-658e08556497\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.312197+00:00\"}\n\nid: 4\nevent: tool.requested\ndata: {\"seq\":4,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"Hand work to a bot\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"delegate\\\", \\\"arguments\\\": \\\"{\\\\\\\"bot_id\\\\\\\":\\\\\\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\\\\\",\\\\\\\"task\\\\\\\":\\\\\\\"Find three sources on the topic.\\\\\\\\nKeep each to one line.\\\\\\\"}\\\", \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.384167+00:00\"}\n\nid: 5\nevent: usage.recorded\ndata: {\"seq\":5,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.449097+00:00\"}\n\nid: 6\nevent: message.completed\ndata: {\"seq\":6,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-ead9-7c87-9ff4-658e08556497\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"delegate\\\", \\\"arguments\\\": \\\"{\\\\\\\"task\\\\\\\": \\\\\\\"Find three sources on the topic.\\\\\\\\nKeep each to one line.\\\\\\\", \\\\\\\"bot_id\\\\\\\": \\\\\\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\\\\\"}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}], \\\"runId\\\": \\\"01a1e48b-e883-79d1-b80e-e2fd125a202d\\\", \\\"steers\\\": false, \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1e48b-e80a-77c5-943d-f59cb6395675\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:57.359192+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:57.490488+00:00\"}\n\nid: 7\nevent: tool.started\ndata: {\"seq\":7,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.586596+00:00\"}\n\nid: 8\nevent: delegation.started\ndata: {\"seq\":8,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"delegation.started\",\"data\":\"{\\\"childBotId\\\": \\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\", \\\"childRunId\\\": \\\"01a1e48b-ec23-77e3-9687-970b2c39d930\\\", \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\", \\\"childThreadId\\\": \\\"01a1e48b-ec22-788e-8590-32c2184bdfef\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.649207+00:00\"}\n\nid: 9\nevent: run.started\ndata: {\"seq\":9,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.690253+00:00\"}\n\nid: 10\nevent: step.started\ndata: {\"seq\":10,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1e48b-ec6c-7349-b594-bd43721840b0\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.710978+00:00\"}\n\nid: 11\nevent: message.delta\ndata: {\"seq\":11,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Looking them up, and asking Checker about the second.\\\", \\\"messageId\\\": \\\"01a1e48b-ec6c-7349-b594-bd43721840b0\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.731096+00:00\"}\n\nid: 12\nevent: tool.requested\ndata: {\"seq\":12,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"test.lookup\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"test.lookup\\\", \\\"arguments\\\": \\\"{}\\\", \\\"toolCallId\\\": \\\"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.731911+00:00\"}\n\nid: 13\nevent: tool.requested\ndata: {\"seq\":13,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"Hand work to a bot\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"delegate\\\", \\\"arguments\\\": \\\"{\\\\\\\"bot_id\\\\\\\":\\\\\\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\\\\\",\\\\\\\"task\\\\\\\":\\\\\\\"Check that the second source holds up.\\\\\\\"}\\\", \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.73523+00:00\"}\n\nid: 14\nevent: usage.recorded\ndata: {\"seq\":14,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.742894+00:00\"}\n\nid: 15\nevent: message.completed\ndata: {\"seq\":15,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-ec6c-7349-b594-bd43721840b0\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Looking them up, and asking Checker about the second.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}, {\\\"file\\\": null, \\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"test_lookup\\\", \\\"arguments\\\": \\\"{}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\\\"}, {\\\"file\\\": null, \\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"delegate\\\", \\\"arguments\\\": \\\"{\\\\\\\"task\\\\\\\": \\\\\\\"Check that the second source holds up.\\\\\\\", \\\\\\\"bot_id\\\\\\\": \\\\\\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\\\\\"}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}], \\\"runId\\\": \\\"01a1e48b-ec23-77e3-9687-970b2c39d930\\\", \\\"steers\\\": false, \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1e48b-ec22-788e-8590-32c2184bdfef\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:57.72329+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:57.750588+00:00\"}\n\nid: 16\nevent: tool.started\ndata: {\"seq\":16,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.763469+00:00\"}\n\nid: 17\nevent: tool.started\ndata: {\"seq\":17,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.767081+00:00\"}\n\nid: 18\nevent: delegation.started\ndata: {\"seq\":18,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"delegation.started\",\"data\":\"{\\\"childBotId\\\": \\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\", \\\"childRunId\\\": \\\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\\\", \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\", \\\"childThreadId\\\": \\\"01a1e48b-ecb3-787a-ad07-ef43cd140b0d\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.784852+00:00\"}\n\nid: 19\nevent: tool.completed\ndata: {\"seq\":19,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"{\\\\\\\"sources\\\\\\\":[\\\\\\\"one\\\\\\\",\\\\\\\"two\\\\\\\",\\\\\\\"three\\\\\\\"]}\\\", \\\"durationMs\\\": 11, \\\"toolCallId\\\": \\\"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.812367+00:00\"}\n\nid: 20\nevent: run.started\ndata: {\"seq\":20,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.816173+00:00\"}\n\nid: 21\nevent: step.started\ndata: {\"seq\":21,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1e48b-ecea-7e79-b345-e2f4cf291df8\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.837087+00:00\"}\n\nid: 22\nevent: message.delta\ndata: {\"seq\":22,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"The second source holds up.\\\", \\\"messageId\\\": \\\"01a1e48b-ecea-7e79-b345-e2f4cf291df8\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.844176+00:00\"}\n\nid: 23\nevent: usage.recorded\ndata: {\"seq\":23,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.845198+00:00\"}\n\nid: 24\nevent: message.completed\ndata: {\"seq\":24,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-ecea-7e79-b345-e2f4cf291df8\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"The second source holds up.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}], \\\"runId\\\": \\\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\\\", \\\"steers\\\": false, \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1e48b-ecb3-787a-ad07-ef43cd140b0d\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:57.849578+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:57.892537+00:00\"}\n\nid: 25\nevent: run.completed\ndata: {\"seq\":25,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"run.completed\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": {\\\"cost\\\": 40, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5}, \\\"reason\\\": null, \\\"status\\\": \\\"completed\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.918115+00:00\"}\n\nid: 26\nevent: delegation.completed\ndata: {\"seq\":26,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"delegation.completed\",\"data\":\"{\\\"outcome\\\": \\\"completed\\\", \\\"summary\\\": \\\"The second source holds up.\\\", \\\"childBotId\\\": \\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\", \\\"childRunId\\\": \\\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\\\", \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.941287+00:00\"}\n\nid: 27\nevent: tool.completed\ndata: {\"seq\":27,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"The second source holds up.\\\", \\\"durationMs\\\": 181, \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.944539+00:00\"}\n\nid: 28\nevent: step.started\ndata: {\"seq\":28,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.97539+00:00\"}\n\nid: 29\nevent: message.delta\ndata: {\"seq\":29,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Three sources, one line each. The second was checked.\\\", \\\"messageId\\\": \\\"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.985281+00:00\"}\n\nid: 30\nevent: usage.recorded\ndata: {\"seq\":30,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 2, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.986142+00:00\"}\n\nid: 31\nevent: message.completed\ndata: {\"seq\":31,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Three sources, one line each. The second was checked.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}], \\\"runId\\\": \\\"01a1e48b-ec23-77e3-9687-970b2c39d930\\\", \\\"steers\\\": false, \\\"position\\\": 4, \\\"threadId\\\": \\\"01a1e48b-ec22-788e-8590-32c2184bdfef\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:57.999355+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:58.018452+00:00\"}\n\nid: 32\nevent: run.completed\ndata: {\"seq\":32,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"run.completed\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": {\\\"cost\\\": 80, \\\"input\\\": 20, \\\"cached\\\": 0, \\\"output\\\": 10}, \\\"reason\\\": null, \\\"status\\\": \\\"completed\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:58.02819+00:00\"}\n\nid: 33\nevent: delegation.completed\ndata: {\"seq\":33,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"delegation.completed\",\"data\":\"{\\\"outcome\\\": \\\"completed\\\", \\\"summary\\\": \\\"Three sources, one line each. The second was checked.\\\", \\\"childBotId\\\": \\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\", \\\"childRunId\\\": \\\"01a1e48b-ec23-77e3-9687-970b2c39d930\\\", \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}\",\"createdAt\":\"2026-11-16T13:28:58.039194+00:00\"}\n\nid: 34\nevent: tool.completed\ndata: {\"seq\":34,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"Three sources, one line each. The second was checked.\\\", \\\"durationMs\\\": 457, \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}\",\"createdAt\":\"2026-11-16T13:28:58.042583+00:00\"}\n\nid: 35\nevent: step.started\ndata: {\"seq\":35,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1e48b-edc7-7f48-9f38-922a5d4ac128\\\"}\",\"createdAt\":\"2026-11-16T13:28:58.057425+00:00\"}\n\nid: 36\nevent: message.delta\ndata: {\"seq\":36,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Scout found three sources.\\\", \\\"messageId\\\": \\\"01a1e48b-edc7-7f48-9f38-922a5d4ac128\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:58.063705+00:00\"}\n\nid: 37\nevent: usage.recorded\ndata: {\"seq\":37,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 2, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:58.064483+00:00\"}\n\nid: 38\nevent: message.completed\ndata: {\"seq\":38,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-edc7-7f48-9f38-922a5d4ac128\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Scout found three sources.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}], \\\"runId\\\": \\\"01a1e48b-e883-79d1-b80e-e2fd125a202d\\\", \\\"steers\\\": false, \\\"position\\\": 4, \\\"threadId\\\": \\\"01a1e48b-e80a-77c5-943d-f59cb6395675\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:58.069704+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:58.081734+00:00\"}\n\nid: 39\nevent: run.completed\ndata: {\"seq\":39,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"run.completed\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": {\\\"cost\\\": 80, \\\"input\\\": 20, \\\"cached\\\": 0, \\\"output\\\": 10}, \\\"reason\\\": null, \\\"status\\\": \\\"completed\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:58.090063+00:00\"}\n\n",
+      "disconnectAfterSeq26": "id: 1\nevent: run.queued\ndata: {\"seq\":1,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"run.queued\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"queued\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:56.821777+00:00\"}\n\nid: 2\nevent: run.started\ndata: {\"seq\":2,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.061916+00:00\"}\n\nid: 3\nevent: step.started\ndata: {\"seq\":3,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1e48b-ead9-7c87-9ff4-658e08556497\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.312197+00:00\"}\n\nid: 4\nevent: tool.requested\ndata: {\"seq\":4,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"Hand work to a bot\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"delegate\\\", \\\"arguments\\\": \\\"{\\\\\\\"bot_id\\\\\\\":\\\\\\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\\\\\",\\\\\\\"task\\\\\\\":\\\\\\\"Find three sources on the topic.\\\\\\\\nKeep each to one line.\\\\\\\"}\\\", \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.384167+00:00\"}\n\nid: 5\nevent: usage.recorded\ndata: {\"seq\":5,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.449097+00:00\"}\n\nid: 6\nevent: message.completed\ndata: {\"seq\":6,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-ead9-7c87-9ff4-658e08556497\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"delegate\\\", \\\"arguments\\\": \\\"{\\\\\\\"task\\\\\\\": \\\\\\\"Find three sources on the topic.\\\\\\\\nKeep each to one line.\\\\\\\", \\\\\\\"bot_id\\\\\\\": \\\\\\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\\\\\"}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}], \\\"runId\\\": \\\"01a1e48b-e883-79d1-b80e-e2fd125a202d\\\", \\\"steers\\\": false, \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1e48b-e80a-77c5-943d-f59cb6395675\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:57.359192+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:57.490488+00:00\"}\n\nid: 7\nevent: tool.started\ndata: {\"seq\":7,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.586596+00:00\"}\n\n: keep-alive\n\nid: 8\nevent: delegation.started\ndata: {\"seq\":8,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"delegation.started\",\"data\":\"{\\\"childBotId\\\": \\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\", \\\"childRunId\\\": \\\"01a1e48b-ec23-77e3-9687-970b2c39d930\\\", \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\", \\\"childThreadId\\\": \\\"01a1e48b-ec22-788e-8590-32c2184bdfef\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.649207+00:00\"}\n\nid: 9\nevent: run.started\ndata: {\"seq\":9,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.690253+00:00\"}\n\nid: 10\nevent: step.started\ndata: {\"seq\":10,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1e48b-ec6c-7349-b594-bd43721840b0\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.710978+00:00\"}\n\nid: 11\nevent: message.delta\ndata: {\"seq\":11,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Looking them up, and asking Checker about the second.\\\", \\\"messageId\\\": \\\"01a1e48b-ec6c-7349-b594-bd43721840b0\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.731096+00:00\"}\n\nid: 12\nevent: tool.requested\ndata: {\"seq\":12,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"test.lookup\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"test.lookup\\\", \\\"arguments\\\": \\\"{}\\\", \\\"toolCallId\\\": \\\"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.731911+00:00\"}\n\nid: 13\nevent: tool.requested\ndata: {\"seq\":13,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"Hand work to a bot\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"delegate\\\", \\\"arguments\\\": \\\"{\\\\\\\"bot_id\\\\\\\":\\\\\\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\\\\\",\\\\\\\"task\\\\\\\":\\\\\\\"Check that the second source holds up.\\\\\\\"}\\\", \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.73523+00:00\"}\n\nid: 14\nevent: usage.recorded\ndata: {\"seq\":14,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.742894+00:00\"}\n\nid: 15\nevent: message.completed\ndata: {\"seq\":15,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-ec6c-7349-b594-bd43721840b0\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Looking them up, and asking Checker about the second.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}, {\\\"file\\\": null, \\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"test_lookup\\\", \\\"arguments\\\": \\\"{}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\\\"}, {\\\"file\\\": null, \\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"delegate\\\", \\\"arguments\\\": \\\"{\\\\\\\"task\\\\\\\": \\\\\\\"Check that the second source holds up.\\\\\\\", \\\\\\\"bot_id\\\\\\\": \\\\\\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\\\\\"}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}], \\\"runId\\\": \\\"01a1e48b-ec23-77e3-9687-970b2c39d930\\\", \\\"steers\\\": false, \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1e48b-ec22-788e-8590-32c2184bdfef\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:57.72329+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:57.750588+00:00\"}\n\nid: 16\nevent: tool.started\ndata: {\"seq\":16,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.763469+00:00\"}\n\nid: 17\nevent: tool.started\ndata: {\"seq\":17,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.767081+00:00\"}\n\nid: 18\nevent: delegation.started\ndata: {\"seq\":18,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"delegation.started\",\"data\":\"{\\\"childBotId\\\": \\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\", \\\"childRunId\\\": \\\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\\\", \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\", \\\"childThreadId\\\": \\\"01a1e48b-ecb3-787a-ad07-ef43cd140b0d\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.784852+00:00\"}\n\nid: 19\nevent: tool.completed\ndata: {\"seq\":19,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"{\\\\\\\"sources\\\\\\\":[\\\\\\\"one\\\\\\\",\\\\\\\"two\\\\\\\",\\\\\\\"three\\\\\\\"]}\\\", \\\"durationMs\\\": 11, \\\"toolCallId\\\": \\\"7fbea959-ad8f-8e5f-b7e0-fc6941a225fd\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.812367+00:00\"}\n\nid: 20\nevent: run.started\ndata: {\"seq\":20,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.816173+00:00\"}\n\nid: 21\nevent: step.started\ndata: {\"seq\":21,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1e48b-ecea-7e79-b345-e2f4cf291df8\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.837087+00:00\"}\n\nid: 22\nevent: message.delta\ndata: {\"seq\":22,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"The second source holds up.\\\", \\\"messageId\\\": \\\"01a1e48b-ecea-7e79-b345-e2f4cf291df8\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.844176+00:00\"}\n\nid: 23\nevent: usage.recorded\ndata: {\"seq\":23,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.845198+00:00\"}\n\nid: 24\nevent: message.completed\ndata: {\"seq\":24,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-ecea-7e79-b345-e2f4cf291df8\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"The second source holds up.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}], \\\"runId\\\": \\\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\\\", \\\"steers\\\": false, \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1e48b-ecb3-787a-ad07-ef43cd140b0d\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:57.849578+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:57.892537+00:00\"}\n\nid: 25\nevent: run.completed\ndata: {\"seq\":25,\"runId\":\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\",\"type\":\"run.completed\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": {\\\"cost\\\": 40, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5}, \\\"reason\\\": null, \\\"status\\\": \\\"completed\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.918115+00:00\"}\n\nid: 26\nevent: delegation.completed\ndata: {\"seq\":26,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"delegation.completed\",\"data\":\"{\\\"outcome\\\": \\\"completed\\\", \\\"summary\\\": \\\"The second source holds up.\\\", \\\"childBotId\\\": \\\"01a1e48b-e7db-79d5-bf8a-11a40f8fd149\\\", \\\"childRunId\\\": \\\"01a1e48b-ecb3-7834-b40d-0ed0e7a85eb5\\\", \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.941287+00:00\"}\n\n",
+      "resumeAfterSeq26": ": keep-alive\n\nid: 27\nevent: tool.completed\ndata: {\"seq\":27,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"The second source holds up.\\\", \\\"durationMs\\\": 181, \\\"toolCallId\\\": \\\"33980c1e-f028-8746-b9c9-f6a29f5f54d4\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.944539+00:00\"}\n\nid: 28\nevent: step.started\ndata: {\"seq\":28,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.97539+00:00\"}\n\nid: 29\nevent: message.delta\ndata: {\"seq\":29,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Three sources, one line each. The second was checked.\\\", \\\"messageId\\\": \\\"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:57.985281+00:00\"}\n\nid: 30\nevent: usage.recorded\ndata: {\"seq\":30,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 2, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:57.986142+00:00\"}\n\nid: 31\nevent: message.completed\ndata: {\"seq\":31,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-ed75-78c3-ab8d-6c98a780ab37\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Three sources, one line each. The second was checked.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}], \\\"runId\\\": \\\"01a1e48b-ec23-77e3-9687-970b2c39d930\\\", \\\"steers\\\": false, \\\"position\\\": 4, \\\"threadId\\\": \\\"01a1e48b-ec22-788e-8590-32c2184bdfef\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:57.999355+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:58.018452+00:00\"}\n\nid: 32\nevent: run.completed\ndata: {\"seq\":32,\"runId\":\"01a1e48b-ec23-77e3-9687-970b2c39d930\",\"type\":\"run.completed\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": {\\\"cost\\\": 80, \\\"input\\\": 20, \\\"cached\\\": 0, \\\"output\\\": 10}, \\\"reason\\\": null, \\\"status\\\": \\\"completed\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:58.02819+00:00\"}\n\nid: 33\nevent: delegation.completed\ndata: {\"seq\":33,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"delegation.completed\",\"data\":\"{\\\"outcome\\\": \\\"completed\\\", \\\"summary\\\": \\\"Three sources, one line each. The second was checked.\\\", \\\"childBotId\\\": \\\"01a1e48b-e7a7-76eb-a68a-b53245eb954e\\\", \\\"childRunId\\\": \\\"01a1e48b-ec23-77e3-9687-970b2c39d930\\\", \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}\",\"createdAt\":\"2026-11-16T13:28:58.039194+00:00\"}\n\nid: 34\nevent: tool.completed\ndata: {\"seq\":34,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"Three sources, one line each. The second was checked.\\\", \\\"durationMs\\\": 457, \\\"toolCallId\\\": \\\"60948add-3041-8558-84be-28dcfcb315cb\\\"}\",\"createdAt\":\"2026-11-16T13:28:58.042583+00:00\"}\n\nid: 35\nevent: step.started\ndata: {\"seq\":35,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1e48b-edc7-7f48-9f38-922a5d4ac128\\\"}\",\"createdAt\":\"2026-11-16T13:28:58.057425+00:00\"}\n\nid: 36\nevent: message.delta\ndata: {\"seq\":36,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Scout found three sources.\\\", \\\"messageId\\\": \\\"01a1e48b-edc7-7f48-9f38-922a5d4ac128\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:58.063705+00:00\"}\n\nid: 37\nevent: usage.recorded\ndata: {\"seq\":37,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 2, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-16T13:28:58.064483+00:00\"}\n\nid: 38\nevent: message.completed\ndata: {\"seq\":38,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1e48b-edc7-7f48-9f38-922a5d4ac128\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"file\\\": null, \\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Scout found three sources.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}], \\\"runId\\\": \\\"01a1e48b-e883-79d1-b80e-e2fd125a202d\\\", \\\"steers\\\": false, \\\"position\\\": 4, \\\"threadId\\\": \\\"01a1e48b-e80a-77c5-943d-f59cb6395675\\\", \\\"withheld\\\": false, \\\"createdAt\\\": \\\"2026-11-16T13:28:58.069704+00:00\\\"}}\",\"createdAt\":\"2026-11-16T13:28:58.081734+00:00\"}\n\nid: 39\nevent: run.completed\ndata: {\"seq\":39,\"runId\":\"01a1e48b-e883-79d1-b80e-e2fd125a202d\",\"type\":\"run.completed\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": {\\\"cost\\\": 80, \\\"input\\\": 20, \\\"cached\\\": 0, \\\"output\\\": 10}, \\\"reason\\\": null, \\\"status\\\": \\\"completed\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-16T13:28:58.090063+00:00\"}\n\n",
+      "caughtUpAtSeq39": ""
+    },
+    "cursorPrecedenceCases": [
+      {
+        "queryAfter": null,
+        "lastEventId": null,
+        "effectiveAfter": 0
+      },
+      {
+        "queryAfter": "26",
+        "lastEventId": null,
+        "effectiveAfter": 26
+      },
+      {
+        "queryAfter": null,
+        "lastEventId": "26",
+        "effectiveAfter": 26
+      },
+      {
+        "queryAfter": "2",
+        "lastEventId": "26",
+        "effectiveAfter": 26
+      },
+      {
+        "queryAfter": "30",
+        "lastEventId": "26",
+        "effectiveAfter": 26
+      },
+      {
+        "queryAfter": "-1",
+        "lastEventId": null,
+        "effectiveAfter": null
+      },
+      {
+        "queryAfter": "0",
+        "lastEventId": "-1",
+        "effectiveAfter": null
+      },
+      {
+        "queryAfter": "0",
+        "lastEventId": "not-a-number",
+        "effectiveAfter": null
+      },
+      {
+        "queryAfter": "0",
+        "lastEventId": "",
+        "effectiveAfter": null
+      }
+    ]
+  },
+  "duplicateAndRestartReplay": {
+    "spaceId": "0196f1a0-0000-7000-8000-000000000001",
+    "rootRunId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+    "discardedStepSeq": 13,
+    "discardedMessageText": "Partial ",
+    "finalAssistantTexts": [
+      "Let me look.",
+      "It is 42."
+    ],
+    "expectedEvents": [
+      {
+        "seq": 1,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "run.queued",
+        "data": "{\"error\": null, \"usage\": null, \"reason\": null, \"status\": \"queued\", \"attempt\": 0}",
+        "createdAt": "2026-11-12T18:33:34.744148+00:00"
+      },
+      {
+        "seq": 2,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "run.started",
+        "data": "{\"error\": null, \"usage\": null, \"reason\": null, \"status\": \"running\", \"attempt\": 0}",
+        "createdAt": "2026-11-12T18:33:34.97066+00:00"
+      },
+      {
+        "seq": 3,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "step.started",
+        "data": "{\"step\": 1, \"messageId\": \"01a1d109-6089-7c9e-a928-b620ea82df1a\"}",
+        "createdAt": "2026-11-12T18:33:35.119933+00:00"
+      },
+      {
+        "seq": 4,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "message.delta",
+        "data": "{\"kind\": \"text\", \"text\": \"Let me look.\", \"messageId\": \"01a1d109-6089-7c9e-a928-b620ea82df1a\", \"partIndex\": 0}",
+        "createdAt": "2026-11-12T18:33:35.228787+00:00"
+      },
+      {
+        "seq": 5,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "tool.requested",
+        "data": "{\"title\": \"test.lookup\", \"effect\": \"allow\", \"toolName\": \"test.lookup\", \"arguments\": \"{\\\"q\\\":\\\"answer\\\"}\", \"toolCallId\": \"3bf0f07f-6c80-8305-81e9-389956f964e7\"}",
+        "createdAt": "2026-11-12T18:33:35.230822+00:00"
+      },
+      {
+        "seq": 6,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "usage.recorded",
+        "data": "{\"cost\": 40, \"step\": 1, \"input\": 10, \"cached\": 0, \"output\": 5, \"currency\": \"USD\"}",
+        "createdAt": "2026-11-12T18:33:35.326771+00:00"
+      },
+      {
+        "seq": 7,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "message.completed",
+        "data": "{\"message\": {\"id\": \"01a1d109-6089-7c9e-a928-b620ea82df1a\", \"role\": \"assistant\", \"parts\": [{\"kind\": \"text\", \"text\": \"Let me look.\", \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": null, \"arguments\": null, \"mediaType\": null, \"toolCallId\": null}, {\"kind\": \"tool_call\", \"text\": null, \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": \"test_lookup\", \"arguments\": \"{\\\"q\\\": \\\"answer\\\"}\", \"mediaType\": null, \"toolCallId\": \"3bf0f07f-6c80-8305-81e9-389956f964e7\"}], \"runId\": \"01a1d109-5e7a-7bb8-b15c-bc7633354519\", \"position\": 2, \"threadId\": \"01a1d109-5dda-747b-9240-5b6cb41e6476\", \"createdAt\": \"2026-11-12T18:33:35.187923+00:00\"}}",
+        "createdAt": "2026-11-12T18:33:35.38198+00:00"
+      },
+      {
+        "seq": 8,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "tool.started",
+        "data": "{\"toolCallId\": \"3bf0f07f-6c80-8305-81e9-389956f964e7\"}",
+        "createdAt": "2026-11-12T18:33:35.469736+00:00"
+      },
+      {
+        "seq": 9,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "tool.completed",
+        "data": "{\"isError\": false, \"outcome\": \"completed\", \"preview\": \"{\\\"answer\\\":42}\", \"durationMs\": 9, \"toolCallId\": \"3bf0f07f-6c80-8305-81e9-389956f964e7\"}",
+        "createdAt": "2026-11-12T18:33:35.479024+00:00"
+      },
+      {
+        "seq": 10,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "step.started",
+        "data": "{\"step\": 2, \"messageId\": \"01a1d109-6216-7627-9ad8-edee572562d1\"}",
+        "createdAt": "2026-11-12T18:33:35.513951+00:00"
+      },
+      {
+        "seq": 11,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "message.delta",
+        "data": "{\"kind\": \"text\", \"text\": \"Partial \", \"messageId\": \"01a1d109-6216-7627-9ad8-edee572562d1\", \"partIndex\": 0}",
+        "createdAt": "2026-11-12T18:33:35.620615+00:00"
+      },
+      {
+        "seq": 12,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "run.started",
+        "data": "{\"error\": null, \"usage\": null, \"reason\": null, \"status\": \"running\", \"attempt\": 1}",
+        "createdAt": "2026-11-12T18:33:35.694667+00:00"
+      },
+      {
+        "seq": 13,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "step.discarded",
+        "data": "{\"step\": 2, \"messageId\": \"01a1d109-6216-7627-9ad8-edee572562d1\"}",
+        "createdAt": "2026-11-12T18:33:35.696086+00:00"
+      },
+      {
+        "seq": 14,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "step.started",
+        "data": "{\"step\": 3, \"messageId\": \"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\"}",
+        "createdAt": "2026-11-12T18:33:35.733881+00:00"
+      },
+      {
+        "seq": 15,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "message.delta",
+        "data": "{\"kind\": \"text\", \"text\": \"It is 42.\", \"messageId\": \"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\", \"partIndex\": 0}",
+        "createdAt": "2026-11-12T18:33:35.74407+00:00"
+      },
+      {
+        "seq": 16,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "usage.recorded",
+        "data": "{\"cost\": 40, \"step\": 3, \"input\": 10, \"cached\": 0, \"output\": 5, \"currency\": \"USD\"}",
+        "createdAt": "2026-11-12T18:33:35.745405+00:00"
+      },
+      {
+        "seq": 17,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "message.completed",
+        "data": "{\"message\": {\"id\": \"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\", \"role\": \"assistant\", \"parts\": [{\"kind\": \"text\", \"text\": \"It is 42.\", \"fileId\": null, \"result\": null, \"isError\": false, \"toolName\": null, \"arguments\": null, \"mediaType\": null, \"toolCallId\": null}], \"runId\": \"01a1d109-5e7a-7bb8-b15c-bc7633354519\", \"position\": 4, \"threadId\": \"01a1d109-5dda-747b-9240-5b6cb41e6476\", \"createdAt\": \"2026-11-12T18:33:35.748338+00:00\"}}",
+        "createdAt": "2026-11-12T18:33:35.796931+00:00"
+      },
+      {
+        "seq": 18,
+        "runId": "01a1d109-5e7a-7bb8-b15c-bc7633354519",
+        "type": "run.completed",
+        "data": "{\"error\": null, \"usage\": {\"cost\": 80, \"input\": 20, \"cached\": 0, \"output\": 10}, \"reason\": null, \"status\": \"completed\", \"attempt\": 1}",
+        "createdAt": "2026-11-12T18:33:35.808678+00:00"
+      }
+    ],
+    "overlappingReconnect": {
+      "connections": [
+        "id: 1\nevent: run.queued\ndata: {\"seq\":1,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.queued\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"queued\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:34.744148+00:00\"}\n\nid: 2\nevent: run.started\ndata: {\"seq\":2,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:34.97066+00:00\"}\n\nid: 3\nevent: step.started\ndata: {\"seq\":3,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.119933+00:00\"}\n\nid: 4\nevent: message.delta\ndata: {\"seq\":4,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Let me look.\\\", \\\"messageId\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:35.228787+00:00\"}\n\nid: 5\nevent: tool.requested\ndata: {\"seq\":5,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"test.lookup\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"test.lookup\\\", \\\"arguments\\\": \\\"{\\\\\\\"q\\\\\\\":\\\\\\\"answer\\\\\\\"}\\\", \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.230822+00:00\"}\n\nid: 5\nevent: tool.requested\ndata: {\"seq\":5,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"test.lookup\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"test.lookup\\\", \\\"arguments\\\": \\\"{\\\\\\\"q\\\\\\\":\\\\\\\"answer\\\\\\\"}\\\", \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.230822+00:00\"}\n\n: keep-alive\n\nid: 6\nevent: usage.recorded\ndata: {\"seq\":6,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.326771+00:00\"}\n\nid: 7\nevent: message.completed\ndata: {\"seq\":7,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Let me look.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}, {\\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"test_lookup\\\", \\\"arguments\\\": \\\"{\\\\\\\"q\\\\\\\": \\\\\\\"answer\\\\\\\"}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}], \\\"runId\\\": \\\"01a1d109-5e7a-7bb8-b15c-bc7633354519\\\", \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1d109-5dda-747b-9240-5b6cb41e6476\\\", \\\"createdAt\\\": \\\"2026-11-12T18:33:35.187923+00:00\\\"}}\",\"createdAt\":\"2026-11-12T18:33:35.38198+00:00\"}\n\nid: 8\nevent: tool.started\ndata: {\"seq\":8,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.469736+00:00\"}\n\nid: 9\nevent: tool.completed\ndata: {\"seq\":9,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"{\\\\\\\"answer\\\\\\\":42}\\\", \\\"durationMs\\\": 9, \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.479024+00:00\"}\n\nid: 10\nevent: step.started\ndata: {\"seq\":10,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1d109-6216-7627-9ad8-edee572562d1\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.513951+00:00\"}\n\nid: 11\nevent: message.delta\ndata: {\"seq\":11,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Partial \\\", \\\"messageId\\\": \\\"01a1d109-6216-7627-9ad8-edee572562d1\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:35.620615+00:00\"}\n\n",
+        "id: 8\nevent: tool.started\ndata: {\"seq\":8,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.469736+00:00\"}\n\nid: 9\nevent: tool.completed\ndata: {\"seq\":9,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"{\\\\\\\"answer\\\\\\\":42}\\\", \\\"durationMs\\\": 9, \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.479024+00:00\"}\n\nid: 10\nevent: step.started\ndata: {\"seq\":10,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1d109-6216-7627-9ad8-edee572562d1\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.513951+00:00\"}\n\nid: 11\nevent: message.delta\ndata: {\"seq\":11,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Partial \\\", \\\"messageId\\\": \\\"01a1d109-6216-7627-9ad8-edee572562d1\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:35.620615+00:00\"}\n\nid: 12\nevent: run.started\ndata: {\"seq\":12,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 1}\",\"createdAt\":\"2026-11-12T18:33:35.694667+00:00\"}\n\nid: 13\nevent: step.discarded\ndata: {\"seq\":13,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.discarded\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1d109-6216-7627-9ad8-edee572562d1\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.696086+00:00\"}\n\n: keep-alive\n\nid: 14\nevent: step.started\ndata: {\"seq\":14,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 3, \\\"messageId\\\": \\\"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.733881+00:00\"}\n\nid: 15\nevent: message.delta\ndata: {\"seq\":15,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"It is 42.\\\", \\\"messageId\\\": \\\"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:35.74407+00:00\"}\n\nid: 16\nevent: usage.recorded\ndata: {\"seq\":16,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 3, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.745405+00:00\"}\n\nid: 17\nevent: message.completed\ndata: {\"seq\":17,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"It is 42.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}], \\\"runId\\\": \\\"01a1d109-5e7a-7bb8-b15c-bc7633354519\\\", \\\"position\\\": 4, \\\"threadId\\\": \\\"01a1d109-5dda-747b-9240-5b6cb41e6476\\\", \\\"createdAt\\\": \\\"2026-11-12T18:33:35.748338+00:00\\\"}}\",\"createdAt\":\"2026-11-12T18:33:35.796931+00:00\"}\n\nid: 18\nevent: run.completed\ndata: {\"seq\":18,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.completed\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": {\\\"cost\\\": 80, \\\"input\\\": 20, \\\"cached\\\": 0, \\\"output\\\": 10}, \\\"reason\\\": null, \\\"status\\\": \\\"completed\\\", \\\"attempt\\\": 1}\",\"createdAt\":\"2026-11-12T18:33:35.808678+00:00\"}\n\n"
+      ],
+      "expectedOutgoingLastEventIds": [
+        "0",
+        "11"
+      ],
+      "expectedDeliveredSeqs": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ]
+    },
+    "fullDuplicateReplayWithoutServerCursor": {
+      "connections": [
+        "id: 1\nevent: run.queued\ndata: {\"seq\":1,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.queued\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"queued\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:34.744148+00:00\"}\n\nid: 2\nevent: run.started\ndata: {\"seq\":2,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:34.97066+00:00\"}\n\nid: 3\nevent: step.started\ndata: {\"seq\":3,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.119933+00:00\"}\n\nid: 4\nevent: message.delta\ndata: {\"seq\":4,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Let me look.\\\", \\\"messageId\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:35.228787+00:00\"}\n\nid: 5\nevent: tool.requested\ndata: {\"seq\":5,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"test.lookup\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"test.lookup\\\", \\\"arguments\\\": \\\"{\\\\\\\"q\\\\\\\":\\\\\\\"answer\\\\\\\"}\\\", \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.230822+00:00\"}\n\nid: 6\nevent: usage.recorded\ndata: {\"seq\":6,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.326771+00:00\"}\n\nid: 7\nevent: message.completed\ndata: {\"seq\":7,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Let me look.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}, {\\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"test_lookup\\\", \\\"arguments\\\": \\\"{\\\\\\\"q\\\\\\\": \\\\\\\"answer\\\\\\\"}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}], \\\"runId\\\": \\\"01a1d109-5e7a-7bb8-b15c-bc7633354519\\\", \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1d109-5dda-747b-9240-5b6cb41e6476\\\", \\\"createdAt\\\": \\\"2026-11-12T18:33:35.187923+00:00\\\"}}\",\"createdAt\":\"2026-11-12T18:33:35.38198+00:00\"}\n\nid: 8\nevent: tool.started\ndata: {\"seq\":8,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.469736+00:00\"}\n\nid: 9\nevent: tool.completed\ndata: {\"seq\":9,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"{\\\\\\\"answer\\\\\\\":42}\\\", \\\"durationMs\\\": 9, \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.479024+00:00\"}\n\n",
+        "id: 1\nevent: run.queued\ndata: {\"seq\":1,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.queued\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"queued\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:34.744148+00:00\"}\n\nid: 2\nevent: run.started\ndata: {\"seq\":2,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:34.97066+00:00\"}\n\nid: 3\nevent: step.started\ndata: {\"seq\":3,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 1, \\\"messageId\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.119933+00:00\"}\n\nid: 4\nevent: message.delta\ndata: {\"seq\":4,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Let me look.\\\", \\\"messageId\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:35.228787+00:00\"}\n\nid: 5\nevent: tool.requested\ndata: {\"seq\":5,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.requested\",\"data\":\"{\\\"title\\\": \\\"test.lookup\\\", \\\"effect\\\": \\\"allow\\\", \\\"toolName\\\": \\\"test.lookup\\\", \\\"arguments\\\": \\\"{\\\\\\\"q\\\\\\\":\\\\\\\"answer\\\\\\\"}\\\", \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.230822+00:00\"}\n\nid: 6\nevent: usage.recorded\ndata: {\"seq\":6,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 1, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.326771+00:00\"}\n\nid: 7\nevent: message.completed\ndata: {\"seq\":7,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1d109-6089-7c9e-a928-b620ea82df1a\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Let me look.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}, {\\\"kind\\\": \\\"tool_call\\\", \\\"text\\\": null, \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": \\\"test_lookup\\\", \\\"arguments\\\": \\\"{\\\\\\\"q\\\\\\\": \\\\\\\"answer\\\\\\\"}\\\", \\\"mediaType\\\": null, \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}], \\\"runId\\\": \\\"01a1d109-5e7a-7bb8-b15c-bc7633354519\\\", \\\"position\\\": 2, \\\"threadId\\\": \\\"01a1d109-5dda-747b-9240-5b6cb41e6476\\\", \\\"createdAt\\\": \\\"2026-11-12T18:33:35.187923+00:00\\\"}}\",\"createdAt\":\"2026-11-12T18:33:35.38198+00:00\"}\n\nid: 8\nevent: tool.started\ndata: {\"seq\":8,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.started\",\"data\":\"{\\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.469736+00:00\"}\n\nid: 9\nevent: tool.completed\ndata: {\"seq\":9,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"tool.completed\",\"data\":\"{\\\"isError\\\": false, \\\"outcome\\\": \\\"completed\\\", \\\"preview\\\": \\\"{\\\\\\\"answer\\\\\\\":42}\\\", \\\"durationMs\\\": 9, \\\"toolCallId\\\": \\\"3bf0f07f-6c80-8305-81e9-389956f964e7\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.479024+00:00\"}\n\nid: 10\nevent: step.started\ndata: {\"seq\":10,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1d109-6216-7627-9ad8-edee572562d1\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.513951+00:00\"}\n\nid: 11\nevent: message.delta\ndata: {\"seq\":11,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"Partial \\\", \\\"messageId\\\": \\\"01a1d109-6216-7627-9ad8-edee572562d1\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:35.620615+00:00\"}\n\nid: 12\nevent: run.started\ndata: {\"seq\":12,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.started\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": null, \\\"reason\\\": null, \\\"status\\\": \\\"running\\\", \\\"attempt\\\": 1}\",\"createdAt\":\"2026-11-12T18:33:35.694667+00:00\"}\n\nid: 13\nevent: step.discarded\ndata: {\"seq\":13,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.discarded\",\"data\":\"{\\\"step\\\": 2, \\\"messageId\\\": \\\"01a1d109-6216-7627-9ad8-edee572562d1\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.696086+00:00\"}\n\nid: 14\nevent: step.started\ndata: {\"seq\":14,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"step.started\",\"data\":\"{\\\"step\\\": 3, \\\"messageId\\\": \\\"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.733881+00:00\"}\n\nid: 15\nevent: message.delta\ndata: {\"seq\":15,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.delta\",\"data\":\"{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"It is 42.\\\", \\\"messageId\\\": \\\"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\\\", \\\"partIndex\\\": 0}\",\"createdAt\":\"2026-11-12T18:33:35.74407+00:00\"}\n\nid: 16\nevent: usage.recorded\ndata: {\"seq\":16,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"usage.recorded\",\"data\":\"{\\\"cost\\\": 40, \\\"step\\\": 3, \\\"input\\\": 10, \\\"cached\\\": 0, \\\"output\\\": 5, \\\"currency\\\": \\\"USD\\\"}\",\"createdAt\":\"2026-11-12T18:33:35.745405+00:00\"}\n\nid: 17\nevent: message.completed\ndata: {\"seq\":17,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"message.completed\",\"data\":\"{\\\"message\\\": {\\\"id\\\": \\\"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\\\", \\\"role\\\": \\\"assistant\\\", \\\"parts\\\": [{\\\"kind\\\": \\\"text\\\", \\\"text\\\": \\\"It is 42.\\\", \\\"fileId\\\": null, \\\"result\\\": null, \\\"isError\\\": false, \\\"toolName\\\": null, \\\"arguments\\\": null, \\\"mediaType\\\": null, \\\"toolCallId\\\": null}], \\\"runId\\\": \\\"01a1d109-5e7a-7bb8-b15c-bc7633354519\\\", \\\"position\\\": 4, \\\"threadId\\\": \\\"01a1d109-5dda-747b-9240-5b6cb41e6476\\\", \\\"createdAt\\\": \\\"2026-11-12T18:33:35.748338+00:00\\\"}}\",\"createdAt\":\"2026-11-12T18:33:35.796931+00:00\"}\n\nid: 18\nevent: run.completed\ndata: {\"seq\":18,\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"type\":\"run.completed\",\"data\":\"{\\\"error\\\": null, \\\"usage\\\": {\\\"cost\\\": 80, \\\"input\\\": 20, \\\"cached\\\": 0, \\\"output\\\": 10}, \\\"reason\\\": null, \\\"status\\\": \\\"completed\\\", \\\"attempt\\\": 1}\",\"createdAt\":\"2026-11-12T18:33:35.808678+00:00\"}\n\n"
+      ],
+      "expectedOutgoingLastEventIds": [
+        "0",
+        "9"
+      ],
+      "expectedDeliveredSeqs": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ]
+    }
+  },
+  "spaceSignalsNoReplay": {
+    "spaceId": "0196f1a0-0000-7000-8000-000000000001",
+    "connections": [
+      "event: thread.changed\ndata: {\"kind\":\"thread.changed\",\"threadId\":\"01a1d109-5dda-747b-9240-5b6cb41e6476\",\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"messageId\":null}\n\n: keep-alive\n\nevent: message.changed\ndata: {\"kind\":\"message.changed\",\"threadId\":\"01a1d109-5dda-747b-9240-5b6cb41e6476\",\"runId\":null,\"messageId\":\"01a1d109-62f2-7b70-a6b8-c0ee13e9a3e8\"}\n\n",
+      "event: approval.waiting\ndata: {\"kind\":\"approval.waiting\",\"threadId\":\"01a1d109-5dda-747b-9240-5b6cb41e6476\",\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"messageId\":null}\n\nevent: run.finished\ndata: {\"kind\":\"run.finished\",\"threadId\":\"01a1d109-5dda-747b-9240-5b6cb41e6476\",\"runId\":\"01a1d109-5e7a-7bb8-b15c-bc7633354519\",\"messageId\":null}\n\nevent: thread.seen\ndata: {\"kind\":\"thread.seen\",\"threadId\":\"01a1d109-5dda-747b-9240-5b6cb41e6476\",\"runId\":null,\"messageId\":null}\n\n"
+    ],
+    "expectedDeliveredKinds": [
+      "thread.changed",
+      "message.changed",
+      "reconnected",
+      "approval.waiting",
+      "run.finished",
+      "thread.seen"
+    ]
+  },
+  "authorizationAndErrors": [
+    {
+      "name": "owner_browser_cookie_private_run",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "owner_cookie",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 200,
+      "expectedContentType": "text/event-stream"
+    },
+    {
+      "name": "owner_native_bearer_private_run",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "owner_bearer",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 200,
+      "expectedContentType": "text/event-stream"
+    },
+    {
+      "name": "anonymous_rejected_401",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "anonymous",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 401,
+      "expectedContentType": null
+    },
+    {
+      "name": "invalid_bearer_rejected_401_even_with_valid_cookie",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "invalid_bearer_with_owner_cookie",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 401,
+      "expectedContentType": null
+    },
+    {
+      "name": "revoked_bearer_after_sign_out_rejected_401",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "revoked_owner_bearer",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 401,
+      "expectedContentType": null
+    },
+    {
+      "name": "cross_space_user_on_owner_space_hidden_404",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "outsider_cookie",
+      "targetSpace": "owner_space",
+      "queryAfter": "-1",
+      "lastEventId": null,
+      "expectedStatus": 404,
+      "expectedContentType": "application/problem+json"
+    },
+    {
+      "name": "cross_space_user_on_own_space_with_foreign_run_hidden_404",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "outsider_cookie",
+      "targetSpace": "outsider_space",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 404,
+      "expectedContentType": "application/problem+json"
+    },
+    {
+      "name": "same_space_member_on_private_thread_hidden_404",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "same_space_member_cookie",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 404,
+      "expectedContentType": "application/problem+json"
+    },
+    {
+      "name": "same_space_member_on_shared_thread_allowed_200",
+      "route": "run_events",
+      "threadVisibility": "shared",
+      "actor": "same_space_member_cookie",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 200,
+      "expectedContentType": "text/event-stream"
+    },
+    {
+      "name": "direct_delegated_child_run_rejected_404",
+      "route": "child_run_events",
+      "threadVisibility": "shared",
+      "actor": "owner_cookie",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 404,
+      "expectedContentType": "application/problem+json"
+    },
+    {
+      "name": "negative_query_cursor_rejected_400",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "owner_cookie",
+      "queryAfter": "-1",
+      "lastEventId": null,
+      "expectedStatus": 400,
+      "expectedContentType": "application/problem+json",
+      "expectedProblemTitle": "The cursor must be a sequence number of zero or more."
+    },
+    {
+      "name": "invalid_last_event_id_overrides_valid_query_and_fails_400",
+      "route": "run_events",
+      "threadVisibility": "private",
+      "actor": "owner_cookie",
+      "queryAfter": "0",
+      "lastEventId": "not-a-number",
+      "expectedStatus": 400,
+      "expectedContentType": "application/problem+json",
+      "expectedProblemTitle": "The cursor must be a sequence number of zero or more."
+    },
+    {
+      "name": "space_signals_cross_space_hidden_404",
+      "route": "space_signals",
+      "threadVisibility": "private",
+      "actor": "outsider_cookie",
+      "targetSpace": "owner_space",
+      "queryAfter": null,
+      "lastEventId": null,
+      "expectedStatus": 404,
+      "expectedContentType": "application/problem+json"
+    }
+  ]
+}

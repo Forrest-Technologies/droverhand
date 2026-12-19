@@ -79,7 +79,7 @@ Why: providers change, and the agent framework ships breaking changes weekly, so
 
 - Clients express intent and render state. Authorization, validation, orchestration, retries, and provider calls live on the server.
 - A run is a durable server-side job with a persisted event log. Clients are viewers. Never put run logic in a component.
-- Every screen works through `Drover.Client` over the API. There is no web-only data path, because the same native client runs in a browser, on a desktop, and on a phone.
+- The shipped client uses `Drover.Client`. The [React migration](docs/adr/0053-shared-react-client.md) uses one shared TypeScript client over the same API. Keep HTTP, event replay and session handling out of screens and platform heads.
 - Tool activity (arguments, output, result, outcome) is part of the event model. A new tool emits the standard tool events; do not invent a side channel.
 
 ## 8. Secrets

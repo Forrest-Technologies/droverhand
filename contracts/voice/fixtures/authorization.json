@@ -1,0 +1,99 @@
+{
+  "id": "authorization",
+  "summary": "Refusals happen before the upgrade and never open a microphone or a loudspeaker. A microphone refusal after ready is platform audio, and the probe result stays an upgrade.",
+  "cases": [
+    {
+      "name": "another origin is forbidden",
+      "steps": [
+        {
+          "probe": { "status": 403, "title": "A live call can only be opened from DroverHand itself." },
+          "expect": {
+            "authorization": "refused",
+            "refusalKind": "forbidden",
+            "phase": "not-started",
+            "problem": "A live call can only be opened from DroverHand itself.",
+            "upgrade": null,
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an unreadable conversation is not found",
+      "steps": [
+        {
+          "probe": { "status": 404, "title": "That conversation is not one you can read." },
+          "expect": {
+            "authorization": "refused",
+            "refusalKind": "not-found",
+            "phase": "not-started",
+            "problem": "That conversation is not one you can read.",
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a bot that is still working is not ready",
+      "steps": [
+        {
+          "probe": { "status": 409, "title": "The bot is still working in this conversation. Call when it has finished." },
+          "expect": {
+            "authorization": "refused",
+            "refusalKind": "not-ready",
+            "phase": "not-started",
+            "problem": "The bot is still working in this conversation. Call when it has finished.",
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a provider refusal uses the server sentence and opens no audio",
+      "steps": [
+        {
+          "probe": { "status": 502, "title": "The live voice could not be reached." },
+          "expect": {
+            "authorization": "refused",
+            "refusalKind": "provider",
+            "phase": "not-started",
+            "problem": "The live voice could not be reached.",
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a socket that fails after the probe is not an authorization refusal",
+      "steps": [
+        { "probe": { "status": 426 }, "expect": { "authorization": "upgrade", "audio": { "microphone": "closed", "playback": "closed" } } },
+        {
+          "socketFailed": true,
+          "expect": {
+            "authorization": "upgrade",
+            "phase": "not-started",
+            "problem": "The call could not be connected. Try again.",
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a refused microphone is platform audio",
+      "session": { "capture": "permission", "head": "browser" },
+      "steps": [
+        { "probe": { "status": 426 }, "expect": { "authorization": "upgrade" } },
+        { "accept": true, "expect": { "audio": { "playback": "open", "microphone": "closed" } } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } },
+          "expect": {
+            "authorization": "upgrade",
+            "phase": "not-started",
+            "problem": "DroverHand is not allowed to use the microphone. Allow it for this site in the browser's site settings, then try again.",
+            "audio": { "microphone": "closed", "playback": "closed" }
+          }
+        }
+      ]
+    }
+  ]
+}

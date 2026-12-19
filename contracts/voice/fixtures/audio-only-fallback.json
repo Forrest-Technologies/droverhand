@@ -1,0 +1,129 @@
+{
+  "id": "audio-only-fallback",
+  "summary": "Voice does not wait on a face. Reduced motion, a policy that disallows live faces, an unavailable provider, a stall, and turning video off all leave the call able to play audio.",
+  "cases": [
+    {
+      "name": "reduced motion never asks for a face",
+      "session": { "askVideo": true, "offersVideo": true, "reducedMotion": true },
+      "steps": [
+        {
+          "probe": { "status": 426 },
+          "expect": {
+            "upgrade": { "query": "vf=bin&va=1", "avatar": false },
+            "videoRequested": false
+          }
+        },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "audio", "pcmHex": "01000200" },
+          "expect": {
+            "phase": "speaking",
+            "face": "still",
+            "note": null,
+            "videoRequested": false,
+            "audio": { "queuedBytes": 4, "heldBytes": 0, "microphone": "open" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a deployment that disallows live faces stays audio only",
+      "session": { "askVideo": true, "offersVideo": true, "policyAllowsAvatar": false },
+      "steps": [
+        {
+          "probe": { "status": 426 },
+          "expect": { "upgrade": { "avatar": false, "query": "vf=bin&va=1" }, "videoRequested": false }
+        },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "audio", "pcmHex": "0100" },
+          "expect": { "phase": "speaking", "face": "still", "audio": { "queuedBytes": 2, "heldBytes": 0, "microphone": "open" } }
+        }
+      ]
+    },
+    {
+      "name": "an unavailable face keeps the voice",
+      "session": { "askVideo": true, "offersVideo": true },
+      "steps": [
+        {
+          "probe": { "status": 426 },
+          "expect": { "upgrade": { "avatar": true, "query": "avatar=1&vf=bin&va=1" }, "videoRequested": true, "audio": { "microphone": "closed" } }
+        },
+        { "accept": true },
+        {
+          "receive": { "kind": "text", "frame": { "type": "avatar_unavailable" } },
+          "expect": {
+            "phase": "connecting",
+            "videoRequested": false,
+            "face": "still",
+            "note": "The live avatar is unavailable. You can keep talking.",
+            "audio": { "microphone": "closed", "playback": "open" }
+          }
+        },
+        {
+          "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } },
+          "expect": { "phase": "listening", "audio": { "microphone": "open" }, "note": "The live avatar is unavailable. You can keep talking." }
+        },
+        {
+          "receive": { "kind": "audio", "pcmHex": "01000200" },
+          "expect": {
+            "phase": "speaking",
+            "face": "still",
+            "videoRequested": false,
+            "audio": { "queuedBytes": 4, "heldBytes": 0, "microphone": "open" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stalled face keeps the voice and the request",
+      "session": { "askVideo": true, "offersVideo": true },
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "avatar", "jpegHex": "ffd8ffd9", "audioMs": 0 }, "expect": { "face": "live" } },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "text", "frame": { "type": "avatar_stalled" } },
+          "expect": {
+            "face": "stalled",
+            "videoRequested": true,
+            "note": "The live avatar is unavailable. You can keep talking.",
+            "phase": "listening",
+            "audio": { "microphone": "open" }
+          }
+        },
+        {
+          "receive": { "kind": "audio", "pcmHex": "0100" },
+          "expect": { "phase": "speaking", "audio": { "queuedBytes": 2, "heldBytes": 0 }, "endReason": null }
+        }
+      ]
+    },
+    {
+      "name": "turning video off leaves the voice",
+      "session": { "askVideo": true, "offersVideo": true },
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "video": false,
+          "expect": {
+            "videoRequested": false,
+            "face": "still",
+            "note": null,
+            "phase": "listening",
+            "audio": { "microphone": "open" },
+            "outbound": [{ "kind": "text", "json": "{\"type\":\"video_off\"}" }]
+          }
+        },
+        {
+          "receive": { "kind": "audio", "pcmHex": "01000200" },
+          "expect": { "phase": "speaking", "audio": { "queuedBytes": 4, "heldBytes": 0 } }
+        }
+      ]
+    }
+  ]
+}

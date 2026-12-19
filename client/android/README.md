@@ -1,0 +1,191 @@
+# DroverHand Android host (shared React client)
+
+This directory owns the Android native host for [#1840](https://github.com/Forrest-Technologies/droverhand/issues/1840). It hosts the shared React screens from `client/src/` using React Native 0.88.2 with Hermes and Kotlin Android platform bindings (`DroverModule`). `libappmodules.so` is the React Native entry point that registers core Java TurboModules.
+
+## Current mode
+
+`client/index.android.js` selects the transport once, at startup:
+
+- **Debug default (labeled sample).** `drover.liveTransport=false`. The debug APK registers `createAndroidFixtureTransport` from `client/src/androidFixtureTransport.ts`. Sample data stays labeled as sample data, and this build does not open a server connection.
+- **Debug opt-in live entry.** Pass `-Pdrover.liveTransport=true`. The same bundle registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Android secure-storage store, `createAndroidStreamingFetch`, `createAndroidAttachmentFetch`, `createAndroidFileOperations`, and the Android push ports from `client/src/androidPush.ts`. If the streaming adapter or attachment HTTP is missing, startup throws. It does not fall back to the sample fixture. Push stays unconfigured until the host supplies an Expo project UUID.
+- **Release.** A release APK or app bundle always sets live transport. Metro stays off. The sample fixture is not compiled into the release `BuildConfig`. Startup still fails closed when the streaming adapter is missing. Push uses the same live ports and stays unconfigured without an Expo project UUID.
+
+Secure storage (`AndroidKeyStore` AES-256-GCM, fail-closed to `sessionOnly` in-memory mode), Storage Access Framework file picking (`ACTION_OPEN_DOCUMENT`), hardware keyboard shortcuts (`Ctrl/Meta+Enter`, `Escape`), back navigation (`BackHandler` LIFO stack + predictive back), system bar contrast, and foldable `WindowInfoTracker` posture tracking run against real Android APIs in both modes. The shared React Native `SafeAreaView` is a plain `View` on Android, so this host pads system bars, display cutouts, and the IME. Bottom padding is the larger of the navigation bar and the keyboard, which keeps the composer clear without stacking those insets. The sample transport still owns sample `attach`. The live transport turns a scoped picker result into a file handle, reads staged bytes in 64 KiB chunks, and sends upload bytes as Base64 so a UTF-8 body cannot rewrite them. A portrait pick asks for PNG, JPEG, or WebP.
+
+The live networking adapter is `StreamingHttpClient` (OkHttp 4.9.2, the version already resolved by `react-android` 0.88.2). It streams the response body, cancels a blocked read, does not follow redirects, and does not keep a cookie jar. Each `Set-Cookie` header is returned on its own so the shared client can store it. Cookie and authorization values are not written into errors. JSON bodies stay UTF-8. File uploads send `bodyBase64` and keep the declared `Content-Length`.
+
+Debug application ID is `com.forresttechnologies.drover.client.dev` so debug installs stay side-by-side with the shipped client (`com.forresttechnologies.drover.client`) per [ADR 0053](../../docs/adr/0053-shared-react-client.md). Release application ID is `ai.droverhand.client`, the identity approved for private Google Play internal testing of this React host. Cleartext HTTP stays disabled, including to loopback. A live session has to be an HTTPS origin the system trust store accepts.
+
+## Prerequisites
+
+- **Node.js 26** and **npm** (with `npm ci --ignore-scripts --no-audit --no-fund` run in `client/`).
+- **JDK 21** (`JAVA_HOME` pointing to OpenJDK 21).
+- **Android SDK** (`ANDROID_HOME`) with:
+  - `platforms;android-37` (`compileSdk = 37`, `targetSdk = 36`, `minSdk = 24`)
+  - `build-tools;37.0.0`
+- **NDK 27.1.12297006** and **CMake 3.22.1**. The Kotlin bindings stay in `DroverModule`, but React Native 0.88 bridgeless startup loads `libappmodules.so` to register Java TurboModules such as `DeviceInfo`. Without that library the process abort on launch.
+
+## Pinned tooling and licenses
+
+- Gradle wrapper: `9.4.1` (SHA-256 verified in `gradle/wrapper/gradle-wrapper.properties`).
+- Android Gradle Plugin: `9.2.1` (`gradle/libs.versions.toml`).
+- Runtime Maven artifacts: `com.facebook.react:react-android:0.88.2`, `com.facebook.hermes:hermes-android:260318099.0.5`, `androidx.activity:activity-ktx:1.10.1`, `androidx.appcompat:appcompat:1.7.0`, `androidx.core:core-ktx:1.16.0`, `androidx.window:window:1.5.1`, `com.squareup.okhttp3:okhttp:4.9.2` (Apache-2.0; same version `react-android` already resolves).
+- Unit test runner: `org.testng:testng:7.11.0` (Apache-2.0).
+- Every build bundles `client/index.android.js` through `client/bundle.cjs`, checking reachable JS packages against `licenses/allowed.json`.
+- `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved Maven POM licenses (walking parent POMs) against `licenses/allowed.json`.
+- Bundled C++ components inside prebuilt `react-android` / `hermes-android` AARs (such as Boost, LLVM support, Dragonbox, dtoa, and ZIP) and transitive `com.parse.bolts:bolts-tasks:1.4.0` (pulled in by Fresco inside `react-android`, whose 1.4.0 tag carries BSD-3-Clause plus Facebook's legacy `PATENTS` file) remain subject to maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836); this host grants no release or license exceptions. Pass `-Pdrover.strictLicenses=true` to fail on any pending `#1836` item.
+
+## Build and test
+
+From `client/`:
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run check
+python3 android/tools/test-packaging.py
+python3 android/tools/test-notices.py
+```
+
+From `client/android/`:
+
+```sh
+./gradlew :app:testDebugUnitTest :app:verifyAndroidDependencyLicenses :app:assembleDebug
+```
+
+Debug APK output: `client/android/app/build/outputs/apk/debug/app-debug.apk`.
+
+To connect a debug build to a live Metro server instead of the embedded asset bundle, pass `-Pdrover.useMetro=true`. Release ignores that property and never starts Metro.
+
+To build the debug opt-in live entry instead of the labeled sample:
+
+```sh
+./gradlew :app:assembleDebug -Pdrover.liveTransport=true
+```
+
+## Private Google Play internal testing
+
+This packaging path produces a release app bundle for `ai.droverhand.client`. It does not create a Play Console app, upload a bundle, or grant a license exception. The current Play listing for the shipped client remains `com.forresttechnologies.drover.client`. Maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) still has to finish before any distribution.
+
+Every debug and release build packages `THIRD-PARTY-NOTICES.txt` from the audit inventory, the resolved artifact LICENSE and NOTICE files, and the tagged upstream texts in `notices/`. A release build also writes a CycloneDX SBOM under `app/build/outputs/sbom/`. Distribution preflight fails closed while `notices/pending-reviews.json` still lists a review. Unsigned local `assembleRelease` and `bundleRelease` stay available.
+
+Version code and version name come from Gradle properties. Play requires a higher `versionCode` than any bundle already on the track.
+
+```sh
+./gradlew :app:bundleRelease \
+  -Pdrover.versionCode=1 \
+  -Pdrover.versionName=0.1.0
+```
+
+Unsigned output: `client/android/app/build/outputs/bundle/release/app-release.aab`. A release build with no upload-key configuration stays unsigned. It is never signed with the debug keystore.
+
+Inspect the unsigned bundle:
+
+```sh
+python3 tools/verify-release.py \
+  app/build/outputs/bundle/release/app-release.aab \
+  --app-build app/build \
+  --require-unsigned \
+  --version-code 1 \
+  --version-name 0.1.0 \
+  --sbom app/build/outputs/sbom/drover-android-0.1.0-1.cdx.json
+python3 tools/verify-release.py \
+  app/build/outputs/apk/release/app-release-unsigned.apk \
+  --app-build app/build \
+  --require-unsigned \
+  --version-code 1 \
+  --version-name 0.1.0
+python3 tools/preflight-distribution.py \
+  --apk app/build/outputs/apk/release/app-release-unsigned.apk \
+  --aab app/build/outputs/bundle/release/app-release.aab \
+  --sbom app/build/outputs/sbom/drover-android-0.1.0-1.cdx.json \
+  --version-code 1 \
+  --version-name 0.1.0 \
+  --require-unsigned
+```
+
+The preflight command is expected to fail until every pending review is recorded. That failure is the distribution gate.
+
+Upload signing is opt-in and reads only external configuration. Supply every value, or none:
+
+| Gradle property | Environment variable |
+| --- | --- |
+| `drover.upload.storeFile` | `DROVER_UPLOAD_STORE_FILE` |
+| `drover.upload.storePassword` | `DROVER_UPLOAD_STORE_PASSWORD` |
+| `drover.upload.keyAlias` | `DROVER_UPLOAD_KEY_ALIAS` |
+| `drover.upload.keyPassword` | `DROVER_UPLOAD_KEY_PASSWORD` |
+| `drover.upload.storeType` (optional, default `PKCS12`) | `DROVER_UPLOAD_STORE_TYPE` |
+
+The same keys may live in a gitignored `client/android/keystore.properties`. Do not commit a keystore, password, or `keystore.properties`. A partial set fails the build. Passwords on the command line are visible to other processes; prefer the environment or the gitignored file.
+
+```sh
+DROVER_UPLOAD_STORE_FILE=/absolute/path/to/upload.p12 \
+DROVER_UPLOAD_STORE_PASSWORD=… \
+DROVER_UPLOAD_KEY_ALIAS=… \
+DROVER_UPLOAD_KEY_PASSWORD=… \
+./gradlew :app:bundleRelease \
+  -Pdrover.versionCode=1 \
+  -Pdrover.versionName=0.1.0
+```
+
+Then verify with `--require-signed` instead of `--require-unsigned`. Play App Signing and the first Internal testing upload stay with the maintainer who holds the upload key.
+
+## Remaining integration work
+
+The shared client maps sign-in, account appearance, inbox, live signals, opening a conversation, message history, drafts, read status, sending, cancellation and run replay. The Android host supplies storage and streaming HTTP. See `client/src/actions.ts` for the current action list.
+
+1. **Themes and pictures.** Startup loads Daybreak locally before sign-in. Extension themes still need integration. The live entry uses scoped picture downloads.
+2. **Cold start.** The shared client restores the last authenticated origin from secure storage before resuming. Check persistence across a process restart on the device.
+3. **File picker.** `pickAndroidFile` is on the bridge. The sample transport still calls it for sample `attach` and `choosePortrait`. The live entry supplies `files` and binary attachment HTTP. The shared client routes `choosePortrait` and `picture` through these ports. Device verification of the picker, staged reads, and binary upload is still open.
+4. **Session-only storage.** When secure storage reports `sessionOnly`, the device store's `set` fails so the shared session marks the refresh token volatile. The value is not written.
+5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.
+6. **Device and emulator verification**: Install a debug or internal-testing build on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
+7. **Android Expo push / Firebase.** The live entry can register through the shared lifecycle when a host supplies an Expo project UUID and an FCM token port. This development host has neither. Remaining native Firebase needs are in [Push/README.md](Push/README.md). Do not add `google-services.json`, a Firebase package, or a live project UUID to this tree until that review lands.
+8. **Maintainer license review (#1836)**: Complete Android-target notice and native library inspection for `react-android` and `hermes-android` before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
+9. **Play Console**: Create the `ai.droverhand.client` app, enroll Play App Signing, and upload the first signed bundle to Internal testing. This packaging change does not perform that upload.
+
+
+## Native component notices
+
+This software is based in part on the work of the Independent JPEG Group.
+See the [IJG terms](notices/texts/ijg-README) and [notice inventory](notices/manifest.json).
+
+### Lucent conversion routines
+
+```text
+/****************************************************************
+ *
+ * The author of this software is David M. Gay.
+ *
+ * Copyright (c) 1991, 2000, 2001 by Lucent Technologies.
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose without fee is hereby granted, provided that this entire notice
+ * is included in all copies of any software which is or includes a copy
+ * or modification of this software and in all copies of the supporting
+ * documentation for such software.
+ *
+ * THIS SOFTWARE IS BEING PROVIDED "AS IS", WITHOUT ANY EXPRESS OR IMPLIED
+ * WARRANTY.  IN PARTICULAR, NEITHER THE AUTHOR NOR LUCENT MAKES ANY
+ * REPRESENTATION OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY
+ * OF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.
+ *
+ ***************************************************************/
+/****************************************************************
+ *
+ * The author of this software is David M. Gay.
+ *
+ * Copyright (c) 1991, 1996 by Lucent Technologies.
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose without fee is hereby granted, provided that this entire notice
+ * is included in all copies of any software which is or includes a copy
+ * or modification of this software and in all copies of the supporting
+ * documentation for such software.
+ *
+ * THIS SOFTWARE IS BEING PROVIDED "AS IS", WITHOUT ANY EXPRESS OR IMPLIED
+ * WARRANTY.  IN PARTICULAR, NEITHER THE AUTHOR NOR LUCENT MAKES ANY
+ * REPRESENTATION OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY
+ * OF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.
+ *
+ ***************************************************************/
+```

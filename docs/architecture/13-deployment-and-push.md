@@ -115,7 +115,7 @@ With a proxy of your own: set `DROVER_PUBLIC_URL` to the address people open, an
 
 The image is built on the self-hoster's machine, so the build must fit a modest VPS.
 
-The root `Dockerfile` now builds the Python server (ADR 0055): a `uv` layer for dependencies, a Node stage that builds the browser client only when `client/` has a `build:browser` script, and a `platform` last stage for platforms that build one image. The list below describes the .NET server's Dockerfile, now `src/Drover.Server/Dockerfile`, which only CI builds. Design choices that keep it down:
+The root `Dockerfile` now builds the Python server (ADR 0057): a `uv` layer for dependencies, a Node stage that builds the browser client via `client/`'s `browser` script, and a `platform` last stage for platforms that build one image. The list below describes the .NET server's Dockerfile, now `src/Drover.Server/Dockerfile`, which only CI builds. Design choices that keep it down:
 
 - Multi-stage Dockerfile: SDK image to build, the ASP.NET runtime image to run. Only the published output is copied.
 - The Docker build compiles `Drover.Server` and its references, and the browser target of `Drover.Native`, which it copies into the server's web root. Tests, analyzers' tests, the AppHost, and the desktop and Android targets are not in the build.
@@ -176,6 +176,7 @@ public enum PushOutcome
 | iPhone and iPad, as an installed web app | The same Web Push adapter | None | 1, see below |
 | iOS native app | Apple relay | Paid Apple developer account | 2, last |
 | Android store build | Google's push service | Google account | Later |
+| Published phone app on an independent server | Expo, opt-in | Operator turns `AllowExpoPush` on; the person registers an installation | This slice, server only |
 
 **One adapter covers every target that needs no publisher account.** UnifiedPush's server side is plain Web Push: an encrypted POST to the subscription's endpoint (verified against the current UnifiedPush specification). Some distributors require VAPID, so the adapter always signs. The library is `Lib.Net.Http.WebPush` (MIT), referenced only by `Drover.Adapters.WebPush`.
 
@@ -304,6 +305,14 @@ Paths 1 and 2 are built. Path 3 is built only if users ask.
 
 Web Push works for web apps added to the home screen on iOS and iPadOS, with no Apple developer membership (verified against the browser engine's own announcements). So an iPhone user can install the DroverHand PWA and receive pushes in Phase 1, through the adapter that already exists. This does not replace the native app, but it means iOS is not a dead end while the Apple account is pending.
 
+### Shared React hosts and Expo push (#1856)
+
+The shared React client can use Expo's push service so a self-hosted server does not need each operator to hold Apple or Firebase credentials. The publisher holds those credentials in one Expo project. Existing Web Push stays in place.
+
+The custom Apple and Android hosts pin React Native 0.88.2 and prebuilt frameworks. They do not use CocoaPods, Expo autolinking, or the `expo` package. `expo-notifications` is therefore not installed. The Apple host registers with `UserNotifications` in `client/apple/Push` and exchanges the device token at `https://exp.host/--/api/v2/push/getExpoPushToken`. JavaScript hooks live in `client/src/expoNative.ts` and `client/src/expoNativeRegistration.ts`. The Apple live entry binds those hooks to typed transport actions. Permission is requested only after the person turns notifications on. A build with no Expo project UUID stays disabled. The current unsigned Apple development host has no `aps-environment` entitlement and no `DroverExpoProjectId`, so registration reports unavailable and does not prompt. Unsigned TestFlight packaging for `ai.droverhand.client` stays unconfigured by default. A publisher may opt in with the Expo project UUID and production `aps-environment`; a partial UUID, entitlement, or profile set fails closed. License review gates stay in place. Setup is in [client/apple/RELEASE.md](../../client/apple/RELEASE.md).
+
+Android Expo registration needs FCM in the Gradle host and is a separate slice. Server send, tickets, and receipts are a separate channel. Native setup is in [client/apple/Push/README.md](../../client/apple/Push/README.md).
+
 ### Apple relay (designed now, built last)
 
 Apple's push service authenticates the app's developer key. A self-hosted server cannot hold that key, because the key belongs to whoever publishes the app. So native iOS push needs a small relay run by the app's publisher.
@@ -319,6 +328,14 @@ Apple's push service authenticates the app's developer key. A self-hosted server
 | Apple client | A small HTTP/2 client with a signed token, owned in `Drover.Adapters.Apns`. The maintained libraries either pull in old dependencies or bring a larger surface than the one call needed. |
 
 On the DroverHand server it is one more `IPushChannel` that posts to the relay. A self-hoster who builds their own iOS app can run their own relay with their own key.
+
+### Expo, for an independent server
+
+Expo is not Web Push. It is off until the operator sets `AllowExpoPush` ([ADR 0054](../adr/0054-expo-push-is-an-opt-in-channel-for-independent-servers.md)). A person then registers with authenticated `PUT /api/push/expo` `{ token, installationId }` and revokes with `DELETE /api/push/expo/{installationId}`. The installation id is a UUID bound to the signed-in person. The token is stored, never returned, and never logged. One token belongs to one person: registering it releases any other person's row through `sys.release_expo_push_token`.
+
+The server posts only to `https://exp.host/--/api/v2/push/send` and reads receipts from `https://exp.host/--/api/v2/push/getReceipts`. Delivery is token-only. The visible alert is generic, and the data is only `{ "kind": "wake" }`. After a wake the app asks the person's own server what to show. Tickets are kept and receipts are read after Expo has had time to write them. `DeviceNotRegistered` deletes the registration.
+
+The shared TypeScript transport can register, restore-sync, rotate, and treat a tapped wake as an authenticated inbox refresh. In Settings → Notifications, the shared React client reads the account’s choice on this device across spaces on the current server. The control distinguishes device permission from saved consent. Only **Turn on notifications** requests permission. Opening the dialog and checking again after a failure only read status. An unavailable build offers no opt-in. This control leaves Web Push alone. There is no live device check. Hosted stays off. Android Expo registration is still a separate slice.
 
 ### Client registration
 

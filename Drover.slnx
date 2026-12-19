@@ -16,6 +16,7 @@
     <Project Path="src/Drover.Adapters.Gemini/Drover.Adapters.Gemini.csproj" />
     <Project Path="src/Drover.Adapters.SystemOne/Drover.Adapters.SystemOne.csproj" />
     <Project Path="src/Drover.Adapters.Venice/Drover.Adapters.Venice.csproj" />
+    <Project Path="src/Drover.Adapters.ExpoPush/Drover.Adapters.ExpoPush.csproj" />
     <Project Path="src/Drover.Adapters.WebPush/Drover.Adapters.WebPush.csproj" />
     <Project Path="src/Drover.Agents/Drover.Agents.csproj" />
     <Project Path="src/Drover.Client/Drover.Client.csproj" />

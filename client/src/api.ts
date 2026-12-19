@@ -1,0 +1,572 @@
+import { handleBotRoutines } from './botRoutinesHandlers.ts'
+import { handleBotRules } from './botRulesHandlers.ts'
+import { handleBotVoice } from './botVoiceHandlers.ts'
+import { createBoundedAttachmentFetch, type AttachmentPlatformFetch } from './attachmentFetch.ts'
+import { createAttachmentGateway } from './sessionGateway.ts'
+import {
+    createAttachmentHandlers,
+    type AttachmentFetch,
+    type DownloadedAttachment,
+    type HtmlPreview,
+} from './attachmentHandlers.ts'
+import {
+    isPickProblem,
+    resolveAttachmentHandle,
+    type HostFileOperations,
+} from './attachmentHost.ts'
+import { handleBotDefinition } from './botDefinitionHandlers.ts'
+import { handleBotEditor } from './botEditorHandlers.ts'
+import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
+import { handleBotModelFallbacks } from './botModelFallbacksHandlers.ts'
+import { handleBotToolGrant } from './botToolGrantHandlers.ts'
+import { handleBotLifecycle } from './botLifecycleHandlers.ts'
+import { handleMemory } from './memoryHandlers.ts'
+import {
+    createProjectFileHandlers,
+    handleProjects,
+} from './projectHandlers.ts'
+import { handleConversation } from './conversationHandlers.ts'
+import { exportConversation } from './conversationExport.ts'
+import { createChatTyping, handleTyping } from './chatTyping.ts'
+import { handleToolConnections } from './toolConnectionHandlers.ts'
+import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
+import { handleCrewUsage } from './crewUsageHandlers.ts'
+import { handleExchanges } from './exchangeHandlers.ts'
+import { handleReplyStyle } from './accountStyleHandlers.ts'
+import { handleRunDetail } from './runDetailHandlers.ts'
+import { handleConversationModel } from './conversationModelHandlers.ts'
+import { handleThread } from './threadHandlers.ts'
+import { handleTurnActions } from './turnActionHandlers.ts'
+import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
+import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
+import { createPictureHandlers } from './pictureHandlers.ts'
+import {
+    unavailableCallRuntime,
+    type CallHostFactory,
+    type CallRuntime,
+    type CallStatus,
+} from './callHandlers.ts'
+import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
+import { createLocalStore, type LocalScope } from './localScope.ts'
+import { parseOrigin } from './origin.ts'
+import { createExpoPush, type ExpoPushOptions, type ExpoPushState } from './push/index.ts'
+import type { NotificationOpen, NotificationState } from './pushHandlers.ts'
+import { builtinThemes } from './palette.ts'
+import { ApiError } from './http.ts'
+import { createSession, type ClientOptions } from './session.ts'
+import { followRun, followSignals, type RunEnvelope } from './sse.ts'
+import {
+    activityOf,
+    appearanceBody,
+    applyRunEvent,
+    liveRun,
+    messagePageLimit,
+    projectAppearance,
+    projectBots,
+    projectHistory,
+    projectMessage,
+    projectPerson,
+    projectSpaceThemes,
+    projectThread,
+    projectThreads,
+    type AccountAppearance,
+    type SpaceThemeFile,
+} from './view.ts'
+
+export type WatchEnd = { status: string; reason?: string }
+
+export type SendInput = {
+    text?: string
+    whenBusy?: string
+    fileIds?: string[]
+    quoteId?: string
+}
+
+export type PushHostOptions = Pick<ExpoPushOptions, 'configured' | 'readToken'> & {
+    requestPermission?: () => Promise<void>
+    readNativeStatus?: () => Promise<{ available: boolean; permission: string; reason: string }>
+    readPendingWake?: () => Promise<unknown>
+    clearPendingWake?: () => Promise<void>
+}
+
+export type DroverClientOptions = ClientOptions & {
+    sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+    push?: PushHostOptions
+    files?: HostFileOperations
+    attachmentFetch?: AttachmentFetch
+    call?: CallHostFactory
+}
+
+const pushUnconfigured = 'This app cannot turn notifications on yet.'
+const pushPermissionNeeded = 'Allow notifications before registering this device.'
+
+export function createDroverClient(options: DroverClientOptions) {
+    const session = createSession(options)
+    const push = options.store && options.mode === 'device'
+        ? createExpoPush({ configured: false, readToken: async () => null, ...options.push, session, store: options.store })
+        : undefined
+    const local = createLocalStore(options.store)
+    const typing = createChatTyping(options.store)
+    const filesGateway = createAttachmentGateway(session, {
+        fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
+        timeoutMs: options.timeoutMs,
+    })
+    const attachments = createAttachmentHandlers(filesGateway)
+    const pictures = createPictureHandlers(filesGateway, options.files)
+    const projectFiles = createProjectFileHandlers(filesGateway, options.files)
+    const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
+    const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
+    const subscriptions = new Map<number, AbortController>()
+    session.onReset(() => {
+        for (const controller of subscriptions.values()) controller.abort()
+        subscriptions.clear()
+        calls.close()
+    })
+
+    function spacePath(rest = ''): string {
+        const space = session.spaceId
+        if (!space) throw new Error('Choose a space first.')
+        return `/api/spaces/${encodeURIComponent(space)}${rest}`
+    }
+
+    async function saveWithPortrait(action: string, args: Record<string, unknown>) {
+        const prepared = await pictures.prepareSave(args)
+        try {
+            const save = action === 'saveSandbox' ? handleBotSandbox : handleBotDefinition
+            const saved = await save(scopedHttp(), action, prepared.args)
+            pictures.keepSave(prepared)
+            return saved
+        } catch (error) {
+            if (error instanceof SandboxGrantError && error.definitionSaved) pictures.keepSave(prepared)
+            else await pictures.rollbackSave(prepared)
+            throw error
+        }
+    }
+
+    return {
+        push,
+        async bindForAuth(address: string, email?: string) {
+            const next = parseOrigin(address)
+            const prior = session.person
+            if (push && prior && (next !== session.origin || (email && email.trim() !== prior.email))) {
+                await push.leave()
+            }
+            session.bind(next)
+        },
+        async botDefinition(action: string, args: Record<string, unknown>) {
+            if (action !== 'updateBot') return handleBotDefinition(scopedHttp(), action, args)
+            return saveWithPortrait(action, args)
+        },
+        picture(args: Record<string, unknown>) {
+            return pictures.picture(args)
+        },
+        choosePortrait(args: Record<string, unknown> = {}) {
+            return pictures.choosePortrait(args)
+        },
+        async botEditor(action: string, args: Record<string, unknown>) {
+            return handleBotEditor(scopedHttp(), action, args)
+        },
+        async botSandbox(action: string, args: Record<string, unknown>) {
+            if (action === 'saveSandbox') return saveWithPortrait(action, args)
+            return handleBotSandbox(scopedHttp(), action, args)
+        },
+        async botModelFallbacks(action: string, args: Record<string, unknown>) {
+            return handleBotModelFallbacks(scopedHttp(), action, args)
+        },
+        async botToolGrant(action: string, args: Record<string, unknown>) {
+            return handleBotToolGrant(scopedHttp(), action, args)
+        },
+        async botLifecycle(action: string, args: Record<string, unknown>) {
+            return handleBotLifecycle(scopedHttp(), action, args)
+        },
+        async botVoice(action: string, args: Record<string, unknown> = {}) {
+            return handleBotVoice(scopedHttp(), action, args)
+        },
+        async botRules(action: string, args: Record<string, unknown>) {
+            return handleBotRules(scopedHttp(), action, args)
+        },
+        async botRoutines(action: string, args: Record<string, unknown>) {
+            return handleBotRoutines(scopedHttp(), action, args)
+        },
+        async botMemory(action: string, args: Record<string, unknown>) {
+            return handleMemory(scopedHttp(), action, args)
+        },
+        async toolConnections(action: string, args: Record<string, unknown> = {}) {
+            return handleToolConnections(scopedHttp(), action, args)
+        },
+        async catalogRefresh(action: string, args: Record<string, unknown> = {}) {
+            return handleCatalogRefresh(scopedHttp(), action, args)
+        },
+        async crewUsage(action: string, args: Record<string, unknown> = {}) {
+            return handleCrewUsage(scopedHttp(), action, args)
+        },
+        async exchanges(action: string, args: Record<string, unknown> = {}) {
+            return handleExchanges(scopedHttp(), action, args)
+        },
+        async spaceInstructions(action: string, args: Record<string, unknown> = {}) {
+            return handleSpaceInstructions(scopedHttp(), action, args)
+        },
+        async replyStyle(action: string, args: Record<string, unknown> = {}) {
+            return handleReplyStyle(scopedHttp(), action, args)
+        },
+        async voiceOptions(action: string) {
+            return handleVoiceOptions(scopedHttp(), action)
+        },
+        async runDetail(action: string, args: Record<string, unknown>) {
+            return handleRunDetail(scopedHttp(), action, args)
+        },
+        async threadAction(action: string, args: Record<string, unknown>) {
+            return handleThread(scopedHttp(), action, args)
+        },
+        async conversationModel(action: string, args: Record<string, unknown>) {
+            return handleConversationModel(scopedHttp(), action, args)
+        },
+        async turnAction(action: string, args: Record<string, unknown>) {
+            return handleTurnActions(scopedHttp(), action, args, session.person?.userId ?? '')
+        },
+        async projects(action: string, args: Record<string, unknown> = {}) {
+            if (action === 'uploadProjectFile') return projectFiles.upload(args)
+            return handleProjects(scopedHttp(), action, args)
+        },
+        async conversation(action: string, args: Record<string, unknown>) {
+            return handleConversation(scopedHttp(), action, args)
+        },
+        exportConversation(args: Record<string, unknown>) {
+            return exportConversation(filesGateway, options.files, args)
+        },
+        typing(args: Record<string, unknown> = {}) {
+            return handleTyping(typing, session.person?.userId ?? null, args)
+        },
+        bind: (address: string) => session.bind(address),
+        useSpace: (account: string, space: string) => session.useSpace(account, space),
+        callStatus(thread: string): CallStatus {
+            return calls.status(thread)
+        },
+        startCall(thread: string, video: boolean): Promise<CallStatus> {
+            return calls.start(thread, video)
+        },
+        muteCall(thread: string, muted: boolean): CallStatus {
+            return calls.mute(thread, muted)
+        },
+        videoCall(thread: string, on: boolean): CallStatus {
+            return calls.video(thread, on)
+        },
+        endCall(thread: string): CallStatus {
+            return calls.end(thread)
+        },
+        origin: () => session.address(),
+        signIn: async (email: string, password: string) => {
+            const previous = session.person
+            const current = session.origin
+            const signed = await session.signIn(email, password)
+            if (current && previous && previous.userId !== signed.userId) await local.forget(current, previous.userId)
+            if (push) await push.sync().catch(() => {})
+            return projectPerson(signed)
+        },
+        restore: async () => {
+            const signed = await session.restore()
+            if (signed && push) await push.sync().catch(() => {})
+            return signed ? projectPerson(signed) : null
+        },
+        chosenSpace: () => session.spaceId,
+        async notificationState(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            return withNative(push.state())
+        },
+        async enableNotifications(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            const generation = session.generation
+            const current = await push.state()
+            if (session.generation !== generation) throw new Error('The session changed. Try again.')
+            if (current.status === 'unconfigured' || current.status === 'signed-out') return withNative(current)
+            if (!options.push?.requestPermission) {
+                return withNative({ status: current.status === 'on' ? 'on' : 'off', problem: pushPermissionNeeded })
+            }
+            try {
+                await options.push.requestPermission()
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                const problem = error instanceof Error ? error.message : pushPermissionNeeded
+                return withNative({ ...current, problem })
+            }
+            if (session.generation !== generation) throw new Error('The session changed. Try again.')
+            return withNative(push.enable())
+        },
+        async disableNotifications(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            return withNative(push.disable())
+        },
+        async syncNotifications(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            return withNative(await push.sync())
+        },
+        async rotateNotifications(): Promise<NotificationState> {
+            if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            // Read the device token inside the same owner-bound queue as registration.
+            return withNative(await push.sync())
+        },
+        async openNotification(data?: unknown): Promise<NotificationOpen> {
+            const payload = data === undefined && options.push?.readPendingWake ? await options.push.readPendingWake() : data
+            if (!push) return { refreshInbox: false }
+            const signedIn = Boolean(session.person)
+            const decision = push.readWake(payload)
+            if (!signedIn) return { refreshInbox: false }
+            if (!decision.refreshInbox) {
+                if (options.push?.clearPendingWake) await options.push.clearPendingWake().catch(() => {})
+                return { refreshInbox: false }
+            }
+            if (!session.spaceId) return { refreshInbox: true }
+            // The active inbox owns the refresh. Keep the native wake until its read succeeds.
+            if (inboxListeners.size) {
+                for (const listener of inboxListeners.values()) listener({ kind: 'thread.changed' })
+                return { refreshInbox: true }
+            }
+            const origin = session.origin
+            const userId = session.person?.userId
+            const threads = await thisListThreads()
+            if (session.origin !== origin || session.person?.userId !== userId) {
+                throw new Error('The session changed. Try again.')
+            }
+            if (options.push?.clearPendingWake) await options.push.clearPendingWake().catch(() => {})
+            return { refreshInbox: true, threads }
+        },
+        signOut: async () => {
+            const current = session.origin
+            const userId = session.person?.userId
+            if (push && userId) await push.leave()
+            await session.signOut()
+            if (current && userId) await local.forget(current, userId)
+        },
+        subscribe(id: number): AbortSignal {
+            const previous = subscriptions.get(id)
+            if (previous) previous.abort()
+            const controller = new AbortController()
+            subscriptions.set(id, controller)
+            return controller.signal
+        },
+        cancel(id: number) {
+            const controller = subscriptions.get(id)
+            if (!controller) return
+            subscriptions.delete(id)
+            controller.abort()
+        },
+        themes: () => builtinThemes(),
+        async appearance(): Promise<AccountAppearance | null> {
+            try {
+                const result = await session.request('GET', '/api/account/appearance')
+                return projectAppearance(result.value)
+            } catch (error) {
+                if (error instanceof ApiError && error.status === 404) return null
+                throw error
+            }
+        },
+        async setAppearance(value: AccountAppearance): Promise<AccountAppearance> {
+            const body = appearanceBody(value)
+            await session.request('PUT', '/api/account/appearance', body)
+            return body
+        },
+        async listSpaceThemes(): Promise<SpaceThemeFile[]> {
+            const result = await session.request('GET', spacePath('/themes'))
+            return projectSpaceThemes(result.value)
+        },
+        async listBots(): Promise<Bot[]> {
+            const result = await session.request('GET', spacePath('/bots'))
+            return projectBots(result.value)
+        },
+        async listThreads(): Promise<Thread[]> {
+            const generation = session.generation
+            const wake = await options.push?.readPendingWake?.().catch(() => undefined)
+            if (generation !== session.generation) throw new Error('The session changed. Try again.')
+            const threads = await thisListThreads()
+            if (push?.readWake(wake).refreshInbox) await options.push?.clearPendingWake?.().catch(() => {})
+            if (generation !== session.generation) throw new Error('The session changed. Try again.')
+            return threads
+        },
+        async openMainThread(botId: string) {
+            const result = await session.request('PUT', spacePath(`/bots/${encodeURIComponent(botId)}/main-thread`))
+            return projectThread(result.value)
+        },
+        async history(threadId: string, cursor: { before?: string; around?: string; from?: string } = {}): Promise<History> {
+            const chosen = [cursor.before, cursor.around, cursor.from].filter((item) => item)
+            if (chosen.length > 1) throw new Error('Ask for a page by one of before, around, and from.')
+            const root = spacePath(`/threads/${encodeURIComponent(threadId)}`)
+            const query = cursor.around
+                ? `?around=${encodeURIComponent(cursor.around)}`
+                : cursor.from
+                  ? `?from=${encodeURIComponent(cursor.from)}`
+                  : cursor.before
+                    ? `?before=${encodeURIComponent(cursor.before)}&limit=${messagePageLimit}`
+                    : `?limit=${messagePageLimit}`
+            const [thread, page] = await Promise.all([
+                session.request('GET', root),
+                session.request('GET', `${root}/messages/page${query}`),
+            ])
+            return projectHistory(projectThread(thread.value), page.value, session.person?.userId ?? '')
+        },
+        async sendMessage(threadId: string, input: SendInput): Promise<{ message: Message; run: string }> {
+            const body: Record<string, unknown> = {}
+            if (typeof input.text === 'string' && input.text) body.text = input.text
+            if (input.whenBusy === 'steer' || input.whenBusy === 'queue') body.whenBusy = input.whenBusy
+            if (input.fileIds && input.fileIds.length > 0) body.fileIds = input.fileIds
+            if (input.quoteId) body.quote = { threadId, messageId: input.quoteId }
+            const result = await session.request('POST', spacePath(`/threads/${encodeURIComponent(threadId)}/messages`), body)
+            const record = result.value
+            if (!record || typeof record !== 'object') throw new Error('The server’s message could not be read.')
+            const sent = record as { message?: unknown; run?: { id?: unknown } }
+            if (!sent.run || typeof sent.run.id !== 'string') throw new Error('The server’s message could not be read.')
+            return { message: projectMessage(sent.message, session.person?.userId ?? ''), run: sent.run.id }
+        },
+        async chatAttachment(action: string, args: Params = {}, onEvent?: (event: Signal) => void): Promise<unknown> {
+            if (action === 'attach') {
+                const picked = await resolveAttachmentHandle(options.files, args)
+                if (picked == null) return null
+                if (isPickProblem(picked)) return picked
+                const next: Params = { ...args, handle: picked }
+                delete next.ticket
+                return attachments.handle('attach', next, onEvent)
+            }
+            return attachments.handle(action, args, onEvent)
+        },
+        async downloadAttachment(file: string): Promise<DownloadedAttachment> {
+            const saved = await attachments.download({ file })
+            await options.files?.save?.(saved)
+            return saved
+        },
+        mintHtmlPreview(file: string): Promise<HtmlPreview> {
+            return attachments.mintHtmlPreview({ file })
+        },
+        revokeHtmlPreview(file: string, grant: string): Promise<void> {
+            return attachments.revokeHtmlPreview({ file, grant })
+        },
+        cancelAttachment(localId?: string) {
+            attachments.cancel(localId)
+        },
+        async markSeen(threadId: string): Promise<void> {
+            await session.request('PUT', spacePath(`/threads/${encodeURIComponent(threadId)}/seen`))
+        },
+        readLocal(threadId: string, kind: string) {
+            return local.read(localScope(threadId), kind)
+        },
+        writeLocal(threadId: string, kind: string, text: string) {
+            return local.write(localScope(threadId), kind, text)
+        },
+        async cancelRun(runId: string): Promise<{ status: string }> {
+            const result = await session.request('POST', spacePath(`/runs/${encodeURIComponent(runId)}/cancel`))
+            const record = result.value
+            if (!record || typeof record !== 'object' || typeof (record as { status?: unknown }).status !== 'string') {
+                throw new Error('The server’s run could not be read.')
+            }
+            return { status: (record as { status: string }).status }
+        },
+        async watchRun(runId: string, signal: AbortSignal, onActivity: (activity: Activity) => void): Promise<WatchEnd> {
+            const live = liveRun()
+            const path = spacePath(`/runs/${encodeURIComponent(runId)}`)
+            let release = () => {}
+            const emit = () => onActivity(activityOf(live))
+            try {
+                return await followRun({
+                    rootRunId: runId,
+                    afterSeq: 0,
+                    signal,
+                    sleep: options.sleep,
+                    onConnection(reconnecting) {
+                        live.reconnecting = reconnecting
+                        emit()
+                    },
+                    onEvent(event: RunEnvelope) {
+                        if (applyRunEvent(live, event, runId) === 'view') emit()
+                    },
+                    async open(lastSeq, streamSignal) {
+                        release()
+                        const opened = await session.openStream(`${path}/events`, lastSeq, streamSignal)
+                        release = opened.release
+                        return opened.response
+                    },
+                    async readRun() {
+                        const result = await session.request('GET', path)
+                        const record = result.value
+                        if (!record || typeof record !== 'object') return null
+                        const run = record as { status?: unknown; lastEventSeq?: unknown; statusReason?: unknown }
+                        if (typeof run.status !== 'string' || typeof run.lastEventSeq !== 'number') return null
+                        return {
+                            status: run.status,
+                            lastEventSeq: run.lastEventSeq,
+                            reason: typeof run.statusReason === 'string' ? run.statusReason : undefined,
+                        }
+                    },
+                })
+            } finally {
+                release()
+            }
+        },
+        async watchSignals(signal: AbortSignal, onSignal: (signal: Signal) => void): Promise<void> {
+            let release = () => {}
+            if (signal.aborted) return
+            const remove = () => { inboxListeners.delete(signal) }
+            inboxListeners.set(signal, onSignal)
+            signal.addEventListener('abort', remove, { once: true })
+            try {
+                await followSignals({
+                    signal,
+                    sleep: options.sleep,
+                    onSignal,
+                    async open(streamSignal) {
+                        release()
+                        const opened = await session.openStream(spacePath('/stream'), null, streamSignal)
+                        release = opened.release
+                        return opened.response
+                    },
+                })
+            } finally {
+                remove()
+                signal.removeEventListener('abort', remove)
+                release()
+            }
+        },
+    }
+
+    async function withNative(result: ExpoPushState | Promise<ExpoPushState>): Promise<NotificationState> {
+        const generation = session.generation
+        const state = await result
+        if (session.generation !== generation) throw new Error('The session changed. Try again.')
+        const native = await options.push?.readNativeStatus?.().catch(() => undefined)
+        if (session.generation !== generation) throw new Error('The session changed. Try again.')
+        return native ? { ...state, available: native.available, permission: native.permission } : state
+    }
+
+    async function thisListThreads() {
+        const result = await session.request('GET', spacePath('/threads'))
+        return projectThreads(result.value)
+    }
+
+    function scopedHttp() {
+        const spaceId = session.spaceId
+        if (!spaceId) throw new Error('Choose a space first.')
+        const generation = session.generation
+        function checkScope() {
+            if (session.generation !== generation) throw new Error('The session changed. Reopen the bot.')
+        }
+        return {
+            spaceId,
+            async request(method: string, path: string, body?: unknown) {
+                checkScope()
+                const result = await session.request(method, path, body)
+                checkScope()
+                return result
+            },
+        }
+    }
+
+    function localScope(threadId: string): LocalScope {
+        const current = session.origin
+        const person = session.person
+        const space = session.spaceId
+        if (!current || !person || !space) throw new Error('Choose an account and a space first.')
+        return { origin: current, userId: person.userId, spaceId: space, threadId }
+    }
+}
+
+function platformFetch(fetchImpl: ClientOptions['fetch']): AttachmentPlatformFetch | undefined {
+    if (!fetchImpl) return undefined
+    return fetchImpl as unknown as AttachmentPlatformFetch
+}

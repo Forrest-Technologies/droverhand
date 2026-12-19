@@ -96,6 +96,8 @@ public sealed class DroverDbContext : IdentityUserContext<User, Guid, UserClaim,
 
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
 
+    public DbSet<ExpoPushRegistration> ExpoPushRegistrations => Set<ExpoPushRegistration>();
+
     public DbSet<UserAppearance> UserAppearances => Set<UserAppearance>();
 
     public DbSet<UserOutputStyle> UserOutputStyles => Set<UserOutputStyle>();

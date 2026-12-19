@@ -1,0 +1,3022 @@
+{
+  "schemaVersion": 1,
+  "issue": 1841,
+  "baselineCommit": "2d9283c7",
+  "openApiSnapshot": "contracts/openapi/v1.json",
+  "slices": [
+    {
+      "id": "S1",
+      "priority": 1,
+      "title": "Identity, core definition, draft preservation, and create/lifecycle safety",
+      "goal": "Establish lossless definition round-tripping over v1 HTTP (preserving unedited/API-only fields including ModelSettings.Fallbacks/UseSpaceFallbacks, MemorySettings note limits, SandboxSettings sizing, RunLimits.MaxJudgedChecks, and retired sprite sheets), full create flow with idempotent requestId, handle auto-follow vs explicit lock, status pause/resume, move, duplicate, and guarded removal with beneath=remove|keep.",
+      "dependsOn": [],
+      "estimatedRisk": "high"
+    },
+    {
+      "id": "S2",
+      "priority": 2,
+      "title": "Model selection, capability-gated model settings, and screen reader",
+      "goal": "Add full Model section parity: space-wide model picker with search/favorites/manual ID entry, capability-filtered reasoningEffort, webSearch, structuredOutput, temperature, maxOutputTokens, screenReader fallback for non-vision models, and SpaceDefaultMark with Use space default.",
+      "dependsOn": ["S1"],
+      "estimatedRisk": "medium"
+    },
+    {
+      "id": "S3",
+      "priority": 3,
+      "title": "Tool grants, approval level narrowing, bulk group presets, and definition review",
+      "goal": "Upgrade pilot Tools screen to full parity: per-bot approvalLevel selector narrowed by server floor + space lock + ancestor ceiling, grouped Built-in/Computers/MCP tool list with search, bulk group quick grants via PUT /tools, definition-change review diff + ConfirmToolReview, alwaysAsks and setup notices, and immediate mutation feedback.",
+      "dependsOn": ["S1"],
+      "estimatedRisk": "medium"
+    },
+    {
+      "id": "S4",
+      "priority": 4,
+      "title": "Look, cropped picture upload, image generation, and live video avatars",
+      "goal": "Implement Character vs Picture modes, cropped square PNG upload with rollback on failed save, AI look generation options (model picker, description, transparent background, selection), Simli face discovery/selection, and Talking Avatar ID with mutual exclusion and retired sprite-sheet cleanup protection.",
+      "dependsOn": ["S1"],
+      "estimatedRisk": "medium"
+    },
+    {
+      "id": "S5",
+      "priority": 5,
+      "title": "Memory, compaction thresholds, initiative gate, and run/build limits",
+      "goal": "Expose Memory section (remember across conversations, allow initiative, compaction strategy, percent-vs-tokens compaction threshold with model-context calculation, keepRecentMessages), Team build limits (maxChildren, maxDepthBelow), Run limits (maxSteps, maxTokens, maxDelegations against space ceilings, acceptsBotRequests), and space-default badges.",
+      "dependsOn": ["S2"],
+      "estimatedRisk": "low"
+    },
+    {
+      "id": "S6",
+      "priority": 6,
+      "title": "Bot voice overrides and live sample playback",
+      "goal": "Add per-bot Voice section for Read Aloud (speak) and Live Calls (live) model + voice selection, SpaceDefaultMark, fallback to space voice when null, and pre-save sample playback.",
+      "dependsOn": ["S1"],
+      "estimatedRisk": "medium"
+    },
+    {
+      "id": "S7",
+      "priority": 7,
+      "title": "Sandbox policy, network/desktop/sharing settings, and staged sandbox grants",
+      "goal": "Implement Sandbox section: policy (none/private/subtree/named), named bot sharing checkboxes, network (off/allowlist/open gated by deployment + provider), allowedHosts, idleTimeoutMinutes, desktop toggle with sandbox retirement warning, staged sandbox/screen tool grants applied on Save, live status link, and read-only Git access summary.",
+      "dependsOn": ["S2", "S3"],
+      "estimatedRisk": "high"
+    },
+    {
+      "id": "S8",
+      "priority": 8,
+      "title": "Bot rules, sentence drafting, dry-run evaluation, and space-rule opt-out",
+      "goal": "Implement Rules section: inherited space + ancestor rules display, unlocked space-rule per-bot toggle (SetSpaceRuleForBot), bot rule CRUD + undo toast, built-in and extension starters, natural-language sentence drafting (ReadBotRuleSentence), dry-run evaluator (TryBotRules), and suggestRules toggle.",
+      "dependsOn": ["S3"],
+      "estimatedRisk": "high"
+    },
+    {
+      "id": "S9",
+      "priority": 9,
+      "title": "Routines (time + call webhooks), bot file import/export, and secondary settings screens",
+      "goal": "Implement bot Routines section (time & call triggers, debounced cron check, server time zone picker, one-time call secret reveal/rotation, run-once confirmation for non-owners, daily review preset), bot export/import with preview, and secondary screens (Bot Defaults + fingerprint conflict flow, per-user Bot Notify, Initiative & Plan, Sandbox Console, Git & Computer bot access).",
+      "dependsOn": ["S1", "S7", "S8"],
+      "estimatedRisk": "high"
+    }
+  ],
+  "entries": [
+    {
+      "id": "bot.name",
+      "section": "identity",
+      "category": "primary_field",
+      "name": "Bot name",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots", "operationId": "CreateBot" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "name" },
+        { "schema": "UpdateBotRequest", "property": "name" },
+        { "schema": "CreateBotRequest", "property": "name" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "CreateBot"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Contracts/FieldLimits.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot", "makeBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "client draft ('New bot' in BotEditorViewModel, 'Marshal' in MeetBotViewModel)",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "Trimmed bot.Name; renaming auto-updates handle while handleChosen is false."
+      },
+      "validation": "Required non-whitespace, trimmed length 1..200 (FieldLimits.BotName).",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.handle",
+      "section": "identity",
+      "category": "primary_field",
+      "name": "Bot handle and handle-follows-name behavior",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "handle" },
+        { "schema": "BotDetail", "property": "handleChosen" },
+        { "schema": "UpdateBotRequest", "property": "handle" },
+        { "schema": "UpdateBotRequest", "property": "handleFollowsName" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Contracts/Bots/BotHandles.cs",
+        "src/Drover.Contracts/FieldLimits.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Slugged from name on create; numbered (-2, -3...) if taken in space.",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "Once handleChosen=true on server, renaming never rewrites handle; handleFollowsName=true cannot revert handleChosen."
+      },
+      "validation": "1..100 chars, ASCII lowercase letters/digits/hyphens, must start and end with letter or digit, unique per space.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.description_for_bots",
+      "section": "identity",
+      "category": "primary_field",
+      "name": "Purpose (description for other bots)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "descriptionForBots" },
+        { "schema": "UpdateBotRequest", "property": "descriptionForBots" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Contracts/FieldLimits.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Empty string",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "Stored verbatim; shown to other bots for delegation decisions."
+      },
+      "validation": "Optional, max 2000 characters (FieldLimits.BotDescription).",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.instructions",
+      "section": "identity",
+      "category": "primary_field",
+      "name": "Bot instructions",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots", "operationId": "CreateBot" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "instructions" },
+        { "schema": "UpdateBotRequest", "property": "instructions" },
+        { "schema": "CreateBotRequest", "property": "instructions" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "CreateBot"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot", "makeBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Empty string (pilot requires non-empty on Create; server allows empty)",
+        "narrowingChain": "Composed at runtime: bot instructions -> project instructions -> enabled space instruction blocks (unless ignoresSpaceInstructions) -> user output style (or space defaultStyle).",
+        "lockedBy": null,
+        "effectiveValueRule": "Own instructions always lead system prompt; never overridden by space blocks."
+      },
+      "validation": "Optional on server, max 32000 characters (BotService.MaxInstructionsLength); note FieldLimits lacks a constant for this.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.ignores_space_instructions",
+      "section": "identity",
+      "category": "primary_field",
+      "name": "Ignore space instructions (and read-only space blocks preview)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/instructions", "operationId": "GetSpaceInstructions" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "ignoresSpaceInstructions" },
+        { "schema": "UpdateBotRequest", "property": "ignoresSpaceInstructions" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "GetSpaceInstructions"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/SpaceAddsView.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Server/Instructions/InstructionEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "false",
+        "narrowingChain": "When false, all enabled non-empty space instruction blocks append after bot/project instructions; user reply style always applies regardless.",
+        "lockedBy": null,
+        "effectiveValueRule": "Boolean opt-out from space blocks only."
+      },
+      "validation": "Boolean; omitted in PUT preserves stored value.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.readonly_metadata",
+      "section": "identity",
+      "category": "primary_field",
+      "name": "Read-only bot metadata (id, depth, createdByUserId, createdByBotId)",
+      "saveMode": "read_only",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots", "operationId": "ListBots" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}", "operationId": "GetBot" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "id" },
+        { "schema": "BotDetail", "property": "depth" },
+        { "schema": "BotDetail", "property": "createdByUserId" },
+        { "schema": "BotDetail", "property": "createdByBotId" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "ListBots", "GetBot"],
+      "nativeSources": [
+        "src/Drover.Presentation/ViewModels/BotListViewModel.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Bots/BotViews.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["bots", "definition"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "none", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Server-assigned on create/move",
+        "narrowingChain": "depth = parent.depth + 1 (0 for root)",
+        "lockedBy": "Space MaxBotDepth and ancestor BuildLimits.MaxDepthBelow",
+        "effectiveValueRule": "Read-only server metadata."
+      },
+      "validation": "Server-managed.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.lifecycle.create",
+      "section": "lifecycle",
+      "category": "primary_action",
+      "name": "Create new bot (two-step draft + idempotent requestId)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots", "operationId": "CreateBot" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "CreateBotRequest", "property": "parentBotId" },
+        { "schema": "CreateBotRequest", "property": "requestId" }
+      ],
+      "managedApiMethods": ["CreateBot", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["newBot", "makeBot"],
+        "sources": ["client/src/Crew.tsx"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Starts from SpaceBotDefaults (model, memory, voice, sandbox, limits); default builtin grants narrowed by parent ceilings.",
+        "narrowingChain": "Deployment MaxBots -> Space MaxBots; tree depth & children caps; parent tool ceilings.",
+        "lockedBy": "Space BotDefaults locks and DeploymentPolicy",
+        "effectiveValueRule": "POST /bots creates bot idempotently via requestId; Native editor immediately follows with PUT /definition for extra draft fields."
+      },
+      "validation": "Non-empty requestId if provided; space must have model connection and bot-count room; parentBotId must exist in space and pass tree limits.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.lifecycle.status",
+      "section": "lifecycle",
+      "category": "primary_action",
+      "name": "Pause and resume bot",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/pause", "operationId": "PauseBot" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/resume", "operationId": "ResumeBot" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "status" }
+      ],
+      "managedApiMethods": ["PauseBot", "ResumeBot"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["pauseBot", "resumeBot"],
+        "sources": ["client/src/Crew.tsx"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "'active' (imported bots start 'paused')",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "Paused bots start no runs and execute no tools; history stays readable. Native editor updates only Saved.Status so unsaved draft edits stay intact; pilot blocks while dirty."
+      },
+      "validation": "Status transitions between active and paused; removed bots return 404.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.lifecycle.parent",
+      "section": "lifecycle",
+      "category": "primary_action",
+      "name": "Move bot under another parent or to top of crew",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/parent", "operationId": "MoveBot" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "parentBotId" }
+      ],
+      "managedApiMethods": ["MoveBot", "ListBotTools"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["moveBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (top level)",
+        "narrowingChain": "Move lowers non-direct grants to former parent ceiling, copies enabled rules from lost ancestors onto moved bot, and retires sandboxes no longer owned under subtree policy.",
+        "lockedBy": "Space/ancestor MaxDepthBelow & MaxChildren caps",
+        "effectiveValueRule": "Native editor reloads ListBotTools after move because effective tool ceilings can drop."
+      },
+      "validation": "Cannot move under self or descendant; new parent must exist in space and have depth/children capacity for the whole subtree.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.lifecycle.duplicate",
+      "section": "lifecycle",
+      "category": "primary_action",
+      "name": "Duplicate bot",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/duplicate", "operationId": "DuplicateBot" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["DuplicateBot"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["duplicateBot"],
+        "sources": ["client/src/Crew.tsx"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Top-level active copy named '<Name> copy' with unique handle",
+        "narrowingChain": "Enforces space MaxBots and locked BotDefaults (memory/sandbox); copies effective grants (preserving review state) and sandboxSharedWith; clears SimliFaceId & TalkingAvatarId; skips schedules and children.",
+        "lockedBy": "Space MaxBots & BotDefaults locks",
+        "effectiveValueRule": "Navigates directly to new copy's editor."
+      },
+      "validation": "Refused with 400 if space is at MaxBots or source violates locked space memory/sandbox defaults.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.lifecycle.remove",
+      "section": "lifecycle",
+      "category": "primary_action",
+      "name": "Remove bot (with children keep-or-remove choice)",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}", "operationId": "RemoveBot" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["RemoveBot"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "n/a",
+        "narrowingChain": "beneath=keep promotes direct children under parent, lowers their grants to removed bot's ceiling, and copies removed bot's enabled rules; beneath=remove soft-deletes whole branch.",
+        "lockedBy": "Parent MaxChildren cap when keeping multiple children",
+        "effectiveValueRule": "Soft-deletes bot (status=removed), retains chat history, removes sandbox shares, retires live sandbox for retention window."
+      },
+      "validation": "If bot has children, query param beneath=remove|keep is required or server returns 400.",
+      "slice": "S1"
+    },
+    {
+      "id": "bot.lifecycle.export",
+      "section": "lifecycle",
+      "category": "primary_action",
+      "name": "Export bot as portable file",
+      "saveMode": "read_only",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/export", "operationId": "ExportBot" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["ExportBot"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotFileEndpoints.cs",
+        "src/Drover.Engine/Bots/BotFileService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "none", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Exports only name, description, instructions, suggestedModel, version",
+        "narrowingChain": "Excludes secrets, grants, rules, schedules, sandbox, avatar, and voice.",
+        "lockedBy": null,
+        "effectiveValueRule": "Read-only export handed to device save dialog."
+      },
+      "validation": "404 if bot missing.",
+      "slice": "S9"
+    },
+    {
+      "id": "model.connection_and_model",
+      "section": "model",
+      "category": "primary_field",
+      "name": "Model connection and model identifier",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/model-connections", "operationId": "ListModelConnections" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/model-connections/{connectionId}/models", "operationId": "ListModels" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/models", "operationId": "ListSpaceModels" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/model-favorites", "operationId": "SetModelFavorite" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "modelConnectionId" },
+        { "schema": "BotDetail", "property": "model" },
+        { "schema": "UpdateBotRequest", "property": "modelConnectionId" },
+        { "schema": "UpdateBotRequest", "property": "model" },
+        { "schema": "CreateBotRequest", "property": "modelConnectionId" },
+        { "schema": "CreateBotRequest", "property": "model" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "ListModelConnections", "ListModels", "ListSpaceModels", "SetModelFavorite"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ModelSectionView.cs",
+        "src/Drover.Presentation/ViewModels/ModelSectionViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDefaultChoices.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Server/Models/ModelPickerEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["connections", "catalog", "updateBot", "makeBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/ModelPicker.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "SpaceBotDefaults (modelConnectionId + model) -> preferred connection's defaultModel -> first chat model",
+        "narrowingChain": "Overridable per conversation thread via ChooseConversationModelAcrossConnections.",
+        "lockedBy": null,
+        "effectiveValueRule": "Switching model clears unsupported reasoningEffort, webSearch, and structuredOutput in client draft (KeepWhatModelSupports)."
+      },
+      "validation": "modelConnectionId must belong to space; model trimmed non-empty, max 200 chars (FieldLimits.ModelName); unknown catalog IDs allowed on trust.",
+      "slice": "S2"
+    },
+    {
+      "id": "model.temperature",
+      "section": "model",
+      "category": "primary_field",
+      "name": "Model temperature",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "modelSettings" },
+        { "schema": "UpdateBotRequest", "property": "modelSettings" },
+        { "schema": "ModelSettingsBody", "property": "temperature" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ModelSectionView.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (left to model default)",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "Null leaves temperature unset on provider call; 0 is a valid explicit value."
+      },
+      "validation": "Optional double 0..2 inclusive; empty clears to null.",
+      "slice": "S2"
+    },
+    {
+      "id": "model.max_output_tokens",
+      "section": "model",
+      "category": "primary_field",
+      "name": "Max output tokens",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "ModelSettingsBody", "property": "maxOutputTokens" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ModelSectionView.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Models/ModelSettingsRules.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (left to model default)",
+        "narrowingChain": "Bounded by catalog EffectiveCapabilities.MaxOutputTokens when model is known.",
+        "lockedBy": "Catalog model capability",
+        "effectiveValueRule": "Also affects CompactionThreshold usable-context math (replaces DefaultReserveTokens=4096)."
+      },
+      "validation": "Optional integer 1..1,000,000, and <= known model MaxOutputTokens; empty clears to null.",
+      "slice": "S2"
+    },
+    {
+      "id": "model.reasoning_effort",
+      "section": "model",
+      "category": "primary_field",
+      "name": "Reasoning effort",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "ModelSettingsBody", "property": "reasoningEffort" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ModelSectionView.cs",
+        "src/Drover.Presentation/ViewModels/ModelSectionViewModel.cs",
+        "src/Drover.Presentation/ViewModels/ModelPicker/ModelPickerViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Models/ModelSettingsRules.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (left to model)",
+        "narrowingChain": "Overridable per conversation thread (null=follow bot, ''=model default, or effort word).",
+        "lockedBy": "Catalog model ReasoningEfforts",
+        "effectiveValueRule": "Edited inside ModelPicker flyout in Native; cleared when switching to a model that does not support the chosen effort."
+      },
+      "validation": "Optional word <=32 chars; when model is in catalog, must belong to EffectiveCapabilities.ReasoningEfforts.",
+      "slice": "S2"
+    },
+    {
+      "id": "model.web_search",
+      "section": "model",
+      "category": "primary_field",
+      "name": "Built-in web search mode",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "ModelSettingsBody", "property": "webSearch" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ModelSectionView.cs",
+        "src/Drover.Presentation/ViewModels/ModelSectionViewModel.cs",
+        "src/Drover.Presentation/ViewModels/ModelPicker/ModelPickerViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Models/ModelSettingsRules.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "'off'",
+        "narrowingChain": "Overridable per conversation thread.",
+        "lockedBy": "Catalog model WebSearch capability",
+        "effectiveValueRule": "Shown/editable inside ModelPicker when model supports web search; reset to 'off' on unsupported model."
+      },
+      "validation": "Enum: off | automatic | on; non-off rejected if known model lacks WebSearch capability.",
+      "slice": "S2"
+    },
+    {
+      "id": "model.structured_output",
+      "section": "model",
+      "category": "primary_field",
+      "name": "Structured output (JSON object mode)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "ModelSettingsBody", "property": "structuredOutput" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ModelSectionView.cs",
+        "src/Drover.Presentation/ViewModels/ModelSectionViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Models/ModelSettingsRules.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "false",
+        "narrowingChain": "none",
+        "lockedBy": "Catalog model StructuredOutput capability",
+        "effectiveValueRule": "Only shown when known model supports structuredOutput; cleared to false when switching to unsupported model."
+      },
+      "validation": "Boolean; true rejected when known model lacks StructuredOutput capability.",
+      "slice": "S2"
+    },
+    {
+      "id": "model.screen_reader",
+      "section": "model",
+      "category": "primary_field",
+      "name": "Screen reader vision fallback model",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/model-connections/{connectionId}/models", "operationId": "ListModels" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "SandboxSettingsBody", "property": "screenReader" },
+        { "schema": "ScreenReaderBody", "property": "modelConnectionId" },
+        { "schema": "ScreenReaderBody", "property": "model" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "ListModels"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ModelSectionView.cs",
+        "src/Drover.Native/Pages/Bots/Parts/SandboxSectionView.cs",
+        "src/Drover.Presentation/ViewModels/ModelSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (use bot's own model)",
+        "narrowingChain": "Cleared when sandbox desktop is tightened off by space defaults.",
+        "lockedBy": null,
+        "effectiveValueRule": "Edited in Model section (cross-linked from Sandbox section); shown whenever already set or bot model lacks vision and desktop is on or vision models exist."
+      },
+      "validation": "If non-null, connection must belong to space and catalog entry must exist with EffectiveCapabilities.Vision=true.",
+      "slice": "S2"
+    },
+    {
+      "id": "model.fallbacks_and_chain",
+      "section": "model",
+      "category": "api_only_field",
+      "name": "Model fallbacks, useSpaceFallbacks, and effective model chain",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/model-chain", "operationId": "GetBotModelChain" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/model-fallbacks", "operationId": "GetSpaceModelFallbacks" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/model-fallbacks", "operationId": "UpdateSpaceModelFallbacks" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "ModelSettingsBody", "property": "fallbacks" },
+        { "schema": "ModelSettingsBody", "property": "useSpaceFallbacks" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Spaces/ModelFallbackEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Bots/BotViews.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "fallbacks=[], useSpaceFallbacks=true",
+        "narrowingChain": "Primary model -> bot fallbacks (or space fallbacks when useSpaceFallbacks=true).",
+        "lockedBy": null,
+        "effectiveValueRule": "HAZARD: Native BotDraft.ToRequest() omits fallbacks/useSpaceFallbacks and BotViews.Read resets them to []/true on save; React client must preserve them."
+      },
+      "validation": "Validated by ModelFallbackService.FindProblem against space connections and primary model deduplication.",
+      "slice": "S1"
+    },
+    {
+      "id": "look.picture_upload",
+      "section": "look",
+      "category": "primary_field",
+      "name": "Bot avatar picture (character vs uploaded cropped picture)",
+      "saveMode": "staged_with_definition",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/look/picture", "operationId": "UploadBotPicture" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/look/files/{fileId}", "operationId": "RemoveUnkeptBotPicture" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/look", "operationId": "RemoveBotPicture" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "avatar" },
+        { "schema": "UpdateBotRequest", "property": "avatar" },
+        { "schema": "BotAvatarBody", "property": "fileId" }
+      ],
+      "managedApiMethods": ["UploadBotPicture", "RemoveUnkeptBotPicture", "RemoveBotPicture", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs",
+        "src/Drover.Presentation/ViewModels/LookSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotLookEndpoints.cs",
+        "src/Drover.Engine/Bots/BotAvatarService.cs",
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["choosePortrait", "updateBot", "picture"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (drawn deterministic character from bot id hue + name)",
+        "narrowingChain": "Upload capped by DeploymentPolicy MaxFileBytes (default 25 MiB).",
+        "lockedBy": "DeploymentPolicy MaxFileBytes",
+        "effectiveValueRule": "Native holds pending cropped PNG in memory, uploads on Save via PrepareSave, updates definition, and calls RemoveUnkeptBotPicture on rollback if PUT fails."
+      },
+      "validation": "Must be square PNG, JPEG, or WebP file belonging to space within MaxFileBytes (413/422/503 on upload failure).",
+      "slice": "S4"
+    },
+    {
+      "id": "look.picture_generate",
+      "section": "look",
+      "category": "primary_action",
+      "name": "AI-generated bot look options",
+      "saveMode": "staged_with_definition",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/look/options", "operationId": "GetBotLookOptions" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/look/generate", "operationId": "GenerateBotLookOptions" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["GetBotLookOptions", "GenerateBotLookOptions"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs",
+        "src/Drover.Presentation/ViewModels/LookSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotLookEndpoints.cs",
+        "src/Drover.Engine/Bots/BotLookGenerationService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Prefers image model with keepsPicture=true; up to min(4, offer.maxOptions) options",
+        "narrowingChain": "Gated by DeploymentPolicy GenerationAllowed and presence of an image-capable model connection.",
+        "lockedBy": "DeploymentPolicy image generation rule",
+        "effectiveValueRule": "Selected base64 option becomes pending picture staged until Save."
+      },
+      "validation": "Requires non-empty description; respects offer.maxOptions and optional transparentBackground flag.",
+      "slice": "S4"
+    },
+    {
+      "id": "look.avatar_emoji",
+      "section": "look",
+      "category": "primary_field",
+      "name": "Bot avatar symbol / emoji",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotAvatarBody", "property": "emoji" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Presentation/Bots/BotDraft.cs",
+        "src/Drover.Presentation/ViewModels/LookSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Bots/BotViews.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "Editable in React pilot (presets + custom input up to 16 chars) and supported by API; Native LookSectionView has no symbol control and clears emoji when choosing Character/Picture."
+      },
+      "validation": "Optional string max 16 chars (BotService.MaxSymbolLength); whitespace normalized to null.",
+      "slice": "S4"
+    },
+    {
+      "id": "look.retired_sprite_animation",
+      "section": "look",
+      "category": "api_only_field",
+      "name": "Retired animated sprite sheet (legacy cleanup only)",
+      "saveMode": "retired",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/look/sheet", "operationId": "UploadBotSheet" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/look/animation", "operationId": "StartBotAnimation" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/look/animation/job", "operationId": "GetBotAnimationJob" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/look/animation/job/accept", "operationId": "AcceptBotAnimation" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/look/animation/job", "operationId": "DiscardBotAnimation" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/look/animation", "operationId": "RemoveBotAnimation" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotAvatarBody", "property": "sheetFileId" },
+        { "schema": "BotAvatarBody", "property": "sheet" }
+      ],
+      "managedApiMethods": ["StartBotLookJob", "GetBotLookJob", "AcceptBotLookJob", "DiscardBotLookJob", "RemoveBotAnimation"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs",
+        "src/Drover.Presentation/ViewModels/LookSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotLookEndpoints.cs",
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "retired",
+        "gatewayActions": [],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null",
+        "narrowingChain": "Creation/start/accept routes return 410 Gone; PUT /definition preserves existing sheetFileId (keepRetiredSheet=true) and rejects any new sheetFileId with 410.",
+        "lockedBy": null,
+        "effectiveValueRule": "Do not build new sprite creation UI; preserve existing sheetFileId on unrelated saves and only optionally expose RemoveBotAnimation cleanup."
+      },
+      "validation": "Server returns 410 Gone on new sheet or animation job.",
+      "slice": "S4"
+    },
+    {
+      "id": "look.live_avatar_simli",
+      "section": "look",
+      "category": "primary_field",
+      "name": "Live avatar: Simli face ID and account face discovery",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/voice/simli/faces", "operationId": "ListSimliFaces" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "simliFaceId" },
+        { "schema": "UpdateBotRequest", "property": "simliFaceId" },
+        { "schema": "BotAvatarBody", "property": "liveFace" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "ListSimliFaces"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs",
+        "src/Drover.Presentation/ViewModels/LookSectionViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Server/Voice/Avatars/SimliEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (video off); requires space Simli API key on Voice settings to run in calls",
+        "narrowingChain": "Mutually exclusive with talkingAvatarId: setting a Simli face ID clears talkingAvatarId on server.",
+        "lockedBy": null,
+        "effectiveValueRule": "Null in PUT leaves stored value alone; empty string '' clears it. Server sets avatar.liveFace=true when either face ID is non-null."
+      },
+      "validation": "Empty string (clear) or canonical hyphenated non-empty UUID (Guid format 'D').",
+      "slice": "S4"
+    },
+    {
+      "id": "look.live_avatar_talking_avatar",
+      "section": "look",
+      "category": "primary_field",
+      "name": "Live avatar: Talking Avatar ID",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "talkingAvatarId" },
+        { "schema": "UpdateBotRequest", "property": "talkingAvatarId" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Contracts/Voice/TalkingAvatarSelection.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (video off); requires space Talking Avatar API key on Voice settings",
+        "narrowingChain": "Mutually exclusive with simliFaceId: setting talkingAvatarId clears simliFaceId on server.",
+        "lockedBy": null,
+        "effectiveValueRule": "Null in PUT leaves stored value alone; empty string '' clears it."
+      },
+      "validation": "Empty string (clear) or up to 100 chars of ASCII letters, digits, '-' or '_' (TalkingAvatarSelection.IsValid).",
+      "slice": "S4"
+    },
+    {
+      "id": "voice.speak",
+      "section": "voice",
+      "category": "primary_field",
+      "name": "Read-aloud voice model, voice ID, and sample playback",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/voice/options", "operationId": "GetVoiceOptions" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/voice/voices", "operationId": "ListVoices" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/voice/speak", "operationId": "SpeakText" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "voice" },
+        { "schema": "UpdateBotRequest", "property": "voice" },
+        { "schema": "BotVoiceBody", "property": "speak" },
+        { "schema": "VoiceChoiceBody", "property": "connectionId" },
+        { "schema": "VoiceChoiceBody", "property": "model" },
+        { "schema": "VoiceChoiceBody", "property": "voice" }
+      ],
+      "managedApiMethods": ["GetVoiceOptions", "ListVoices", "Speak", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/VoiceSectionView.cs",
+        "src/Drover.Presentation/ViewModels/VoiceSectionViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDefaultChoices.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Server/Voice/VoiceEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "SpaceBotDefaults.Voice.Speak -> null (follows space voice settings)",
+        "narrowingChain": "If stored model is later unmarked, runtime falls back to space voice; unchanged voice choice is not re-validated on unrelated bot saves.",
+        "lockedBy": null,
+        "effectiveValueRule": "Sending voice={speak:null,live:null} clears bot voice back to space default; omitting voice in PUT preserves stored voice."
+      },
+      "validation": "Model 1..200 chars on a space connection marked available for Speak slot; voice <=200 chars, no control characters.",
+      "slice": "S6"
+    },
+    {
+      "id": "voice.live",
+      "section": "voice",
+      "category": "primary_field",
+      "name": "Live-call voice model, voice ID, and live sample playback",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/voice/options", "operationId": "GetVoiceOptions" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/voice/voices", "operationId": "ListVoices" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/voice/live-sample", "operationId": "SampleLiveVoice" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotVoiceBody", "property": "live" }
+      ],
+      "managedApiMethods": ["GetVoiceOptions", "ListVoices", "SampleLive", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/VoiceSectionView.cs",
+        "src/Drover.Presentation/ViewModels/VoiceSectionViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDefaultChoices.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Server/Voice/VoiceEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "SpaceBotDefaults.Voice.Live -> null (follows space live voice)",
+        "narrowingChain": "Same fallback and unchanged-choice grace rule as voice.speak; dictation (listen) and cellular stay space-wide.",
+        "lockedBy": null,
+        "effectiveValueRule": "Null follows space live voice; sample plays unsaved choice via SampleLiveVoice."
+      },
+      "validation": "Model 1..200 chars on a space connection marked available for Live slot; voice <=200 chars, no control characters.",
+      "slice": "S6"
+    },
+    {
+      "id": "tools.approval_level",
+      "section": "tools",
+      "category": "primary_field",
+      "name": "Bot approval level (when tools set to Ask prompt a human)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/approvals", "operationId": "GetSpaceApprovals" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "approvalLevel" },
+        { "schema": "UpdateBotRequest", "property": "approvalLevel" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "GetSpaceApprovals"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ToolsSectionView.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Permissions/ApprovalLevelService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["definition", "approvals", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/approvals.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "'space' (follows space approval level)",
+        "narrowingChain": "Narrowest of: Deployment LoosestApprovalLevel, locked Space ApprovalLevel, every ancestor's effective approval level, and bot's own approvalLevel.",
+        "lockedBy": "Deployment LoosestApprovalLevel, Space ApprovalLevelLocked, and ancestor bots' approval levels",
+        "effectiveValueRule": "Saved looser level is tolerated on unrelated edits, while tool gate enforces stricter ceiling at call time. GAP: API does not expose ancestor approval ceiling on GET /definition."
+      },
+      "validation": "Enum: space | writes | risky | never; new value cannot be looser than deployment floor, locked space level, or any ancestor.",
+      "slice": "S3"
+    },
+    {
+      "id": "tools.single_grant",
+      "section": "tools",
+      "category": "primary_field",
+      "name": "Per-tool grant (off / ask / allow)",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/tools", "operationId": "ListBotTools" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/tools/{toolId}", "operationId": "SetBotToolGrant" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/tool-connections", "operationId": "ListToolConnections" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotToolEntry", "property": "grant" },
+        { "schema": "SetToolGrantRequest", "property": "grant" }
+      ],
+      "managedApiMethods": ["ListBotTools", "SetBotToolGrant", "ListToolConnections"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ToolsSectionView.cs",
+        "src/Drover.Native/Pages/Bots/Parts/ToolRowView.cs",
+        "src/Drover.Presentation/ViewModels/ToolsSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/GrantService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["tools", "grant"],
+        "sources": ["client/src/Tools.tsx"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "BuiltinTools.GrantedToNewBots=allow; AutomationTools.AskedByDefault=ask; top-level bots get crew tools=ask when AllowBotsBuildingBots=true; all narrowed by parent ceiling.",
+        "narrowingChain": "Built-in tools narrow down tree from parent effective grant (ceiling/ceilingBotName); admin-set connected (MCP) tools on a child bot are direct grants (IsDirect=true) with ceiling=allow; alwaysAsks tools force ask even when allow.",
+        "lockedBy": "Parent effective grant (built-ins), Tool.AlwaysAsks, Tool.NeedsReview, Tool.Setup",
+        "effectiveValueRule": "Takes effect immediately including active runs; 409 Conflict if above parent ceiling. Pilot does not disable options above ceiling/alwaysAsks before submit."
+      },
+      "validation": "Enum: off | ask | allow; built-in grant cannot exceed parent effective grant (409).",
+      "slice": "S3"
+    },
+    {
+      "id": "tools.bulk_group_grants",
+      "section": "tools",
+      "category": "primary_action",
+      "name": "Bulk group quick-grant (Off / Read only / Ask / Allow)",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/tools", "operationId": "SetBotToolGrants" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "SetToolGrantsRequest", "property": "grants" }
+      ],
+      "managedApiMethods": ["SetBotToolGrants"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ToolsSectionView.cs",
+        "src/Drover.Native/Pages/Bots/Parts/QuickGrantRow.cs",
+        "src/Drover.Presentation/ViewModels/ToolsSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/GrantService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Derived from tool entries in group (Built in, Your computers, each MCP connection)",
+        "narrowingChain": "Caps each target grant at tool ceiling and alwaysAsks; skips tools with state='missing'; atomic all-or-nothing server transaction.",
+        "lockedBy": "Parent ceiling and alwaysAsks",
+        "effectiveValueRule": "Single atomic PUT /tools request; if any tool fails ceiling check (409), none change."
+      },
+      "validation": "At least 1 unique toolId, each grant in off | ask | allow.",
+      "slice": "S3"
+    },
+    {
+      "id": "tools.definition_review_confirm",
+      "section": "tools",
+      "category": "primary_action",
+      "name": "Confirm changed MCP tool definition review",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/tool-connections/{connectionId}/tools/{toolId}/review", "operationId": "ConfirmToolReview" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotToolEntry", "property": "needsReview" },
+        { "schema": "BotToolEntry", "property": "definitionHash" },
+        { "schema": "BotToolEntry", "property": "reviewed" }
+      ],
+      "managedApiMethods": ["ConfirmToolReview", "ListBotTools"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/ToolRowView.cs",
+        "src/Drover.Presentation/ViewModels/ToolsSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Tools/ToolConnectionEndpoints.cs",
+        "src/Drover.Engine/Bots/GrantService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "read_only",
+        "gatewayActions": ["tools"],
+        "sources": ["client/src/Tools.tsx"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "Triggered automatically when an MCP server changes a tool's title/description/inputSchema",
+        "narrowingChain": "Forces Ask on every bot holding the tool until accepted; accepting clears review for every bot in the space.",
+        "lockedBy": "DefinitionHash optimistic concurrency check",
+        "effectiveValueRule": "409 Conflict if tool definition changed again while viewing; client must reload ListBotTools."
+      },
+      "validation": "Requires matching current definitionHash.",
+      "slice": "S3"
+    },
+    {
+      "id": "rules.bot_rules_crud",
+      "section": "rules",
+      "category": "primary_field",
+      "name": "Bot rules CRUD, enable toggle, starters, and inherited rule display",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/rules", "operationId": "ListBotRules" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/rules", "operationId": "CreateBotRule" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/rules/{ruleId}", "operationId": "UpdateBotRule" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/rules/{ruleId}", "operationId": "RemoveBotRule" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/rules/options", "operationId": "GetBotRuleOptions" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotRuleBody", "property": "name" },
+        { "schema": "BotRuleBody", "property": "enabled" },
+        { "schema": "BotRuleBody", "property": "checkpoint" },
+        { "schema": "BotRuleBody", "property": "effect" },
+        { "schema": "BotRuleBody", "property": "conditions" },
+        { "schema": "BotRuleBody", "property": "position" }
+      ],
+      "managedApiMethods": ["ListBotRules", "CreateBotRule", "UpdateBotRule", "RemoveBotRule", "GetBotRuleOptions"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/RulesSectionView.cs",
+        "src/Drover.Native/Pages/Bots/Parts/RulesPanel.cs",
+        "src/Drover.Native/Pages/Bots/Parts/RuleForm.cs",
+        "src/Drover.Presentation/ViewModels/RulesSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Rules/RuleService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Empty own rules; inherits space rules first, then ancestor rules (highest first), then own rules by position",
+        "narrowingChain": "Inherited ancestor rules cannot be edited/disabled on child; deleted rule offers undo via recreate with new ID.",
+        "lockedBy": "Deployment AllowWrittenRulePatterns (disables text_matches regex); AllowJudgedRules",
+        "effectiveValueRule": "Each save/toggle/delete writes immediately; enabling first judged before_reply rule disables word-by-word reply streaming."
+      },
+      "validation": "Valid checkpoint (before_tool|after_tool|before_reply|message_arrives), effect (redact|ask|block|stop), valid condition fields (regex rejects lookarounds/backrefs, judged confidence 0.50..0.99).",
+      "slice": "S8"
+    },
+    {
+      "id": "rules.sentence_and_trial",
+      "section": "rules",
+      "category": "primary_action",
+      "name": "Natural-language rule drafting and rule dry-run evaluator",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/rules/read-sentence", "operationId": "ReadBotRuleSentence" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/rules/try", "operationId": "TryBotRules" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["ReadBotRuleSentence", "TryBotRules"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/SentenceRuleForm.cs",
+        "src/Drover.Native/Pages/Bots/Parts/RulesPanel.cs",
+        "src/Drover.Presentation/ViewModels/RulesSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Rules/RuleService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Gated by GetBotRuleOptions.sentenceRules ('available' | 'no_decision_model' | 'turned_off')",
+        "narrowingChain": "TryBotRules evaluates inherited + own rules plus optional unsaved draft without executing any tool.",
+        "lockedBy": "Deployment AllowJudgedRules and space decision model connection",
+        "effectiveValueRule": "ReadBotRuleSentence returns an unsaved preview draft; saving commits via CreateBotRule."
+      },
+      "validation": "Sentence 1..200 chars, single line, no control chars; confidence 50..99% (0.50..0.99).",
+      "slice": "S8"
+    },
+    {
+      "id": "rules.space_rule_bot_toggle",
+      "section": "rules",
+      "category": "primary_field",
+      "name": "Toggle unlocked inherited space rule on/off for this bot",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/space-rules/{ruleId}", "operationId": "SetSpaceRuleForBot" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "SpaceRuleForBotRequest", "property": "on" },
+        { "schema": "BotRuleResponse", "property": "offHere" }
+      ],
+      "managedApiMethods": ["SetSpaceRuleForBot"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/RuleRowView.cs",
+        "src/Drover.Presentation/ViewModels/RulesSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Rules/SpaceRuleEndpoints.cs",
+        "src/Drover.Engine/Rules/RuleService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "On (offHere=false) for all enabled space rules",
+        "narrowingChain": "Only allowed when rule.allBots=true, rule.enabled=true, and rule.locked=false; locking a space rule resets all per-bot opt-outs.",
+        "lockedBy": "BotRuleResponse.Locked",
+        "effectiveValueRule": "Immediate toggle per bot without editing the space rule itself."
+      },
+      "validation": "400 Bad Request if space rule is locked.",
+      "slice": "S8"
+    },
+    {
+      "id": "rules.suggest_rules",
+      "section": "rules",
+      "category": "primary_field",
+      "name": "Suggest rules from user messages",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "GetBotDefinition" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "suggestRules" },
+        { "schema": "UpdateBotRequest", "property": "suggestRules" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Presentation/ViewModels/RulesSectionViewModel.cs",
+        "src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "true",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "GAP IN NATIVE: RulesSectionViewModel.SuggestShown is hardcoded false, so Native can turn it OFF from chat RuleSuggestionCardViewModel.StopSuggesting but cannot turn it back ON in BotEditorPage; React pilot DOES expose the switch."
+      },
+      "validation": "Boolean; omitted in PUT preserves stored value.",
+      "slice": "S8"
+    },
+    {
+      "id": "memory.enabled",
+      "section": "memory",
+      "category": "primary_field",
+      "name": "Remember across conversations (personal memory enabled)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "memorySettings" },
+        { "schema": "UpdateBotRequest", "property": "memorySettings" },
+        { "schema": "MemorySettingsBody", "property": "enabled" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/MemorySectionView.cs",
+        "src/Drover.Presentation/ViewModels/MemorySectionFields.cs",
+        "src/Drover.Presentation/Bots/BotDefaultChoices.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Domain/Spaces/BotDefaults.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "SpaceBotDefaults.MemoryEnabled (false by default); lowered to false if created by a bot with memory off",
+        "narrowingChain": "If SpaceBotDefaults.MemoryEnabled=false and MemoryChangeable=false, turning memory on is refused (400). Locking memory off lowers all bots in the space.",
+        "lockedBy": "SpaceBotDefaults.MemoryChangeable",
+        "effectiveValueRule": "Bot-wide switch controlling per-user note collection; pilot lacks SpaceDefaultMark and lock feedback."
+      },
+      "validation": "Boolean; true refused if space locks memory off.",
+      "slice": "S5"
+    },
+    {
+      "id": "memory.initiative_allowed",
+      "section": "memory",
+      "category": "primary_field",
+      "name": "Allow initiative for this bot",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "initiativeAllowed" },
+        { "schema": "UpdateBotRequest", "property": "initiativeAllowed" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/MemorySectionView.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Server/Initiative/InitiativeEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "true",
+        "narrowingChain": "DeploymentPolicy initiative rule -> bot.InitiativeAllowed -> each user's per-bot initiative settings.",
+        "lockedBy": "DeploymentPolicy",
+        "effectiveValueRule": "Turning off stops initiative for every user on this bot while preserving their saved preferences."
+      },
+      "validation": "Boolean; omitted in PUT preserves stored value.",
+      "slice": "S5"
+    },
+    {
+      "id": "memory.compaction",
+      "section": "memory",
+      "category": "primary_field",
+      "name": "Conversation compaction strategy",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "MemorySettingsBody", "property": "compaction" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/MemorySectionView.cs",
+        "src/Drover.Presentation/ViewModels/MemorySectionFields.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Engine/Bots/BotViews.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "'summarization'",
+        "narrowingChain": "Legacy values ('none', 'truncation', 'tool_results') accepted by server and mapped to nearest active strategy ('sliding_window' or 'summarization').",
+        "lockedBy": null,
+        "effectiveValueRule": "UI offers summarization and sliding_window."
+      },
+      "validation": "Enum: summarization | sliding_window (legacy words accepted for backward compatibility).",
+      "slice": "S5"
+    },
+    {
+      "id": "memory.compaction_threshold",
+      "section": "memory",
+      "category": "primary_field",
+      "name": "Compaction threshold (percent of context vs explicit token count)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "MemorySettingsBody", "property": "compactAtTokens" },
+        { "schema": "MemorySettingsBody", "property": "compactAtPercent" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/MemorySectionView.cs",
+        "src/Drover.Presentation/ViewModels/MemorySectionFields.cs",
+        "src/Drover.Contracts/Bots/CompactionThreshold.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Contracts/Bots/CompactionThreshold.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "compactAtTokens=null, compactAtPercent=null (effective: min(64000, 50% of usable context))",
+        "narrowingChain": "compactAtTokens wins over compactAtPercent; usable = contextSize - (bot.maxOutputTokens ?? model.maxOutputSize ?? 4096).",
+        "lockedBy": null,
+        "effectiveValueRule": "UI offers presets 25/50/75/90% (preserving any custom API percent) or explicit token count."
+      },
+      "validation": "compactAtTokens: 1..10,000,000; compactAtPercent: 1..100; mutually exclusive in editor save.",
+      "slice": "S5"
+    },
+    {
+      "id": "memory.keep_recent_messages",
+      "section": "memory",
+      "category": "primary_field",
+      "name": "Keep newest messages untouched during compaction",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "MemorySettingsBody", "property": "keepRecentMessages" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/MemorySectionView.cs",
+        "src/Drover.Presentation/ViewModels/MemorySectionFields.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Contracts/Bots/CompactionThreshold.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (effective default: 6, CompactionThreshold.DefaultKeepRecentMessages)",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "Empty field saves null and uses server default 6."
+      },
+      "validation": "Optional integer 0..10,000 (BotService.MaxKeptMessages).",
+      "slice": "S5"
+    },
+    {
+      "id": "memory.note_character_limits",
+      "section": "memory",
+      "category": "api_only_field",
+      "name": "Per-note and total memory note character limits",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "MemorySettingsBody", "property": "maxNoteCharacters" },
+        { "schema": "MemorySettingsBody", "property": "maxNotesCharacters" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (uses DeploymentPolicy MaxMemoryNoteCharacters / MaxMemoryCharactersPerPerson)",
+        "narrowingChain": "Bot values can only narrow deployment ceilings; exceeding is refused (400).",
+        "lockedBy": "DeploymentPolicy memory character ceilings",
+        "effectiveValueRule": "Not edited in Native UI; BotDraft carries stored values back unchanged so saving never wipes them."
+      },
+      "validation": "Optional positive integers <= deployment MaxMemoryNoteCharacters / MaxMemoryCharactersPerPerson.",
+      "slice": "S1"
+    },
+    {
+      "id": "routines.crud_and_run_once",
+      "section": "routines",
+      "category": "primary_field",
+      "name": "Bot routines (time & call triggers, cron check, time zones, enable, run once)",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules", "operationId": "ListBotSchedules" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules", "operationId": "CreateBotSchedule" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/{scheduleId}", "operationId": "UpdateBotSchedule" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/{scheduleId}", "operationId": "RemoveBotSchedule" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/check", "operationId": "CheckBotSchedule" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/{scheduleId}/run-once", "operationId": "RunBotScheduleOnce" },
+        { "method": "GET", "path": "/api/time-zones", "operationId": "ListTimeZones" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotScheduleBody", "property": "cron" },
+        { "schema": "BotScheduleBody", "property": "timeZone" },
+        { "schema": "BotScheduleBody", "property": "prompt" },
+        { "schema": "BotScheduleBody", "property": "threadMode" },
+        { "schema": "BotScheduleBody", "property": "enabled" },
+        { "schema": "BotScheduleBody", "property": "trigger" }
+      ],
+      "managedApiMethods": ["ListBotSchedules", "CreateBotSchedule", "UpdateBotSchedule", "RemoveBotSchedule", "CheckBotSchedule", "RunBotScheduleOnce", "ListTimeZones"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/RoutinesSectionView.cs",
+        "src/Drover.Native/Pages/Bots/Parts/RoutineForm.cs",
+        "src/Drover.Native/Pages/Bots/Parts/RoutineRowView.cs",
+        "src/Drover.Presentation/ViewModels/RoutinesSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Server/Bots/ScheduleEndpoints.cs",
+        "src/Drover.Engine/Bots/ScheduleService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "New routines save enabled=false (start off); threadMode='same_thread' (legacy 'new_thread' normalized to 'same_thread'); daily_review preset uses EveryDay + daily_review mode.",
+        "narrowingChain": "Only the routine's OwnerUserId may rewrite its prompt/time; any admin may toggle on/off, run once (with confirmation dialog when not owner), or delete. Non-admin gets 404 (hideFromOtherMembers=true).",
+        "lockedBy": "DeploymentPolicy schedule limits and AllowCallRoutines",
+        "effectiveValueRule": "Each CRUD/toggle action saves immediately; debounced 300ms CheckBotSchedule validates cron + IANA zone before Save."
+      },
+      "validation": "Non-empty prompt; valid 5-field cron & IANA timezone for trigger='time'; threadMode in same_thread | only_when_needed | daily_review.",
+      "slice": "S9"
+    },
+    {
+      "id": "routines.call_secret_and_options",
+      "section": "routines",
+      "category": "primary_action",
+      "name": "Call routine options, one-time secret reveal, and secret rotation",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/options", "operationId": "GetBotRoutineOptions" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/{scheduleId}/call-secret", "operationId": "ReplaceBotScheduleCallSecret" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotScheduleResponse", "property": "callSecret" },
+        { "schema": "BotScheduleResponse", "property": "callPath" }
+      ],
+      "managedApiMethods": ["GetRoutineOptions", "ReplaceRoutineCallSecret"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/RoutinesSectionView.cs",
+        "src/Drover.Presentation/ViewModels/RoutinesSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/ScheduleEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Call secret generated on server when creating call routine or rotating",
+        "narrowingChain": "DeploymentPolicy.AllowCallRoutines + space/deployment call body & rate caps.",
+        "lockedBy": "DeploymentPolicy AllowCallRoutines",
+        "effectiveValueRule": "CallSecret is returned once with Cache-Control: no-store, shown in modal with copy confirmation guard, and stripped from in-memory list state."
+      },
+      "validation": "409 Conflict if routine is not call-triggered or calls are disabled.",
+      "slice": "S9"
+    },
+    {
+      "id": "routines.call_advanced_api_only",
+      "section": "routines",
+      "category": "api_only_field",
+      "name": "Call routine auth, event filter, acceptingCalls, daily cap, presets, and deliveries",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/call-presets", "operationId": "ListRoutineCallPresets" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/{scheduleId}/accepting-calls", "operationId": "SetScheduleAcceptingCalls" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/schedules/{scheduleId}/deliveries", "operationId": "ListScheduleDeliveries" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/schedules/call-limit", "operationId": "SetSpaceRoutineCallLimit" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotScheduleBody", "property": "callAuth" },
+        { "schema": "BotScheduleBody", "property": "eventFilter" },
+        { "schema": "BotScheduleBody", "property": "maxCallsPerDay" },
+        { "schema": "BotScheduleBody", "property": "clearMaxCallsPerDay" }
+      ],
+      "managedApiMethods": ["SetScheduleAcceptingCalls", "ListScheduleDeliveries"],
+      "nativeSources": [],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEndpoints.cs",
+        "src/Drover.Server/Bots/ScheduleEndpoints.cs",
+        "src/Drover.Contracts/Bots/BotScheduleBody.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "acceptingCalls=true, maxCallsPerDay=null (uses space/deployment CallsADayCap)",
+        "narrowingChain": "Deployment MaxPerRoutinePerDay -> space call limit -> routine maxCallsPerDay.",
+        "lockedBy": "DeploymentPolicy",
+        "effectiveValueRule": "API-only today (not yet rendered in Native RoutinesSectionView or React pilot); preserve existing CallAuth/EventFilter/MaxCallsPerDay when updating a call routine."
+      },
+      "validation": "maxCallsPerDay positive and <= cap; valid delivery pagination cursor (both before and beforeId).",
+      "slice": "S9"
+    },
+    {
+      "id": "sandbox.policy_and_sharing",
+      "section": "sandbox",
+      "category": "primary_field",
+      "name": "Sandbox policy and named bot sharing",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/options", "operationId": "GetBotSandboxOptions" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "sandboxPolicy" },
+        { "schema": "BotDetail", "property": "sandboxSharedWith" },
+        { "schema": "UpdateBotRequest", "property": "sandboxPolicy" },
+        { "schema": "UpdateBotRequest", "property": "sandboxSharedWith" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "GetBotSandboxOptions"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/SandboxSectionView.cs",
+        "src/Drover.Presentation/ViewModels/SandboxSectionViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDefaultChoices.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Domain/Spaces/BotDefaults.cs"
+      ],
+      "pilotCoverage": {
+        "status": "read_only",
+        "gatewayActions": ["definition"],
+        "sources": ["client/src/Crew.tsx"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "SpaceBotDefaults.SandboxPolicy ('none' default)",
+        "narrowingChain": "Reach order: none (0) < private (1) < subtree (2) < named (3). Locked SpaceBotDefaults.SandboxChangeable=false refuses any policy looser than default. Changing to/from subtree retires affected sandboxes.",
+        "lockedBy": "SpaceBotDefaults.SandboxChangeable",
+        "effectiveValueRule": "sandboxSharedWith is only persisted when sandboxPolicy='named' (cleared otherwise); bots cannot share with themselves."
+      },
+      "validation": "Enum: none | private | subtree | named; sandboxSharedWith must be distinct space bot IDs excluding self.",
+      "slice": "S7"
+    },
+    {
+      "id": "sandbox.network_and_hosts",
+      "section": "sandbox",
+      "category": "primary_field",
+      "name": "Sandbox network access and allowed hostnames",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/options", "operationId": "GetBotSandboxOptions" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "sandboxSettings" },
+        { "schema": "UpdateBotRequest", "property": "sandboxSettings" },
+        { "schema": "SandboxSettingsBody", "property": "network" },
+        { "schema": "SandboxSettingsBody", "property": "allowedHosts" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "GetBotSandboxOptions"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/SandboxSectionView.cs",
+        "src/Drover.Presentation/ViewModels/SandboxSectionViewModel.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "SpaceBotDefaults.SandboxNetwork ('off' default)",
+        "narrowingChain": "DeploymentPolicy.AllowOpenSandboxNetwork + SandboxProvider capabilities (BotSandboxOptions.Networks) + locked SpaceBotDefaults.SandboxChangeable.",
+        "lockedBy": "DeploymentPolicy, SandboxProvider, SpaceBotDefaults.SandboxChangeable",
+        "effectiveValueRule": "Hidden when sandboxPolicy='none'; if stored network='open' is later disallowed, editor keeps it visible so admin can see/downgrade it (server refuses saving 'open')."
+      },
+      "validation": "Enum: off | allowlist | open; up to 50 valid DNS hostnames (split by newline/comma/space, trimmed lowercase, no scheme/path).",
+      "slice": "S7"
+    },
+    {
+      "id": "sandbox.idle_timeout_minutes",
+      "section": "sandbox",
+      "category": "primary_field",
+      "name": "Sandbox idle timeout (minutes)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/options", "operationId": "GetBotSandboxOptions" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "SandboxSettingsBody", "property": "idleTimeoutMinutes" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "GetBotSandboxOptions"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/SandboxSectionView.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (uses server MaxSandboxIdleMinutes)",
+        "narrowingChain": "Bounded by DeploymentPolicy.MaxSandboxIdleMinutes.",
+        "lockedBy": "DeploymentPolicy.MaxSandboxIdleMinutes",
+        "effectiveValueRule": "Empty saves null and defers to server limit."
+      },
+      "validation": "Optional integer 1..MaxSandboxIdleMinutes.",
+      "slice": "S7"
+    },
+    {
+      "id": "sandbox.desktop",
+      "section": "sandbox",
+      "category": "primary_field",
+      "name": "Sandbox desktop screen toggle",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/options", "operationId": "GetBotSandboxOptions" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "SandboxSettingsBody", "property": "desktop" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "GetBotSandboxOptions"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/SandboxSectionView.cs",
+        "src/Drover.Presentation/ViewModels/SandboxSectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "SpaceBotDefaults.SandboxDesktop (false default)",
+        "narrowingChain": "DeploymentPolicy.AllowDesktopSandboxes + SandboxProvider.OffersDesktop + locked SpaceBotDefaults.SandboxChangeable.",
+        "lockedBy": "DeploymentPolicy, SandboxProvider, SpaceBotDefaults.SandboxChangeable",
+        "effectiveValueRule": "Toggling desktop retires the live sandbox immediately on save (destroying its files on next use). Warns if bot model cannot see images and no screenReader is set."
+      },
+      "validation": "Boolean; true rejected if deployment/provider disallows desktop or space locks desktop off.",
+      "slice": "S7"
+    },
+    {
+      "id": "sandbox.staged_tool_grants",
+      "section": "sandbox",
+      "category": "primary_action",
+      "name": "One-tap staged sandbox and screen tool grant shortcuts",
+      "saveMode": "staged_with_definition",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/tools", "operationId": "ListBotTools" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/tools/{toolId}", "operationId": "SetBotToolGrant" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["ListBotTools", "SetBotToolGrant"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/SandboxSectionView.cs",
+        "src/Drover.Presentation/ViewModels/SandboxSectionViewModel.cs",
+        "src/Drover.Presentation/Bots/SandboxGrants.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/GrantService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Derived from builtin sandbox.* (5 tools) and computer.* (5 tools) effective grants",
+        "narrowingChain": "Stages each off tool up to parent ceiling (allow or ask); respects ParentForbids state.",
+        "lockedBy": "Parent tool ceilings",
+        "effectiveValueRule": "Unlike the Tools section, these shortcuts are staged in Draft.StagedGrants, contribute to Dirty, are dropped on Discard, and applied sequentially right after PUT /definition succeeds."
+      },
+      "validation": "Checked by server against parent ceiling on Save.",
+      "slice": "S7"
+    },
+    {
+      "id": "sandbox.size_cpu_memory",
+      "section": "sandbox",
+      "category": "api_only_field",
+      "name": "Sandbox machine size, custom CPU, and memory MB",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/options", "operationId": "GetBotSandboxOptions" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "SandboxSettingsBody", "property": "size" },
+        { "schema": "SandboxSettingsBody", "property": "cpu" },
+        { "schema": "SandboxSettingsBody", "property": "memoryMb" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "GetBotSandboxOptions"],
+      "nativeSources": [
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs",
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (image default)",
+        "narrowingChain": "Narrowed by provider capabilities + DeploymentPolicy MaxSandboxCpu / MaxSandboxMemoryMb (advertised via BotSandboxOptions.Sizes/MaxCpu/MaxMemoryMb/CustomSize).",
+        "lockedBy": "DeploymentPolicy and SandboxProvider capabilities",
+        "effectiveValueRule": "Not yet rendered in Native UI; BotDraft preserves stored size/cpu/memoryMb unchanged on save."
+      },
+      "validation": "size in small | standard | large | custom | null; cpu/memoryMb only read when size='custom' and bounded by deployment ceilings.",
+      "slice": "S7"
+    },
+    {
+      "id": "sandbox.status_and_git_links",
+      "section": "sandbox",
+      "category": "primary_action",
+      "name": "Live sandbox status badge and read-only Git access summary",
+      "saveMode": "read_only",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox", "operationId": "GetBotSandbox" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/git", "operationId": "ListBotGitAccess" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["GetBotSandbox", "ListBotGitAccess"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/SandboxSectionView.cs",
+        "src/Drover.Presentation/ViewModels/SandboxSectionViewModel.cs",
+        "src/Drover.Presentation/ViewModels/BotEditorViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Sandboxes/SandboxEndpoints.cs",
+        "src/Drover.Server/Git/GitEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "none", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Read-only summary; failures silently omitted so editor keeps working",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "Links out to BotSandboxPage and GitPage."
+      },
+      "validation": "Read-only.",
+      "slice": "S7"
+    },
+    {
+      "id": "team.build_limits",
+      "section": "team",
+      "category": "primary_field",
+      "name": "Team build limits (maxChildren, maxDepthBelow)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "buildLimits" },
+        { "schema": "UpdateBotRequest", "property": "buildLimits" },
+        { "schema": "BuildLimitsBody", "property": "maxChildren" },
+        { "schema": "BuildLimitsBody", "property": "maxDepthBelow" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/TeamSectionView.cs",
+        "src/Drover.Presentation/ViewModels/TeamSectionFields.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (uses space MaxChildrenPerBot / MaxBotDepth)",
+        "narrowingChain": "Enforced alongside space caps and all ancestors' MaxDepthBelow on create/move/remove-keep.",
+        "lockedBy": "Space MaxChildrenPerBot / MaxBotDepth",
+        "effectiveValueRule": "Empty saves null; 0 prevents building any bots beneath."
+      },
+      "validation": "Optional integers 0..1000 (BotService.MaxBuildLimit).",
+      "slice": "S5"
+    },
+    {
+      "id": "limits.run_limits",
+      "section": "limits",
+      "category": "primary_field",
+      "name": "Run limits (maxSteps, maxTokens, maxDelegations)",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/limits/options", "operationId": "GetBotRunLimitOptions" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "runLimits" },
+        { "schema": "UpdateBotRequest", "property": "runLimits" },
+        { "schema": "RunLimitsBody", "property": "maxSteps" },
+        { "schema": "RunLimitsBody", "property": "maxTokens" },
+        { "schema": "RunLimitsBody", "property": "maxDelegations" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition", "GetBotRunLimitOptions"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/LimitsSectionView.cs",
+        "src/Drover.Presentation/ViewModels/LimitsSectionFields.cs",
+        "src/Drover.Presentation/Bots/BotDefaultChoices.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs",
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "SpaceBotDefaults (maxSteps, maxTokens, maxDelegations); null leaves space ceiling",
+        "narrowingChain": "DeploymentPolicy -> SpaceSettings -> locked SpaceBotDefaults (LimitsChangeable=false) -> bot.RunLimits. GetBotRunLimitOptions returns effective space ceiling (int.MaxValue sentinel = NoLimit).",
+        "lockedBy": "DeploymentPolicy, SpaceSettings, SpaceBotDefaults.LimitsChangeable",
+        "effectiveValueRule": "Bot values above space ceiling are refused with 400 (never silently clamped); empty saves null."
+      },
+      "validation": "maxSteps: 1..space.maxSteps; maxTokens: 1..space.maxTokens; maxDelegations: 0..space.maxDelegations.",
+      "slice": "S5"
+    },
+    {
+      "id": "limits.max_judged_checks",
+      "section": "limits",
+      "category": "api_only_field",
+      "name": "Run limit on judged rule checks",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "RunLimitsBody", "property": "maxJudgedChecks" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "null (uses space/deployment ceiling)",
+        "narrowingChain": "Only lowers space/deployment MaxJudgedChecks.",
+        "lockedBy": "DeploymentPolicy / SpaceSettings",
+        "effectiveValueRule": "Not rendered in Native UI; BotDraft preserves stored value unchanged on save."
+      },
+      "validation": "Optional integer 0..space.maxJudgedChecks.",
+      "slice": "S1"
+    },
+    {
+      "id": "limits.accepts_bot_requests",
+      "section": "limits",
+      "category": "primary_field",
+      "name": "Accept requests from other bots",
+      "saveMode": "definition_draft",
+      "openApiOperations": [
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDetail", "property": "acceptsBotRequests" },
+        { "schema": "UpdateBotRequest", "property": "acceptsBotRequests" }
+      ],
+      "managedApiMethods": ["GetBotDefinition", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/Parts/LimitsSectionView.cs",
+        "src/Drover.Presentation/Bots/BotDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Engine/Bots/BotService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["definition", "updateBot"],
+        "sources": ["client/src/Crew.tsx", "client/src/crewTree.ts"]
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "true",
+        "narrowingChain": "none",
+        "lockedBy": null,
+        "effectiveValueRule": "When false, other bots cannot delegate or send requests to this bot."
+      },
+      "validation": "Boolean; omitted in PUT preserves stored value.",
+      "slice": "S5"
+    },
+    {
+      "id": "secondary.bot_list_import",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Bot list: crew tree, add child bot, and import bot file",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots", "operationId": "ListBots" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/import/preview", "operationId": "PreviewBotImport" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/import", "operationId": "ImportBot" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["ListBots", "PreviewBotImport", "ImportBot"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotListPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/BotListViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotFileEndpoints.cs",
+        "src/Drover.Engine/Bots/BotFileService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "partial",
+        "gatewayActions": ["bots"],
+        "sources": ["client/src/Crew.tsx"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "Imported bots start paused with default new-bot tools and previewed model",
+        "narrowingChain": "Import requires connected model and space MaxBots room.",
+        "lockedBy": "Space MaxBots",
+        "effectiveValueRule": "Preview reads file strictly without saving; Import creates paused bot and navigates to its editor."
+      },
+      "validation": "Bot file <= 256 KB, valid schema, resolvable model.",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.meet_bot_onboarding",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "First-run MeetBot setup wizard",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots", "operationId": "CreateBot" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/model-connections/{connectionId}/models/refresh", "operationId": "RefreshModels" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["CreateBot", "RefreshModels"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs",
+        "src/Drover.Presentation/ViewModels/MeetBotViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/BotEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Starter name 'Marshal', starter instructions via FirstBot.Instructions, preferred connection default model",
+        "narrowingChain": "Same as CreateBot.",
+        "lockedBy": null,
+        "effectiveValueRule": "Creates first bot directly with single POST /bots (no RequestId)."
+      },
+      "validation": "Same as CreateBot.",
+      "slice": "S1"
+    },
+    {
+      "id": "secondary.space_bot_defaults",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Space bot defaults, locks, tightening preview, and Apply to all bots",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bot-defaults", "operationId": "GetBotDefaults" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bot-defaults", "operationId": "SetBotDefaults" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bot-defaults/preview", "operationId": "PreviewBotDefaultsSave" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bot-defaults/apply/{setting}", "operationId": "PreviewBotDefaults" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bot-defaults/apply", "operationId": "ApplyBotDefaults" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotDefaultsBody", "property": "modelConnectionId" },
+        { "schema": "BotDefaultsBody", "property": "model" },
+        { "schema": "BotDefaultsBody", "property": "memoryEnabled" },
+        { "schema": "BotDefaultsBody", "property": "memoryChangeable" },
+        { "schema": "BotDefaultsBody", "property": "voice" },
+        { "schema": "BotDefaultsBody", "property": "sandboxPolicy" },
+        { "schema": "BotDefaultsBody", "property": "sandboxNetwork" },
+        { "schema": "BotDefaultsBody", "property": "sandboxDesktop" },
+        { "schema": "BotDefaultsBody", "property": "sandboxChangeable" },
+        { "schema": "BotDefaultsBody", "property": "maxSteps" },
+        { "schema": "BotDefaultsBody", "property": "maxTokens" },
+        { "schema": "BotDefaultsBody", "property": "maxDelegations" },
+        { "schema": "BotDefaultsBody", "property": "limitsChangeable" }
+      ],
+      "managedApiMethods": ["GetBotDefaults", "SetBotDefaults", "PreviewBotDefaultsSave", "PreviewBotDefaults", "ApplyBotDefaults"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs",
+        "src/Drover.Presentation/ViewModels/BotDefaultsViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Spaces/BotDefaultsEndpoints.cs",
+        "src/Drover.Engine/Bots/BotDefaultsService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "memory=false, sandbox=none/off/no-desktop, all Changeable=true, limits=null",
+        "narrowingChain": "Defaults seed new bots; Changeable=false locks become ceilings and tighten all looser existing bots atomically using preview fingerprint (409 Conflict returns fresh preview if bots changed).",
+        "lockedBy": "DeploymentPolicy sandbox & run ceilings",
+        "effectiveValueRule": "Bot editor displays SpaceDefaultMark badges and 'Use the space default' buttons for model, memory, voice, sandbox, limits."
+      },
+      "validation": "sandboxPolicy in none|private|subtree (never named); sandboxNetwork in off|open (never allowlist); positive maxSteps/maxTokens, >=0 maxDelegations.",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.space_approvals",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Space approval level and lock ceiling",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/approvals", "operationId": "GetSpaceApprovals" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/approvals", "operationId": "SetSpaceApprovals" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "SpaceApprovalsResponse", "property": "level" },
+        { "schema": "SpaceApprovalsResponse", "property": "locked" },
+        { "schema": "SpaceApprovalsResponse", "property": "available" },
+        { "schema": "SpaceApprovalsResponse", "property": "inForce" }
+      ],
+      "managedApiMethods": ["GetSpaceApprovals", "SetSpaceApprovals"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Approvals/ApprovalsPage.cs",
+        "src/Drover.Presentation/ViewModels/ApprovalsViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Spaces/ApprovalEndpoints.cs",
+        "src/Drover.Engine/Permissions/ApprovalLevelService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["approvals", "setApprovals"],
+        "sources": ["client/src/Preferences.tsx", "client/src/approvals.ts"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "'writes', locked=false",
+        "narrowingChain": "Deployment LoosestApprovalLevel -> space level (inForce); locked=true prevents bots from choosing looser levels.",
+        "lockedBy": "DeploymentPolicy.LoosestApprovalLevel",
+        "effectiveValueRule": "Affects every bot with approvalLevel='space' and clamps looser bots when locked."
+      },
+      "validation": "Enum writes | risky | never, must be <= deployment LoosestApprovalLevel.",
+      "slice": "S3"
+    },
+    {
+      "id": "secondary.space_instructions",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Space instruction blocks, space default style, and user output style",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/instructions", "operationId": "GetSpaceInstructions" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/instructions", "operationId": "SetSpaceInstructions" },
+        { "method": "GET", "path": "/api/account/style", "operationId": "GetOutputStyle" },
+        { "method": "PUT", "path": "/api/account/style", "operationId": "SetOutputStyle" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "SpaceInstructionsResponse", "property": "blocks" },
+        { "schema": "SpaceInstructionsResponse", "property": "defaultStyle" }
+      ],
+      "managedApiMethods": ["GetSpaceInstructions", "SetSpaceInstructions", "GetOutputStyle", "SetOutputStyle"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Instructions/InstructionsPage.cs",
+        "src/Drover.Presentation/ViewModels/InstructionsViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Instructions/InstructionEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["instructions", "setInstructions", "replyStyle", "setReplyStyle"],
+        "sources": ["client/src/Preferences.tsx", "client/src/instructions.ts"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "Empty blocks, empty defaultStyle; personal output style is per-user across all spaces",
+        "narrowingChain": "Applied to every bot unless bot.ignoresSpaceInstructions=true; personal output style always applies.",
+        "lockedBy": null,
+        "effectiveValueRule": "Changes take effect on every bot's next run."
+      },
+      "validation": "Up to 20 blocks, block name 1..100 chars, block text <=8000, total <=32000, output style <=4000 (FieldLimits).",
+      "slice": "S1"
+    },
+    {
+      "id": "secondary.space_rules",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Space-wide rules for all bots and lock enforcement",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/rules", "operationId": "ListSpaceRules" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/rules/options", "operationId": "GetSpaceRuleOptions" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/rules", "operationId": "CreateSpaceRule" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/rules/{ruleId}", "operationId": "UpdateSpaceRule" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/rules/{ruleId}", "operationId": "RemoveSpaceRule" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotRuleBody", "property": "locked" },
+        { "schema": "BotRuleResponse", "property": "allBots" },
+        { "schema": "BotRuleResponse", "property": "offFor" }
+      ],
+      "managedApiMethods": ["ListSpaceRules", "GetSpaceRuleOptions", "CreateSpaceRule", "UpdateSpaceRule", "RemoveSpaceRule"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Rules/RulesPage.cs",
+        "src/Drover.Presentation/ViewModels/RulesViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Rules/SpaceRuleEndpoints.cs",
+        "src/Drover.Engine/Rules/RuleService.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "Evaluated before every bot's ancestor and own rules",
+        "narrowingChain": "Locking a space rule clears all per-bot opt-outs (offFor) immediately; space rules do not allow tool_is or judged sentence drafting.",
+        "lockedBy": "Deployment AllowWrittenRulePatterns",
+        "effectiveValueRule": "Inherited by every bot in the space."
+      },
+      "validation": "Same rule validation as bot rules minus tool_is/sentence drafting.",
+      "slice": "S8"
+    },
+    {
+      "id": "secondary.space_voice_and_avatars",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Space voice defaults and Simli / Talking Avatar provider keys",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/voice/options", "operationId": "GetVoiceOptions" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/voice/settings", "operationId": "SaveVoiceSettings" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/voice/cellular", "operationId": "SaveCellularVoice" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/voice/simli", "operationId": "GetSimliSettings" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/voice/simli/key", "operationId": "SaveSimliKey" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/voice/simli/key", "operationId": "DeleteSimliKey" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/voice/talking-avatar", "operationId": "GetTalkingAvatarSettings" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/voice/talking-avatar/key", "operationId": "SaveTalkingAvatarKey" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/voice/talking-avatar/key", "operationId": "DeleteTalkingAvatarKey" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["GetVoiceOptions", "SaveVoiceSettings", "SaveCellularVoice", "GetSimliSettings", "SaveSimliKey", "DeleteSimliKey", "GetTalkingAvatarSettings", "SaveTalkingAvatarKey", "DeleteTalkingAvatarKey"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Voice/VoicePage.cs",
+        "src/Drover.Native/Pages/Voice/AvatarConnectionView.cs",
+        "src/Drover.Presentation/ViewModels/VoiceSettingsViewModel.cs",
+        "src/Drover.Presentation/ViewModels/AvatarConnectionViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Voice/VoiceEndpoints.cs",
+        "src/Drover.Server/Voice/Avatars/SimliEndpoints.cs",
+        "src/Drover.Server/Voice/Avatars/TalkingAvatarEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "read_only",
+        "gatewayActions": ["voiceOptions"],
+        "sources": ["client/src/Preferences.tsx"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "Automatic server selection until admin picks a connection+model+voice",
+        "narrowingChain": "Provides fallback for bots with voice.speak=null or voice.live=null; live avatar API keys are stored in ISecretVault (never returned) and required for bot Simli/Talking Avatar calls.",
+        "lockedBy": "DeploymentPolicy voice limits and secret vault availability",
+        "effectiveValueRule": "Simli & Talking Avatar endpoints are admin-only even for GET; VoiceOptions is readable by all members."
+      },
+      "validation": "API keys validated against provider before saving (max 1024 chars, FieldLimits.AvatarApiKey).",
+      "slice": "S6"
+    },
+    {
+      "id": "secondary.space_routines",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Space routines overview and member's own routines turn-off",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/schedules", "operationId": "ListSpaceSchedules" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/schedules/page", "operationId": "ListSpaceSchedulePage" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/schedules/mine", "operationId": "ListMySchedules" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/schedules/mine/{scheduleId}/turn-off", "operationId": "TurnOffMySchedule" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["ListSpaceSchedules", "ListMySchedules", "TurnOffMySchedule"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Routines/RoutinesPage.cs",
+        "src/Drover.Presentation/ViewModels/RoutinesPageViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/ScheduleEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "member", "writeRole": "member", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "user",
+        "defaultSource": "Any member (including demoted admins) can view and turn off routines that run as them; call setup metadata is stripped for non-admins.",
+        "narrowingChain": "Admin-only routes list all space schedules; editing or turning back on stays admin-only on bot routes.",
+        "lockedBy": null,
+        "effectiveValueRule": "TurnOffMySchedule returns 404 for another user's routine."
+      },
+      "validation": "OwnerUserId must match caller on /mine endpoints.",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.chat_rule_suggestion",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Chat rule suggestion card (accept rule + disable suggestRules)",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "POST", "path": "/api/spaces/{spaceId}/rule-suggestions/{suggestionId}/answer", "operationId": "AnswerRuleSuggestion" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/definition", "operationId": "UpdateBotDefinition" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["AnswerRuleSuggestion", "UpdateBotDefinition"],
+      "nativeSources": [
+        "src/Drover.Native/Chat/RuleSuggestionCard.cs",
+        "src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Rules/RuleSuggestionEndpoints.cs",
+        "src/Drover.Server/Bots/BotEditorEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Triggered on admin messages when bot.suggestRules=true",
+        "narrowingChain": "Accepting creates a rule on the bot or space; declining reveals 'Stop suggesting rules' which sends a partial PUT /definition with only suggestRules=false.",
+        "lockedBy": "Deployment AllowJudgedRules",
+        "effectiveValueRule": "Relies on server partial-update semantics in BotViews.ToEdit (null properties preserve stored values)."
+      },
+      "validation": "Closed if bot removed, caller demoted, or judged rules turned off.",
+      "slice": "S8"
+    },
+    {
+      "id": "secondary.chat_bot_notify",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Per-user bot notification preference",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/notify", "operationId": "GetBotNotify" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/notify", "operationId": "SetBotNotify" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "BotNotifySetting", "property": "notifies" }
+      ],
+      "managedApiMethods": ["GetBotNotify", "SetBotNotify"],
+      "nativeSources": [
+        "src/Drover.Native/Chat/BotNotifyMenu.cs",
+        "src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Push/PushEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "member", "writeRole": "member", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "user",
+        "defaultSource": "true (notifies on devices where push is enabled)",
+        "narrowingChain": "Per-user per-bot preference; never changes notifications for other space members.",
+        "lockedBy": null,
+        "effectiveValueRule": "Immediate toggle in chat 'More' menu."
+      },
+      "validation": "Boolean; 404 if bot missing.",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.chat_thread_model_override",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Per-thread model, reasoning effort, and web search override",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/threads/{threadId}/models", "operationId": "GetConversationModels" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/threads/{threadId}/model", "operationId": "ChooseConversationModel" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["GetConversationModelsAcrossConnections", "ChooseConversationModelAcrossConnections"],
+      "nativeSources": [
+        "src/Drover.Native/Chat/ModelPicker.cs",
+        "src/Drover.Presentation/ViewModels/ModelPicker/ModelPickerViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Models/ModelPickerEndpoints.cs",
+        "src/Drover.Engine/Models/ModelSettingsRules.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["models", "choose"],
+        "sources": ["client/src/Options.tsx"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "member", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "thread",
+        "defaultSource": "Follows bot's model, connection, reasoningEffort, and webSearch",
+        "narrowingChain": "Overrides bot defaults for that conversation thread only; unsupported bot model settings are cleared on cross-connection overrides (ModelSettingsRules.WithoutUnsupported).",
+        "lockedBy": "Catalog model capabilities",
+        "effectiveValueRule": "Applies from the next run in that thread; never mutates the bot definition."
+      },
+      "validation": "Validated against chosen model's capabilities.",
+      "slice": "S2"
+    },
+    {
+      "id": "secondary.chat_bot_memory_notes",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Per-user bot memory notes CRUD and undo",
+      "saveMode": "immediate",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/memory", "operationId": "ListMemoryNotes" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/memory/notes", "operationId": "AddMemoryNote" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/memory/notes/{noteId}", "operationId": "ChangeMemoryNote" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/memory/notes/{noteId}", "operationId": "RemoveMemoryNote" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/memory/notes/{noteId}/forget", "operationId": "ForgetMemoryNote" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/memory/notes/restore", "operationId": "RestoreMemoryNote" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["GetBotMemory", "AddMemoryNote", "ChangeMemoryNote", "RemoveMemoryNote", "ForgetMemoryNote", "RestoreMemoryNote"],
+      "nativeSources": [
+        "src/Drover.Native/Chat/MemoryPanel.cs",
+        "src/Drover.Presentation/ViewModels/Chat/MemoryPanelViewModel.cs",
+        "src/Drover.Presentation/ViewModels/Chat/MemoryRailViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Bots/MemoryEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["memory", "addNote", "changeNote", "forgetNote", "restoreNote"],
+        "sources": ["client/src/BotRecords.tsx"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "member", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "user",
+        "defaultSource": "Per-user notes isolated by RLS; gated by bot.MemorySettings.Enabled",
+        "narrowingChain": "Adding/editing requires memoryEnabled=true; forgetting still allowed if memory was later turned off. Links admins to bot editor Memory section when off.",
+        "lockedBy": "bot.MemorySettings.Enabled and note character limits",
+        "effectiveValueRule": "10-minute DataProtection undo receipt returned on delete/forget."
+      },
+      "validation": "Non-empty text within bot/deployment MaxNoteCharacters and MaxNotesCharacters; forget returns 409 if text changed.",
+      "slice": "S5"
+    },
+    {
+      "id": "secondary.bot_initiative_and_plan",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Per-user bot initiative settings, pause, and game plan CRUD",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/initiative", "operationId": "GetBotInitiative" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/initiative", "operationId": "SetBotInitiative" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/initiative/pause", "operationId": "PauseBotInitiative" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/plan", "operationId": "GetBotPlan" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/plan", "operationId": "AddBotPlanEntry" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/bots/{botId}/plan/{entryId}", "operationId": "ChangeBotPlanEntry" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/bots/{botId}/plan/{entryId}", "operationId": "RemoveBotPlanEntry" }
+      ],
+      "openApiSchemaProps": [
+        { "schema": "UpdateInitiativeRequest", "property": "level" },
+        { "schema": "UpdateInitiativeRequest", "property": "sources" },
+        { "schema": "UpdateInitiativeRequest", "property": "quietHours" },
+        { "schema": "UpdateInitiativeRequest", "property": "briefTime" },
+        { "schema": "UpdateInitiativeRequest", "property": "dailyBudget" },
+        { "schema": "UpdateInitiativeRequest", "property": "actAfterUntrusted" },
+        { "schema": "UpdateInitiativeRequest", "property": "changeFeeds" }
+      ],
+      "managedApiMethods": ["GetBotInitiative", "SetBotInitiative", "PauseBotInitiative", "AddPlanEntry", "ChangePlanEntry", "RemovePlanEntry"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotInitiativePage.cs",
+        "src/Drover.Presentation/ViewModels/Bots/BotInitiativePageViewModel.cs",
+        "src/Drover.Presentation/ViewModels/Chat/InitiativeRailViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Initiative/InitiativeEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "member", "writeRole": "member", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "user",
+        "defaultSource": "level='draft', quietHours=21:00..07:00 local, briefTime=08:00, budget=none, actAfterUntrusted='ask'",
+        "narrowingChain": "DeploymentAllowed && bot.InitiativeAllowed gate whether initiative runs; per-user preferences stay editable.",
+        "lockedBy": "DeploymentPolicy and bot.InitiativeAllowed",
+        "effectiveValueRule": "Accessible from BotEditorPage 'More -> Initiative' menu and chat rail; pause takes effect immediately until local midnight."
+      },
+      "validation": "Valid HH:mm times, IANA timezone, positive budget when cost/tokens chosen, plan list in goals|upcoming|loops|ideas.",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.bot_sandbox_console",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Bot sandbox lifecycle controls, screen takeover, terminal, and secret input",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox", "operationId": "GetBotSandbox" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/pause", "operationId": "PauseBotSandbox" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/resume", "operationId": "ResumeBotSandbox" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/restart", "operationId": "RestartBotSandbox" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/rebuild", "operationId": "RebuildBotSandbox" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/turn-off", "operationId": "TurnOffBotSandbox" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/screen", "operationId": "GetBotSandboxScreen" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/input", "operationId": "SendBotSandboxInput" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/commands", "operationId": "RunBotSandboxCommand" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/secret-input/card", "operationId": "GetBotSandboxSecretInput" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/secret-input", "operationId": "SendBotSandboxSecretInput" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["GetBotSandbox", "PauseBotSandbox", "ResumeBotSandbox", "RestartBotSandbox", "RebuildBotSandbox", "TurnOffBotSandbox", "GetBotSandboxScreen", "SendBotSandboxInput", "RunBotSandboxCommand", "GetBotSandboxSecretInput", "SendBotSandboxSecretInput"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Bots/BotSandboxPage.cs",
+        "src/Drover.Presentation/ViewModels/Bots/BotSandboxViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Sandboxes/SandboxEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "admin", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "bot",
+        "defaultSource": "Polls status every 10s while open; secret-input routes are callable by conversation participants",
+        "narrowingChain": "Requires configured sandbox provider and bot sandboxPolicy != 'none'.",
+        "lockedBy": "DeploymentPolicy & SandboxProvider",
+        "effectiveValueRule": "Linked from BotEditor Sandbox section; rebuild/turn-off destroy sandbox files."
+      },
+      "validation": "Shell command <=4000 chars; typed text <=2000 chars (FieldLimits).",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.sandbox_secrets",
+      "section": "secondary",
+      "category": "api_only_field",
+      "name": "Space and bot-scoped sandbox secrets management",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/sandbox-secrets", "operationId": "ListSandboxSecrets" },
+        { "method": "POST", "path": "/api/spaces/{spaceId}/sandbox-secrets", "operationId": "CreateSandboxSecret" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/sandbox-secrets/{secretId}/value", "operationId": "RotateSandboxSecret" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/sandbox-secrets/{secretId}/scope", "operationId": "ChangeSandboxSecretScope" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/sandbox-secrets/{secretId}/binding", "operationId": "ChangeSandboxSecretBinding" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/sandbox-secrets/{secretId}/description", "operationId": "ChangeSandboxSecretDescription" },
+        { "method": "DELETE", "path": "/api/spaces/{spaceId}/sandbox-secrets/{secretId}", "operationId": "DeleteSandboxSecret" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/sandbox-secrets/{secretId}/history", "operationId": "GetSandboxSecretHistory" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/sandbox/secrets", "operationId": "ListBotSandboxSecretNames" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["CreateSandboxSecret", "RotateSandboxSecret", "ChangeSandboxSecretScope", "ChangeSandboxSecretBinding", "ChangeSandboxSecretDescription", "DeleteSandboxSecret"],
+      "nativeSources": [],
+      "serverSources": [
+        "src/Drover.Server/Sandboxes/SandboxSecretEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "Write-only secret values stored in ISecretVault; members may list secret names injected into a bot's sandbox",
+        "narrowingChain": "Scoped to all bots or named bot list (up to 200 bots).",
+        "lockedBy": null,
+        "effectiveValueRule": "API + Drover.Client exist, but neither Native nor React pilot has UI yet."
+      },
+      "validation": "Secret value <=16384 chars; scope up to 200 bots; no route returns secret values.",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.git_bot_access",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Per-bot Git account access (none / read / write and repository list)",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/git", "operationId": "GetGitOverview" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/git/accounts/{accountId}/access", "operationId": "SetGitAccess" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/git/accounts/{accountId}/repositories", "operationId": "ListGitRepositories" },
+        { "method": "GET", "path": "/api/spaces/{spaceId}/bots/{botId}/git", "operationId": "ListBotGitAccess" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["GetGitOverview", "SetGitAccess", "ListBotGitAccess"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Git/GitPage.cs",
+        "src/Drover.Presentation/ViewModels/GitViewModel.cs",
+        "src/Drover.Presentation/ViewModels/GitBotsDraft.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Git/GitEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "member", "writeRole": "admin", "memberDenial": 403 },
+      "inheritance": {
+        "scope": "space",
+        "defaultSource": "None (no git access)",
+        "narrowingChain": "Personal access token accounts cannot narrow repositories (only None or Uses the token); GitHub App accounts allow None/Read/Write across every or chosen repositories.",
+        "lockedBy": null,
+        "effectiveValueRule": "Managed per Git account on GitPage; read-only summary appears in BotEditor Sandbox section."
+      },
+      "validation": "Up to 200 bots x 100 repos per account; choosing 'Chosen ones' requires >=1 repo.",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.connector_bot_access",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Per-computer (local connector) allowed bots",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/connectors", "operationId": "ListConnectors" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/connectors/{connectorId}/bots", "operationId": "SetConnectorBots" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["SetConnectorBots"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Computers/ComputersPage.cs",
+        "src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs",
+        "src/Drover.Presentation/ViewModels/ComputersViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Connectors/ConnectorEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "missing",
+        "gatewayActions": [],
+        "sources": []
+      },
+      "authorization": { "readRole": "member", "writeRole": "member", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "user",
+        "defaultSource": "All bots allowed on user's paired computer (onlyChosen=false)",
+        "narrowingChain": "Combined with bot's local.* tool grants; only the connector's owner manages their paired devices.",
+        "lockedBy": null,
+        "effectiveValueRule": "Managed from ComputersPage; applies alongside bot's 'Your computers' tool grants."
+      },
+      "validation": "Bot IDs must belong to space.",
+      "slice": "S9"
+    },
+    {
+      "id": "secondary.project_bot_scope",
+      "section": "secondary",
+      "category": "secondary_path",
+      "name": "Project allowed bots assignment",
+      "saveMode": "secondary_screen",
+      "openApiOperations": [
+        { "method": "GET", "path": "/api/spaces/{spaceId}/projects", "operationId": "ListProjects" },
+        { "method": "PUT", "path": "/api/spaces/{spaceId}/projects/{projectId}", "operationId": "UpdateProject" }
+      ],
+      "openApiSchemaProps": [],
+      "managedApiMethods": ["UpdateProject"],
+      "nativeSources": [
+        "src/Drover.Native/Pages/Projects/ProjectPage.cs",
+        "src/Drover.Presentation/ViewModels/ProjectViewModel.cs"
+      ],
+      "serverSources": [
+        "src/Drover.Server/Projects/ProjectEndpoints.cs"
+      ],
+      "pilotCoverage": {
+        "status": "full",
+        "gatewayActions": ["projects", "getProject", "editProject"],
+        "sources": ["client/src/ProjectView.tsx", "client/src/project.ts"]
+      },
+      "authorization": { "readRole": "member", "writeRole": "member", "memberDenial": 404 },
+      "inheritance": {
+        "scope": "project",
+        "defaultSource": "Empty allowedBotIds = every active bot allowed",
+        "narrowingChain": "Restricts which bots may start new conversations in the project; paused bots retain history only.",
+        "lockedBy": null,
+        "effectiveValueRule": "Project-owned setting cross-referencing space bots."
+      },
+      "validation": "Bot IDs must belong to space.",
+      "slice": "S9"
+    }
+  ]
+}
