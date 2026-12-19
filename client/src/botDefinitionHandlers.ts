@@ -166,7 +166,7 @@ function modelFieldsTouched(edits: Draft['edits']): boolean {
     )
 }
 
-function modelContextFrom(args: Record<string, unknown>, locks: Draft['locks']): ModelContext | undefined {
+export function modelContextFrom(args: Record<string, unknown>, locks: Draft['locks']): ModelContext | undefined {
     if (!Array.isArray(args.catalog) && args.readers === undefined && args.spaceDefault === undefined) return undefined
     const context: ModelContext = { locks }
     if (Array.isArray(args.catalog)) context.catalog = readCatalogModels(args.catalog)

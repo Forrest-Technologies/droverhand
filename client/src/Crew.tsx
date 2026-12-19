@@ -1,3 +1,15 @@
+import BotAutomation from './BotAutomation'
+import SandboxAccess from './SandboxAccess'
+import { type StagedGrants, SandboxGrantError } from './botSandbox'
+import { useOptions } from './EditorChoices'
+import ModelEditor, { type Tuning } from './ModelEditor'
+import { knownEntry, type ModelContext } from './botModel'
+import { type BotVoice } from './botDefinition'
+import { slotsOf } from './botVoice'
+import { callEdits, tuneModel } from './editorDraft'
+import { VoiceEditor, AvatarEditor, type FaceDraft } from './VoiceEditor'
+import RemoveBot from './RemoveBot'
+import type { BeneathChoice, CrewPlace } from './botLifecycle'
 import { botLevels, type Policy } from './approvals'
 import React, { useEffect, useMemo, useState } from 'react'
 import { FlatList, Image, Keyboard, ScrollView, View, useWindowDimensions } from 'react-native'
@@ -101,8 +113,7 @@ export default function Crew({
                         <View style={{ flexDirection: 'row', gap: 16 }}>
                             {row.map(({ bot: b, depth, count }) => {
                                 const parent = bots.find((p) => p.id === b.parentBotId)
-                                const colors =
-                                    c.characters?.[characters.get(b.id) ?? characterIndex(b.id)]
+                                const colors = c.characters?.[characters.get(b.id) ?? characterIndex(b.id)]
                                 const compact = width < 390
                                 const inset = paired ? 0 : Math.min(depth, 3) * (compact ? 14 : 20)
                                 const tone = colors?.accent ?? c.live
@@ -222,15 +233,9 @@ export default function Crew({
                                                                 gap: 6,
                                                                 paddingHorizontal: 9,
                                                             }}
-                                                            press={() =>
-                                                                setPanel({ view: 'edit', bot: b })
-                                                            }
+                                                            press={() => setPanel({ view: 'edit', bot: b })}
                                                         >
-                                                            <Icon
-                                                                name="Controls"
-                                                                color={c.sub}
-                                                                size={18}
-                                                            />
+                                                            <Icon name="Controls" color={c.sub} size={18} />
                                                             <T color={c.sub}>Edit</T>
                                                         </Button>
                                                         <Button
@@ -353,6 +358,14 @@ function Profile({
                 : 'behavior'
             : undefined,
     )
+    const [staged, stage] = useState<StagedGrants>({})
+    const [pending, recover] = useState<StagedGrants>()
+    const hasGrants = !!Object.keys(staged).length
+    const [removal, reviewRemoval] = useState<CrewPlace[]>()
+    const [slots, setSlots] = useState<BotVoice>({ speak: null, live: null })
+    const [editedFace, editFace] = useState(false)
+    const [face, setFace] = useState<FaceDraft>({ provider: 'none', id: '' })
+    const [tuning, tune] = useState<Tuning>({})
     const [voice, showVoice] = useState(false)
     const [catalog, pickCatalog] = useState(false)
     const [chooseParent, showParent] = useState(false),
@@ -362,9 +375,7 @@ function Profile({
     function provider(item: Connection) {
         if (connection !== item.id) {
             setConnection(item.id)
-            setModel(
-                original?.modelConnectionId === item.id ? original.model : (item.defaultModel ?? ''),
-            )
+            setModel(original?.modelConnectionId === item.id ? original.model : (item.defaultModel ?? ''))
         }
         showModels(false)
     }
@@ -385,6 +396,17 @@ function Profile({
                 setConnection(details.modelConnectionId)
                 setModel(details.model)
                 setOriginal(details)
+                if (details.saved) {
+                    setSlots(slotsOf(details.saved))
+                    const { simliFaceId, talkingAvatarId } = details.saved
+                    setFace(
+                        simliFaceId
+                            ? { provider: 'simli', id: simliFaceId }
+                            : talkingAvatarId
+                              ? { provider: 'talking', id: talkingAvatarId }
+                              : { provider: 'none', id: '' },
+                    )
+                }
                 setHandle(details.handle)
                 limits({})
                 preview(undefined)
@@ -419,10 +441,38 @@ function Profile({
         }
     }, [attempt])
     const limitEdit = modelLimits(original ?? {}, editedLimits)
+    const baseline = original?.saved
+    const calls = baseline && callEdits(baseline, slots, editedFace ? face : undefined)
+    const modelChanged =
+        !!baseline &&
+        (connection !== baseline.modelConnectionId ||
+            model.trim() !== baseline.model ||
+            !!Object.keys(tuning).length ||
+            !!Object.keys(editedLimits).length)
+    const modelOptions = useOptions<ModelContext>(
+        request,
+        'modelOptions',
+        baseline &&
+            panel.view === 'edit' &&
+            connection &&
+            (modelChanged || section === 'model' || section === 'limits')
+            ? { connection }
+            : null,
+    )
+    const context = { ...modelOptions.data, locks: original?.locks }
+    const tuned = baseline && tuneModel(baseline, connection, model, tuning, context)
+    const maximum = tuned?.projection.capabilities?.maxOutputSize
+    const tokens = Number(editedLimits.maxOutputTokens ?? original?.maxOutputTokens)
+    const limitsProblem =
+        limitEdit.problem ||
+        (maximum && tokens > maximum ? 'Reduce maximum output tokens to ' + maximum + ' or less.' : '')
+    const callProblem = calls?.voiceProblem || calls?.faceProblem
     const identity = editHandle(original?.handle ?? '', handle)
     const change = original
         ? {
               ...identity.patch,
+              ...calls?.edits,
+              ...tuned?.edits,
               ...limitEdit.patch,
               ...patch(original, name, description, instructions, approval),
               ...botModelChange(original, connection, model),
@@ -440,16 +490,21 @@ function Profile({
     const valid = bot
         ? !!original &&
           !identity.invalid &&
-          !limitEdit.problem &&
+          !limitsProblem &&
+          !callProblem &&
+          !(modelChanged && modelOptions.loading) &&
           (move
               ? parent !== (original.parentBotId ?? '')
-              : !!name.trim() && !!model.trim() && !!connection && Object.keys(change).length > 0)
+              : !!name.trim() &&
+                !!model.trim() &&
+                !!connection &&
+                (hasGrants || Object.keys(change).length > 0))
         : !!key && !!name.trim() && !!connection && !!model.trim() && !!instructions.trim()
     const initial = providers.length === 1 ? providers[0] : undefined
     const dirty = move
         ? parent !== (original?.parentBotId ?? bot?.parentBotId ?? '')
         : bot
-          ? !!limitEdit.problem || Object.keys(change).length > 0
+          ? hasGrants || !!limitsProblem || !!callProblem || Object.keys(change).length > 0
           : !!(
                 name ||
                 instructions ||
@@ -460,7 +515,7 @@ function Profile({
     const { leave, discard: discardProfile } = useEditorExit(
         beforeLeave,
         dirty,
-        choosing || saving,
+        choosing || saving || !!pending,
         back,
         () => decide('discard'),
     )
@@ -513,9 +568,11 @@ function Profile({
                 })
             else if (move) await request('moveBot', { bot: bot.id, parent: parent || null })
             else
-                await request('updateBot', {
+                await request(hasGrants ? 'saveSandbox' : 'updateBot', {
+                    ...(hasGrants && { stagedGrants: staged }),
                     bot: bot.id,
                     saved: original?.saved,
+                    ...modelOptions.data,
                     previousSymbol: original?.emoji ?? '',
                     previousName: original?.name,
                     previousHandle: original?.handle,
@@ -524,13 +581,18 @@ function Profile({
                 })
             saved()
         } catch (e) {
+            if (e instanceof SandboxGrantError && e.definitionSaved) recover(e.remaining)
             setError(failure(e))
         } finally {
             setSaving(false)
         }
     }
     useBackAction(true, () => {
-        if (decision) {
+        if (saving || pending) return
+        if (removal) {
+            setError('')
+            reviewRemoval(undefined)
+        } else if (decision) {
             if (!saving) {
                 setError('')
                 decide(undefined)
@@ -540,10 +602,72 @@ function Profile({
         } else if (chooseParent || pickModel) {
             showParent(false)
             showModels(false)
+        } else if (voice) {
+            showVoice(false)
+        } else if (section) {
+            select(undefined)
         } else {
             leave()
         }
     })
+    if (pending && bot) {
+        async function retryGrants() {
+            if (saving) return
+            setSaving(true)
+            try {
+                await request('retrySandboxGrants', { bot: bot?.id, remaining: pending })
+                saved()
+            } catch (e) {
+                if (e instanceof SandboxGrantError) recover(e.remaining)
+                setError(failure(e))
+            } finally {
+                setSaving(false)
+            }
+        }
+        return (
+            <ScrollView contentContainerStyle={s.page}>
+                <T kind="title">Bot saved</T>
+                <T>Pending grants — {Object.keys(pending).length}</T>
+                {!!error && <Problem text={error} />}
+                <Button title="Retry pending grants" primary disabled={saving} press={retryGrants} />
+                <Button title="Leave remaining grants unchanged" disabled={saving} press={() => saved()} />
+            </ScrollView>
+        )
+    }
+    if (removal && bot) {
+        const target = removal.find((item) => item.id === bot.id)!
+        const remove = async (beneath: BeneathChoice | null) => {
+            if (dirty || saving || choosing) return
+            setSaving(true)
+            try {
+                const result = await request<{ removed: boolean; id: string }>('removeBot', {
+                    bot: target.id,
+                    beneath,
+                    reviewedCrew: removal,
+                })
+                if (!result.removed || result.id !== target.id)
+                    throw new Error('Removal could not be confirmed.')
+                saved()
+            } catch (e) {
+                setError(failure(e) + ' Cancel and reload Crew before trying again.')
+            } finally {
+                setSaving(false)
+            }
+        }
+        return (
+            <RemoveBot
+                places={removal}
+                bot={target}
+                busy={saving}
+                error={error}
+                cancel={() => {
+                    setError('')
+                    reviewRemoval(undefined)
+                }}
+                remove={remove}
+            />
+        )
+    }
     if (decision) {
         const discard = decision === 'discard',
             copy = decision === 'duplicate',
@@ -686,21 +810,24 @@ function Profile({
             editable={!saving}
         />
     )
+    const displayName = knownEntry(context.catalog, model)?.displayName
     const models = (
         <>
             {providers.length ? (
                 <>
                     <Row
                         title="Model connection"
-                        detail={
-                            providers.find((p) => p.id === connection)?.name || 'Choose a connection'
-                        }
+                        detail={providers.find((p) => p.id === connection)?.name || 'Choose a connection'}
                         press={saving ? undefined : () => showModels(true)}
                     />
                     {!!connection && (
                         <>
                             <View style={[s.row, { justifyContent: 'space-between' }]}>
-                                <T kind="name">Model</T>
+                                <View style={s.fill}>
+                                    <T kind="name" one>
+                                        {displayName || 'Model'}
+                                    </T>
+                                </View>
                                 <Button
                                     title="Choose model"
                                     disabled={saving}
@@ -727,7 +854,7 @@ function Profile({
         </>
     )
     if (bot && original && !move) {
-        if (section === 'tools') {
+        if (section === 'tools' && !hasGrants) {
             return (
                 <Tools
                     bot={bot}
@@ -759,9 +886,13 @@ function Profile({
                   ? 'look'
                   : !connection || !model.trim()
                     ? 'model'
-                    : limitEdit.problem
-                      ? 'limits'
-                      : undefined
+                    : calls?.faceProblem
+                      ? 'avatar'
+                      : calls?.voiceProblem
+                        ? 'voice'
+                        : limitsProblem
+                          ? 'limits'
+                          : undefined
         const defaults =
             (editedLimits.temperature ?? original.temperature ?? '') === '' &&
             (editedLimits.maxOutputTokens ?? original.maxOutputTokens ?? '') === ''
@@ -773,7 +904,14 @@ function Profile({
                 </View>
                 <SettingSwitch
                     accessibilityLabel={title}
-                    disabled={saving}
+                    disabled={
+                        saving ||
+                        (key === 'memoryEnabled' &&
+                            !!original.locks &&
+                            !original.locks.memoryChangeable &&
+                            !original.locks.memoryEnabled &&
+                            !current[key])
+                    }
                     value={current[key]}
                     onValueChange={(value) => modify({ ...behavior, [key]: value })}
                 />
@@ -858,8 +996,8 @@ function Profile({
                             {look === 'Drawn character' && <Expressions bot={bot} />}
                             {original.liveFace || original.sheetFileId ? (
                                 <T>
-                                    This editor keeps the saved look for bots with live avatars or
-                                    animated characters.
+                                    This editor keeps the saved look for bots with live avatars or animated
+                                    characters.
                                 </T>
                             ) : (
                                 <>
@@ -914,9 +1052,7 @@ function Profile({
                                     <Button
                                         title="Use drawn character"
                                         active={
-                                            !symbol &&
-                                            !picture &&
-                                            (!original?.fileId || picture === null)
+                                            !symbol && !picture && (!original?.fileId || picture === null)
                                         }
                                         disabled={saving || choosing}
                                         press={() => chooseSymbol('')}
@@ -926,29 +1062,40 @@ function Profile({
                         </>
                     )
                 case 'voice':
-                    return (
+                    if (voice) return null
+                    return baseline ? (
                         <>
-                            <T>
-                                Read aloud and live calls can use different voices. Dictation belongs to
-                                the space.
-                            </T>
-                            <T kind="sub">This editor can show space defaults only.</T>
-                            <Button title="View space voices" press={() => showVoice(true)} />
+                            <VoiceEditor
+                                request={request}
+                                slots={slots}
+                                change={setSlots}
+                                disabled={saving}
+                                viewSpace={() => showVoice(true)}
+                            />
+                            {!!calls?.voiceProblem && <Problem text={calls.voiceProblem} />}
                         </>
+                    ) : (
+                        <Button title="View space voices" press={() => showVoice(true)} />
                     )
                 case 'avatar':
-                    return (
+                    return baseline ? (
+                        <AvatarEditor
+                            request={request}
+                            disabled={saving}
+                            bot={bot.id}
+                            portrait={portrait}
+                            review={() => select('look')}
+                            face={face}
+                            change={(next) => {
+                                editFace(true)
+                                setFace(next)
+                            }}
+                            problem={calls?.faceProblem}
+                        />
+                    ) : (
                         <>
-                            <View style={s.center}>{portrait}</View>
-                            <T>
-                                {original.liveFace
-                                    ? 'A live avatar is configured for expanded video calls.'
-                                    : 'No video face is configured for this bot.'}
-                            </T>
-                            <T kind="sub">
-                                Compact calls and reduced motion use the still look. This editor cannot
-                                change the video face.
-                            </T>
+                            {portrait}
+                            <T>{original.liveFace ? 'Video configured' : 'Voice only'}</T>
                             <Button title="Review still look" press={() => select('look')} />
                         </>
                     )
@@ -956,6 +1103,21 @@ function Profile({
                     return (
                         <>
                             {models}
+                            {modelOptions.notice}
+                            {tuned?.reset && <T kind="sub">Saving clears settings this model can’t use.</T>}
+                            {tuned && modelOptions.data && !!model.trim() && (
+                                <ModelEditor
+                                    projection={tuned.projection}
+                                    context={context}
+                                    disabled={saving}
+                                    reset={(id, value) => {
+                                        setConnection(id)
+                                        setModel(value)
+                                    }}
+                                    change={(edit) => tune((current) => ({ ...current, ...edit }))}
+                                    retry={modelOptions.refresh}
+                                />
+                            )}
                             {!!connection && !model.trim() && (
                                 <Problem text="Choose a model or enter its identifier." />
                             )}
@@ -986,8 +1148,7 @@ function Profile({
                                 placeholder="Model default"
                                 keyboardType="number-pad"
                                 value={
-                                    editedLimits.maxOutputTokens ??
-                                    String(original.maxOutputTokens ?? '')
+                                    editedLimits.maxOutputTokens ?? String(original.maxOutputTokens ?? '')
                                 }
                                 onChangeText={(maxOutputTokens) =>
                                     limits((current) => ({
@@ -997,7 +1158,12 @@ function Profile({
                                 }
                                 editable={!saving}
                             />
-                            {!!limitEdit.problem && <Problem text={limitEdit.problem} />}
+                            {modelOptions.notice}
+                            {!!limitsProblem ? (
+                                <Problem text={limitsProblem} />
+                            ) : (
+                                !!maximum && <T kind="sub">{tuned?.projection.maxOutputTokens.hint}</T>
+                            )}
                         </View>
                     )
                 case 'behavior':
@@ -1050,11 +1216,48 @@ function Profile({
                             {!!policy?.floor && <T kind="sub">{policy.floor}</T>}
                         </>
                     )
+                case 'rules':
+                case 'routines':
+                    return (
+                        <BotAutomation
+                            key={key}
+                            section={key}
+                            request={request}
+                            bot={bot.id}
+                            dirty={dirty}
+                            busy={saving}
+                            lock={setSaving}
+                        />
+                    )
+                case 'tools':
+                    return (
+                        <>
+                            <T>Save or clear the pending sandbox grants before changing tool access.</T>
+                            <Button title="Review pending grants" press={() => select('team')} />
+                        </>
+                    )
                 case 'team':
                     return (
                         <>
                             <T kind="name">{reports}</T>
-                            <T>Sandbox policy: {original.sandboxPolicy}</T>
+                            <T>Sandbox policy — {original.sandboxPolicy}</T>
+                            {hasGrants && (
+                                <Button
+                                    title="Clear pending grants"
+                                    disabled={saving}
+                                    press={() => stage({})}
+                                />
+                            )}
+                            {baseline && (
+                                <SandboxAccess
+                                    request={request}
+                                    bot={bot.id}
+                                    disabled={saving}
+                                    staged={staged}
+                                    stage={stage}
+                                />
+                            )}
+                            <T kind="name">Availability</T>
                             {['active', 'paused'].includes(original.status) && (
                                 <>
                                     <View style={wrap}>
@@ -1079,9 +1282,35 @@ function Profile({
                                             }}
                                         />
                                     </View>
+                                    {baseline && (
+                                        <Button
+                                            title="Remove bot"
+                                            disabled={
+                                                dirty ||
+                                                saving ||
+                                                choosing ||
+                                                !bots.some((item) => item.id === bot.id)
+                                            }
+                                            press={() => {
+                                                setError('')
+                                                reviewRemoval(
+                                                    bots.map(({ id, name, parentBotId }) => ({
+                                                        id,
+                                                        name,
+                                                        parentBotId: parentBotId ?? null,
+                                                    })),
+                                                )
+                                            }}
+                                        >
+                                            <T kind="name" color={c.error}>
+                                                Remove bot
+                                            </T>
+                                        </Button>
+                                    )}
                                     {dirty && (
                                         <T kind="sub">
-                                            Save or discard edits before pausing, resuming or copying.
+                                            Save or discard edits before changing availability, copying or
+                                            removing this bot.
                                         </T>
                                     )}
                                 </>
@@ -1107,18 +1336,37 @@ function Profile({
                     handle={handle || original.handle}
                     portrait={portrait}
                     surface={surface}
+                    automation={!!baseline}
                     summaries={{
                         profile: description.trim() || 'Add a purpose',
                         instructions: instructions.trim() || 'Describe how to reply',
                         look: broken ? 'Choose a different picture' : look,
-                        voice: 'Read aloud and live calls',
-                        avatar: original.liveFace ? 'Video configured' : 'Voice only',
+                        voice:
+                            slots.speak || slots.live
+                                ? [
+                                      slots.live && 'Calls — ' + (slots.live.voice || slots.live.model),
+                                      slots.speak &&
+                                          'Read aloud — ' + (slots.speak.voice || slots.speak.model),
+                                  ]
+                                      .filter(Boolean)
+                                      .join(', ')
+                                : 'Space defaults',
+                        avatar: baseline
+                            ? face.provider === 'none'
+                                ? 'Voice only'
+                                : face.provider === 'simli'
+                                  ? 'Simli'
+                                  : 'Talking Avatar'
+                            : original.liveFace
+                              ? 'Video configured'
+                              : 'Voice only',
                         model: model || 'Choose a model',
-                        limits:
-                            limitEdit.problem || (defaults ? 'Model defaults' : 'Custom model settings'),
+                        limits: limitsProblem || (defaults ? 'Model defaults' : 'Custom model settings'),
                         behavior: current.memoryEnabled ? 'Personal memory on' : 'Personal memory off',
                         approvals: (follows ? 'Space default — ' : '') + (applied?.title || approval),
                         tools: 'Review access and grants',
+                        rules: 'This bot and inherited rules',
+                        routines: 'Schedules and incoming calls',
                         team:
                             (original.status === 'paused' ? 'Paused' : reports) +
                             ', sandbox: ' +
@@ -1140,6 +1388,11 @@ function Profile({
                     }
                     notice={
                         problem ||
+                        (hasGrants && (
+                            <T center kind="sub">
+                                Pending sandbox grants — {Object.keys(staged).length}
+                            </T>
+                        )) ||
                         (panel.view === 'edit' && panel.copied && (
                             <T kind="name" color={c.live}>
                                 Copy created. Review its settings and tool access.
@@ -1155,12 +1408,7 @@ function Profile({
     return (
         <View style={[s.fill, { maxWidth: 780, width: '100%', alignSelf: 'center' }]}>
             <View style={[s.bar, { borderColor: c.line }]}>
-                <Button
-                    title="Back to crew"
-                    icon="‹"
-                    disabled={saving || choosing}
-                    press={() => leave()}
-                />
+                <Button title="Back to crew" icon="‹" disabled={saving || choosing} press={() => leave()} />
                 <View style={s.fill}>
                     <T one kind="name">
                         {move ? 'Move bot' : bot ? 'Edit bot' : 'New bot'}
@@ -1205,8 +1453,7 @@ function Profile({
                     />
                     {move && (
                         <T>
-                            Moving this bot also moves its reporting bots. Their available tools may
-                            change.
+                            Moving this bot also moves its reporting bots. Their available tools may change.
                         </T>
                     )}
                 </ScrollView>

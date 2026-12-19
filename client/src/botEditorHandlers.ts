@@ -1,3 +1,8 @@
+import { DefinitionProblem } from './botDefinition.ts'
+import {
+    type CatalogModel, type ScreenReaderChoice, type SpaceModelDefault,
+    readCatalogModels, readerChoices, readSpaceModelDefault,
+} from './botModel.ts'
 import { ApiError } from './http.ts'
 import type { DefinitionLocks } from './botDefinition.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
@@ -10,7 +15,7 @@ import {
     readConnections,
 } from './botEditor.ts'
 
-export const botEditorActions = ['connections', 'approvals', 'catalog', 'newBot'] as const
+export const botEditorActions = ['connections', 'approvals', 'catalog', 'newBot', 'modelOptions'] as const
 
 export async function loadSpaceLocks(http: ScopedHttp): Promise<DefinitionLocks | undefined> {
     try {
@@ -26,11 +31,58 @@ export async function handleBotEditor(http: ScopedHttp, action: string, args: Re
     if (action === 'newBot') return newBotId()
     if (action === 'connections') return readConnections(await call(http, 'GET', spacePath(http, '/model-connections')))
     if (action === 'approvals') return readApprovals(await call(http, 'GET', spacePath(http, '/approvals')))
+    if (action === 'modelOptions') return loadModelOptions(http, connectionIdOf(args))
     if (action === 'catalog') {
         const connection = connectionIdOf(args)
         return readCatalog(await call(http, 'GET', spacePath(http, `/model-connections/${encodeURIComponent(connection)}/models`)))
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+}
+
+export async function loadModelOptions(http: ScopedHttp, connectionId: string) {
+    const [catalog, spaceDefault, connections] = await Promise.all([
+        loadCatalog(http, connectionId),
+        loadDefaults(http),
+        call(http, 'GET', spacePath(http, '/model-connections')).then(readConnections),
+    ])
+    const readers = await loadReaders(http, connections, connectionId, catalog)
+    return { catalog, spaceDefault, readers }
+}
+
+export async function loadCatalog(http: ScopedHttp, connectionId: string): Promise<CatalogModel[]> {
+    return readCatalogModels(
+        await call(http, 'GET', spacePath(http, `/model-connections/${encodeURIComponent(connectionId)}/models`)),
+    )
+}
+
+export async function loadReaders(
+    http: ScopedHttp,
+    connections: ReturnType<typeof readConnections>,
+    currentId: string,
+    currentCatalog: CatalogModel[],
+): Promise<ScreenReaderChoice[] | null> {
+    try {
+        const catalogs: Record<string, CatalogModel[]> = { [currentId]: currentCatalog }
+        for (const connection of connections) {
+            if (catalogs[connection.id]) continue
+            catalogs[connection.id] = await loadCatalog(http, connection.id)
+        }
+        return readerChoices(connections, catalogs)
+    } catch (error) {
+        if (error instanceof ApiError || error instanceof TypeError || error instanceof DefinitionProblem) return null
+        if (error instanceof Error && error.message === 'Couldn’t connect. Try again.') return null
+        throw error
+    }
+}
+
+export async function loadDefaults(http: ScopedHttp): Promise<SpaceModelDefault | undefined> {
+    try {
+        return readSpaceModelDefault(await call(http, 'GET', spacePath(http, '/bot-defaults')))
+    } catch (error) {
+        if (error instanceof ApiError || error instanceof TypeError) return undefined
+        if (error instanceof Error && error.message === 'Couldn’t connect. Try again.') return undefined
+        throw error
+    }
 }
 
 async function call(http: ScopedHttp, method: string, path: string, body?: unknown): Promise<unknown> {

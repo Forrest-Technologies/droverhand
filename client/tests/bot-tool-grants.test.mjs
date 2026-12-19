@@ -331,6 +331,8 @@ function changedTool(overrides = {}) {
 }
 
 test('review snapshots keep the hash and last accepted definition the person must see', () => {
+    assert.equal(readBotTool(changedTool()).canReview, true)
+    assert.equal(readBotTool(changedTool({ definitionHash: '' })).canReview, undefined)
     const listed = readListedTool(changedTool())
     assert.equal(listed.definitionHash, 'hash-now')
     assert.equal(listed.reviewed.title, 'Search notes')

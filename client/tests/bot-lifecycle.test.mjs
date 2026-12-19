@@ -448,3 +448,11 @@ test('lifecycle refusals keep the server title and unreadable answers fail close
     await assert.rejects(handleBotLifecycle(http, 'tools', { bot: ids.bot }), /no HTTP mapping/)
     await assert.rejects(handleSpaceInstructions(http, 'choosePortrait'), /no HTTP mapping/)
 })
+
+test('remove refuses to delete if the team changed after the confirmation opened', async () => {
+    const http = client(() => ({ status: 200, value: crew() }))
+    await assert.rejects(handleBotLifecycle(http, 'removeBot', {
+        bot: ids.bot, beneath: 'remove', reviewedCrew: crew().slice(0, -1),
+    }), /crew changed/)
+    assert.deepEqual(http.calls.map(call => call.method), ['GET'])
+})

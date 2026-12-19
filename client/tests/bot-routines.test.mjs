@@ -435,3 +435,14 @@ test('call routines stay refused when the server has turned calls off', async ()
     )
     assert.equal(posts.length, 0)
 })
+
+test('disable and resume refuse to change a schedule edited elsewhere', async () => {
+    const http = client(() => ({ status: 200, value: [timeRoutine()] }))
+    const reviewed = readRoutine(timeRoutine({ prompt: 'Earlier prompt' }), false)
+    for (const action of ['disableRoutine', 'updateRoutine']) {
+        await assert.rejects(handleBotRoutines(http, action, {
+            bot: ids.bot, routine: ids.routine, enabled: true, reviewed,
+        }), /routine changed/)
+    }
+    assert.deepEqual(http.calls.map(call => call.method), ['GET', 'GET'])
+})

@@ -491,3 +491,12 @@ test('unreadable rule answers fail closed and unknown actions stay unmapped', as
     })
     await assert.rejects(handleBotRules(http, 'definition', { bot: ids.bot }), /no HTTP mapping/)
 })
+
+test('changing a space rule after review requires a fresh decision', async () => {
+    const http = client(() => ({ status: 200, value: listed() }))
+    const reviewed = { ...readBotRules(listed())[0], effect: 'ask' }
+    await assert.rejects(handleBotRules(http, 'setSpaceRuleForBot', {
+        bot: ids.bot, rule: ids.spaceRule, on: false, reviewed,
+    }), /rule changed/)
+    assert.deepEqual(http.calls.map(call => call.method), ['GET'])
+})

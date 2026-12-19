@@ -528,3 +528,29 @@ test('registered sandbox actions speak v1 paths and stay inside the chosen space
     assert.equal(writes[0].path, definitionPath)
     assert.equal(writes.length, 6)
 })
+
+test('failed grant refresh after save keeps the definition and reports every pending grant', async () => {
+    const tools = readBotTools(sandboxCatalog())
+    const staged = stageTools(tools, sandboxTools, {})
+    const http = client(({ method, path }) => {
+        if (path === definitionPath) return { status: 200, value: detail(method === 'PUT' ? { name: 'New name' } : {}) }
+        if (path === toolsPath) throw new ApiError(503, 'Refresh failed.')
+        throw new Error('Unexpected write')
+    })
+    await assert.rejects(saveSandboxEditor(http, {
+        botId: ids.bot, saved: saved(), edits: { name: 'New name' }, staged, tools, options: readSandboxOptions(options()),
+    }), error => {
+        assert.ok(error instanceof SandboxGrantError)
+        assert.equal(error.definition.name, 'New name')
+        assert.deepEqual(error.remaining, staged)
+        assert.deepEqual(error.applied, [])
+        return true
+    })
+})
+
+test('a grant changed elsewhere cannot be raised by retrying an older pending grant', async () => {
+    const http = client(() => ({ status: 200, value: sandboxCatalog().map(tool =>
+        tool.toolId === ids.run ? { ...tool, grant: 'ask' } : tool) }))
+    await assert.rejects(retrySandboxGrants(http, ids.bot, { [ids.run]: 'allow' }), /Tool access changed/)
+    assert.deepEqual(http.calls.map(call => call.method), ['GET'])
+})

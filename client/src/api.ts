@@ -16,7 +16,7 @@ import {
 } from './attachmentHost.ts'
 import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import { handleBotEditor } from './botEditorHandlers.ts'
-import { handleBotSandbox } from './botSandboxHandlers.ts'
+import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
@@ -103,6 +103,20 @@ export function createDroverClient(options: DroverClientOptions) {
         return `/api/spaces/${encodeURIComponent(space)}${rest}`
     }
 
+    async function saveWithPortrait(action: string, args: Record<string, unknown>) {
+        const prepared = await pictures.prepareSave(args)
+        try {
+            const save = action === 'saveSandbox' ? handleBotSandbox : handleBotDefinition
+            const saved = await save(scopedHttp(), action, prepared.args)
+            pictures.keepSave(prepared)
+            return saved
+        } catch (error) {
+            if (error instanceof SandboxGrantError && error.definitionSaved) pictures.keepSave(prepared)
+            else await pictures.rollbackSave(prepared)
+            throw error
+        }
+    }
+
     return {
         push,
         async bindForAuth(address: string, email?: string) {
@@ -115,15 +129,7 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botDefinition(action: string, args: Record<string, unknown>) {
             if (action !== 'updateBot') return handleBotDefinition(scopedHttp(), action, args)
-            const prepared = await pictures.prepareSave(args)
-            try {
-                const saved = await handleBotDefinition(scopedHttp(), action, prepared.args)
-                pictures.keepSave(prepared)
-                return saved
-            } catch (error) {
-                await pictures.rollbackSave(prepared)
-                throw error
-            }
+            return saveWithPortrait(action, args)
         },
         picture(args: Record<string, unknown>) {
             return pictures.picture(args)
@@ -135,6 +141,7 @@ export function createDroverClient(options: DroverClientOptions) {
             return handleBotEditor(scopedHttp(), action, args)
         },
         async botSandbox(action: string, args: Record<string, unknown>) {
+            if (action === 'saveSandbox') return saveWithPortrait(action, args)
             return handleBotSandbox(scopedHttp(), action, args)
         },
         async botToolGrant(action: string, args: Record<string, unknown>) {

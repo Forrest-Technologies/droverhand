@@ -5,6 +5,7 @@ import { findSections, sections } from '../src/editorSections.ts'
 const summaries = Object.fromEntries(Object.keys(sections).map((key) => [key, '']))
 test('the unfiltered profile exposes every section and supports finding hidden fields by name', () => {
     assert.deepEqual(findSections(' ', summaries), Object.keys(sections))
+    assert.deepEqual(findSections('live calls', summaries), ['voice', 'avatar'])
     for (const [term, key] of Object.entries({
         'Bot handle': 'profile',
         'shared instructions': 'instructions',
@@ -17,6 +18,12 @@ test('the unfiltered profile exposes every section and supports finding hidden f
         risky: 'approvals',
         grants: 'tools',
         sandbox: 'team',
+        'screen reader': 'model',
+        'reasoning effort': 'model',
+        simli: 'avatar',
+        'inherited checks': 'rules',
+        schedule: 'routines',
+        remove: 'team',
     }))
         assert.deepEqual(findSections(term, summaries), [key])
 })

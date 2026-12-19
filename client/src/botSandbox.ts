@@ -3,6 +3,7 @@
 
 import {
     type BotDefinition,
+    type toCrewDefinition,
     type DefinitionEdits,
     type DefinitionLocks,
     type SandboxSettings,
@@ -39,6 +40,32 @@ export const screenTools = [
     'computer.key',
     'computer.scroll',
 ] as const
+
+export class SandboxGrantError extends Error {
+    readonly status: number
+    readonly definitionSaved: boolean
+    readonly applied: { toolId: string; grant: GrantWord }[]
+    readonly remaining: StagedGrants
+    readonly retryable: boolean
+    readonly definition: ReturnType<typeof toCrewDefinition> | null
+
+    constructor(
+        message: string,
+        status: number,
+        applied: { toolId: string; grant: GrantWord }[],
+        remaining: StagedGrants,
+        definition: ReturnType<typeof toCrewDefinition> | null,
+    ) {
+        super(message)
+        this.name = 'SandboxGrantError'
+        this.status = status
+        this.definitionSaved = definition !== null
+        this.applied = applied
+        this.remaining = remaining
+        this.retryable = status === 0 || status >= 500
+        this.definition = definition
+    }
+}
 
 export class SandboxProblem extends Error {
     constructor(message: string) {
@@ -334,6 +361,7 @@ export function grantTargets(tools: CrewTool[], staged: StagedGrants): { toolId:
             const grant = staged[toolId]
             const tool = byId.get(toolId)
             if (!tool) throw new SandboxProblem('That tool is gone.')
+            if (tool.grant !== 'off' && tool.grant !== grant) throw new SandboxProblem('Tool access changed. Review the pending grants again.')
             const problem = grantProblem(tool, grant)
             if (problem) throw new SandboxProblem(problem)
             return { toolId, grant }

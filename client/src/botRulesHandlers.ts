@@ -58,6 +58,8 @@ export async function handleBotRules(http: ScopedHttp, action: string, args: Rec
         const ruleId = ruleIdOf(args)
         const enabled = enabledOf(args)
         const current = ownRule(readBotRules(await call(http, 'GET', botPath(http, botId, '/rules'))), ruleId)
+        if (args.reviewed && JSON.stringify(args.reviewed) !== JSON.stringify(current))
+            throw new ApiError(409, 'The rule changed. Reload it before changing its status.')
         return readBotRule(
             await call(http, 'PUT', botPath(http, botId, `/rules/${encodeURIComponent(ruleId)}`), bodyFromRule(current, enabled)),
         )
@@ -76,7 +78,9 @@ export async function handleBotRules(http: ScopedHttp, action: string, args: Rec
         const botId = botIdOf(args)
         const ruleId = ruleIdOf(args)
         const on = onOf(args)
-        spaceRuleForBot(readBotRules(await call(http, 'GET', botPath(http, botId, '/rules'))), ruleId)
+        const current = spaceRuleForBot(readBotRules(await call(http, 'GET', botPath(http, botId, '/rules'))), ruleId)
+        if (args.reviewed && JSON.stringify(args.reviewed) !== JSON.stringify(current))
+            throw new ApiError(409, 'The rule changed. Reload it before changing its status.')
         return readBotRule(
             await call(http, 'PUT', botPath(http, botId, `/space-rules/${encodeURIComponent(ruleId)}`), { on }),
         )

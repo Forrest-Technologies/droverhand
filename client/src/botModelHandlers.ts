@@ -1,10 +1,10 @@
 // Loads catalog, space defaults, and vision readers for the bot model draft, then saves through
 // the definition path so stale checks, locks, fallbacks, and unedited fields stay in force.
-// These lookups are imported by the editor; they are not registered as transport actions here.
+// The editor already owns a definition draft. Model options never replace it.
 
 import { ApiError } from './http.ts'
 import { readConnections } from './botEditor.ts'
-import { loadSpaceLocks } from './botEditorHandlers.ts'
+import { loadSpaceLocks, loadCatalog, loadReaders, loadDefaults } from './botEditorHandlers.ts'
 import {
     type DefinitionEdits,
     type Draft,
@@ -28,9 +28,6 @@ import {
     modelEditsFrom,
     modelSaveProblem,
     projectModel,
-    readCatalogModels,
-    readerChoices,
-    readSpaceModelDefault,
     readSpaceModels,
 } from './botModel.ts'
 
@@ -136,42 +133,6 @@ async function reloadContext(http: ScopedHttp, draft: Draft, context: ModelConte
     const spaceDefault = context.spaceDefault ?? (await loadDefaults(http))
     const locks = context.locks ?? draft.locks ?? (await loadSpaceLocks(http))
     return { connections, catalog, readers, spaceDefault, locks }
-}
-
-async function loadCatalog(http: ScopedHttp, connectionId: string): Promise<CatalogModel[]> {
-    return readCatalogModels(
-        await call(http, 'GET', spacePath(http, `/model-connections/${encodeURIComponent(connectionId)}/models`)),
-    )
-}
-
-async function loadReaders(
-    http: ScopedHttp,
-    connections: ReturnType<typeof readConnections>,
-    currentId: string,
-    currentCatalog: CatalogModel[],
-): Promise<ScreenReaderChoice[] | null> {
-    try {
-        const catalogs: Record<string, CatalogModel[]> = { [currentId]: currentCatalog }
-        for (const connection of connections) {
-            if (catalogs[connection.id]) continue
-            catalogs[connection.id] = await loadCatalog(http, connection.id)
-        }
-        return readerChoices(connections, catalogs)
-    } catch (error) {
-        if (error instanceof ApiError || error instanceof TypeError || error instanceof DefinitionProblem) return null
-        if (error instanceof Error && error.message === 'Couldn’t connect. Try again.') return null
-        throw error
-    }
-}
-
-async function loadDefaults(http: ScopedHttp): Promise<SpaceModelDefault | undefined> {
-    try {
-        return readSpaceModelDefault(await call(http, 'GET', spacePath(http, '/bot-defaults')))
-    } catch (error) {
-        if (error instanceof ApiError || error instanceof TypeError) return undefined
-        if (error instanceof Error && error.message === 'Couldn’t connect. Try again.') return undefined
-        throw error
-    }
 }
 
 async function loadSpaceModels(http: ScopedHttp): Promise<SpaceModelChoices | undefined> {

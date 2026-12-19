@@ -73,7 +73,7 @@ export async function handleBotRoutines(http: ScopedHttp, action: string, args: 
     }
     if (action === 'updateRoutine') {
         const routineId = routineIdOf(args)
-        const current = await currentRoutine(http, botId, routineId)
+        const current = await currentRoutine(http, botId, routineId, args.reviewed)
         const body = writeOf(args, current)
         if (body.trigger === 'call') {
             refuseCalls(readOptions(await call(http, 'GET', botPath(http, botId, '/schedules/options'))), body.trigger)
@@ -82,7 +82,7 @@ export async function handleBotRoutines(http: ScopedHttp, action: string, args: 
     }
     if (action === 'disableRoutine') {
         const routineId = routineIdOf(args)
-        const current = await currentRoutine(http, botId, routineId)
+        const current = await currentRoutine(http, botId, routineId, args.reviewed)
         return withoutSecret(
             readRoutine(
                 await call(
@@ -129,10 +129,12 @@ async function listSpaceRoutines(http: ScopedHttp, after?: string) {
     }
 }
 
-async function currentRoutine(http: ScopedHttp, botId: string, routineId: string): Promise<BotRoutine> {
+async function currentRoutine(http: ScopedHttp, botId: string, routineId: string, reviewed: unknown): Promise<BotRoutine> {
     const listed = readRoutines(await call(http, 'GET', botPath(http, botId, '/schedules')))
     const current = listed.find((item) => item.id === routineId)
     if (!current) throw new ApiError(404, 'That routine is gone.')
+    if (reviewed && JSON.stringify(reviewed) !== JSON.stringify(withoutSecret(current)))
+        throw new ApiError(409, 'The routine changed. Reload it before changing its status.')
     return withoutSecret(current)
 }
 

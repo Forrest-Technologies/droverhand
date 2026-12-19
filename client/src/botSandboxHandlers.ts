@@ -14,11 +14,12 @@ import {
     toCrewDefinition,
     validateDefinition,
 } from './botDefinition.ts'
-import { loadBotDefinition, saveBotDefinition, type ScopedHttp } from './botDefinitionHandlers.ts'
+import { loadBotDefinition, saveBotDefinition, modelContextFrom, type ScopedHttp } from './botDefinitionHandlers.ts'
 import { loadSpaceLocks } from './botEditorHandlers.ts'
 import { readBotTool, readBotTools, type CrewTool, type GrantWord } from './botToolGrants.ts'
 import {
     SandboxProblem,
+    SandboxGrantError,
     botIdOf,
     gitLine,
     grantTargets,
@@ -42,31 +43,7 @@ import {
 
 export const botSandboxActions = ['sandbox', 'saveSandbox', 'retrySandboxGrants'] as const
 
-export class SandboxGrantError extends Error {
-    readonly status: number
-    readonly definitionSaved: boolean
-    readonly applied: { toolId: string; grant: GrantWord }[]
-    readonly remaining: StagedGrants
-    readonly retryable: boolean
-    readonly definition: ReturnType<typeof toCrewDefinition> | null
-
-    constructor(
-        message: string,
-        status: number,
-        applied: { toolId: string; grant: GrantWord }[],
-        remaining: StagedGrants,
-        definition: ReturnType<typeof toCrewDefinition> | null,
-    ) {
-        super(message)
-        this.name = 'SandboxGrantError'
-        this.status = status
-        this.definitionSaved = definition !== null
-        this.applied = applied
-        this.remaining = remaining
-        this.retryable = status === 0 || status >= 500
-        this.definition = definition
-    }
-}
+export { SandboxGrantError } from './botSandbox.ts'
 
 export async function loadSandboxEditor(http: ScopedHttp, botId: string, locks?: DefinitionLocks) {
     const draft = await loadBotDefinition(http, botId, locks)
@@ -87,6 +64,7 @@ export async function saveSandboxEditor(
         locks?: DefinitionLocks
         options?: SandboxOptions
         tools?: CrewTool[]
+        context?: import('./botModel.ts').ModelContext
     },
 ) {
     const locks = input.locks
@@ -100,7 +78,7 @@ export async function saveSandboxEditor(
     const tools = input.tools ?? (await readTools(http, input.botId))
     const staged = pruneStaged(tools, input.staged)
     if (Object.keys(staged).length > 0) grantTargets(tools, staged)
-    const draft = await saveBotDefinition(http, { saved: current.saved, baseline: current.baseline, edits: input.edits, locks })
+    const draft = await saveBotDefinition(http, { saved: current.saved, baseline: current.baseline, edits: input.edits, locks }, input.context)
     const definition = toCrewDefinition(draft)
     if (Object.keys(staged).length === 0) {
         return { definition, applied: [], remaining: {}, dirty: false, retiresSandbox: retiresSandbox(current.saved, input.edits) }
@@ -129,7 +107,7 @@ export async function handleBotSandbox(http: ScopedHttp, action: string, args: R
         const tools = await readTools(http, botId)
         if (args.allowSandboxTools === true) staged = stageTools(tools, sandboxTools, staged)
         if (args.allowScreenTools === true) staged = stageTools(tools, screenTools, staged)
-        return saveSandboxEditor(http, { botId, saved, edits, staged, locks, tools })
+        return saveSandboxEditor(http, { botId, saved, edits, staged, locks, tools, context: modelContextFrom(args, locks) })
     }
     if (action === 'retrySandboxGrants') {
         return retrySandboxGrants(http, botId, readStagedGrants(args.stagedGrants ?? args.remaining))
@@ -188,8 +166,18 @@ async function applyStaged(
     definition: ReturnType<typeof toCrewDefinition> | null,
 ) {
     const applied: { toolId: string; grant: GrantWord }[] = []
-    const tools = await readTools(http, botId)
-    const targets = grantTargets(tools, staged)
+    let tools: CrewTool[]
+    let targets: ReturnType<typeof grantTargets>
+    try {
+        tools = await readTools(http, botId)
+        targets = grantTargets(tools, staged)
+    } catch (error) {
+        if (!definition) throw error
+        throw new SandboxGrantError(
+            'Bot saved. Could not verify pending grants. ' + (error instanceof Error ? error.message : ''),
+            error instanceof ApiError ? error.status : 0, [], staged, definition,
+        )
+    }
     for (const target of targets) {
         const current = tools.find((tool) => tool.toolId === target.toolId)
         if (current && current.grant === target.grant) {

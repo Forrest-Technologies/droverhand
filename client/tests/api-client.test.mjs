@@ -463,7 +463,7 @@ test('an unmapped pilot action never reaches the network', async () => {
     assert.equal(actions.length, 92)
     const extraActions = new Set([
         ...botSandboxActions, ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
-        'removeBot', 'toolChange', 'acceptToolChange',
+        'removeBot', 'toolChange', 'acceptToolChange', 'modelOptions',
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {

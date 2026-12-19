@@ -490,8 +490,11 @@ export function planSave(saved: BotDefinition, current: BotDefinition, edits: De
     const merged = previewDefinition(saved, edits)
     if (same(merged, current)) return { ok: true, body: blankUpdate(), empty: true }
     const fields: string[] = []
+    // The two provider IDs form one exclusive choice, even across concurrent edits.
+    const faceChanged = changed(saved, merged, 'simliFaceId') || changed(saved, merged, 'talkingAvatarId')
     for (const key of compared) {
-        if (!changed(saved, merged, key)) continue
+        const face = key === 'simliFaceId' || key === 'talkingAvatarId'
+        if (!(face && faceChanged) && !changed(saved, merged, key)) continue
         if (!same(saved[key], current[key]) && !same(current[key], merged[key])) fields.push(key)
     }
     if (fields.length > 0) return { ok: false, fields }

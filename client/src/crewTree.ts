@@ -41,6 +41,7 @@ export type Definition = Behavior &
     ModelLimits & {
         id: string
         handle: string
+        locks?: import('./botDefinition.ts').DefinitionLocks
         saved?: import('./botDefinition.ts').BotDefinition
         handleChosen: boolean
         followsName: boolean

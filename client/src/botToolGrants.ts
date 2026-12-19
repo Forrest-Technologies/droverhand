@@ -39,6 +39,7 @@ export type CrewTool = {
     needsReview: boolean
     alwaysAsks: boolean
     setup?: string
+    canReview?: boolean
 }
 
 export type ApprovalChoice = { level: string; locked: boolean }
@@ -87,6 +88,7 @@ export function readBotTool(value: unknown): CrewTool {
     }
     if (typeof record.ceilingBotName === 'string' && record.ceilingBotName) tool.ceilingBotName = record.ceilingBotName
     if (typeof record.connectionName === 'string' && record.connectionName) tool.connectionName = record.connectionName
+    if (tool.needsReview && record.connectionId && record.definitionHash) tool.canReview = true
     if (typeof record.setup === 'string' && record.setup) tool.setup = record.setup
     return tool
 }

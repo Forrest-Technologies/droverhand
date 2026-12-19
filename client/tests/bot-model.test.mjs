@@ -1,7 +1,9 @@
+import { handleBotEditor } from '../src/botEditorHandlers.ts'
+import { tuneModel, callEdits } from '../src/editorDraft.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DefinitionProblem, StaleDefinition, draftFrom, previewDefinition, readBotDetail, updateRequest } from '../src/botDefinition.ts'
+import { DefinitionProblem, StaleDefinition, draftFrom, editsFromAction, planSave, previewDefinition, readBotDetail, updateRequest } from '../src/botDefinition.ts'
 import { handleBotDefinition, saveBotDefinition } from '../src/botDefinitionHandlers.ts'
 import {
     applyKnownCapabilities,
@@ -496,4 +498,44 @@ test('registered definition save keeps capability edits on the existing actions 
     assert.equal(writes[1].modelSettings, null)
     assert.equal(kept.modelSettings.reasoningEffort, 'high')
     assert.deepEqual(kept.modelSettings.fallbacks, chain)
+})
+
+test('Crew reads model defaults and cross-connection readers without replacing its draft', async () => {
+    const rows = {
+        [connectionsPath]: [connection(ids.connection, 'Text'), connection(ids.eyes, 'Images')],
+        [catalogPath]: [catalogEntry('night-planner')],
+        [eyesPath]: [catalogEntry('vision', { capabilities: { vision: true } })],
+        [defaultsPath]: defaults(),
+    }
+    const http = client(({ path }) => ({ status: 200, value: rows[path] }))
+    const options = await handleBotEditor(http, 'modelOptions', { connection: ids.connection })
+    assert.equal(options.readers[0].connectionId, ids.eyes)
+    assert.equal(options.spaceDefault.model, 'night-planner')
+    assert.equal(options.catalog[0].capabilities.maxOutputSize, 8192)
+    assert.deepEqual(http.calls.map(call => call.path).sort(), Object.keys(rows).sort())
+    assert.ok(http.calls.every(call => call.method === 'GET'))
+})
+
+test('combined Crew draft preserves fallbacks, clears unsupported options and guards both face IDs', () => {
+    const initial = saved()
+    const context = { catalog: [catalogEntry('other', {
+        capabilities: { reasoningEfforts: [], webSearch: false, structuredOutput: false },
+    })] }
+    const tuning = { reasoningEffort: 'high', webSearch: 'on', structuredOutput: true }
+    const next = tuneModel(initial, ids.connection, 'other', tuning, context)
+    assert.equal(next.reset, true)
+    const calls = callEdits(initial, { speak: null, live: { connectionId: ids.connection, model: 'call', voice: 'River' } },
+        { provider: 'simli', id: ids.eyes })
+    const merged = editsFromAction({ model: 'other', ...next.edits, ...calls.edits })
+    const after = previewDefinition(initial, merged)
+    assert.deepEqual(after.modelSettings.fallbacks, initial.modelSettings.fallbacks)
+    assert.equal(after.modelSettings.reasoningEffort, null)
+    assert.equal(after.modelSettings.webSearch, 'off')
+    assert.equal(after.modelSettings.structuredOutput, false)
+    assert.equal(after.voice.live.voice, 'River')
+    assert.equal(after.simliFaceId, ids.eyes)
+    assert.deepEqual(planSave(initial, saved({ talkingAvatarId: 'sample' }), merged), {
+        ok: false, fields: ['talkingAvatarId'],
+    })
+    assert.deepEqual(callEdits(after, after.voice).edits, {})
 })

@@ -15,6 +15,8 @@ const marks = {
     behavior: 'Reply',
     approvals: 'Settings',
     tools: 'Projects',
+    rules: 'File',
+    routines: 'Refresh',
     team: 'Crew',
 } as const
 
@@ -24,6 +26,7 @@ type Props = {
     name: string
     handle: string
     summaries: Summaries
+    automation: boolean
     selected?: Section
     select: (section?: Section) => void
     back: () => void
@@ -39,6 +42,7 @@ export default function BotProfile({
     name,
     handle,
     summaries,
+    automation,
     selected,
     select,
     back,
@@ -54,7 +58,7 @@ export default function BotProfile({
     const split = width / fontScale >= 576
     const active = selected ?? (split ? 'instructions' : undefined)
     const detail = !split && !!selected
-    const matches = findSections(query, summaries)
+    const matches = findSections(query, summaries).filter(key => automation || (key !== 'rules' && key !== 'routines'))
     const destination = useRef<React.ComponentRef<typeof View>>(null)
     const origin = useRef<React.ComponentRef<typeof View>>(null)
     function go(key?: Section) {
@@ -110,6 +114,7 @@ export default function BotProfile({
                 >
                     {matches.includes('profile') && (
                         <Button
+                            disabled={locked}
                             ref={selected === 'profile' ? origin : undefined}
                             title={['Edit profile', name, handle, summaries.profile.slice(0, 110)].join(
                                 ', ',
@@ -141,6 +146,7 @@ export default function BotProfile({
                     )}
                     <Input
                         label="Find a setting"
+                        editable={!locked}
                         value={query}
                         onChangeText={search}
                         autoCorrect={false}
@@ -161,6 +167,7 @@ export default function BotProfile({
                             .filter((key) => key !== 'profile')
                             .map((key) => (
                                 <Button
+                                    disabled={locked}
                                     ref={selected === key ? origin : undefined}
                                     key={key}
                                     title={sections[key][0] + ', ' + summaries[key].slice(0, 110)}

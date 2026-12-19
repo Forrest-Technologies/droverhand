@@ -35,6 +35,13 @@ export async function handleBotLifecycle(http: ScopedHttp, action: string, args:
         const beneath = beneathOf(args)
         const bots = readCrewPlaces(await call(http, 'GET', spaceBots(http)))
         if (!bots.some((item) => item.id === botId)) throw new ApiError(404, 'That bot is gone.')
+        if (args.reviewedCrew) {
+            const snapshot = (places: ReturnType<typeof readCrewPlaces>) =>
+                JSON.stringify(places.sort((left, right) => left.id.localeCompare(right.id)))
+            if (snapshot(bots) !== snapshot(readCrewPlaces(args.reviewedCrew))) {
+                throw new ApiError(409, 'The crew changed. Reload it and review the bots again.')
+            }
+        }
         const plan = planRemove(bots, botId, beneath)
         await call(http, 'DELETE', `${botPath(http, botId, '')}${removePath(plan.beneath)}`)
         return { id: plan.bot.id, removed: true, beneath: plan.beneath }

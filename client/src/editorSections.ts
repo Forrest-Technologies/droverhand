@@ -4,14 +4,16 @@ export const sections = {
     profile: ['Profile', 'bot identity name handle purpose description'],
     instructions: ['Instructions', 'reply style writing ignore shared space'],
     look: ['Look', 'picture character symbol portrait expressions'],
-    voice: ['Voice', 'speak read aloud calls dictation space defaults'],
-    avatar: ['Live avatar', 'face video calls'],
-    model: ['Model', 'connection identifier provider'],
+    voice: ['Voice', 'speak read aloud calls live speech dictation space defaults'],
+    avatar: ['Live avatar', 'face video calls simli talking still'],
+    model: ['Model', 'connection identifier provider reasoning effort built-in web search structured output screen reader vision space default'],
     limits: ['Response limits', 'temperature maximum output tokens length model defaults'],
     behavior: ['Memory and initiative', 'personal notes requests other bots suggest rules behavior'],
     approvals: ['Approvals', 'ask writes risky actions follow space policy'],
     tools: ['Tool permissions', 'grants access'],
-    team: ['Team and availability', 'reports to parent sandbox policy pause resume duplicate copy'],
+    rules: ['Rules', 'inherited checks enable disable locked'],
+    routines: ['Routines', 'schedule automation trigger pause'],
+    team: ['Team and availability', 'reports to parent sandbox policy desktop screen access pause resume duplicate copy remove delete'],
 } as const
 
 export type Section = keyof typeof sections
