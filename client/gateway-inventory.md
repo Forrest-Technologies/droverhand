@@ -4,7 +4,7 @@ Use these 92 action names to check migration coverage in #1839. The second colum
 
 `createApiTransport` registers all 92 pilot actions. The [inventory test](tests/api-client.test.mjs) checks for missing or duplicate registrations and rejects unknown actions before network access. The count includes local operations such as typing preferences. File selection, uploads and exports also depend on host file and binary transfer support.
 
-Additional editor and notification actions sit outside this inventory. The [editor audit](bot-editor-react-audit.md) tracks which controls a person can reach. Registration alone does not verify a screen, device or live server round trip. The pilot entry in `index.js` still uses `pilotRequest` pending host migration in #1844.
+Additional editor and notification actions sit outside this inventory. The [editor audit](bot-editor-react-audit.md) tracks which controls a person can reach. Registration alone does not verify a screen, device or live server round trip. Default native bundles use the Apple and Android live entries. `index.js` remains the rollback pilot entry and still uses `pilotRequest`.
 
 For each migrated action, test the input, projected result, error and authorization behavior. For subscriptions include disconnect and cleanup. For local state include logout, host and tenant changes.
 

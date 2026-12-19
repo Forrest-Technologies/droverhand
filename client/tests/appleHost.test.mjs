@@ -45,9 +45,11 @@ test('Apple build includes sibling Networking and Media modules when those files
     assert.doesNotMatch(hostSource, /openURL/)
 })
 
-test('production Apple registration stays on the pilot entry', () => {
+test('the rollback Apple entry stays available while default bundles use the live host', () => {
     const index = readFileSync(resolve(root, 'index.js'), 'utf8')
     assert.match(index, /pilotRequest/)
+    const bundle = readFileSync(resolve(root, 'bundle.cjs'), 'utf8')
+    assert.match(bundle, /index\.apple\.js/)
 })
 
 test('simulator development builds carry Keychain entitlements without a profile', () => {

@@ -61,5 +61,5 @@ Cleanup always runs: the server process, the sample model, the named PostgreSQL 
 - A second space, a second account, or tenant isolation
 - Attachments, cancellation, and bot lifecycle actions such as pause or move
 - Sentence-rule drafting, judged dry-runs, enabling a schedule, run-once, and incoming-call routines
-- Production wiring of `createApiTransport` into `index.js` (that stays until #1844)
+- Device and browser host verification before maintainers retire the rollback `index.js` entry
 - npm test and npm run check, which stay offline and never start this harness
