@@ -385,7 +385,10 @@ async def test_a_provider_sends_h264_and_audio_and_the_call_gets_timed_jpeg_pict
         assert counters.pictures >= 4 and counters.lost == 0 and counters.dropped_units == 0
         # Reception reports go back; audio was dropped at the door and never decrypted as video.
         assert (201, 1) in await loop.provider.feedback_kinds(1.3)
-        assert counters.packets == counters.access_units * len(payloads(RED))
+        # The stream is still running, so the unit being received may be partway in: every
+        # finished unit took all of its packets, and at most one unit is still arriving.
+        parts = len(payloads(RED))
+        assert 0 <= counters.packets - counters.access_units * parts < parts
 
 
 async def test_large_units_arrive_as_fragments_and_a_narrow_client_gets_small_slow_pictures() -> (
