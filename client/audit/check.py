@@ -21,6 +21,9 @@ PINS = json.loads((AUDIT_ROOT / "pins.json").read_text())
 BLOCKED_LICENSE_IDS = ("CC-BY-4.0", "Unicode", "LicenseRef-scancode-unicode")
 NAME_CLEARANCES = ("caniuse-lite", "css-in-js-utils", "inline-style-prefixer",
                    "unicode-match-property-value-ecmascript")
+# Audited in backend/checks/licenses.py (aiohappyeyeballs is PSF-2.0; certifi and pathspec are dev-only MPL-2.0,
+# refused in serving images by backend/checks/licenses.py).
+PYPI_CLEARANCES = ("aiohappyeyeballs", "certifi", "pathspec")
 NON_APPROVAL = "grants no license approval"
 OUTPUT_SUFFIXES = {".js", ".map", ".json", ".bundle", ".jsbundle", ".txt"}
 
@@ -211,7 +214,9 @@ def check_policy(repo: Path) -> None:
         fail("security.yml allow-licenses no longer matches the pinned policy")
     exceptions = [line.strip() for line in workflow.splitlines()
                   if "allow-dependencies-licenses" in line]
-    packages = [f"pkg:npm/{name}" for name in NAME_CLEARANCES]
+    packages = [f"pkg:npm/{name}" for name in NAME_CLEARANCES] + [
+        f"pkg:pypi/{name}" for name in PYPI_CLEARANCES
+    ]
     if exceptions != ["allow-dependencies-licenses: " + ", ".join(packages)]:
         fail("security.yml must scope license exclusions to the reviewed inputs")
     if "license-check: false" in workflow:

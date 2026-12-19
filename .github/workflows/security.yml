@@ -53,9 +53,9 @@ jobs:
         with:
           fail-on-severity: moderate
           # The permissive licenses of docs/architecture/05-dependencies.md. Keep equal to licenses/allowed.json.
-          allow-licenses: Apache-2.0, MIT, MIT-0, MIT-CMU, MIT-Modern-Variant, MIT-open-group, X11, ISC, curl, BSD-2-Clause, BSD-3-Clause, 0BSD, PostgreSQL, NCSA, HPND, Zlib, libpng-2.0, IJG, libtiff, FTL, bzip2-1.0.6, PSF-2.0, Python-2.0, CNRI-Python, Unicode-3.0, Unicode-DFS-2016, ICU, dtoa, BSL-1.0, MS-PL, UPL-1.0, BlueOak-1.0.0, Unlicense, CC0-1.0
-          # Packages cleared by name, each with its reason in the same document.
-          allow-dependencies-licenses: pkg:npm/caniuse-lite, pkg:npm/css-in-js-utils, pkg:npm/inline-style-prefixer, pkg:npm/unicode-match-property-value-ecmascript
+          allow-licenses: Apache-2.0, MIT, MIT-0, MIT-CMU, MIT-Modern-Variant, MIT-open-group, X11, ISC, curl, BSD-2-Clause, BSD-3-Clause, 0BSD, PostgreSQL, NCSA, HPND, Zlib, libpng-2.0, IJG, libtiff, FTL, bzip2-1.0.6, PSF-2.0, Python-2.0, Python-2.0.1, CNRI-Python, Unicode-3.0, Unicode-DFS-2016, ICU, dtoa, BSL-1.0, MS-PL, UPL-1.0, BlueOak-1.0.0, Unlicense, CC0-1.0
+          # Packages cleared by name, each with its reason in the same document (PyPI entries enforced in backend/checks/licenses.py).
+          allow-dependencies-licenses: pkg:npm/caniuse-lite, pkg:npm/css-in-js-utils, pkg:npm/inline-style-prefixer, pkg:npm/unicode-match-property-value-ecmascript, pkg:pypi/aiohappyeyeballs, pkg:pypi/certifi, pkg:pypi/pathspec
 
   secrets:
     name: Leaked secrets (gitleaks)
