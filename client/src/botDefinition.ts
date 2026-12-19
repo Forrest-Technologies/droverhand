@@ -10,6 +10,7 @@ export const handleLimit = 100
 export const symbolLimit = 16
 export const buildLimit = 1_000
 export const outputTokenLimit = 1_000_000
+export const effortLimit = 32
 const stemRoom = 8
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -379,10 +380,21 @@ export function validateDefinition(saved: BotDefinition, edits: DefinitionEdits,
             return 'Enter a whole number from 1 to 1,000,000 tokens.'
         }
         if (!['off', 'automatic', 'on'].includes(merged.modelSettings.webSearch)) return 'Choose web search off, automatic, or on.'
+        const effort = merged.modelSettings.reasoningEffort
+        if (effort && effort.length > effortLimit) return `A reasoning effort is one word of up to ${effortLimit} characters.`
         for (const fallback of merged.modelSettings.fallbacks) {
             if (!uuidPattern.test(fallback.connectionId) || !fallback.model || fallback.model.length > modelLimit) {
                 return 'Choose a model connection and model for each fallback.'
             }
+        }
+    }
+    if (edits.sandboxSettings && 'screenReader' in edits.sandboxSettings && merged.sandboxSettings.screenReader) {
+        const reader = merged.sandboxSettings.screenReader
+        if (!uuidPattern.test(reader.modelConnectionId) || reader.modelConnectionId === emptyId) {
+            return 'Choose a model connection of this space to read the screen, or let the bot\'s own model do it.'
+        }
+        if (!reader.model || reader.model.length > modelLimit) {
+            return "Choose a model to read the screen, or let the bot's own model do it."
         }
     }
     if (changed(saved, merged, 'avatar') && (merged.avatar.emoji?.length ?? 0) > symbolLimit) {
@@ -617,6 +629,10 @@ export function toCrewDefinition(draft: Draft) {
         memoryEnabled: bot.memorySettings.enabled,
         temperature: bot.modelSettings.temperature,
         maxOutputTokens: bot.modelSettings.maxOutputTokens,
+        reasoningEffort: bot.modelSettings.reasoningEffort,
+        webSearch: bot.modelSettings.webSearch,
+        structuredOutput: bot.modelSettings.structuredOutput,
+        screenReader: bot.sandboxSettings.screenReader,
         saved: draft.saved,
         baseline: draft.baseline,
         edits: draft.edits,
@@ -637,6 +653,12 @@ export function editsFromAction(args: Record<string, unknown>): DefinitionEdits 
     if (typeof args.modelConnectionId === 'string') edits.modelConnectionId = args.modelConnectionId
     else if (typeof args.connection === 'string') edits.modelConnectionId = args.connection
     if (typeof args.model === 'string') edits.model = args.model
+    if (typeof args.temperature === 'number' || typeof args.temperature === 'string' || args.temperature === null) {
+        edits.modelSettings = { ...edits.modelSettings, temperature: args.temperature }
+    }
+    if (typeof args.maxOutputTokens === 'number' || typeof args.maxOutputTokens === 'string' || args.maxOutputTokens === null) {
+        edits.modelSettings = { ...edits.modelSettings, maxOutputTokens: args.maxOutputTokens }
+    }
     if (typeof args.ignoresSpaceInstructions === 'boolean') edits.ignoresSpaceInstructions = args.ignoresSpaceInstructions
     if (typeof args.acceptsBotRequests === 'boolean') edits.acceptsBotRequests = args.acceptsBotRequests
     if (typeof args.suggestRules === 'boolean') edits.suggestRules = args.suggestRules
@@ -644,10 +666,16 @@ export function editsFromAction(args: Record<string, unknown>): DefinitionEdits 
     if (typeof args.sandboxPolicy === 'string') edits.sandboxPolicy = args.sandboxPolicy
     if (Array.isArray(args.sandboxSharedWith)) edits.sandboxSharedWith = args.sandboxSharedWith.filter((item) => typeof item === 'string')
     const model = modelEdit(args)
-    if (model) edits.modelSettings = model
+    if (model) edits.modelSettings = { ...edits.modelSettings, ...model }
     if (typeof args.memoryEnabled === 'boolean') edits.memorySettings = { enabled: args.memoryEnabled }
     if (isRecord(args.memorySettings)) edits.memorySettings = { ...edits.memorySettings, ...(args.memorySettings as MemorySettingsEdit) }
     if (isRecord(args.sandboxSettings)) edits.sandboxSettings = args.sandboxSettings as SandboxSettingsEdit
+    if ('screenReader' in args) {
+        edits.sandboxSettings = {
+            ...edits.sandboxSettings,
+            screenReader: args.screenReader == null ? null : (args.screenReader as SandboxSettings['screenReader']),
+        }
+    }
     if (isRecord(args.buildLimits)) edits.buildLimits = args.buildLimits as Partial<BuildLimits>
     if (isRecord(args.runLimits)) edits.runLimits = args.runLimits as Partial<RunLimits>
     if ('voice' in args) edits.voice = args.voice === null ? null : (args.voice as VoiceEdit)
@@ -668,6 +696,9 @@ function modelEdit(args: Record<string, unknown>): ModelSettingsEdit | undefined
         if ('temperature' in args.limits) model.temperature = args.limits.temperature as number | string | null
         if ('maxOutputTokens' in args.limits) model.maxOutputTokens = args.limits.maxOutputTokens as number | string | null
     }
+    if ('reasoningEffort' in args) model.reasoningEffort = args.reasoningEffort == null ? null : String(args.reasoningEffort)
+    if ('webSearch' in args) model.webSearch = args.webSearch == null || args.webSearch === '' ? 'off' : String(args.webSearch)
+    if (typeof args.structuredOutput === 'boolean') model.structuredOutput = args.structuredOutput
     if (isRecord(args.modelSettings)) Object.assign(model, args.modelSettings)
     return Object.keys(model).length > 0 ? model : undefined
 }
@@ -677,7 +708,7 @@ function mergeModel(saved: ModelSettings, edit: ModelSettingsEdit): ModelSetting
         temperature: 'temperature' in edit ? editedDecimal(edit.temperature) : saved.temperature,
         maxOutputTokens: 'maxOutputTokens' in edit ? editedWhole(edit.maxOutputTokens) : saved.maxOutputTokens,
         reasoningEffort: 'reasoningEffort' in edit ? emptyToNull(edit.reasoningEffort?.trim() ?? '') : saved.reasoningEffort,
-        webSearch: 'webSearch' in edit && edit.webSearch != null ? edit.webSearch : saved.webSearch,
+        webSearch: 'webSearch' in edit ? (edit.webSearch == null || edit.webSearch === '' ? 'off' : edit.webSearch) : saved.webSearch,
         structuredOutput: 'structuredOutput' in edit ? edit.structuredOutput === true : saved.structuredOutput,
         fallbacks:
             'fallbacks' in edit
@@ -702,13 +733,18 @@ function mergeMemory(saved: MemorySettings, edit: MemorySettingsEdit): MemorySet
     }
 }
 
+function readScreenReader(value: SandboxSettings['screenReader'] | undefined): ScreenReader | null {
+    if (value == null) return null
+    return { modelConnectionId: value.modelConnectionId, model: value.model.trim() }
+}
+
 function mergeSandbox(saved: SandboxSettings, edit: SandboxSettingsEdit): SandboxSettings {
     return {
         network: edit.network ?? saved.network,
         allowedHosts: edit.allowedHosts ? edit.allowedHosts.map((host) => host.trim().toLowerCase()) : [...saved.allowedHosts],
         idleTimeoutMinutes: 'idleTimeoutMinutes' in edit ? edit.idleTimeoutMinutes ?? null : saved.idleTimeoutMinutes,
         desktop: edit.desktop ?? saved.desktop,
-        screenReader: 'screenReader' in edit ? edit.screenReader ?? null : saved.screenReader,
+        screenReader: 'screenReader' in edit ? readScreenReader(edit.screenReader) : saved.screenReader,
         size: 'size' in edit ? emptyToNull(edit.size?.trim() ?? '') : saved.size,
         cpu: 'cpu' in edit ? edit.cpu ?? null : saved.cpu,
         memoryMb: 'memoryMb' in edit ? edit.memoryMb ?? null : saved.memoryMb,
