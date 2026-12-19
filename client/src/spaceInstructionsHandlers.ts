@@ -1,12 +1,28 @@
 import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
-import { readInstructionPreview } from './spaceInstructions.ts'
+import {
+    editsOf,
+    instructionWrite,
+    previousRulesOf,
+    readInstructionPreview,
+    StaleInstructions,
+    staleInstructionSave,
+} from './spaceInstructions.ts'
 
-export const spaceInstructionActions = ['instructions'] as const
+export const spaceInstructionActions = ['instructions', 'setInstructions'] as const
 
-export async function handleSpaceInstructions(http: ScopedHttp, action: string) {
+export async function handleSpaceInstructions(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'instructions') {
         return readInstructionPreview(await call(http, 'GET', spacePath(http, '/instructions')))
+    }
+    if (action === 'setInstructions') {
+        const previous = previousRulesOf(args)
+        const edits = editsOf(args)
+        const current = readInstructionPreview(await call(http, 'GET', spacePath(http, '/instructions')))
+        if (staleInstructionSave(current.shared, previous, edits)) throw new StaleInstructions()
+        const body = instructionWrite(current.shared, edits)
+        if (!body) return current
+        return readInstructionPreview(await call(http, 'PUT', spacePath(http, '/instructions'), body))
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
 }

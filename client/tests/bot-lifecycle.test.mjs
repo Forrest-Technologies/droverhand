@@ -309,5 +309,5 @@ test('lifecycle refusals keep the server title and unreadable answers fail close
     await assert.rejects(handleBotLifecycle(http, 'duplicateBot', { bot: ids.bot }), DefinitionProblem)
     await assert.rejects(handleSpaceInstructions(http, 'instructions'), DefinitionProblem)
     await assert.rejects(handleBotLifecycle(http, 'tools', { bot: ids.bot }), /no HTTP mapping/)
-    await assert.rejects(handleSpaceInstructions(http, 'setInstructions'), /no HTTP mapping/)
+    await assert.rejects(handleSpaceInstructions(http, 'choosePortrait'), /no HTTP mapping/)
 })

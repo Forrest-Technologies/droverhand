@@ -15,7 +15,9 @@ import { handleBotDefinition } from './botDefinitionHandlers.ts'
 import { handleBotEditor } from './botEditorHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
+import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
+import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { parseOrigin } from './origin.ts'
@@ -116,8 +118,14 @@ export function createDroverClient(options: DroverClientOptions) {
         async botLifecycle(action: string, args: Record<string, unknown>) {
             return handleBotLifecycle(scopedHttp(), action, args)
         },
-        async spaceInstructions(action: string) {
-            return handleSpaceInstructions(scopedHttp(), action)
+        async spaceInstructions(action: string, args: Record<string, unknown> = {}) {
+            return handleSpaceInstructions(scopedHttp(), action, args)
+        },
+        async replyStyle(action: string, args: Record<string, unknown> = {}) {
+            return handleReplyStyle(scopedHttp(), action, args)
+        },
+        async voiceOptions(action: string) {
+            return handleVoiceOptions(scopedHttp(), action)
         },
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
