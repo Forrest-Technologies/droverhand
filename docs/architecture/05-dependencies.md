@@ -176,6 +176,8 @@ Direct Maven dependencies of `client/android`. Versions are pinned in `client/an
 
 The opt-in host in `client/apple` links the same React Native 0.88.2 and Hermes 260318099.0.5 Apple frameworks already reviewed for the isolated pilot. Archive hashes are in `client/apple/frameworks.sha256`. Those binaries stay outside the repository. Native notices and the remaining Boost, LLVM, and Hermes terms stay under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). This development host grants no release exception.
 
+Apple push registration in `client/apple/Push` uses the system `UserNotifications` framework and the documented Expo push-token endpoint. It adds no npm or CocoaPods package. `expo-notifications` is not used: that package needs the Expo modules runtime and CocoaPods, which this custom host does not have.
+
 ## Considered and rejected
 
 | Dependency | Reason |

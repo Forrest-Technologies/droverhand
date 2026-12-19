@@ -302,6 +302,14 @@ Paths 1 and 2 are built. Path 3 is built only if users ask.
 
 Web Push works for web apps added to the home screen on iOS and iPadOS, with no Apple developer membership (verified against the browser engine's own announcements). So an iPhone user can install the DroverHand PWA and receive pushes in Phase 1, through the adapter that already exists. This does not replace the native app, but it means iOS is not a dead end while the Apple account is pending.
 
+### Shared React hosts and Expo push (#1856)
+
+The shared React client can use Expo's push service so a self-hosted server does not need each operator to hold Apple or Firebase credentials. The publisher holds those credentials in one Expo project. Existing Web Push stays in place.
+
+The custom Apple and Android hosts pin React Native 0.88.2 and prebuilt frameworks. They do not use CocoaPods, Expo autolinking, or the `expo` package. `expo-notifications` is therefore not installed. The Apple host registers with `UserNotifications` in `client/apple/Push` and exchanges the device token at `https://exp.host/--/api/v2/push/getExpoPushToken`. JavaScript hooks live in `client/src/expoNative.ts` and `client/src/expoNativeRegistration.ts`. Permission is requested only after the person turns notifications on. A build with no Expo project id stays disabled. The current unsigned Apple development host has no `aps-environment` entitlement, so registration reports unavailable and does not prompt.
+
+Android Expo registration needs FCM in the Gradle host and is a separate slice. Server send, tickets, and receipts are a separate channel. Native setup is in [client/apple/Push/README.md](../../client/apple/Push/README.md).
+
 ### Apple relay (designed now, built last)
 
 Apple's push service authenticates the app's developer key. A self-hosted server cannot hold that key, because the key belongs to whoever publishes the app. So native iOS push needs a small relay run by the app's publisher.

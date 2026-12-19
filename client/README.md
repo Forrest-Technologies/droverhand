@@ -37,6 +37,7 @@ The shared-client smoke against a disposable server is separate: see [integratio
 | #1843 | Contract drift CI and SSE compatibility | Coordinate wire changes with #1839 |
 | #1844 | Apple and browser host replacement | Requires transport parity |
 | #1850 | Apple development host without a managed runtime | Shared client; live HTTP from #1851 |
+| #1856 | Apple Expo push registration hooks for the custom host | [Apple push](apple/Push/README.md); unconfigured builds stay disabled |
 | #1845 | Editor design, navigation and shared tokens | Consult #1841 before finalizing controls |
 | #1849 | Shared chat attachments on the v1 file API | [attachments.md](attachments.md); uses `session.authorize` from #1839 |
 

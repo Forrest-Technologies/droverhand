@@ -7,9 +7,11 @@ import { createAppleSecureStorage } from './src/bridge.apple'
 import { appleAttachmentFetch } from './src/appleAttachmentFetch'
 import { appleFetch, bindAppleHttp } from './src/appleFetch'
 import { bindAppleSocket } from './src/appleCallSocket'
+import { bindExpoNative } from './src/expoNativeRegistration'
 
 bindAppleHttp(NativeModules.DroverHttp)
 bindAppleSocket(NativeModules.DroverSocket)
+bindExpoNative(NativeModules.DroverPush)
 configureTransport(
     createAppleEntryTransport({
         secureStorage: createAppleSecureStorage(),

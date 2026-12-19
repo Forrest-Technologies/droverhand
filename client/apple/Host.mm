@@ -1,3 +1,4 @@
+#import "Push/DroverPush.h"
 #import <React_RCTAppDelegate/RCTDefaultReactNativeFactoryDelegate.h>
 #import <React_RCTAppDelegate/RCTDependencyProvider.h>
 #import <React_RCTAppDelegate/RCTReactNativeFactory.h>
@@ -91,5 +92,13 @@ configurationForConnectingSceneSession:(UISceneSession *)session
   UISceneConfiguration *configuration = [[UISceneConfiguration alloc] initWithName:@"Drover" sessionRole:session.role];
   configuration.delegateClass = [DroverScene class];
   return configuration;
+}
+- (void)application:(UIApplication *)application didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
+  (void)application;
+  DroverPushDidRegister(deviceToken);
+}
+- (void)application:(UIApplication *)application didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
+  (void)application;
+  DroverPushDidFail(error);
 }
 @end
