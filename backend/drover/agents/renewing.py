@@ -42,11 +42,8 @@ def authentication_rejection(error: BaseException) -> bool:
 
     A 403 is left alone: providers also answer it for a blocked request.
     """
-    if isinstance(error, ProviderFailure):
-        return error.kind == "invalid_key" and error.status == 401
-    # The Responses client still raises the bare status sentence (providers/fixed.py _success).
     return (
-        isinstance(error, ProviderError) and str(error) == "Provider request failed with HTTP 401."
+        isinstance(error, ProviderFailure) and error.kind == "invalid_key" and error.status == 401
     )
 
 

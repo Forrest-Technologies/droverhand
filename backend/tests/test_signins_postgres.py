@@ -698,7 +698,7 @@ def test_only_a_401_refused_key_is_an_authentication_rejection() -> None:
     assert authentication_rejection(from_status(401))
     assert not authentication_rejection(from_status(403))
     assert not authentication_rejection(from_status(400))
-    assert authentication_rejection(ProviderError("Provider request failed with HTTP 401."))
+    assert not authentication_rejection(ProviderError("Provider request failed with HTTP 401."))
 
 
 async def test_a_sign_in_that_ends_partway_is_the_runs_error() -> None:
