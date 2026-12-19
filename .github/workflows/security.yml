@@ -70,8 +70,19 @@ jobs:
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
       - name: Scan history
+        # A pull request is checked on its own commits, so a finding on another branch cannot fail it.
+        # A push is checked on the branch's history, and the weekly run sweeps every branch.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner
+          case "$EVENT_NAME" in
+            pull_request) range="$BASE_SHA..$HEAD_SHA" ;;
+            push) range="HEAD" ;;
+            *) range="--all" ;;
+          esac
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$range"
 
   workflows:
     name: Workflow files (zizmor, actionlint)
@@ -117,7 +128,7 @@ jobs:
           persist-credentials: false
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
-          dockerfile: Dockerfile
+          dockerfile: src/Drover.Server/Dockerfile
           failure-threshold: warning
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:

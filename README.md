@@ -269,7 +269,7 @@ call. Calls are off in the hosted preset.
 DROVER_DOMAIN=drover.example.org docker compose -f compose.yaml -f compose.proxy.yaml up --build
 ```
 
-To upgrade, check out a newer commit and run the same command. Migrations run before the server starts. `docker compose down` keeps your data, and `docker compose down --volumes` deletes it.
+To upgrade, check out a newer commit and run the same command. Migrations run before the server starts. A server that ran the .NET backend is backed up and moved to the Python server by that same command; [the upgrade guide](docs/python-backend/upgrade.md) says what changes and where the backup is. `docker compose down` keeps your data, and `docker compose down --volumes` deletes it.
 
 Back up the database, key ring, files, and secrets volumes together. Without the key ring, a database backup can't decrypt your stored keys.
 

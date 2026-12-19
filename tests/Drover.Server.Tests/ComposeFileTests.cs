@@ -11,7 +11,7 @@ public sealed class ComposeFileTests
 
     private static readonly string[] allowedCapabilities = ["CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID", "NET_BIND_SERVICE"];
 
-    private static readonly ComposeFile main = ComposeFile.Read("compose.yaml");
+    private static readonly ComposeFile main = ComposeFile.Read("compose.dotnet.yaml");
 
     private static readonly ComposeFile proxy = ComposeFile.Read("compose.proxy.yaml");
 
@@ -31,7 +31,7 @@ public sealed class ComposeFileTests
 
     public static TheoryData<string, string> Services() =>
     [
-        .. main.ServiceNames.Select(name => ("compose.yaml", name)),
+        .. main.ServiceNames.Select(name => ("compose.dotnet.yaml", name)),
         .. proxy.ServiceNames.Where(name => proxy.Service(name).Children.ContainsKey("image")).Select(name => ("compose.proxy.yaml", name)),
     ];
 
@@ -182,7 +182,7 @@ public sealed class ComposeFileTests
 
     #region Private Methods
 
-    private static ComposeFile Read(string file) => file == "compose.yaml" ? main : proxy;
+    private static ComposeFile Read(string file) => file == "compose.dotnet.yaml" ? main : proxy;
 
     #endregion
 }

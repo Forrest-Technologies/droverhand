@@ -182,3 +182,66 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 - Everything else fails the license check in CI, including LGPL, GPL, MPL, any source-available license, and any package with no license expression.
 - Adding a package means: add it to `Directory.Packages.props`, add a row to this file with license, maintainer, and wrapped-or-direct reason, and let the license check pass. `AGENTS.md` states this.
 - Transitive packages are checked too. An exception needs an entry in `licenses/allowed-exceptions.json` with a reason, which a reviewer sees.
+
+## Python backend
+
+The backend pins resolved versions and artifact hashes in `backend/uv.lock`. The runtime exceptions approved for this migration cover Python's PSF and CNRI licenses, Pillow's MIT-CMU license and cffi's MIT-0 license. Two MPL-2.0 packages are approved for the development environment only, and the license check fails if either reaches a serving image. They apply to the packages identified below and do not change the .NET allowlist.
+
+| Package | License | Maintainer | Use |
+| --- | --- | --- | --- |
+| CPython 3.13 | PSF-2.0 and included historical Python notices | Python Software Foundation | Server and worker interpreter |
+| typing_extensions 4.16.0 | PSF-2.0 | Python typing team | Type definitions required by the framework |
+| aiohappyeyeballs 2.7.1 | PSF-2.0 | aio-libs | Address selection in the aiohttp transport |
+| regex 2026.12.10 | Apache-2.0 AND CNRI-Python | Matthew Barnett | Bounded rule matching and framework dependency |
+| Pillow 13.0.0 | MIT-CMU | Pillow maintainers | Decode a single PNG, JPEG or WebP frame in a separate process and emit a bounded metadata-free PNG |
+| cffi 2.1.1 | MIT-0 | Armin Rigo and Maciej Fijalkowski | Native binding layer required by cryptography |
+| certifi 2026.11.20 (development only) | MPL-2.0 | Kenneth Reitz and the certifi maintainers | Certificate bundle required by the httpx test client. Never installed in a serving image |
+| pathspec 1.1.1 (development only) | MPL-2.0 | Caleb P. Burns | File matching required by mypy. Never installed in a serving image |
+| pypdf 7.4.1 | BSD-3-Clause | py-pdf maintainers | Inspect bounded PDF pages in a disposable parser process with external decoding disabled |
+| agent-framework-core 1.29.0 | MIT | Microsoft | Wrapped by the agent runtime for model calls, governance and session state |
+| fastapi 0.168.3 | MIT | FastAPI maintainers | ASGI routes and request validation |
+| anyio 4.16.0 | MIT | AnyIO maintainers | Protects PostgreSQL listener cleanup when an ASGI client disconnects |
+| uvicorn 0.58.0 | BSD-3-Clause | Encode | ASGI process entry point |
+| pydantic 2.14.4 | MIT | Pydantic | Wire contracts and validation |
+| asyncpg 0.32.0 | Apache-2.0 | MagicStack | Wrapped by tenant-scoped PostgreSQL transactions |
+| cryptography 51.0.1 | Apache-2.0 OR BSD-3-Clause | PyCA | Vault, tickets and push encryption |
+| aiohttp 3.14.5 | Apache-2.0 AND MIT | aio-libs | Bounded streaming and provider clients |
+| yarl 1.25.1 | Apache-2.0 | aio-libs | Structured HTTP URLs |
+| websockets 17.4 | BSD-3-Clause | Aymeric Augustin | WebSocket upgrades in uvicorn for live calls, cellular media and run streams. The faster of the two implementations uvicorn supports, by measured throughput |
+| aioice 0.15.1 (`media` extra) | BSD-3-Clause | Jeremy Lainé | ICE for live avatar media, wrapped by `drover.voice.media_peer` with the outbound address rule |
+| pylibsrtp 1.1.0 (`media` extra) | BSD-3-Clause | Jeremy Lainé | SRTP for live avatar media. Its wheel links libsrtp 2.8.2 (BSD-3-Clause) and OpenSSL 3.5.9 (Apache-2.0) |
+| pyOpenSSL 26.5.1 (`media` extra) | Apache-2.0 | PyCA | DTLS handshake and SRTP key export over cryptography's OpenSSL |
+| dnspython 2.9.2 (`media` extra) | ISC | Bob Halley | Required by aioice. Candidate names are never resolved, so no query is sent |
+| ifaddr 0.2.0 (`media` extra) | MIT | Stefan C. Mueller | Required by aioice. Media binds the default-route address only |
+| OpenH264 2.6.0 (API image only, not a Python package) | BSD-2-Clause | Cisco Systems | Decodes live avatar H.264 in a confined child process, loaded with `ctypes` as a separate shared library |
+
+### Live avatar media
+
+The `media` extra and OpenH264 are installed in the API image only. The worker, engine gate and Claude runner images do not carry them, and a call that asks for a face there is answered `avatar_unavailable`.
+
+`backend/build-openh264.sh` builds OpenH264 from the source commit `652bdb7719f30b52b08e506645a7322ff1b2cc6f` (tag `v2.6.0`) and checks the commit before compiling. The decoder refuses any library older than 2.6.0. The image keeps the license text at `/usr/share/licenses/openh264/LICENSE`. `DROVER_OPENH264_LIBRARY` names the library file, so an operator can supply another build of the same interface.
+
+The BSD-2-Clause license covers copyright only. Cisco's separate patent arrangement applies to the binary Cisco distributes and that each user downloads, not to a library built from source or shipped inside an image. An operator who needs that arrangement downloads Cisco's binary and points `DROVER_OPENH264_LIBRARY` at it. No FFmpeg, PyAV, GPL, LGPL or MPL component is added for media.
+
+### Compiled libraries inside wheels
+
+A wheel's metadata names the license of its Python package only. `backend/checks/licenses.py` therefore keeps a reviewed list, per exact wheel version, of the compiled third-party parts each installed wheel carries, read from the Linux x86-64 wheel's files. The check fails when a wheel holds compiled files and has no entry, when a library file is not named in its entry, and when a part's license is outside the allowlist and has no approved exception.
+
+The review found these parts under licenses outside the allowlist. None puts copyleft or reciprocal terms on this project. The owner approved each as an exception for the exact wheel version, part and license, recorded in `NATIVE_EXCEPTIONS`. The mypy and librt entries are approved for the development environment only, and the check fails if either reaches a serving image. A part under GPL, AGPL, a source-available license or a linked-in LGPL library is not covered by that approval.
+
+| Wheel | Part | License |
+| --- | --- | --- |
+| Pillow 13.0.0 | FreeType | FTL (offered as FTL or GPL-2.0-or-later) |
+| Pillow 13.0.0 | bzip2, linked into FreeType | bzip2-1.0.6 |
+| Pillow 13.0.0 | HarfBuzz | MIT-Modern-Variant |
+| Pillow 13.0.0 | libjpeg-turbo | IJG AND BSD-3-Clause AND Zlib |
+| Pillow 13.0.0 | liblzma | 0BSD |
+| Pillow 13.0.0 | libpng | libpng-2.0 |
+| Pillow 13.0.0 | LibTIFF | libtiff |
+| Pillow 13.0.0 | libXau and libXdmcp | MIT-open-group |
+| Pillow 13.0.0 | libxcb | X11 |
+| Pillow 13.0.0 | zlib-ng | Zlib |
+| pydantic-core 2.50.5 | icu_normalizer crate | Unicode-3.0 |
+| mypy 1.20.2 and librt 0.17.0 (development only) | Argument parsing from CPython | PSF-2.0 |
+
+Pillow's wheel also carries libavif with libaom and dav1d (BSD-2-Clause, libaom with the Alliance for Open Media Patent License 1.0), libyuv, libwebp and Zstandard (BSD-3-Clause, Zstandard offered as BSD-3-Clause or GPL-2.0-only), Brotli, Little CMS and Raqm (MIT) and OpenJPEG (BSD-2-Clause). It does not carry FriBiDi or libimagequant.

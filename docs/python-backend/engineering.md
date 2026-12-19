@@ -29,6 +29,8 @@ Extract a pure typed Python function with bounded inputs, outputs and explicit e
 
 Require supported signed wheels, a tested Python rollback switch, no silent fallback on corrupt input, identical results and either a repeatable 15% end-to-end improvement in the affected metric or recovery of the missed deadline with headroom. Require independent review of native boundaries. Keep Python when the experiment fails. Thresholds are proposals, not benchmark results.
 
+The project grants a tool-specific exception for [Depyler](https://github.com/paiml/depyler) for future evaluation only. Leave it out of installations, builds, automation and runtime dependencies. Any future use requires separate approval and the same profiling, safety, licensing and differential tests described above.
+
 ## Rust candidate comments
 
 During the Python port, add a short `# Rust candidate` comment beside each applicable function below and any new CPU hotspot. Name the expensive operation, the benchmark that could justify extraction and the invariant that must survive. Link measurements when available. Remove the comment if profiling rules it out or the kernel moves. These source observations identify where to measure. No speedup has been established.

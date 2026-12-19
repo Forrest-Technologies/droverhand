@@ -1,0 +1,134 @@
+"""Remove a private side conversation while preserving the space's usage ledger."""
+
+import asyncio
+import json
+from uuid import UUID
+
+from drover.files import FileSettings
+from drover.files.storage import LocalFiles, UnsafeStorageError
+from drover.http import Problem
+from drover.ids import uuid7
+from drover.policy import Policy
+from drover.runs.contracts import UserSignal
+from drover.runs.signals import publish_user_signal
+from drover.threads.service import Threads
+
+
+async def delete_side_chat(
+    service: Threads, thread: UUID, settings: FileSettings, policy: Policy
+) -> None:
+    space, user = service.space, service.user
+    async with service.scope.begin() as work:
+        db = work.connection
+        row = await db.fetchrow("SELECT * FROM threads WHERE id=$1 FOR UPDATE", thread)
+        if not row:
+            raise Problem(404)
+        if row["owner_user_id"] != user or row["audience_user_id"] != user:
+            raise Problem(403)
+        if row["is_main"] or row["origin"] == "delegation":
+            raise Problem(409, "Only side chats can be deleted.")
+        tree = await db.fetch(
+            """SELECT id,thread_id,status FROM runs WHERE root_run_id IN
+            (SELECT root_run_id FROM runs WHERE thread_id=$1)""",
+            thread,
+        )
+        if any(r["status"] in {"running", "queued", "waiting"} for r in tree):
+            raise Problem(409, "Wait for the bot to finish, or stop it, then try again.")
+        runs = [r["id"] for r in tree]
+        threads = list({thread, *(r["thread_id"] for r in tree)})
+        if len(threads) > 1:
+            children = await db.fetch(
+                """SELECT id,origin FROM threads WHERE id=ANY($1::uuid[])
+                AND id<>$2 ORDER BY id FOR UPDATE""",
+                threads,
+                thread,
+            )
+            if len(children) != len(threads) - 1 or any(
+                c["origin"] != "delegation" for c in children
+            ):
+                raise Problem(409, "The run tree contains another conversation.")
+        if policy.enabled("AllowMemoryService"):
+            await db.execute(
+                """INSERT INTO memory_forget_requests(id,space_id,kind,person_id,bot_id,thread_id)
+                               VALUES($1,$2,'conversation',$3,$4,$5)""",
+                uuid7(),
+                space,
+                user,
+                row["bot_id"],
+                thread,
+            )
+        await db.execute(
+            "UPDATE bot_schedules SET last_run_id=NULL WHERE last_run_id=ANY($1::uuid[])", runs
+        )
+        await db.execute(
+            """UPDATE memories SET source_thread_id=NULL,source_message_id=NULL
+            WHERE source_thread_id=ANY($1::uuid[])""",
+            threads,
+        )
+        await db.execute("DELETE FROM agent_sessions WHERE thread_id=ANY($1::uuid[])", threads)
+        await db.execute(
+            """DELETE FROM tool_calls WHERE thread_id=ANY($1::uuid[])
+             OR run_id=ANY($2::uuid[]) OR child_run_id=ANY($2::uuid[])""",
+            threads,
+            runs,
+        )
+        await db.execute(
+            "DELETE FROM phone_calls WHERE thread_id=ANY($1::uuid[]) OR run_id=ANY($2::uuid[])",
+            threads,
+            runs,
+        )
+        await db.execute(
+            """DELETE FROM run_events WHERE thread_id=ANY($1::uuid[]) OR
+            run_id=ANY($2::uuid[]) OR root_run_id=ANY($2::uuid[])""",
+            threads,
+            runs,
+        )
+        files = await db.fetch(
+            "DELETE FROM files WHERE thread_id=ANY($1::uuid[]) RETURNING id,size,storage_key",
+            threads,
+        )
+        await db.execute(
+            "UPDATE messages SET parent_id=NULL WHERE thread_id=ANY($1::uuid[]) AND parent_id IS NOT NULL",
+            threads,
+        )
+        await db.execute(
+            "DELETE FROM messages WHERE thread_id=ANY($1::uuid[]) OR run_id=ANY($2::uuid[])",
+            threads,
+            runs,
+        )
+        await db.execute("DELETE FROM thread_reads WHERE thread_id=ANY($1::uuid[])", threads)
+        await db.execute("DELETE FROM threads WHERE id=ANY($1::uuid[])", threads)
+        if files:
+            await db.execute(
+                "UPDATE spaces SET stored_file_bytes=greatest(0,stored_file_bytes-$2) WHERE id=$1",
+                space,
+                sum(f["size"] for f in files),
+            )
+        await db.execute(
+            """INSERT INTO audit_log(id,space_id,actor_kind,actor_id,action,target_kind,target_id,data)
+            VALUES($1,$2,'user',$3,'thread.deleted','thread',$4,$5)""",
+            uuid7(),
+            space,
+            user,
+            thread,
+            json.dumps({"bot_id": str(row["bot_id"]), "files": len(files)}),
+        )
+        await work.commit()
+    await publish_user_signal(
+        service.pool, space, user, UserSignal(kind="thread.changed", threadId=thread)
+    )
+    store = LocalFiles(settings.root)
+    removed = []
+    for file in files:
+        try:
+            await asyncio.to_thread(store.delete, space, file["storage_key"])
+        except (OSError, UnsafeStorageError):
+            # The deletion trigger has persisted a receipt for retry.
+            continue
+        removed.append(file["id"])
+    if removed:
+        async with service.scope.begin() as work:
+            await work.connection.execute(
+                "DELETE FROM pending_upload_deletions WHERE id=ANY($1::uuid[])", removed
+            )
+            await work.commit()

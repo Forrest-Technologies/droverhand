@@ -1,5 +1,9 @@
 # Python backend migration proposal
 
+**Implementation in progress. Start with the [restart checklist and verification record](HANDOFF.md).**
+
+To run the Python server the way `docker compose up --build` runs the .NET one, see [running the Python server](self-hosting.md).
+
 Baseline is origin/develop at 3604444d527618238b9cb093561f0b7a3e9581b5. Keep this commit available as the behavioral reference. This is preparation. No runtime, schema, deployment or client change is authorized by this document.
 
 ## Backend only
