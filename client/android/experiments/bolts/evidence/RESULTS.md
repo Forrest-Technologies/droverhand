@@ -50,7 +50,7 @@ The disk-cache run is a JVM test. Fresco calls `android.util.Base64`, `android.o
 2. **JitPack is not a substitute for publication.** Its POM omits the license, its JAR omits the MIT notice, and its coordinate is not the one Fresco declares.
 3. **The mokhtarabadi artifact is the wrong package and the wrong provenance.** It cannot satisfy Fresco without a relocation or a Fresco change.
 4. **Classpath substitution is easy to get wrong.** Excluding Bolts without adding a replacement would break Fresco disk-cache paths. A later host change must force one reviewed artifact and re-audit the release classpath and APK.
-5. **This experiment did not prove image load on Android.** Disk-cache Tasks worked on the JVM with shims. Device image load, disk cache after process death, and native transcode still need a candidate APK.
+5. **The JVM run did not itself prove image load on Android.** Disk-cache Tasks worked on the JVM with shims. The later disposable debug APK run is recorded in [APK-RESULTS.md](APK-RESULTS.md).
 6. **MIT notice duty remains.** A later distribution of a 1.5.0 build still has to carry the MIT copyright and permission notice. The current 1.4.0 JAR also ships without its license file.
 7. **Fresco and React Native still declare 1.4.0.** Fresco 3.7.0, 3.9.0, and 3.10.0 still request `bolts-tasks` 1.4.0. A React Native bump does not clear Bolts.
 
