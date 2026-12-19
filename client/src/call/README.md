@@ -1,6 +1,6 @@
 # Live call lifecycle
 
-Shared call session for #1848. It is not a screen, and it is not registered in `createApiTransport`, `pilotRequest`, or `index.js`.
+The shared call session for #1848 powers the [conversation call screen](../ConversationCall.tsx) through the Apple host’s `createApiTransport` binding. The pilot entry still uses `pilotRequest` and has no call binding.
 
 A host asks for a call. This module probes, opens the socket, and drives the host's microphone, loudspeaker, and face. The screen reads `view()` and sends mute, video, hangup, and close. It does not see frames.
 
@@ -126,11 +126,12 @@ iOS and Mac Catalyst bind the three ports through [client/apple/Media](../../app
 
 The Apple development host registers typed actions on `createApiTransport`: `callStatus`, `startCall`, `muteCall`, `videoCall`, and `endCall`. Every action takes `{ account, space, thread }`. `startCall` also takes `video`, `muteCall` takes `muted`, and `videoCall` takes `on`. Each returns `{ available, videoAvailable, view }`. The screen polls `callStatus` while a call is active. `callStatus` never starts a call and never asks for the microphone. Only `startCall` does that. A host without Apple media ports returns `available: false`. Live faces stay off here: `GET /voice/simli` and `GET /voice/talking-avatar` report `AllowLiveAvatars` as `available`, and those routes require a space admin, so a conversation cannot confirm the policy. The screen imports `LiveAvatar`; the Apple host Metro resolver maps that to `LiveAvatar.apple.tsx`. See [Apple media](../../apple/Media/README.md).
 
-## Device work this slice does not do
+Hanging up, leaving the conversation or backgrounding the app ends the call. The screen releases a terminal call before retry. The host cancels pending starts when the person hangs up or changes spaces, even if microphone permission arrives later.
+
+## Remaining device checks
 
 Do not treat the fixture run as a substitute for a device or a live provider.
 
-- The shared session does not expose the device access token. A device host passes that token from the same store it uses for HTTP. This slice does not change `session.ts`.
 - Microphone permission, a missing device, and playback on iOS, Android, and a browser.
 - A headset route, call volume, an incoming phone call, and backgrounding.
 - The 600 ms echo guard measured on hardware that does not cancel echo.

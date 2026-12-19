@@ -41,9 +41,15 @@ test('the Apple host Metro resolver maps LiveAvatar to LiveAvatar.apple.tsx', ()
     assert.match(bundleSource, /moduleName === '\.\/LiveAvatar'/)
 })
 
-test('default Metro iOS resolution does not pick LiveAvatar.apple.tsx', async () => {
-    await assert.rejects(() => bundle('ios', false), /LiveAvatar/)
-})
+for (const platform of ['ios', 'android']) {
+    test(`default Metro ${platform} resolves the fallback without the Apple native view`, async () => {
+        const { code, map } = await bundle(platform, false)
+        const sources = JSON.parse(map).sections.flatMap((section) => section.map.sources)
+        assert.ok(sources.some(source => source.endsWith('/LiveAvatar.tsx')))
+        assert.ok(!sources.some(source => source.endsWith('/LiveAvatar.apple.tsx')))
+        assert.doesNotMatch(code, /DroverAvatarView/)
+    })
+}
 
 test('Apple host Metro resolves LiveAvatar.apple.tsx on iOS', async () => {
     const { code, map } = await bundle('ios', true)
@@ -53,8 +59,4 @@ test('Apple host Metro resolves LiveAvatar.apple.tsx on iOS', async () => {
         true,
     )
     assert.match(code, /DroverAvatarView/)
-})
-
-test('Metro does not resolve LiveAvatar.apple.tsx on Android', async () => {
-    await assert.rejects(() => bundle('android', false), /LiveAvatar/)
 })

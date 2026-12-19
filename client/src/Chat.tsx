@@ -43,6 +43,7 @@ import {
     type Removed,
 } from './messageActions'
 import Options from './Options'
+import ConversationCall from './ConversationCall'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
 import { Button, Face, Icon, Input, Problem, T, s } from './ui'
@@ -109,6 +110,7 @@ export default function Chat({
     const [options, setOptions] = useState(false),
         [model, setModel] = useState('')
     const [reconnect, setReconnect] = useState(0)
+    const [expandedCall, expandCall] = useState(false)
     const [preview, setPreview] = useState<StoredFile>()
     const [actionId, setActionId] = useState<string>()
     const [replyId, returnTo] = useState<string>()
@@ -546,9 +548,9 @@ export default function Chat({
         if (ticket !== undefined) attach(undefined, ticket)
     })
     useEffect(() => {
-        if (preview || actionId || options) return
+        if (preview || actionId || options || expandedCall) return
         return composerTransfers((ticket, problem) => transfer(ticket, problem))
-    }, [preview, actionId, options, id])
+    }, [preview, actionId, options, expandedCall, id])
     async function attach(remove?: Attachment, ticket?: number) {
         if (fileBusy || sending || !draftReady) return
         setFileBusy(true)
@@ -834,6 +836,7 @@ export default function Chat({
             text === draft &&
             enable &&
             !paused &&
+            !expandedCall &&
             !options &&
             !actionId &&
             !preview
@@ -968,6 +971,47 @@ export default function Chat({
                 }}
             />
         )
+    const header = (dial?: React.ReactNode) => (
+        <View
+            style={[
+                s.bar,
+                { borderColor: c.line },
+                width < 420 && { gap: 3, paddingHorizontal: 4 },
+                short && { minHeight: 48, paddingVertical: 0 },
+            ]}
+        >
+            {width < 800 && <Button title="Back to chats" icon="‹" press={back} />}
+            <Face
+                bot={bot}
+                working={!!run && !approval && !reconnecting}
+                pose={pose}
+                size={width < 380 ? 36 : 45}
+            />
+            <View style={s.fill}>
+                <T kind="chatName" one>
+                    {name}
+                </T>
+                <T kind="sub" one>
+                    {thread.contextFromPosition != null
+                        ? 'Earlier context off'
+                        : thread.isShared
+                          ? 'Shared chat'
+                          : label(thread)}
+                </T>
+            </View>
+            {dial}
+            {bot && <Button title="All chats" icon="☰" press={details} />}
+            <Button
+                title="Reload conversation"
+                icon="↻"
+                press={() => {
+                    reloadBots()
+                    load(cursor.current.at(-1))
+                    setReconnect((r) => r + 1)
+                }}
+            />
+        </View>
+    )
     return (
         <View
             style={s.fill}
@@ -980,53 +1024,22 @@ export default function Chat({
                 )
             }}
         >
+            {options && (
+                <Options
+                    locked={!!run || messages.some((m) => m.pending) || !ready}
+                    {...{ thread, request, updated }}
+                    close={() => setOptions(false)}
+                    changed={setModel}
+                />
+            )}
+            <ConversationCall key={key} thread={id} {...{ request, bot, header }} expand={expandCall} />
             <View
                 style={[
-                    s.bar,
-                    { borderColor: c.line },
-                    width < 420 && { gap: 3, paddingHorizontal: 4 },
-                    short && { minHeight: 48, paddingVertical: 0 },
+                    s.fill,
+                    expandedCall && { display: 'none' },
+                    { width: '100%', maxWidth, alignSelf: 'center' },
                 ]}
             >
-                {options && (
-                    <Options
-                        locked={!!run || messages.some((m) => m.pending) || !ready}
-                        {...{ thread, request, updated }}
-                        close={() => setOptions(false)}
-                        changed={setModel}
-                    />
-                )}
-                {width < 800 && <Button title="Back to chats" icon="‹" press={back} />}
-                <Face
-                    bot={bot}
-                    working={!!run && !approval && !reconnecting}
-                    pose={pose}
-                    size={width < 380 ? 36 : 45}
-                />
-                <View style={s.fill}>
-                    <T kind="chatName" one>
-                        {name}
-                    </T>
-                    <T kind="sub" one>
-                        {thread.contextFromPosition != null
-                            ? 'Earlier context off'
-                            : thread.isShared
-                              ? 'Shared chat'
-                              : label(thread)}
-                    </T>
-                </View>
-                {bot && <Button title="All chats" icon="☰" press={details} />}
-                <Button
-                    title="Reload conversation"
-                    icon="↻"
-                    press={() => {
-                        reloadBots()
-                        load(cursor.current.at(-1))
-                        setReconnect((r) => r + 1)
-                    }}
-                />
-            </View>
-            <View style={[s.fill, { width: '100%', maxWidth, alignSelf: 'center' }]}>
                 {loading && <ActivityIndicator color={c.live} />}
                 {ready && (
                     <FlatList
