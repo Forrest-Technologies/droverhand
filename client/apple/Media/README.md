@@ -47,29 +47,21 @@ Use Objective-C++ with ARC. Minimum OS is iOS 17, matching the React Native Appl
 
 ## JavaScript wiring
 
-Create the controller after the native modules exist. Do not register the call on `pilotRequest` or `createApiTransport`. The conversation screen still has to call this; the controller itself is ready.
+`client/index.apple.js` binds `DroverMedia` and registers `createAppleCallHost` on the shared transport. The conversation screen uses the typed actions; it does not construct `createAppleCall` itself.
 
 ```ts
-import { NativeEventEmitter, NativeModules } from 'react-native'
-import { appleCallMedia, createAppleCall } from '../../src/appleCall.ts'
-
-const media = NativeModules.DroverMedia
-const call = await createAppleCall({
-    session,
-    threadId,
-    media: appleCallMedia(media, new NativeEventEmitter(media)),
-    capabilities: {
-        liveFace: bot.liveFace === true,
-        policyAllowsAvatar: liveFacesAllowed === true,
-    },
-    askVideo: personWantsFace,
-})
-await call.start()
+await request('callStatus', { account, space, thread })
+await request('startCall', { account, space, thread, video: false })
+await request('muteCall', { account, space, thread, muted: true })
+await request('videoCall', { account, space, thread, on: false })
+await request('endCall', { account, space, thread })
 ```
 
-Mount `DroverAvatarView` where the call surface shows the face. The view reads the latest decoded picture from the native store. `showStill` and `showStalled` hide that picture so the screen can keep the bot's usual look.
+Each action returns `{ available, videoAvailable, view }`. Poll `callStatus` while the call is active. `callStatus` does not start a call and does not ask for the microphone. `startCall` is the explicit user start. `videoAvailable` stays false: the routes that report `AllowLiveAvatars` require a space admin.
 
-`createAppleCallPorts` asks for the microphone when permission is undetermined. `microphone.open` still runs only after `ready`. Playback may open when the socket is accepted.
+Mount `LiveAvatar` from `client/src/LiveAvatar.apple.tsx` where the call surface shows the face. The Apple host Metro resolver maps `./LiveAvatar` to that file, because Metro's platform suffixes are `.ios` and `.native`, not `.apple`. The native view reads the latest decoded picture from the store. `showStill` and `showStalled` hide that picture so the screen can keep the bot's usual look.
+
+`createAppleCallPorts` asks for the microphone when permission is undetermined, and only after `startCall`. `microphone.open` still runs only after `ready`. Playback may open when the socket is accepted.
 
 | Port field | Apple source |
 | --- | --- |

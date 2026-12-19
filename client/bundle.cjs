@@ -28,9 +28,14 @@ function parseArgs(argv) {
 function applyAppleHost(config) {
     const previous = config.resolver.resolveRequest
     const bridge = resolve(__dirname, 'src/bridge.apple.ts')
+    const liveAvatar = resolve(__dirname, 'src/LiveAvatar.apple.tsx')
     config.resolver.resolveRequest = (context, moduleName, platform) => {
         if (moduleName === './bridge' || moduleName.endsWith('/bridge')) {
             return { type: 'sourceFile', filePath: bridge }
+        }
+        // Metro's iOS platforms are ios/native, not apple. Map the screen import here.
+        if (moduleName === './LiveAvatar' || moduleName.endsWith('/LiveAvatar')) {
+            return { type: 'sourceFile', filePath: liveAvatar }
         }
         if (previous) return previous(context, moduleName, platform)
         return context.resolveRequest(context, moduleName, platform)

@@ -25,6 +25,12 @@ import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
+import {
+    unavailableCallRuntime,
+    type CallHostFactory,
+    type CallRuntime,
+    type CallStatus,
+} from './callHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
 import { parseOrigin } from './origin.ts'
@@ -73,6 +79,7 @@ export type DroverClientOptions = ClientOptions & {
     push?: PushHostOptions
     files?: HostFileOperations
     attachmentFetch?: AttachmentFetch
+    call?: CallHostFactory
 }
 
 const pushUnconfigured = 'This app cannot turn notifications on yet.'
@@ -90,11 +97,13 @@ export function createDroverClient(options: DroverClientOptions) {
     })
     const attachments = createAttachmentHandlers(filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
+    const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
     session.onReset(() => {
         for (const controller of subscriptions.values()) controller.abort()
         subscriptions.clear()
+        calls.close()
     })
 
     function spacePath(rest = ''): string {
@@ -176,6 +185,21 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
+        callStatus(thread: string): CallStatus {
+            return calls.status(thread)
+        },
+        startCall(thread: string, video: boolean): Promise<CallStatus> {
+            return calls.start(thread, video)
+        },
+        muteCall(thread: string, muted: boolean): CallStatus {
+            return calls.mute(thread, muted)
+        },
+        videoCall(thread: string, on: boolean): CallStatus {
+            return calls.video(thread, on)
+        },
+        endCall(thread: string): CallStatus {
+            return calls.end(thread)
+        },
         origin: () => session.address(),
         signIn: async (email: string, password: string) => {
             const previous = session.person

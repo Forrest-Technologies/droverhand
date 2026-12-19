@@ -122,7 +122,9 @@ Call `advance(milliseconds)` from the host clock about every 250 ms while the ca
 
 iOS and Mac Catalyst bind the three ports through [client/apple/Media](../../apple/Media/README.md) and `applePorts.ts`. Those files own permission, PCM, `playedMs`, interruption cleanup, JPEG decode, and the native avatar view. This session still decides mute, echo guard, acknowledgements, and hangup. Hardware checks are listed in that README.
 
-`createAppleCall` in `client/src/appleCall.ts` is the host controller. It builds a session-scoped call, asks the Apple media ports, probes with `appleFetch`, and opens `DroverSocket` with the device bearer and no `Origin`. Live faces stay off unless the caller passes `liveFace: true` and `policyAllowsAvatar: true`. The conversation screen does not start a call yet.
+`createAppleCall` in `client/src/appleCall.ts` is the host controller. It builds a session-scoped call, asks the Apple media ports, probes with `appleFetch`, and opens `DroverSocket` with the device bearer and no `Origin`. Live faces stay off unless the caller passes `liveFace: true` and `policyAllowsAvatar: true`.
+
+The Apple development host registers typed actions on `createApiTransport`: `callStatus`, `startCall`, `muteCall`, `videoCall`, and `endCall`. Every action takes `{ account, space, thread }`. `startCall` also takes `video`, `muteCall` takes `muted`, and `videoCall` takes `on`. Each returns `{ available, videoAvailable, view }`. The screen polls `callStatus` while a call is active. `callStatus` never starts a call and never asks for the microphone. Only `startCall` does that. A host without Apple media ports returns `available: false`. Live faces stay off here: `GET /voice/simli` and `GET /voice/talking-avatar` report `AllowLiveAvatars` as `available`, and those routes require a space admin, so a conversation cannot confirm the policy. The screen imports `LiveAvatar`; the Apple host Metro resolver maps that to `LiveAvatar.apple.tsx`. See [Apple media](../../apple/Media/README.md).
 
 ## Device work this slice does not do
 

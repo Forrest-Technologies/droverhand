@@ -7,6 +7,7 @@ import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { pushActions } from '../src/pushHandlers.ts'
+import { callActions } from '../src/callHandlers.ts'
 import { botSandboxActions } from '../src/botSandboxHandlers.ts'
 import { memoryStore, refreshKey } from '../src/session.ts'
 
@@ -471,7 +472,7 @@ test('an unmapped pilot action never reaches the network', async () => {
         assert.ok(!actions.includes(action), action)
     }
     for (const action of implementedActions) {
-        if (pushActions.includes(action) || extraActions.has(action)) continue
+        if (pushActions.includes(action) || callActions.includes(action) || extraActions.has(action)) continue
         assert.equal(actions.includes(action), true)
     }
     let calls = 0
