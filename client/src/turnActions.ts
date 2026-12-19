@@ -60,6 +60,16 @@ export function readTurnMessage(value: unknown, userId: string): Message {
     }
 }
 
+/** The live rewrite answer can omit the run principal. The server only rewrites a reply written for the caller. */
+export function readRewrittenMessage(value: unknown, userId: string): Message {
+    const message = readTurnMessage(value, userId)
+    if (message.owned || !userId || message.role !== 'assistant') return message
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return message
+    const principal = (value as { runPrincipalUserId?: unknown }).runPrincipalUserId
+    if (principal == null || principal === '') return { ...message, owned: true }
+    return message
+}
+
 export function readRemoved(value: unknown): RemovedTurn {
     const record = objectOf(value, 'The server’s deletion could not be read.')
     if (!Array.isArray(record.ids)) throw new TurnProblem('The server’s deletion could not be read.')
