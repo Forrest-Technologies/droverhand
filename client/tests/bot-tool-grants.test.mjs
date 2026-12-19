@@ -6,13 +6,17 @@ import { botLevels } from '../src/approvals.ts'
 import { botToolGrantActions } from '../src/botToolGrantHandlers.ts'
 import {
     GrantProblem,
+    StaleToolReview,
     allowedGrants,
     approvalChoiceOf,
+    definitionHashOf,
     grantOf,
     grantProblem,
     readBotTool,
     readBotTools,
+    readListedTool,
     refuseGrant,
+    refuseReview,
     refuseSpaceLevel,
     spaceLevelProblem,
 } from '../src/botToolGrants.ts'
@@ -25,6 +29,7 @@ const ids = {
     always: '33333333-3333-4333-8333-333333333333',
     connected: '44444444-4444-4444-8444-444444444444',
     missing: '55555555-5555-4555-8555-555555555555',
+    connection: '66666666-6666-4666-8666-666666666666',
     space: '99999999-9999-4999-8999-999999999999',
     otherSpace: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
 }
@@ -75,7 +80,7 @@ function childTools() {
             title: 'Search notes',
             description: 'Looks in the notes server.',
             source: 'connection',
-            connectionId: '66666666-6666-4666-8666-666666666666',
+            connectionId: ids.connection,
             connectionName: 'Notes',
             sensitivity: 'read',
             grant: 'off',
@@ -300,6 +305,146 @@ test('setApprovals refuses a level the server floor no longer allows', async () 
         (error) => error instanceof GrantProblem && /Ask before risky actions/.test(error.message),
     )
     assert.equal(puts.length, 0)
+})
+
+function changedTool(overrides = {}) {
+    return tool({
+        toolId: ids.connected,
+        name: 'notes.search',
+        title: 'Search notes now',
+        description: 'Looks in the notes server with a new filter.',
+        source: 'connection',
+        connectionId: ids.connection,
+        connectionName: 'Notes',
+        sensitivity: 'read',
+        grant: 'allow',
+        ceiling: 'allow',
+        needsReview: true,
+        definitionHash: 'hash-now',
+        reviewed: {
+            title: 'Search notes',
+            description: 'Looks in the notes server.',
+            inputSchema: '{"type":"object"}',
+        },
+        ...overrides,
+    })
+}
+
+test('review snapshots keep the hash and last accepted definition the person must see', () => {
+    const listed = readListedTool(changedTool())
+    assert.equal(listed.definitionHash, 'hash-now')
+    assert.equal(listed.reviewed.title, 'Search notes')
+    assert.equal(listed.grant, 'allow')
+    assert.throws(() => definitionHashOf({}), /current tool definition/)
+    assert.equal(refuseReview(listed, 'hash-now', ids.connection).grant, 'allow')
+    assert.throws(() => refuseReview(listed, 'hash-old', null), (error) => {
+        assert.equal(error instanceof StaleToolReview, true)
+        assert.equal(error.review.definitionHash, 'hash-now')
+        assert.equal(error.review.reviewed.description, 'Looks in the notes server.')
+        return true
+    })
+    assert.throws(() => refuseReview(readListedTool(tool()), 'hash-1', null), /built-in/)
+})
+
+test('toolChange returns the current snapshot and acceptToolChange posts that hash once', async () => {
+    for (const action of ['toolChange', 'acceptToolChange']) assert.ok(implementedActions.includes(action))
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.child, tool: ids.connected }
+    let current = changedTool()
+    const writes = []
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots/${ids.child}/tools` && init.method === 'GET') {
+            return Response.json([current, tool()])
+        }
+        if (path === `/api/spaces/${ids.space}/tool-connections/${ids.connection}/tools` && init.method === 'GET') {
+            return Response.json([
+                {
+                    id: ids.connected,
+                    definitionHash: current.definitionHash,
+                    inputSchema: '{"type":"object","properties":{"q":{"type":"string"}}}',
+                },
+            ])
+        }
+        if (
+            path === `/api/spaces/${ids.space}/tool-connections/${ids.connection}/tools/${ids.connected}/review` &&
+            init.method === 'POST'
+        ) {
+            writes.push(JSON.parse(init.body))
+            current = { ...current, needsReview: false, reviewed: null, definitionHash: 'hash-now' }
+            return Response.json({ id: ids.connected, needsReview: false, definitionHash: 'hash-now' })
+        }
+        if (init.method === 'PUT') throw new Error('review must not rewrite a grant')
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    const review = await request('toolChange', scope)
+    assert.equal(review.definitionHash, 'hash-now')
+    assert.equal(review.reviewed.title, 'Search notes')
+    assert.equal(review.inputSchema, '{"type":"object","properties":{"q":{"type":"string"}}}')
+    assert.equal(review.grant, 'allow')
+    await assert.rejects(request('acceptToolChange', scope), /current tool definition/)
+    await assert.rejects(
+        request('acceptToolChange', { ...scope, definitionHash: 'hash-old' }),
+        (error) => error instanceof StaleToolReview && error.review.definitionHash === 'hash-now',
+    )
+    assert.equal(writes.length, 0)
+    const accepted = await request('acceptToolChange', { ...scope, definitionHash: 'hash-now' })
+    assert.equal(accepted.grant, 'allow')
+    assert.equal(accepted.needsReview, false)
+    assert.equal('definitionHash' in accepted, false)
+    assert.deepEqual(writes, [{ definitionHash: 'hash-now' }])
+})
+
+test('a stale accept reloads the snapshot, a member stays 403, and grants stay put', async () => {
+    const scope = {
+        account: 'owner@example.com',
+        space: ids.space,
+        bot: ids.child,
+        tool: ids.connected,
+        definitionHash: 'hash-now',
+    }
+    let current = changedTool()
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots/${ids.child}/tools` && init.method === 'GET') {
+            return Response.json([current])
+        }
+        if (path === `/api/spaces/${ids.space}/tool-connections/${ids.connection}/tools` && init.method === 'GET') {
+            return Response.json([{ id: ids.connected, definitionHash: current.definitionHash, inputSchema: '{}' }])
+        }
+        if (path.endsWith('/review') && init.method === 'POST') {
+            current = changedTool({
+                title: 'Search notes again',
+                definitionHash: 'hash-newer',
+                reviewed: current.reviewed,
+            })
+            return problem(409, 'This tool changed again while you were reading it. Read what it says now, then accept it.')
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(request('acceptToolChange', scope), (error) => {
+        assert.equal(error instanceof StaleToolReview, true)
+        assert.equal(error.status, 409)
+        assert.equal(error.review.definitionHash, 'hash-newer')
+        assert.equal(error.review.title, 'Search notes again')
+        assert.equal(error.review.grant, 'allow')
+        return true
+    })
+
+    const member = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession('member'))
+        if (path.endsWith('/tools') || path.includes('/tool-connections/')) {
+            return problem(403, 'Owners and admins of this space change its bots.')
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(member('toolChange', scope), (error) => error instanceof ApiError && error.status === 403)
+    await assert.rejects(member('acceptToolChange', scope), (error) => error instanceof ApiError && error.status === 403)
 })
 
 test('tenant switching keeps tool grants inside the chosen space', async () => {

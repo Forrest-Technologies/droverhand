@@ -4,16 +4,23 @@ import { readApprovals } from './botEditor.ts'
 import {
     approvalChoiceOf,
     botIdOf,
+    connectionIdOf,
+    definitionHashOf,
     grantOf,
     GrantProblem,
     readBotTool,
     readBotTools,
+    readConnectionTools,
+    readListedTools,
     refuseGrant,
+    refuseReview,
     refuseSpaceLevel,
+    reviewOf,
+    StaleToolReview,
     toolIdOf,
 } from './botToolGrants.ts'
 
-export const botToolGrantActions = ['tools', 'grant', 'setApprovals'] as const
+export const botToolGrantActions = ['tools', 'grant', 'setApprovals', 'toolChange', 'acceptToolChange'] as const
 
 export async function handleBotToolGrant(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'tools') {
@@ -35,7 +42,64 @@ export async function handleBotToolGrant(http: ScopedHttp, action: string, args:
         refuseSpaceLevel(current, choice.level)
         return readApprovals(await call(http, 'PUT', spacePath(http, '/approvals'), choice))
     }
+    if (action === 'toolChange') {
+        return loadReview(http, botIdOf(args), toolIdOf(args), connectionIdOf(args))
+    }
+    if (action === 'acceptToolChange') {
+        const botId = botIdOf(args)
+        const toolId = toolIdOf(args)
+        const shownHash = definitionHashOf(args)
+        const listed = readListedTools(await call(http, 'GET', botPath(http, botId, '/tools')))
+        const tool = listed.find((item) => item.toolId === toolId)
+        if (!tool) throw new ApiError(404, 'That tool is gone.')
+        const review = refuseReview(tool, shownHash, connectionIdOf(args))
+        try {
+            await call(
+                http,
+                'POST',
+                spacePath(
+                    http,
+                    `/tool-connections/${encodeURIComponent(review.connectionId)}/tools/${encodeURIComponent(toolId)}/review`,
+                ),
+                { definitionHash: shownHash },
+            )
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 409) {
+                throw new StaleToolReview(await loadReview(http, botId, toolId, review.connectionId))
+            }
+            throw error
+        }
+        const saved = readListedTools(await call(http, 'GET', botPath(http, botId, '/tools'))).find(
+            (item) => item.toolId === toolId,
+        )
+        if (!saved) throw new ApiError(404, 'That tool is gone.')
+        if (saved.grant !== tool.grant) throw new GrantProblem('Accepting a change does not rewrite this bot’s grant.')
+        return readBotTool(saved)
+    }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+}
+
+async function loadReview(
+    http: ScopedHttp,
+    botId: string,
+    toolId: string,
+    connectionId: string | null,
+) {
+    const listed = readListedTools(await call(http, 'GET', botPath(http, botId, '/tools')))
+    const tool = listed.find((item) => item.toolId === toolId)
+    if (!tool) throw new ApiError(404, 'That tool is gone.')
+    const review = reviewOf(tool)
+    if (connectionId && connectionId !== review.connectionId) {
+        throw new GrantProblem('That tool belongs to another connection.')
+    }
+    const connected = readConnectionTools(
+        await call(http, 'GET', spacePath(http, `/tool-connections/${encodeURIComponent(review.connectionId)}/tools`)),
+    )
+    const match = connected.find((item) => item.id === toolId)
+    if (match && match.definitionHash && match.definitionHash !== review.definitionHash) {
+        throw new StaleToolReview(reviewOf(tool, match.inputSchema))
+    }
+    return reviewOf(tool, match?.inputSchema ?? null)
 }
 
 async function call(http: ScopedHttp, method: string, path: string, body?: unknown): Promise<unknown> {
@@ -60,4 +124,4 @@ function botPath(http: ScopedHttp, botId: string, rest: string): string {
     return `${spacePath(http, '/bots')}/${encodeURIComponent(botId)}${rest}`
 }
 
-export { GrantProblem }
+export { GrantProblem, StaleToolReview }

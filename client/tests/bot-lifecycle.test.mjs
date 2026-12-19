@@ -3,7 +3,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ApiError } from '../src/http.ts'
 import { DefinitionProblem } from '../src/botDefinition.ts'
-import { botIdOf, parentIdOf, toCrewBot, readLifecycleBot } from '../src/botLifecycle.ts'
+import {
+    beneathOf,
+    botIdOf,
+    childrenOf,
+    descendantsOf,
+    parentIdOf,
+    planRemove,
+    readCrewPlaces,
+    toCrewBot,
+    readLifecycleBot,
+} from '../src/botLifecycle.ts'
 import { botLifecycleActions, handleBotLifecycle } from '../src/botLifecycleHandlers.ts'
 import { readInstructionPreview } from '../src/spaceInstructions.ts'
 import { handleSpaceInstructions, spaceInstructionActions } from '../src/spaceInstructionsHandlers.ts'
@@ -12,6 +22,8 @@ const ids = {
     bot: '11111111-1111-4111-8111-111111111111',
     copy: '12121212-1212-4121-8121-121212121212',
     parent: '13131313-1313-4131-8131-131313131313',
+    child: '14141414-1414-4141-8141-141414141414',
+    grandchild: '15151515-1515-4151-8151-151515151515',
     connection: '22222222-2222-4222-8222-222222222222',
     space: '99999999-9999-4999-8999-999999999999',
     otherSpace: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -292,6 +304,131 @@ test('a member refusal stays a 403 and a missing bot is not an empty success', a
     await assert.rejects(request('resumeBot', scope), (error) => error instanceof ApiError && error.status === 403)
     await assert.rejects(request('moveBot', { ...scope, parent: null }), (error) => error instanceof ApiError && error.status === 403)
     await assert.rejects(request('duplicateBot', scope), (error) => error instanceof ApiError && error.status === 403)
+})
+
+function crew(overrides = []) {
+    return [
+        { id: ids.parent, name: 'Marshal', parentBotId: null },
+        { id: ids.bot, name: 'Scout', parentBotId: ids.parent },
+        { id: ids.child, name: 'Ridge', parentBotId: ids.bot },
+        { id: ids.grandchild, name: 'Path', parentBotId: ids.child },
+        ...overrides,
+    ]
+}
+
+test('remove planning requires an explicit keep or remove when bots sit beneath', () => {
+    const bots = readCrewPlaces(crew())
+    assert.equal(beneathOf({}), null)
+    assert.equal(beneathOf({ beneath: 'keep' }), 'keep')
+    assert.equal(beneathOf({ beneath: 'remove' }), 'remove')
+    assert.throws(() => beneathOf({ beneath: true }), /keep or remove/)
+    assert.throws(() => beneathOf({ beneath: 'cascade' }), /keep or remove/)
+    assert.deepEqual(
+        childrenOf(bots, ids.bot).map((bot) => bot.id),
+        [ids.child],
+    )
+    assert.deepEqual(
+        descendantsOf(bots, ids.bot).map((bot) => bot.id),
+        [ids.child, ids.grandchild],
+    )
+    assert.throws(() => planRemove(bots, ids.bot, null), /Choose whether they are removed with it or kept/)
+    assert.equal(planRemove(bots, ids.bot, 'keep').beneath, 'keep')
+    assert.throws(() => planRemove(bots, ids.child, null), /1 bot directly beneath/)
+    assert.equal(planRemove(bots, ids.grandchild, null).beneath, null)
+})
+
+test('removeBot lists the crew, refuses a missing beneath choice, and deletes once', async () => {
+    const deletes = []
+    const http = client(async ({ method, path }) => {
+        if (path === `/api/spaces/${ids.space}/bots` && method === 'GET') return { status: 200, value: crew() }
+        if (method === 'DELETE') {
+            deletes.push(path)
+            return { status: 204, value: undefined }
+        }
+        throw new Error(`unexpected ${method} ${path}`)
+    })
+    await assert.rejects(handleBotLifecycle(http, 'removeBot', { bot: ids.bot }), /kept and moved up/)
+    assert.equal(deletes.length, 0)
+    assert.deepEqual(await handleBotLifecycle(http, 'removeBot', { bot: ids.bot, beneath: 'keep' }), {
+        id: ids.bot,
+        removed: true,
+        beneath: 'keep',
+    })
+    assert.deepEqual(await handleBotLifecycle(http, 'removeBot', { bot: ids.grandchild }), {
+        id: ids.grandchild,
+        removed: true,
+        beneath: null,
+    })
+    assert.deepEqual(deletes, [
+        `/api/spaces/${ids.space}/bots/${ids.bot}?beneath=keep`,
+        `/api/spaces/${ids.space}/bots/${ids.grandchild}`,
+    ])
+})
+
+test('the transport removes a bot only with the chosen beneath query and never retries DELETE', async () => {
+    assert.ok(implementedActions.includes('removeBot'))
+    const scope = { account: 'owner@example.com', space: ids.space }
+    const seen = []
+    const request = await signedIn(async (url, init) => {
+        const path = `${new URL(url).pathname}${new URL(url).search}`
+        seen.push(`${init.method} ${path}`)
+        if (new URL(url).pathname === '/api/antiforgery') return Response.json({})
+        if (new URL(url).pathname === '/api/sign-in') return Response.json(ownerSession())
+        if (new URL(url).pathname === `/api/spaces/${ids.space}/bots` && init.method === 'GET') {
+            return Response.json(crew())
+        }
+        if (init.method === 'DELETE' && new URL(url).pathname === `/api/spaces/${ids.space}/bots/${ids.bot}`) {
+            assert.equal(new URL(url).search, '?beneath=remove')
+            return new Response(null, { status: 204 })
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(request('removeBot', { ...scope, bot: ids.bot }), /kept and moved up/)
+    await assert.rejects(request('removeBot', { ...scope, bot: ids.bot, beneath: 'all' }), /keep or remove/)
+    const removed = await request('removeBot', { ...scope, bot: ids.bot, beneath: 'remove' })
+    assert.deepEqual(removed, { id: ids.bot, removed: true, beneath: 'remove' })
+    assert.equal(seen.filter((entry) => entry.startsWith('DELETE ')).length, 1)
+    assert.ok(seen.every((entry) => !entry.includes(ids.otherSpace)))
+})
+
+test('a failed remove is not retried, a missing bot is 404, and a member stays 403', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.grandchild }
+    let deletes = 0
+    const failing = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots` && init.method === 'GET') return Response.json(crew())
+        if (init.method === 'DELETE') {
+            deletes += 1
+            return problem(500, 'The server could not remove the bot.')
+        }
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(failing('removeBot', scope), (error) => error instanceof ApiError && error.status === 500)
+    assert.equal(deletes, 1)
+
+    const missing = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        if (path === `/api/spaces/${ids.space}/bots` && init.method === 'GET') {
+            return Response.json(crew().filter((bot) => bot.id !== ids.grandchild))
+        }
+        if (init.method === 'DELETE') throw new Error('DELETE must not run for a missing bot')
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(missing('removeBot', scope), (error) => error instanceof ApiError && error.status === 404)
+
+    const member = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession('member'))
+        if (path === `/api/spaces/${ids.space}/bots` && init.method === 'GET') return Response.json(crew())
+        if (init.method === 'DELETE') return problem(403, 'Owners and admins of this space change its bots.')
+        throw new Error(`unexpected ${init.method} ${path}`)
+    })
+    await assert.rejects(member('removeBot', scope), (error) => error instanceof ApiError && error.status === 403)
 })
 
 test('lifecycle refusals keep the server title and unreadable answers fail closed', async () => {
