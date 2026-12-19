@@ -76,7 +76,7 @@ async function main() {
     page.on('console', (message) => {
         if (message.type() !== 'error') return
         const text = message.text()
-        // A cold browser start asks GET /api/session and expects 401 before sign-in.
+        // Cold session and rejected sample sign-in both return 401.
         if (text.includes('401')) return
         failures.push(text)
     })
@@ -89,19 +89,60 @@ async function main() {
     await page.getByLabel('Email address').click()
     await page.keyboard.type(sampleEmail)
     await page.keyboard.press('Tab')
+    await page.keyboard.type(password + '-rejected')
+    const signIn = page.getByRole('button', { name: 'Sign in' })
+    await checkTypingSpace(page, page.getByLabel('Password'), signIn, 375)
+    await signIn.click()
+    await page.getByRole('alert').getByText('The email or password is wrong.').waitFor({ timeout: 5000 })
+    await page.getByLabel('Password').focus()
     await page.keyboard.type(password)
-    await page.getByRole('button', { name: 'Sign in' }).press('Enter')
+    await checkTypingSpace(page, page.getByLabel('Password'), signIn, 240)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await signIn.press('Enter')
     await page.getByText(sampleBot).first().waitFor({ timeout: 15000 })
     await page.getByText(sampleHistory).waitFor({ timeout: 15000 })
     const composer = page.getByLabel(`Message ${sampleBot}`)
     await composer.waitFor()
     await composer.fill(sampleHello)
-    await page.getByRole('button', { name: 'Send' }).click()
+    const send = page.getByRole('button', { name: 'Send' })
+    await checkTypingSpace(page, composer, send, 375)
+    const title = page.getByText(sampleBot, { exact: true }).first()
+    assert.ok(
+        await title.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight),
+        'The sample bot name must fit in the narrow chat header.',
+    )
+    await send.click()
     await page.getByText(sampleReply).waitFor({ timeout: 15000 })
     await page.getByText(sampleHello).waitFor()
     await checkLayouts(page, composer)
+    const keyboardMessage = 'Sample 1844 keyboard send'
+    await composer.fill(keyboardMessage)
+    await composer.press('Control+Enter')
+    await page.getByText(keyboardMessage).waitFor({ timeout: 5000 })
+    await page.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
+}
+
+// Check before clicking. Playwright would otherwise scroll a covered action into view.
+async function checkTypingSpace(page, field, button, height) {
+    await page.setViewportSize({ width: 360, height })
+    await page.waitForFunction(
+        ({ input, target }) => {
+            const box = target.getBoundingClientRect()
+            const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            const editor = input.getBoundingClientRect()
+            return (
+                document.activeElement === input &&
+                editor.top >= 0 && editor.bottom <= window.innerHeight &&
+                box.width >= 44 && box.height >= 44 &&
+                box.bottom <= window.innerHeight - 12 &&
+                target.contains(center)
+            )
+        },
+        { input: await field.elementHandle(), target: await button.elementHandle() },
+        { timeout: 5000 },
+    )
 }
 
 async function checkLayouts(page, field) {

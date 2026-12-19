@@ -22,16 +22,17 @@ Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Test
 1. The Metro web bundle of `index.browser.js` does not include the managed gateway and does not use `eval`.
 2. The page is served with the current `SecurityHeaders` policy.
 3. Sign-in shows accessible names `Email address`, `Password`, and `Sign in` at 1280 px and 360 px, in dark and light.
-4. Keyboard entry of the labeled sample account `Sample 1844` opens the sample bot chat.
-5. Sending `Sample 1844 hello` shows the labeled sample reply.
-
-The sample server is a labeled fixture for this proof. It is not a second product API.
+4. A rejected sample sign-in shows the error. Retrying with the keyboard as `Sample 1844` opens the sample bot chat.
+5. Clicking Send and pressing Control+Enter each produce a labeled sample reply.
 6. At 360 and 1280 px, both the email field and chat composer stay visible, their text color changes with the system color scheme, and the page fits horizontally.
+7. With the viewport reduced to 360 × 375 px and to 360 × 240 px for a sign-in retry, the focused field and action stay visible. The check tests the button center before clicking can scroll it into view. It also checks the sample chat title for clipping.
+
+The sample server is a labeled fixture for this proof. The reduced viewport checks layout only. A native keyboard still needs a device or simulator check.
 
 ## Gaps this proof does not cover
 
 - A production browser host, service worker, or Uno replacement
 - Same-origin cookies against a real `Drover.Server`
-- File pickers, live calls, push, and keyboard-only chat send
+- File pickers, live calls, and push
 - Sending a message in light mode
 - Shipping `react-native-web` as a product dependency
