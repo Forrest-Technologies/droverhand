@@ -12,6 +12,10 @@ Permissive licenses in `licenses/allowed.json` are allowed without separate main
 
 Any license outside `licenses/allowed.json` (copyleft such as LGPL/GPL/AGPL/MPL, separate patent terms, CC-BY material that ships, source-available, non-commercial, or missing terms) requires approval from a maintainer other than the author, recorded here or in `docs/architecture/android-license-decisions.md`.
 
+## Bundled component review
+
+A bundled third-party component under different permissive terms requires review and explicit notice verification before adoption (see `client/audit/run.sh` for reviewed npm inputs).
+
 ## Development-only tools
 
 Tools that never enter a serving image or shipping client bundle (such as `ruff`, `mypy`, `pytest`, `certifi`, and `pathspec` in Python dev environments, or `typescript` and `metro` in `client/devDependencies`) are separated from runtime exports. `backend/checks/licenses.py` refuses dev-only MPL packages in runtime CycloneDX SBOMs.

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -222,11 +223,31 @@ def check_policy(repo: Path) -> None:
     for blocked in ("CC-BY-4.0", "0BSD", "Unicode-3.0"):
         if blocked in workflow:
             fail(f"security.yml now mentions {blocked}")
-    if "license-check: false" in workflow or "allow-dependencies-licenses" in workflow:
+    exceptions = [line.strip() for line in workflow.splitlines()
+                  if "allow-dependencies-licenses" in line]
+    packages = [f"pkg:npm/{name}@{pin['version']}" for name, pin in PINS["packages"].items()]
+    if exceptions != ["allow-dependencies-licenses: " + ", ".join(packages)]:
+        fail("security.yml must scope license exclusions to the reviewed inputs")
+    if "license-check: false" in workflow:
         fail("security.yml contains a license-check bypass")
 
 
 def check_lockfiles(repo: Path) -> None:
+    # The upstream action ignores versions and paths. Other npm graphs must
+    # never inherit these five exclusions, even through nested dependencies.
+    manifests = {"package.json", "package-lock.json", "npm-shrinkwrap.json",
+                 "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"}
+    for directory, dirs, files in os.walk(repo):
+        dirs[:] = [d for d in dirs if d not in {".git", "node_modules"}]
+        for filename in manifests.intersection(files):
+            path = Path(directory) / filename
+            if path.relative_to(repo).as_posix() in PINS["lockfiles"]:
+                continue
+            data = path.read_bytes().lower()
+            for name in PINS["packages"]:
+                if name.encode() in data:
+                    fail(f"{path}: {name} outside its reviewed lockfile")
+
     for relative, expected in PINS["lockfiles"].items():
         path = repo / relative
         actual = sha256_file(path)

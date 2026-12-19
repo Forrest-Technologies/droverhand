@@ -50,7 +50,7 @@ Inside a space, bots are separated by grants. These hold everywhere:
 ## 5. Libraries and licenses
 
 - Prefer a trusted, maintained, permissively licensed library over writing the same thing by hand.
-- DroverHand is Apache-2.0. Allowed licenses are MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, and MS-PL (`licenses/allowed.json`). Never ship MPL, GPL, LGPL, or AGPL in serving images.
+- DroverHand is Apache-2.0. Allowed package licenses are MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, and MS-PL (`licenses/allowed.json`). Other terms are blocked by default. A bundled third-party component under different permissive terms requires the [component review](docs/architecture/05-dependencies.md#bundled-component-review) before adoption. Never ship MPL, GPL, LGPL, or AGPL in serving images. The only MPL exception is for [pinned, unmodified development tools](docs/architecture/05-dependencies.md#development-only-tools) that never ship.
 - Anything outside the allowlist needs approval from a maintainer other than the author, recorded in `docs/architecture/05-dependencies.md`.
 - Python dependencies are locked in `backend/uv.lock` and verified by `backend/checks/licenses.py` against the CycloneDX runtime SBOM.
 - Client dependencies are locked in `client/package-lock.json` (and `client/browser/scratch/package-lock.json` for browser builds) and verified against `licenses/allowed.json`.

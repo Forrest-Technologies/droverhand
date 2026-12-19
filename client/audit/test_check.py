@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import npm_notices
+
 AUDIT_ROOT = Path(__file__).resolve().parent
 REPO = AUDIT_ROOT.parent.parent
 CHECK = AUDIT_ROOT / "check.py"
@@ -78,6 +80,30 @@ class AuditCheckTests(unittest.TestCase):
             workflow.write_text(workflow.read_text() + "\n          license-check: false\n")
             result = run_check(repo)
             self.assertNotEqual(result.returncode, 0)
+
+    def test_notice_texts_and_tampering(self) -> None:
+        text = npm_notices.render()
+        for name in ("UNICODE LICENSE V3", "Zero-Clause BSD", "Creative Commons Attribution 4.0",
+                     "Mathias Bynens", "2017 Robin Frischmann", "2015 Robin Frischmann"):
+            self.assertIn(name, text)
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw) / "audit"
+            shutil.copytree(AUDIT_ROOT, root)
+            (root / "evidence/Unicode-3.0.txt").write_text("changed")
+            with self.assertRaises(ValueError):
+                npm_notices.render(root)
+
+    def test_other_manifest_cannot_inherit_an_exception(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw)
+            copy_repo_slice(repo)
+            for path in ("package.json", "yarn.lock", "package-lock.json"):
+                manifest = repo / path
+                manifest.write_text('{"dependencies":{"alias":"npm:jsc-safe-url@0.2.4"}}')
+                result = run_check(repo)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("outside its reviewed lockfile", result.stderr)
+                manifest.unlink()
 
     def test_lockfile_integrity_change_fails(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
