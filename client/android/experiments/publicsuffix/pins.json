@@ -1,0 +1,28 @@
+{
+  "evidenceDate": "2026-12-18",
+  "purpose": "Isolated OkHttp 4.9.2 public-suffix investigation for #1836. Not an adoption, replacement, allowlist change, or legal clearance.",
+  "okhttp492": {
+    "coordinate": "com.squareup.okhttp3:okhttp:4.9.2",
+    "jarSha256": "3b2ee1b768c1df28c30d2fe6b38dda4d2c519210e30ca3d27950618c563c92de",
+    "mavenUrl": "https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/4.9.2/okhttp-4.9.2.jar",
+    "publicsuffixesGzSha256": "a1ef3d0e4ec2cbce14c1884ab0f3a4fef46e258de83530dc562ebb805bdb12fd",
+    "publicsuffixesGzBytes": 37730,
+    "noticeSha256": "8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a",
+    "sourceTag": "parent-4.9.2",
+    "cookieSource": "https://github.com/square/okhttp/blob/parent-4.9.2/okhttp/src/main/kotlin/okhttp3/Cookie.kt",
+    "publicSuffixDatabaseSource": "https://github.com/square/okhttp/blob/parent-4.9.2/okhttp/src/main/kotlin/okhttp3/internal/publicsuffix/PublicSuffixDatabase.kt"
+  },
+  "okio": {
+    "coordinate": "com.squareup.okio:okio:2.9.0",
+    "jarSha256": "b9255c163b7edc0b8406559d66579c6c32dea01f691943bac5d3fdbd10f69b44"
+  },
+  "reactAndroid0882": {
+    "coordinate": "com.facebook.react:react-android:0.88.2",
+    "releaseAarSha256": "4713ca60c27a9c80dc0c6205074983c33fc167a28636733b88aca1fa6b47a08e"
+  },
+  "publicSuffixList": {
+    "license": "MPL-2.0",
+    "licenseUrl": "https://github.com/publicsuffix/list/blob/master/LICENSE",
+    "sourceForm": "https://publicsuffix.org/list/public_suffix_list.dat"
+  }
+}
