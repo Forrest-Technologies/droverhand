@@ -4,6 +4,8 @@ This file records what still blocks Play internal testing of `ai.droverhand.clie
 
 Notices now ship in the APK and Play bundle. Each release build writes a CycloneDX SBOM. Artifact checks compare the packages with the audit inventory. Distribution preflight fails closed while any item below is open. Unsigned local testing remains available.
 
+See the [maintainer worksheet](MAINTAINER-REVIEW.md#maintainer-decision-worksheet-for-follow-up-decision-pr) for the native component decisions, including the separate ARM SIMD Zlib review.
+
 ## Still required before distribution
 
 1. **Maintainer review of every pending term** in [pending-reviews.json](../notices/pending-reviews.json) and [RELEASE-REVIEW.md](RELEASE-REVIEW.md). Packaging the notices does not accept Bolts PATENTS v2, Boost Software License 1.0, LLVM exceptions, Lucent dtoa, IJG, MPL-2.0, or an unrecorded fast_float or Dragonbox option.

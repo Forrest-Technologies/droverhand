@@ -185,10 +185,40 @@
       "bytes": 1337
     },
     {
-      "file": "texts/ndk-cxx-system-NOTICE.txt",
-      "sha256": "e33f24b134f489859a8d71d0cf28f6561c5c03d4ccb6f92ae0c6fa4c31323712",
-      "source": "Android NDK 27.1.12297006 sources/cxx-stl/system/NOTICE",
-      "bytes": 3677
+      "file": "texts/ndk-libcxx.txt",
+      "sha256": "84cf80ffc3e22a785267726dcc8acdaa8d59e2706ef842969ca0ff571477b731",
+      "source": "Android NDK 27.1.12297006 NOTICE.toolchain lines 2425-3047",
+      "bytes": 33337
+    },
+    {
+      "file": "texts/dragonbox-LLVM.txt",
+      "sha256": "9e45e856bedccee9f67254082ca11851d954de2fed7448c4bed19ad9aab99a91",
+      "source": "https://github.com/jk-jeon/dragonbox/blob/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44/LICENSE-Apache2-LLVM",
+      "bytes": 12262
+    },
+    {
+      "file": "texts/llvh-unicode.txt",
+      "sha256": "ccaff25f6d669360508b45746123c453da9046ff1e15ae7e5652b6b89faa90f4",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/external/llvh/lib/Support/ConvertUTF.cpp",
+      "bytes": 1184
+    },
+    {
+      "file": "texts/llvh-regex.txt",
+      "sha256": "44988ade80a58015fbc236273afe55e6b67335b60cea16221f039611bc415889",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/external/llvh/lib/Support/regcomp.c",
+      "bytes": 1859
+    },
+    {
+      "file": "texts/llvh-md5.txt",
+      "sha256": "59a0d2fd71bea59e37b3284f962d2a5a7a0cb63290df174801a18212695b2130",
+      "source": "https://github.com/facebook/hermes/blob/hermes-v260318099.0.5/external/llvh/lib/Support/MD5.cpp",
+      "bytes": 1686
+    },
+    {
+      "file": "texts/jpeg-neon.txt",
+      "sha256": "3a3f1c938c919ef38a07b84db1ca903e84d214f51688f0d48f4357600cf0eb2a",
+      "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/blob/2.1.5.1/simd/arm/jccolor-neon.c",
+      "bytes": 1048
     }
   ]
 }

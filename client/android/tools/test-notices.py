@@ -75,6 +75,7 @@ class NoticePackagingTest(unittest.TestCase):
         self.assertGreaterEqual(len(pending["items"]), 1)
         ids = [item["id"] for item in pending["items"]]
         self.assertIn("bolts-patents-v2", ids)
+        self.assertIn("fresco-libjpeg-turbo-simd-zlib", ids)
         self.assertIn("okhttp-public-suffix-mpl", ids)
 
     def test_notices_are_reproducible_and_contain_actual_texts(self):
@@ -130,6 +131,9 @@ class NoticePackagingTest(unittest.TestCase):
         self.assertIn("hermes-android", names)
         self.assertIn("okhttp", names)
         self.assertIn("bolts-tasks", names)
+        self.assertTrue({"LLVH ConvertUTF", "LLVH regular expressions", "LLVH MD5"} <= names)
+        jpeg = next(item for item in first["components"] if item["name"] == "libjpeg-turbo")
+        self.assertEqual(jpeg["licenses"][0]["license"]["name"], "IJG AND BSD-3-Clause AND Zlib")
 
     def test_preflight_fails_closed_while_reviews_remain(self):
         pending = read_json(NOTICES / "pending-reviews.json")

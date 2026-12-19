@@ -86,7 +86,12 @@ EXPECTED_NOTICE_TEXTS = {
     "texts/gfmt-NOTICE.txt": "e2cc16ec0bf4b3529332893608c3e347d3defb958e9f30d14cd3d815519b524b",
     "texts/libjpeg-turbo-LICENSE.md": "60c756742db3ad1913304e8b13f0e86e22e51adb50cc0b3333c163f7e45ceec1",
     "texts/ijg-README": "4b7b9f8c03bb8d60270dfd12684e70ab21e4abfd27e73905cd1a7c4cae6f5cdb",
-    "texts/ndk-cxx-system-NOTICE.txt": "e33f24b134f489859a8d71d0cf28f6561c5c03d4ccb6f92ae0c6fa4c31323712",
+    "texts/ndk-libcxx.txt": "84cf80ffc3e22a785267726dcc8acdaa8d59e2706ef842969ca0ff571477b731",
+    "texts/dragonbox-LLVM.txt": "9e45e856bedccee9f67254082ca11851d954de2fed7448c4bed19ad9aab99a91",
+    "texts/llvh-unicode.txt": "ccaff25f6d669360508b45746123c453da9046ff1e15ae7e5652b6b89faa90f4",
+    "texts/llvh-regex.txt": "44988ade80a58015fbc236273afe55e6b67335b60cea16221f039611bc415889",
+    "texts/llvh-md5.txt": "59a0d2fd71bea59e37b3284f962d2a5a7a0cb63290df174801a18212695b2130",
+    "texts/jpeg-neon.txt": "3a3f1c938c919ef38a07b84db1ca903e84d214f51688f0d48f4357600cf0eb2a",
 }
 
 EXPECTED_PENDING_IDS = [
@@ -101,6 +106,7 @@ EXPECTED_PENDING_IDS = [
     "fresco-libjpeg-turbo-ijg",
     "ndk-libcxx-llvm-exception",
     "fast-float-boost-option",
+    "fresco-libjpeg-turbo-simd-zlib",
 ]
 
 
@@ -171,11 +177,10 @@ def verify_all() -> dict[str, object]:
         if actual_sha != expected_sha:
             fail(f"Notice text {rel} hash mismatch: expected {expected_sha}, got {actual_sha}")
 
-    ndk_notice_text = verified_texts["texts/ndk-cxx-system-NOTICE.txt"].read_text()
-    ndk_notice_defect = (
-        "LLVM Exceptions" not in ndk_notice_text
-        and "Hewlett-Packard Company" in ndk_notice_text
-    )
+    ndk_text = verified_texts["texts/ndk-libcxx.txt"].read_text()
+    for term in ("LLVM Exceptions", "The libc++ library", "The libc++abi library"):
+        if term not in ndk_text:
+            fail(f"NDK toolchain notice missing {term}")
 
     def normalize_comment_text(raw: str) -> str:
         cleaned = re.sub(r"^\s*\*\s*", "", raw, flags=re.MULTILINE)
@@ -323,12 +328,7 @@ def verify_all() -> dict[str, object]:
         "reactAndroidBoostCompiledHeadersArm64": 60,
         "reactAndroidFastFloatPrefabHeaders": 9,
         "ndk27BuildIdVerified": ndk_build_id_matches if ndk_build_id_matches else "skipped (NDK 27.1.12297006 not found)",
-        "detectedNoticeDefects": {
-            "ndkCxxSystemNoticeWrongFile": ndk_notice_defect,
-            "llvhMissingSubcomponentNotices": ["ConvertUTF (Unicode 2001-2004)", "regcomp/regexec (BSD-3-Clause Henry Spencer/UC)", "MD5 (Solar Designer PD/permissive)"],
-            "frescoUndisclosedNeonSimdLicense": "Zlib (arm64-v8a and armeabi-v7a only)",
-            "missingSupportingDocumentationSurface": ["Lucent dtoa/g_fmt", "IJG libjpeg-turbo"],
-        },
+        "reviewNotes": ["Check supporting documentation for Lucent and IJG notices."],
     }
 
 
@@ -346,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"NDK 27.1.12297006 libc++_shared.so Build IDs: {summary['ndk27BuildIdVerified']}")
         print(f"Pending reviews remain intact ({summary['pendingReviewCount']} items, grantsApproval=false).")
-        print(f"Detected notice/obligation gaps: {json.dumps(summary['detectedNoticeDefects'])}")
+        print(f"Review notes: {json.dumps(summary['reviewNotes'])}")
         print("Read-only verification complete. This check grants no license approval or waiver.")
     return 0
 

@@ -15,7 +15,7 @@
     {
       "id": "hermes-llvh",
       "component": "hermes-android 260318099.0.5 LLVH Support",
-      "reason": "Apache-2.0 WITH LLVM-exception is not the same SPDX identifier as Apache-2.0."
+      "reason": "Apache-2.0 WITH LLVM-exception is not the same SPDX identifier as Apache-2.0. Include the legacy NCSA, Unicode, regular expression and Solar Designer notices in the review."
     },
     {
       "id": "hermes-dragonbox",
@@ -56,6 +56,11 @@
       "id": "fast-float-boost-option",
       "component": "fast_float 8.0.0 in React Native and 8.1.0 in Hermes",
       "reason": "fast_float is Apache-2.0 or MIT or BSL-1.0; no recorded selection, and BSL-1.0 is not on the allowlist."
+    },
+    {
+      "id": "fresco-libjpeg-turbo-simd-zlib",
+      "component": "libjpeg-turbo 2.1.5.1 Arm NEON SIMD",
+      "reason": "Review Zlib terms for the ARM implementations in Fresco 3.7.0. Zlib is outside the current allowlist."
     }
   ]
 }
