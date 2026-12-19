@@ -205,7 +205,28 @@ Apple push registration in `client/apple/Push` uses the system `UserNotification
 
 ## License policy, enforced
 
-- Allowed: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, MS-PL, SIL OFL 1.1 (fonts), Unicode.
-- Everything else fails the license check in CI, including LGPL, GPL, MPL, any source-available license, and any package with no license expression.
-- Adding a package means: add it to `Directory.Packages.props`, add a row to this file with license, maintainer, and wrapped-or-direct reason, and let the license check pass. `AGENTS.md` states this.
-- Transitive packages are checked too. An exception needs an entry in `licenses/allowed-exceptions.json` with a reason, which a reviewer sees.
+The [package allowlist](../../licenses/allowed.json) covers Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL and MS-PL. The existing permissions for SIL OFL 1.1 fonts and Unicode data apply only to those assets. Keep their notices with the assets.
+
+- Check direct and transitive packages. For each NuGet addition, pin the version in `Directory.Packages.props`, record its license, maintainer and wrapped-or-direct reason here, and pass the license check.
+- Missing or incorrect NuGet metadata requires upstream evidence and an exact-version correction in [allowed-exceptions.json](../../licenses/allowed-exceptions.json). A correction must describe the actual license. It cannot authorize different terms.
+- Keep excluding copyleft licenses including LGPL, GPL and MPL, source-available licenses, commercial restrictions and revenue thresholds. Unknown terms block adoption. The development exception below never applies to a distributed artifact.
+
+### Development-only tools
+
+A maintainer may approve an unmodified MPL-2.0 development tool by name and exact version only when it is never packaged, distributed or present in a serving image. Record the approval and pin in the development inventory. Require an automated check that rejects unreviewed versions and fails if the tool enters the runtime inventory or final package. Review each upgrade. Keep the package allowlist unchanged.
+
+The [Android review](android-release-license-review.md) proposes a separate decision about bundled data. The development exception cannot cover it.
+
+### Bundled component review
+
+A framework can embed code under different terms from its package. Prefer removing unused code or choosing an allowed license when upstream offers a choice. If replacing a bundled component would require maintaining a fork or losing a needed feature, maintainers may consider other permissive terms for that component alone.
+
+1. **Identify the input.** In a review PR, record the parent dependency, exact component version or commit, source and checksum, target platforms and whether the code ships. Distinguish build tools from generated code, linked objects, inline headers and bundled data. Treat uncertain inclusion as shipped until resolved.
+2. **Review the terms.** Link the exact upstream text, record the full license expression including exceptions and any selected alternative, explain why the component is needed, and identify notice, attribution, patent and redistribution obligations. Resolve unclear terms with counsel or remove the component.
+3. **Require explicit approval.** A maintainer other than the author must approve the specific component and scope in the PR. Record the decision and PR link here. A proposal grants no permission. Declined components must be removed or replaced.
+4. **Verify before adoption.** Require automated checks for the approved inputs and scope, a per-target software bill of materials and verification of notices in the packaged artifact. Test that an unreviewed input fails. Keep existing package checks passing. Where these checks are missing, adoption stays blocked.
+5. **Recheck changes.** Reopen review when the parent or component version, source hash, terms, build options or distribution targets change. Approval never extends to another package by license name alone.
+
+The [mobile preview decisions](mobile-preview-license-decisions.md) record a reported targeted acceptance of one Android data file, a reported provisional acceptance of two Facebook patent-grant components, and five pending npm reviews for the React client. None of those records changes the package allowlist or authorizes distribution. The permissive component process alone cannot authorize the patent-grant exceptions.
+
+The [iOS pilot review](ios-pilot-license-review.md) illustrates the evidence and remaining questions. It approves no components and makes no client architecture decision.
