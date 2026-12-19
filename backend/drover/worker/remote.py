@@ -138,7 +138,7 @@ class Remote:
         if mcp:
             if self.vault is None:
                 raise ValueError("Tool credentials unavailable")
-            bridge = GovernedMcp(self.vault, self.policy)
+            bridge = GovernedMcp(self.vault, self.policy, self.pool)
             prepared = await bridge.prepare(
                 work,
                 McpRunContext(c.run, c.bot, c.thread, c.space, c.user, c.owner, c.attempt),

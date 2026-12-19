@@ -46,6 +46,10 @@ class CallLog:
     # Model call ids requested, and completed, by this execution (TryMarkRequested/Completed).
     requested: set[str] = field(default_factory=set)
     completed: set[str] = field(default_factory=set)
+    # Calls an earlier execution started and a stop cut off, whose tool may run again: their
+    # tool_calls ids, for the governor to run again before the model's turn
+    # (PostgresChatHistoryProvider.LoadAndRepair: FindToolToRunAgain).
+    rerun: list[UUID] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)

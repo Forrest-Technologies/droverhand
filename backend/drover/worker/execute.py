@@ -58,7 +58,7 @@ from drover.worker.options import LEASE_SECONDS, RunOptions
 from drover.worker.replies import selected_quote
 from drover.worker.routines import is_quiet, is_silent_reply, settle_end
 from drover.worker.stream import RunStream, Sleep
-from drover.worker.tools import Governor, preview
+from drover.worker.tools import INTERRUPTED_END, RUNS_AGAIN, Governor, interrupt, preview
 
 type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
 type AfterComplete = Callable[[Claim], Awaitable[None]]
@@ -113,23 +113,17 @@ class Step:
         }
 
 
-_INTERRUPTED = {
-    "outcome": "interrupted",
-    "isError": True,
-    "preview": "interrupted, outcome unknown",
-    "durationMs": 0,
-}
-
-
 async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
     """RunExecutor.RecoveryEvents: what an earlier execution left open is closed, after run.started.
 
     A step whose model call was cut off is completed when its message reached the thread, and
     discarded otherwise. A call the log saw requested and never saw finish is closed with what its
-    row says, or as interrupted. A call still waiting for a person, a mention and a running
-    delegation (resume_children asks it again) are left open. A read-only call that was running
-    is closed as interrupted too: unlike the reference runtime, nothing here runs it again, so
-    leaving it open would leave it running in every client for good.
+    row says, or as interrupted: its row then says so too, and the model is told the outcome is
+    unknown (ToolCallLedger.SettledOutcome). A call still waiting for a person, a mention and a
+    running delegation (resume_children asks it again) are left open, and so is a call this run
+    started whose built-in tool may run again (RunTool.MayRunAgain): it is noted on the claim for
+    the governor to run again before the model's turn (resume_reads), and closed as interrupted
+    when the run ends without that.
 
     Every call the log holds tool.requested for is noted on the claim, so this execution does not
     request it again (RunExecutor.ExecuteSession: session.MarkRequested). Answers how many steps
@@ -156,18 +150,24 @@ async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
              (SELECT array_agg(call) FROM tool WHERE type='tool.requested') AS requested,
              (SELECT json_agg(json_build_object('call',o.call,'status',tc.status,
                 'tool_name',tc.tool_name,'result',tc.result,'is_error',tc.is_error,
-                'ms',coalesce((extract(epoch FROM tc.finished_at-tc.started_at)*1000)::bigint,0))
+                'ms',coalesce((extract(epoch FROM tc.finished_at-tc.started_at)*1000)::bigint,0),
+                'model_call',tc.model_call_id,
+                'again',tc.run_id=$1 AND tc.started_at IS NOT NULL AND t.source_kind='builtin'
+                  AND tc.tool_name=ANY($4::text[]))
                 ORDER BY o.seq)
-              FROM open o LEFT JOIN tool_calls tc ON tc.id=o.call::uuid)::text AS open""",
+              FROM open o LEFT JOIN tool_calls tc ON tc.id=o.call::uuid
+              LEFT JOIN tools t ON t.id=tc.tool_id)::text AS open""",
         claim.run,
         claim.root or claim.run,
         claim.space,
+        list(RUNS_AGAIN),
     )
     if state is None:
         raise LeaseLost()
     if state["last_type"] == "step.started":
         await _close_step(work, claim, json.loads(state["last_data"]), quiet=quiet)
     claim.calls.before = frozenset(UUID(call) for call in state["requested"] or () if call)
+    cut: list[tuple[UUID, str | None]] = []
     for row in json.loads(state["open"] or "[]"):
         status = row["status"]
         if (
@@ -177,6 +177,11 @@ async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
             continue
         if status == "running" and row["tool_name"] in delegation.NAMES:
             continue
+        if status == "running" and row["again"]:
+            claim.calls.rerun.append(UUID(row["call"]))
+            continue
+        if status == "running":
+            cut.append((UUID(row["call"]), row["model_call"]))
         settled: dict[str, object] = (
             {
                 "outcome": status,
@@ -185,9 +190,10 @@ async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
                 "durationMs": row["ms"],
             }
             if row["result"] is not None and status != "running"
-            else _INTERRUPTED
+            else INTERRUPTED_END
         )
         await append(work, claim, "tool.completed", {"toolCallId": row["call"], **settled})
+    await interrupt(work, claim, cut)
     return int(state["steps"])
 
 
@@ -206,6 +212,23 @@ async def _close_step(
     message = message_view(stored)
     message["runPrincipalUserId"] = claim.user
     await append(work, claim, "message.completed", {"message": jsonable_encoder(message)})
+
+
+async def _end_reruns(work: TenantWork, claim: Claim) -> None:
+    """A cut-off call left to run again that this execution never ran is interrupted after all,
+    so no client shows it running for good."""
+    if not claim.calls.rerun:
+        return
+    rows = await work.connection.fetch(
+        """SELECT id,model_call_id FROM tool_calls WHERE id=ANY($1::uuid[]) AND run_id=$2
+           AND status='running' ORDER BY array_position($1::uuid[],id)""",
+        claim.calls.rerun,
+        claim.run,
+    )
+    claim.calls.rerun.clear()
+    for row in rows:
+        await append(work, claim, "tool.completed", {"toolCallId": row["id"], **INTERRUPTED_END})
+    await interrupt(work, claim, [(row["id"], row["model_call_id"]) for row in rows])
 
 
 async def close_open_calls(work: TenantWork, claim: Claim) -> None:
@@ -608,6 +631,8 @@ class Runner:
                 claim.run,
             ):
                 reason = "awaiting_takeover"
+            if status != "waiting":
+                await _end_reruns(work, claim)
             ending = await settle_end(
                 work,
                 self.policy,

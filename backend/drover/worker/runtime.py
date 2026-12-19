@@ -231,6 +231,7 @@ class Runtime:
         await check_arrivals(self.pool, claim, rules, arrived, counts, service)
         mentioned = await mentions.run(sources)
         await governor.resume_children()
+        await governor.resume_reads()
         # Service memory is recalled before the run is loaded, so a failed recall is noted in the
         # load transaction, ahead of instructions.applied as the engine orders them, at no cost.
         recalled, unavailable = (

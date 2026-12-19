@@ -101,7 +101,8 @@ def _positive(value: object) -> int | None:
 def result_loader(
     pool: DatabasePool, claim: Claim
 ) -> Callable[[str], Awaitable[tuple[bool, JsonValue]]]:
-    """tool_result_read's store: a completed call of this run, by the id the model knows it by."""
+    """tool_result_read's store: a finished call of this run, by the id the model knows it by
+    (ToolResultReader reads any row with a result; an error is a result too)."""
 
     async def load(call: str) -> tuple[bool, JsonValue]:
         if not 0 < len(call) <= 200:
@@ -109,7 +110,7 @@ def result_loader(
         async with claim.begin(pool) as work:
             row = await work.connection.fetchrow(
                 """SELECT result FROM tool_calls WHERE run_id=$1 AND model_call_id=$2
-                   AND status='completed' AND cleared_at IS NULL""",
+                   AND status IN ('completed','failed')""",
                 claim.run,
                 call,
             )

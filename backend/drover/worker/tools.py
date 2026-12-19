@@ -211,6 +211,11 @@ class Governor:
         # The arguments the model wrote for a call the gate refused, which the refusal leaves out
         # of the call itself: a held call's row keeps them (RecordPendingApproval runs first).
         self.refused_arguments: dict[str, Mapping[str, JsonValue]] = {}
+        # Model call ids of cut-off calls this execution runs again (resume_reads).
+        self.again: set[str] = set()
+        # Held calls a rule check let go on with no person (ToolCallLedger.Clear): their rows say so
+        # once they finish, as running calls are read by whether a person's approval was used up.
+        self.cleared: set[UUID] = set()
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
@@ -782,7 +787,15 @@ class Governor:
                     return ToolOutcome(
                         {"typed": isinstance(recorded, dict) and recorded.get("typed") is True}
                     )
-                if not (
+                again = (
+                    request.call_id in self.again
+                    and row["status"] == "running"
+                    and row["same_args"]
+                    and row["tool_definition_hash"] == grant.tool.definitionHash
+                    and row["tool_id"] == grant.id
+                    and not row["cleared_at"]
+                )
+                if not again and not (
                     request.approved
                     and row["status"] == "approved"
                     and row["approval_request_id"]
@@ -800,11 +813,23 @@ class Governor:
                 row = await self._record(
                     work, grant, request.call_id, args, None, value=dict(request.arguments)
                 )
+                if request.approved:
+                    self.cleared.add(row["id"])
             else:
                 return await self._unauthorized(work, request, refused)
             await self._say_asked(work)
             await append(work, c, "tool.started", {"toolCallId": row["id"]})
-            source = await self._message(
+            # A call run again is in the history already, as the model asked for it.
+            source = (
+                await db.fetchval(
+                    """SELECT id FROM messages WHERE run_id=$1 AND role='assistant'
+                       AND parts @> $2::jsonb ORDER BY position DESC LIMIT 1""",
+                    c.run,
+                    json.dumps([{"type": "tool_call", "tool_call_id": str(row["id"])}]),
+                )
+                if request.call_id in self.again
+                else None
+            ) or await self._message(
                 work,
                 "assistant",
                 {
@@ -849,8 +874,11 @@ class Governor:
                         row["id"],
                     )
 
+                # A call a rule check cleared ran on its grant, never on a person's approval
+                # (ToolCallLedger.WasApprovedByAPerson): the bridges check it as such.
+                stamped = replace(request, approved=False) if row["id"] in self.cleared else request
                 verify_first = grant.remote_name is not None or (
-                    grant.tool.name in ALL_SANDBOX_NAMES and request.approved
+                    grant.tool.name in ALL_SANDBOX_NAMES and stamped.approved
                 )
                 if not verify_first:
                     await running()
@@ -859,7 +887,7 @@ class Governor:
                         work,
                         c,
                         grant.tool,
-                        request,
+                        stamped,
                         row["id"],
                         source,
                         mcp=grant.remote_name is not None,
@@ -1071,6 +1099,63 @@ class Governor:
                 await self.run_child(child)
             await self.report(grant, request, rec["id"], child)
 
+    async def resume_reads(self) -> None:
+        """PostgresChatHistoryProvider.RunAgain: a call this run started, a stop cut off, and whose
+        built-in tool may run again (recover notes it) runs once more before the model's turn. It
+        passes the gate again with the arguments its row keeps, and its result is stored as any
+        call's. One the bot may no longer make ends interrupted (RunGovernor.Decide), as a call
+        that may not run again does."""
+        c = self.claim
+        while c.calls.rerun:
+            call = c.calls.rerun.pop(0)
+            async with c.begin(self.pool) as work:
+                await c.lock(work)
+                row = await work.connection.fetchrow(
+                    "SELECT * FROM tool_calls WHERE id=$1 AND run_id=$2 AND status='running'",
+                    call,
+                    c.run,
+                )
+                if row is None:
+                    continue
+                grant = next(
+                    (
+                        g
+                        for g in (await self.grants(work)).values()
+                        if g.id == row["tool_id"]
+                        and g.remote_name is None
+                        and g.tool.definitionHash == row["tool_definition_hash"]
+                    ),
+                    None,
+                )
+                if grant is None:
+                    await self._interrupt(work, call, row["model_call_id"])
+                    continue
+            request = ToolCallRequest(
+                str(c.run),
+                row["model_call_id"],
+                str(grant.id),
+                grant.model_name,
+                json.loads(row["arguments"]),
+                row["decided_by_user_id"] is not None,
+            )
+            decision = await self.decide(request)
+            if decision.verdict != "run" or (decision.rule is not None and not request.approved):
+                async with c.begin(self.pool) as work:
+                    await c.lock(work)
+                    await self._interrupt(work, call, row["model_call_id"])
+                continue
+            if decision.arguments is not None:
+                request = replace(request, arguments=decision.arguments)
+            self.again.add(request.call_id)
+            await self.invoke(request)
+
+    async def _interrupt(self, work: TenantWork, call: UUID, model_call: str | None) -> None:
+        if model_call:
+            self.claim.calls.completed.add(model_call)
+        await append(work, self.claim, "tool.completed", {"toolCallId": call, **INTERRUPTED_END})
+        await interrupt(work, self.claim, [(call, model_call)])
+        await work.commit()
+
     async def _external(
         self,
         grant: Grant,
@@ -1174,13 +1259,17 @@ class Governor:
             await _output(work, c, call, result.result)
         encoded = json.dumps(result.result)
         # RunSession.CompleteTool: "failed" for an error, and the time since the call started.
+        # The row says the same (ToolGate.Finish: Failed for an error, Completed otherwise).
         duration = await db.fetchval(
-            """UPDATE tool_calls SET status='completed',started_at=coalesce(started_at,now()),
-            finished_at=clock_timestamp(),result=$2,is_error=$3 WHERE id=$1
-            RETURNING (extract(epoch FROM finished_at-started_at)*1000)::bigint""",
+            """UPDATE tool_calls SET status=CASE WHEN $3 THEN 'failed' ELSE 'completed' END,
+            started_at=coalesce(started_at,now()),
+            finished_at=clock_timestamp(),result=$2,is_error=$3,
+            cleared_at=CASE WHEN $4 THEN coalesce(cleared_at,now()) ELSE cleared_at END
+            WHERE id=$1 RETURNING (extract(epoch FROM finished_at-started_at)*1000)::bigint""",
             call,
             encoded,
             result.is_error,
+            call in self.cleared,
         )
         self.claim.calls.completed.add(request.call_id)
         await append(
@@ -1199,20 +1288,66 @@ class Governor:
         return result
 
     async def _message(self, work: TenantWork, role: str, part: dict[str, object]) -> UUID:
-        c = self.claim
-        message = uuid7()
-        await work.connection.execute(
-            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,run_id,parts,parent_id)
-            SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,$5,$6,$7,$8,last.id FROM (SELECT 1) seed
-            LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$4 AND position IS NOT NULL
-                AND shelved_at IS NULL ORDER BY position DESC LIMIT 1) last ON true""",
-            message,
-            c.space,
-            c.audience,
-            c.thread,
-            role,
-            c.bot,
-            c.run,
-            json.dumps([part]),
-        )
-        return message
+        return await _store(work, self.claim, role, [part])
+
+
+async def _store(work: TenantWork, c: Claim, role: str, parts: list[dict[str, object]]) -> UUID:
+    """A message of the run's bot at the end of its thread."""
+    message = uuid7()
+    await work.connection.execute(
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,run_id,parts,parent_id)
+        SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,$5,$6,$7,$8,last.id FROM (SELECT 1) seed
+        LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$4 AND position IS NOT NULL
+            AND shelved_at IS NULL ORDER BY position DESC LIMIT 1) last ON true""",
+        message,
+        c.space,
+        c.audience,
+        c.thread,
+        role,
+        c.bot,
+        c.run,
+        json.dumps(parts),
+    )
+    return message
+
+
+INTERRUPTED = "interrupted, outcome unknown"
+# RunExecutor.Settled: how the log ends a call a stop cut off.
+INTERRUPTED_END: dict[str, object] = {
+    "outcome": "interrupted",
+    "isError": True,
+    "preview": INTERRUPTED,
+    "durationMs": 0,
+}
+# RunTool.MayRunAgain: a built-in tool known to only read, or to do the same run twice as once.
+# A tool server's word that its tool only reads is not enough (ToolDefinition.DefinedByServer).
+RUNS_AGAIN = frozenset(t.name for t in builtins() if t.sensitivity == "Read" or t.isIdempotent)
+
+
+async def interrupt(work: TenantWork, c: Claim, calls: Sequence[tuple[UUID, str | None]]) -> None:
+    """ToolCallLedger.SettledOutcome for calls a stop cut off that may not run again: each row
+    ends interrupted, and the model is told so in one tool message, as LoadAndRepair repairs the
+    history. The log's tool.completed is the caller's, in the order it settles calls."""
+    if not calls:
+        return
+    await work.connection.execute(
+        """UPDATE tool_calls SET status='interrupted',result=$2::jsonb,is_error=true,
+           started_at=coalesce(started_at,now()),finished_at=now()
+           WHERE id=ANY($1::uuid[]) AND run_id=$3 AND status='running'""",
+        [call for call, _ in calls],
+        json.dumps(INTERRUPTED),
+        c.run,
+    )
+    parts: list[dict[str, object]] = [
+        {
+            "type": "tool_result",
+            "tool_call_id": str(call),
+            "call_id": model_call,
+            "is_error": True,
+            "result": INTERRUPTED,
+        }
+        for call, model_call in calls
+        if model_call
+    ]
+    if parts:
+        await _store(work, c, "tool", parts)

@@ -6,11 +6,13 @@ It offers ``echo`` (says it only reads; returns "echo: " and its ``text`` argume
 and reports an error), ``slow`` (never answers) and ``flood`` (answers with 300,000 characters). A
 call to ``vanish`` is taken, counted, and answered as if the server had lost the caller's session.
 
-Generations (ServerGeneration): ``STATELESS`` keeps no session and issues no session id;
-``SESSION_BASED`` opens one per handshake, refuses a request without one (400) and answers one it
-forgot with 404, over an event stream as the .NET SDK's stateful transport does; ``BOTH`` opens a
-session for a client that shakes hands and serves one that does not. The oldest generation
-(``LegacySse``) is not stood up: no Python tool source speaks it (see tool_source_suite.py).
+Generations (ServerGeneration): ``STATELESS`` speaks revision 2026-07-28: it answers
+``server/discover``, wants the revision in every request's ``_meta`` and header, keeps no session
+and refuses a handshake; ``SESSION_BASED`` (2025-11-25) opens a session per handshake, refuses a
+request without one (400) and answers one it forgot with 404, over an event stream as the .NET
+SDK's stateful transport does; ``BOTH`` opens a session for a client that shakes hands and serves
+one that does not statelessly; ``LEGACY_SSE`` is the older HTTP with server-sent events at ``/sse``:
+a GET stream names where to post (``/messages``), and the answers come back on the stream.
 
 With a header named, a request without that exact header gets 401. With a sign-in, a request
 without an access token the server issued gets 401 and a pointer to its sign-in; the server is its
@@ -33,13 +35,19 @@ from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import web
 
+from drover.mcp.client import SignInAnswer
+
 _PROTOCOL = "2025-11-25"
+_STATELESS = "2026-07-28"
+_SSE = "2024-11-05"
+_VERSION = "io.modelcontextprotocol/protocolVersion"
 
 
 class ServerGeneration(StrEnum):
     STATELESS = "stateless"
     SESSION_BASED = "session_based"
     BOTH = "both"
+    LEGACY_SSE = "legacy_sse"
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +59,10 @@ class ToolServerSignIn:
     named_issuer: str | None = None
     """When set, the server's sign-in metadata names this issuer instead of its own origin, as a
     tool server whose documents point somewhere the connection was not set up for."""
+    known_client_id: str | None = None
+    """A client id the service knows without registration, as one an admin entered."""
+    reads_client_documents: bool = False
+    """Whether the service takes a client id that is the address of a client document."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,15 +71,6 @@ class ToolServerSpec:
     header_name: str | None = None
     header_value: str | None = field(default=None, repr=False)
     sign_in: ToolServerSignIn | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SignInAnswer:
-    """What a person's browser brought back from the approval page."""
-
-    code: str = field(repr=False)
-    state: str | None = field(repr=False)
-    issuer: str | None
 
 
 def _token() -> str:
@@ -118,6 +121,17 @@ class SignInDesk:
             },
         )
 
+    def forbidden(self) -> web.Response:
+        return web.Response(
+            status=403,
+            headers={
+                "WWW-Authenticate": (
+                    'Bearer error="insufficient_scope", scope="tools admin", '
+                    f'resource_metadata="{self.origin}/.well-known/oauth-protected-resource"'
+                )
+            },
+        )
+
     def approve(self, authorization_url: str) -> SignInAnswer:
         """Plays the person: opens the approval address, approves, and returns what the browser
         would carry back."""
@@ -125,7 +139,7 @@ class SignInDesk:
             name: values[0] for name, values in parse_qs(urlsplit(authorization_url).query).items()
         }
         client = query["client_id"]
-        if client not in self._clients:
+        if not self._knows(client):
             raise AssertionError("The approval page was opened for a client the server never saw.")
         if query.get("code_challenge_method") != "S256" or not query.get("code_challenge"):
             raise AssertionError("The server requires the proof key.")
@@ -137,6 +151,13 @@ class SignInDesk:
 
     def fail_renewals(self, status: int | None) -> None:
         self._failing = status
+
+    def _knows(self, client: str) -> bool:
+        return (
+            client in self._clients
+            or (self.spec.known_client_id is not None and client == self.spec.known_client_id)
+            or (self.spec.reads_client_documents and client.startswith("https://"))
+        )
 
     def expire_access_tokens(self) -> None:
         self._access.clear()
@@ -164,6 +185,7 @@ class SignInDesk:
                 "authorization_endpoint": f"{self.origin}/authorize",
                 "token_endpoint": f"{self.origin}/token",
                 "code_challenge_methods_supported": ["S256"],
+                "client_id_metadata_document_supported": self.spec.reads_client_documents,
             }
             if self.spec.registers_clients:
                 metadata["registration_endpoint"] = f"{self.origin}/register"
@@ -221,16 +243,20 @@ class ToolServer:
         self.handshakes = 0
         self.vanished_calls = 0
         self.requests = 0
+        self.sessions_closed = 0
         self._header = spec.header_value
         self._forbidden = False
         self._sessions: set[str] = set()
+        self._streams: dict[str, asyncio.Queue[str | None]] = {}
         self._port = 0
         self._runner: web.AppRunner | None = None
         self._pending: set[asyncio.Future[None]] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self._port}/"
+        legacy = self.spec.generation is ServerGeneration.LEGACY_SSE
+        return f"http://127.0.0.1:{self._port}/{'sse' if legacy else ''}"
 
     @property
     def origin(self) -> str:
@@ -251,6 +277,10 @@ class ToolServer:
     @property
     def token_requests(self) -> int:
         return self.desk.token_requests if self.desk else 0
+
+    @property
+    def clients_seen(self) -> list[str]:
+        return list(self.desk.clients_seen) if self.desk else []
 
     def approve(self, authorization_url: str) -> SignInAnswer:
         if self.desk is None:
@@ -279,7 +309,7 @@ class ToolServer:
     async def start(self) -> ToolServer:
         application = web.Application()
         application.router.add_route("*", "/{tail:.*}", self._serve)
-        self._runner = web.AppRunner(application, handle_signals=False)
+        self._runner = web.AppRunner(application, handle_signals=False, shutdown_timeout=1)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", self._port, reuse_address=True)
         await site.start()
@@ -301,6 +331,11 @@ class ToolServer:
         """Stops the server. Its address then refuses connections."""
         for pending in self._pending:
             pending.cancel()
+        for task in self._tasks:
+            task.cancel()
+        for stream in self._streams.values():
+            stream.put_nowait(None)
+        self._streams.clear()
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
@@ -314,6 +349,8 @@ class ToolServer:
 
     async def _serve(self, request: web.Request) -> web.StreamResponse:
         self.requests += 1
+        if request.method == "DELETE":
+            self.sessions_closed += 1
         if self.desk is not None and request.path in SignInDesk.PATHS:
             return await self.desk.answer(request)
         if self.desk is not None and not self.desk.admits(request):
@@ -321,38 +358,37 @@ class ToolServer:
         name = self.spec.header_name
         if name is not None and request.headers.get(name) != self._header:
             return web.Response(status=401)
+        if self.spec.generation is ServerGeneration.LEGACY_SSE:
+            return await self._legacy(request)
         if request.method == "DELETE":
             self._sessions.discard(request.headers.get("Mcp-Session-Id", ""))
             return web.Response(status=200)
         if request.method != "POST":
             return web.Response(status=405)
         message = json.loads(await request.read())
+        refused = self._screen(message)
+        if refused is not None:
+            return refused
         method = message.get("method")
-        if method == "initialize":
-            self.handshakes += 1
-        if method == "tools/call":
-            tool = message.get("params", {}).get("name")
-            if self._forbidden:
-                return web.Response(
-                    status=403,
-                    headers={
-                        "WWW-Authenticate": 'Bearer error="insufficient_scope", scope="tools admin"'
-                    },
-                )
-            if tool == "vanish":
-                # The call arrived and counts as done; the answer says the session is unknown.
-                self.vanished_calls += 1
-                return web.Response(status=404)
         session = request.headers.get("Mcp-Session-Id")
-        headers: dict[str, str] = {}
-        stateful = self.spec.generation is ServerGeneration.SESSION_BASED or (
-            self.spec.generation is ServerGeneration.BOTH and (method == "initialize" or session)
+        generation = self.spec.generation
+        modern = (
+            generation in (ServerGeneration.STATELESS, ServerGeneration.BOTH)
+            and method != "initialize"
+            and session is None
+            and (
+                generation is ServerGeneration.STATELESS
+                or request.headers.get("MCP-Protocol-Version") == _STATELESS
+            )
         )
-        if method == "initialize" and stateful:
+        if modern:
+            return await self._stateless(request, message)
+        headers: dict[str, str] = {}
+        if method == "initialize":
             session = secrets.token_hex(16)
             self._sessions.add(session)
             headers["Mcp-Session-Id"] = session
-        elif stateful:
+        else:
             if session is None:
                 return web.json_response(
                     {"jsonrpc": "2.0", "error": {"code": -32000, "message": "No session."}},
@@ -362,25 +398,132 @@ class ToolServer:
                 return web.Response(status=404)
         if "id" not in message:
             return web.Response(status=202, headers=headers)
-        result = await self._result(message)
-        body = {"jsonrpc": "2.0", "id": message["id"], **result}
-        if self.spec.generation is ServerGeneration.SESSION_BASED:
+        body = {"jsonrpc": "2.0", "id": message["id"], **await self._result(message)}
+        if generation is ServerGeneration.SESSION_BASED:
             text = f"event: message\ndata: {json.dumps(body)}\n\n"
             return web.Response(text=text, content_type="text/event-stream", headers=headers)
         return web.json_response(body, headers=headers)
 
-    async def _result(self, message: dict[str, Any]) -> dict[str, object]:
+    def _screen(self, message: dict[str, Any]) -> web.Response | None:
+        """Counts a handshake, refuses a call while calls are forbidden, and takes a call to
+        ``vanish`` as done while answering that the session is unknown."""
+        method = message.get("method")
+        if method == "initialize":
+            self.handshakes += 1
+        if method == "tools/call":
+            if self._forbidden:
+                if self.desk is not None:
+                    return self.desk.forbidden()
+                return web.Response(status=403)
+            if message.get("params", {}).get("name") == "vanish":
+                self.vanished_calls += 1
+                return web.Response(status=404)
+        return None
+
+    async def _stateless(self, request: web.Request, message: dict[str, Any]) -> web.Response:
+        """Revision 2026-07-28: each request names its revision, in ``_meta`` and the header."""
+        identifier = message.get("id")
+        meta = message.get("params", {}).get("_meta") or {}
+        if message.get("method") == "initialize" or meta.get(_VERSION) != _STATELESS:
+            return web.json_response(
+                {
+                    "jsonrpc": "2.0",
+                    "id": identifier,
+                    "error": {
+                        "code": -32022,
+                        "message": "Unsupported protocol version",
+                        "data": {"supported": [_STATELESS], "requested": meta.get(_VERSION)},
+                    },
+                },
+                status=400,
+            )
+        if request.headers.get("MCP-Protocol-Version") != _STATELESS:
+            return web.json_response(
+                {
+                    "jsonrpc": "2.0",
+                    "id": identifier,
+                    "error": {"code": -32020, "message": "Header mismatch"},
+                },
+                status=400,
+            )
+        if identifier is None:
+            return web.Response(status=202)
+        if message.get("method") == "server/discover":
+            supported = (
+                [_STATELESS]
+                if self.spec.generation is ServerGeneration.STATELESS
+                else [
+                    _STATELESS,
+                    _PROTOCOL,
+                ]
+            )
+            result: dict[str, object] = {
+                "result": {
+                    "resultType": "complete",
+                    "supportedVersions": supported,
+                    "capabilities": {"tools": {}},
+                    "ttlMs": 3_600_000,
+                    "cacheScope": "public",
+                }
+            }
+        else:
+            result = await self._result(message)
+        return web.json_response({"jsonrpc": "2.0", "id": identifier, **result})
+
+    async def _legacy(self, request: web.Request) -> web.StreamResponse:
+        """The HTTP with server-sent events of revision 2024-11-05."""
+        if request.path == "/sse" and request.method == "GET":
+            stream: asyncio.Queue[str | None] = asyncio.Queue()
+            session = secrets.token_hex(16)
+            self._streams[session] = stream
+            response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+            await response.prepare(request)
+            await response.write(
+                f"event: endpoint\ndata: /messages?sessionId={session}\n\n".encode()
+            )
+            try:
+                while (event := await stream.get()) is not None:
+                    await response.write(f"event: message\ndata: {event}\n\n".encode())
+            except (ConnectionResetError, asyncio.CancelledError):
+                pass
+            finally:
+                self._streams.pop(session, None)
+            return response
+        if request.path != "/messages" or request.method != "POST":
+            return web.Response(status=405 if request.path == "/sse" else 404)
+        stream_found = self._streams.get(request.query.get("sessionId", ""))
+        if stream_found is None:
+            return web.Response(status=404)
+        message = json.loads(await request.read())
+        refused = self._screen(message)
+        if refused is not None:
+            return refused
+        if "id" in message:
+            task = asyncio.get_running_loop().create_task(self._answer_later(stream_found, message))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        return web.Response(status=202, text="Accepted")
+
+    async def _answer_later(
+        self, stream: asyncio.Queue[str | None], message: dict[str, Any]
+    ) -> None:
+        result = await self._result(message, _SSE)
+        stream.put_nowait(json.dumps({"jsonrpc": "2.0", "id": message["id"], **result}))
+
+    async def _result(
+        self, message: dict[str, Any], protocol: str = _PROTOCOL
+    ) -> dict[str, object]:
         method = message.get("method")
         if method == "initialize":
             return {
                 "result": {
-                    "protocolVersion": _PROTOCOL,
+                    "protocolVersion": protocol,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "conformance", "version": "1"},
                 }
             }
         if method == "tools/list":
-            return {"result": {"tools": _TOOLS}}
+            return {"result": {"tools": _TOOLS, "ttlMs": 300_000, "cacheScope": "public"}}
         if method == "tools/call":
             parameters = message.get("params", {})
             return await self._call(parameters.get("name"), parameters.get("arguments") or {})
