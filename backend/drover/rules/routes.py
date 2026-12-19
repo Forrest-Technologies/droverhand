@@ -31,6 +31,7 @@ from drover.rules.types import (
     RuleSubject,
     ToolKind,
     TryRules,
+    parse_stored_condition,
 )
 from drover.spaces import require_space
 from drover.vault import Vault
@@ -463,7 +464,11 @@ def _rule_view(rule: Rule, *, target_bot: UUID, include_off_for: bool) -> dict[s
 def _row_view(row: asyncpg.Record, *, all_bots: bool) -> dict[str, object]:
     item = dict(row)
     values = item["conditions"]
-    conditions = json.loads(values) if isinstance(values, str) else values
+    raw_conditions = json.loads(values) if isinstance(values, str) else values
+    conditions = [
+        parse_stored_condition(entry).model_dump(by_alias=True, exclude_none=True)
+        for entry in cast("list[object]", raw_conditions)
+    ]
     return {
         "id": item["id"],
         "botId": item["bot_id"],

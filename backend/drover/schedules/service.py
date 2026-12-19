@@ -102,15 +102,27 @@ def _schedule(
         callsToday=row["calls_today"],
         callsRefusedToday=row["calls_refused_today"],
         callSecret=secret,
-        callAuth=RoutineCallAuth.model_validate(call_auth) if call_auth else None,
-        eventFilter=RoutineEventFilter.model_validate(event_filter) if event_filter else None,
+        callAuth=(
+            RoutineCallAuth.model_validate(call_auth, strict=False, extra="ignore")
+            if call_auth
+            else None
+        ),
+        eventFilter=(
+            RoutineEventFilter.model_validate(event_filter, strict=False, extra="ignore")
+            if event_filter
+            else None
+        ),
         acceptingCalls=row["accepting_calls"],
         maxCallsPerDay=row["max_calls_per_day"],
         callsADayCap=cap,
         callsStartedToday=row["calls_started_today"],
         callsFilteredToday=row["calls_filtered_today"],
         callsRepeatedToday=row["calls_repeated_today"],
-        lastRefusal=(RoutineCallRefusal.model_validate(last_refusal) if last_refusal else None),
+        lastRefusal=(
+            RoutineCallRefusal.model_validate(last_refusal, strict=False, extra="ignore")
+            if last_refusal
+            else None
+        ),
     )
 
 
@@ -735,7 +747,9 @@ class Schedules:
                 None,
             )
             existing_auth = (
-                RoutineCallAuth.model_validate(stored_auth) if stored_auth is not None else None
+                RoutineCallAuth.model_validate(stored_auth, strict=False, extra="ignore")
+                if stored_auth is not None
+                else None
             )
             trigger, occurrences, auth = _validate_body(
                 body,
@@ -972,7 +986,11 @@ class Schedules:
                     None,
                 ),
             )
-            auth = RoutineCallAuth.model_validate(auth_data) if auth_data else None
+            auth = (
+                RoutineCallAuth.model_validate(auth_data, strict=False, extra="ignore")
+                if auth_data
+                else None
+            )
             secret = _new_call_secret(auth)
             if auth is None:
                 await db.execute(
@@ -1536,15 +1554,19 @@ class Initiative:
         content = cast(dict[str, list[dict[str, object]]], _json(plan_raw, {}))
         for list_name, entries in content.items():
             for entry in entries:
-                plan.append(PlanEntryBody.model_validate({**entry, "list": list_name}))
+                plan.append(
+                    PlanEntryBody.model_validate(
+                        {**entry, "list": list_name}, strict=False, extra="ignore"
+                    )
+                )
         return BotInitiativeResponse(
             botAllowed=allowed,
             deploymentAllowed=self.policy.enabled("AllowInitiative"),
             level=level,
             sources=sources,
-            quietHours=QuietHoursBody.model_validate(quiet),
+            quietHours=QuietHoursBody.model_validate(quiet, strict=False, extra="ignore"),
             briefTime=str(row["brief_time"])[:5] if row else "08:00",
-            dailyBudget=DailyBudgetBody.model_validate(budget),
+            dailyBudget=DailyBudgetBody.model_validate(budget, strict=False, extra="ignore"),
             budgetSpent=False,
             spend=InitiativeSpendBody(
                 cost=Decimal(0),
@@ -1555,7 +1577,7 @@ class Initiative:
             ),
             actAfterUntrusted=row["act_after_untrusted"] if row else "ask",
             mutedTopics=muted,
-            kinds=InitiativeKindsBody.model_validate(kinds),
+            kinds=InitiativeKindsBody.model_validate(kinds, strict=False, extra="ignore"),
             dreamApply=row["dream_apply"] if row else "review",
             plan=plan,
             nextCheckAt=row["next_check_at"] if row else None,

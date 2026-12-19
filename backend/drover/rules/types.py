@@ -51,6 +51,11 @@ class RuleCondition(BaseModel):
     )
 
 
+def parse_stored_condition(value: object) -> RuleCondition:
+    """Parse a stored bot_rules.conditions item, ignoring legacy .NET computed fields."""
+    return RuleCondition.model_validate(value, strict=False, extra="ignore")
+
+
 class RuleBody(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     name: str | None
