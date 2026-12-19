@@ -4,9 +4,9 @@ For #1836, review the Android package `ai.droverhand.client` separately from the
 
 ## Decision 1. Keep cookie behavior or wait for a replacement
 
-**Current rule.** MPL is excluded from shipped artifacts. The [development tool exception](05-dependencies.md#development-only-tools) cannot cover data in an APK or Play bundle. Keeping the rule unchanged blocks this build until an independently licensed equivalent passes compatibility tests or upstream removes the dependency safely.
+**Current rule.** MPL in a shipped artifact [needs approval](05-dependencies.md#licenses-that-need-approval). The [development-only rule](05-dependencies.md#development-only-tools) cannot cover data in an APK or Play bundle. Without approval this build stays blocked until an independently licensed equivalent passes compatibility tests or upstream removes the dependency safely.
 
-**Recommendation for a separate vote.** Consider the following amendment only for the pinned Android resource. Accepting this review document leaves the rule unchanged. The 2026-12-19 report records targeted acceptance of this exact dataset. That report is not in force. Amend the policy explicitly and require the evidence below before release.
+**Recommendation for a separate vote.** Consider the following approval only for the pinned Android resource. Accepting this review document approves nothing. The 2026-12-19 report records targeted acceptance of this exact dataset. That report is not in force. Record the approval in the policy's [approvals table](05-dependencies.md#licenses-that-need-approval) and require the evidence below before release.
 
 > Android may distribute the unmodified Public Suffix List resource bundled in OkHttp 4.9.2 under MPL-2.0 after independent approval of its exact source, packaged hashes, attribution and recipient access to source. This exception covers only the identified data file. It grants no permission for MPL code, other data, other versions or other targets.
 
@@ -30,21 +30,21 @@ The tagged source adds patent terms. [Decision D](mobile-preview-license-decisio
 
 Before adopting, assign maintenance ownership, review the pinned source and build recipe, verify the resulting JAR hash, include the MIT notice and prove that 1.4.0 is absent from both release artifacts. Repeat the image tests on a release candidate. If the source build is declined, pursue a reviewed upstream replacement. The preview exception expires independently.
 
-## Decision 3. Review native inputs individually
+## Decision 3. Ship the notices of the permissive native inputs
 
-Apply the [component process](05-dependencies.md#bundled-component-review) to each row. Require exact upstream terms, hashes, platform scope, packaged notices and a recorded independent decision in the implementation review. The table covers the other ten pending items.
+Every input below is under a [permissive license](05-dependencies.md#permissive-licenses) and needs no approval. What each still needs is its notice in the package. The table covers the other ten pending items.
 
-| Input | Proposed disposition |
+| Input | License and what is left |
 | --- | --- |
-| fast_float 8.0.0 and 8.1.0 | Record MIT selection for both versions. |
-| React Native 0.88.2 Boost 1.83 headers | Review BSL-1.0 for compiled headers. |
-| Hermes 260318099.0.5 Boost.Context 1.86 | Review BSL-1.0 separately for linked code across four ABIs. Rebuild without Context if declined. |
-| Hermes LLVH | Review LLVM exception, legacy NCSA and embedded Unicode, regex and Solar Designer terms separately. |
-| Hermes Dragonbox | Select Apache-2.0 WITH LLVM-exception subject to review of the full license. |
-| Hermes dtoa and g_fmt | Review Lucent notices in packages and supporting documentation. |
-| Hermes ZIP/miniz | Review evidence of absence across four ABIs. Debug paths remained but no live code or data was found. Require a link map if inconclusive. |
-| NDK 27.1.12297006 libc++ | Review Apache-2.0 WITH LLVM-exception for shared and static runtime copies with the toolchain notice. |
-| Fresco 3.7.0 libjpeg-turbo 2.1.5.1 | Review IJG and BSD terms and verify the acknowledgment in accompanying documentation. |
-| libjpeg-turbo Arm SIMD | Review Zlib separately and check the Arm inventory and notices. |
+| fast_float 8.0.0 and 8.1.0 | MIT, taken from the choice upstream offers. |
+| React Native 0.88.2 Boost 1.83 headers | BSL-1.0. Allowed. |
+| Hermes 260318099.0.5 Boost.Context 1.86 | BSL-1.0. Allowed in all four ABIs. No rebuild without Context is needed. |
+| Hermes LLVH | Apache-2.0 WITH LLVM-exception, NCSA and the Unicode license are allowed. Match the embedded regex and Solar Designer texts to an allowlist identifier, or add one. |
+| Hermes Dragonbox | Apache-2.0 WITH LLVM-exception, taken from the choice upstream offers. |
+| Hermes dtoa and g_fmt | dtoa (Lucent). Allowed. Keep both notices in the packages and supporting documentation. |
+| Hermes ZIP/miniz | Debug paths remained but no live code or data was found. Whether it is linked in decides only whether a notice ships. Use a link map if inconclusive. |
+| NDK 27.1.12297006 libc++ | Apache-2.0 WITH LLVM-exception. Allowed. Ship the toolchain notice for the shared and static runtime copies. |
+| Fresco 3.7.0 libjpeg-turbo 2.1.5.1 | IJG and BSD-3-Clause. Allowed. Verify the acknowledgment in accompanying documentation. |
+| libjpeg-turbo Arm SIMD | Zlib. Allowed. Check the Arm inventory and notices. |
 
-Any unresolved item keeps distribution blocked, including internal testing through Play.
+A missing notice keeps distribution blocked, including internal testing through Play.

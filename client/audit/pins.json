@@ -53,9 +53,9 @@
     ]
   },
   "policyFiles": {
-    "licenses/allowed.json": "6e3c3341ba68586793b91e7ba52e0d4bfb00b0ce24ac760891a4e268b7d86cb9",
+    "licenses/allowed.json": "1a07097395db37bf9b954abd41bdc5291386d5c0df4795b0189b632bf12e1464",
     "licenses/allowed-exceptions.json": "e10b54fd71021799cc2b064032ab938749358eb08cf42a1a460077f4a7909d70",
-    ".github/workflows/security.yml": "50d25af1d036fa820da4a763a1f75013ea4be95b2ccc1326e4efb8642c11ad51"
+    ".github/workflows/security.yml": "58a9d8ce0bcc745e249df92a03cfc925f02227050870c8e6b89544c415dba36d"
   },
   "lockfiles": {
     "client/package-lock.json": "be9dac20231c435e130d57fd1aec2788034d3207979fd74a44e220a64435e835",

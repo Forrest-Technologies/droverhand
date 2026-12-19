@@ -205,33 +205,104 @@ Apple push registration in `client/apple/Push` uses the system `UserNotification
 
 ## License policy, enforced
 
-The [package allowlist](../../licenses/allowed.json) covers Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL and MS-PL. The existing permissions for SIL OFL 1.1 fonts and Unicode data apply only to those assets. Keep their notices with the assets.
+DroverHand is Apache-2.0 and stays Apache-2.0. Anyone may use it, change it and sell it. Nothing we depend on may take that away from them.
 
-- Check direct and transitive packages. For each NuGet addition, pin the version in `Directory.Packages.props`, record its license, maintainer and wrapped-or-direct reason here, and pass the license check.
-- Missing or incorrect NuGet metadata requires upstream evidence and an exact-version correction in [allowed-exceptions.json](../../licenses/allowed-exceptions.json). A correction must describe the actual license. It cannot authorize different terms.
-- Keep excluding copyleft licenses including LGPL, GPL and MPL, source-available licenses, commercial restrictions and revenue thresholds. Unknown terms block adoption. The development exception below never applies to a distributed artifact.
+Dependencies fall into two groups. Permissive licenses are allowed without asking. Everything else needs a named approval.
+
+### Permissive licenses
+
+A license is permissive when all of these hold:
+
+- It allows commercial use, modification and redistribution, as source and as a built product, with no fee and no limit on the field of use.
+- All it asks in return is to keep copyright notices, license text, attributions or disclaimers.
+- It puts no terms on our code or on our users' code: no copyleft or share-alike, and no duty to publish source.
+- It has no patent term that ends rights over a dispute unrelated to the component. Apache-2.0's own term, which ends the patent license of someone who sues over the software itself, is fine.
+
+The [allowlist](../../licenses/allowed.json) names the identifiers that pass this test:
+
+| Family | Identifiers |
+| --- | --- |
+| Apache | Apache-2.0 |
+| MIT and X11 | MIT, MIT-0, MIT-CMU, MIT-Modern-Variant, MIT-open-group, X11, ISC, curl |
+| BSD | BSD-2-Clause, BSD-3-Clause, 0BSD, PostgreSQL, NCSA, HPND |
+| Zlib and image libraries | Zlib, libpng-2.0, IJG, libtiff, FTL, bzip2-1.0.6 |
+| Language runtimes and data | PSF-2.0, Python-2.0, CNRI-Python, Unicode-3.0, Unicode-DFS-2016, ICU, dtoa |
+| Others | BSL-1.0, MS-PL, UPL-1.0, BlueOak-1.0.0, Unlicense, CC0-1.0 |
+
+Apache-2.0 WITH LLVM-exception also passes: the exception only adds permission.
+
+The list follows Category A of the [ASF third-party license policy](https://www.apache.org/legal/resolved.html), which is what the Apache Software Foundation allows inside an Apache-2.0 product. It adds notice-only licenses of common C libraries that the ASF list does not name: FTL, IJG, libtiff, bzip2-1.0.6, dtoa, curl and CNRI-Python.
+
+For these licenses:
+
+- **No approval and no review per version or per component.** This holds for a package, for a transitive package, and for a library carried inside one, such as a native library in a wheel or headers compiled into a framework.
+- **Where upstream offers a choice, take the permissive option.** `MIT OR GPL-2.0-only` passes. So does FreeType, taken under FTL. An expression joined by `AND` passes when every part passes.
+- **To add an identifier,** open a pull request that links the license text and says how it meets the test. Ordinary review is enough. Change `licenses/allowed.json` and `allow-licenses` in `.github/workflows/security.yml` together. `scripts/check-license-allowlist.sh` fails the build when they differ.
+
+SIL OFL 1.1 is allowed for font files only. Keep its license beside the font.
+
+### Notices
+
+Allowed does not mean nothing to do. Almost every license above requires that copies carry its copyright notice and license text. Every artifact we distribute (image, installer, app package, browser bundle) carries the notices of the third-party code inside it.
+
+- Keep the license files a package ships. Add the ones it leaves out.
+- A native library inside a package has its own notice. It ships too.
+- Generate the notice file from the lockfile or the software bill of materials where a tool can. Missing notices block a release. The choice of a permissive license does not.
+
+### Licenses that need approval
+
+Anything that fails the test above needs approval from a maintainer other than the author, before it merges:
+
+- weak copyleft: MPL, EPL, CDDL, LGPL;
+- strong or network copyleft: GPL, AGPL, SSPL;
+- CC-BY material that ships. CC-BY-4.0 forbids technical measures that restrict a recipient's rights, and the ASF lists it in Category B, not A;
+- separate patent terms, such as the Facebook BSD+Patents grant;
+- BSD-4-Clause, for its advertising clause;
+- source-available, non-commercial, revenue-threshold, field-of-use and commercial licenses;
+- custom or unrecognized terms, and packages with no license.
+
+Expect a decline when the terms would bind people who use DroverHand: strong copyleft in anything we ship, or a non-commercial or source-available license. Those break the promise at the top of this section.
+
+To ask, say in the pull request:
+
+1. What it is, where it comes from, and which artifacts it ends up in.
+2. The exact license text, by link, and what it requires of us and of our users.
+3. Why it is needed and what the alternative costs.
+
+The approving maintainer approves that component and that scope in the pull request, and the author adds a row to the table below. An approval covers one component in one place. It never extends to another package because the license name is the same. It stays valid across upgrades while the license and the way we use the component stay the same. Where a check can enforce the scope, it must.
+
+| Component | License | Scope | Approved in |
+| --- | --- | --- | --- |
+| None in force | | | |
+
+Three requests are open on the [mobile preview decision sheet](mobile-preview-license-decisions.md): the Public Suffix List data in OkHttp (MPL-2.0), SocketRocket 0.7.1 and bolts-tasks 1.4.0 (both with the Facebook patent grant).
 
 ### Development-only tools
 
-A maintainer may approve an unmodified MPL-2.0 development tool by name and exact version only when it is never packaged, distributed or present in a serving image. Record the approval and pin in the development inventory. Require an automated check that rejects unreviewed versions and fails if the tool enters the runtime inventory or final package. Review each upgrade. Keep the package allowlist unchanged.
+License duties attach to what we distribute. A tool that only builds, tests or lints, that we do not modify, and that is in no artifact, puts no duty on our users. This rule covers dependencies named in our lockfiles. It does not cover the operating system's compilers and tools.
 
-The [Android review](android-release-license-review.md) proposes a separate decision about bundled data. The development exception cannot cover it.
+- **Permissive:** allowed, as above.
+- **Weak copyleft and CC-BY** (MPL-2.0, EPL-2.0, LGPL, CC-BY-4.0): allowed without approval when the package is listed by name as development-only, and a check fails if it appears in a runtime inventory or a shipped package. No version pin is needed. The license check reads the license again on every upgrade.
+- **Strong or network copyleft** (GPL, AGPL): needs approval even here. A mistake that ships it costs far more.
+- **Source-available, non-commercial and commercial:** needs approval. These limit our own use, shipped or not.
 
-### Bundled component review
+A tool that copies its own code into what it generates is shipped code for that part. Treat the copied part by the rules above.
 
-A framework can embed code under different terms from its package. Prefer removing unused code or choosing an allowed license when upstream offers a choice. If replacing a bundled component would require maintaining a fork or losing a needed feature, maintainers may consider other permissive terms for that component alone.
+### Metadata gaps and packages cleared by name
 
-1. **Identify the input.** In a review PR, record the parent dependency, exact component version or commit, source and checksum, target platforms and whether the code ships. Distinguish build tools from generated code, linked objects, inline headers and bundled data. Treat uncertain inclusion as shipped until resolved.
-2. **Review the terms.** Link the exact upstream text, record the full license expression including exceptions and any selected alternative, explain why the component is needed, and identify notice, attribution, patent and redistribution obligations. Resolve unclear terms with counsel or remove the component.
-3. **Require explicit approval.** A maintainer other than the author must approve the specific component and scope in the PR. Record the decision and PR link here. A proposal grants no permission. Declined components must be removed or replaced.
-4. **Verify before adoption.** Require automated checks for the approved inputs and scope, a per-target software bill of materials and verification of notices in the packaged artifact. Test that an unreviewed input fails. Keep existing package checks passing. Where these checks are missing, adoption stays blocked.
-5. **Recheck changes.** Reopen review when the parent or component version, source hash, terms, build options or distribution targets change. Approval never extends to another package by license name alone.
+- **Missing or wrong metadata.** Find the real license upstream and record it: for NuGet, an entry in [allowed-exceptions.json](../../licenses/allowed-exceptions.json) with the link. A correction states the real license. It cannot authorize different terms. If the real license is permissive, nothing more is needed.
+- **A label the check cannot match.** GitHub sometimes reports a label that is not an SPDX identifier, or reports the license of a package's documentation next to the license of its code. List the package under `allow-dependencies-licenses` in `.github/workflows/security.yml` and add a row here. That setting turns the license check off for the package, so keep this list short.
 
-The [mobile preview decisions](mobile-preview-license-decisions.md) record a reported targeted acceptance of one Android data file, a reported provisional acceptance of two Facebook patent-grant components, and five npm reviews for the React client. None of those records changes the package allowlist or authorizes distribution. The permissive component process alone cannot authorize the patent-grant exceptions.
+| Package | Reported as | Why it passes |
+| --- | --- | --- |
+| `unicode-match-property-value-ecmascript` (npm) | LicenseRef-scancode-unicode AND MIT | MIT code with generated Unicode data. The Unicode license is on the allowlist. The reported label is not an SPDX identifier. |
+| `css-in-js-utils`, `inline-style-prefixer` (npm) | CC-BY-4.0 AND MIT | The code is MIT. CC-BY-4.0 covers the README documentation, which does not ship. |
+| `caniuse-lite` (npm) | CC-BY-4.0 | Development-only. Browserslist reads this data at build time to choose targets. If a bundle ever includes the data, it needs approval and attribution. |
 
-The [iOS pilot review](ios-pilot-license-review.md) illustrates the evidence and remaining questions. It approves no components and makes no client architecture decision.
+The [React audit](../../client/audit/REMAINING-DECISIONS.md) verifies the reviewed lockfiles, artifact hashes, parents and notices before dependency review. Refresh the evidence for changed inputs.
 
+### Adding a NuGet package
 
-### React npm exceptions
+Pin the version in `Directory.Packages.props`, add a row to this file with license, maintainer and wrapped-or-direct reason, and let the license check pass. Direct and transitive packages are both checked.
 
-[PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858) proposes [N1–N5](../../client/audit/REMAINING-DECISIONS.md) for independent approval. Only these locked inputs may use the scoped workflow exclusions. Run the [audit](../../client/audit/README.md) before dependency review. Retain the seven default licenses and enforce vulnerability checks on all packages. The separate Android data and Facebook patent decisions remain outside this scope.
+The [iOS pilot review](ios-pilot-license-review.md) and the [Android release review](android-release-license-review.md) record the evidence for the native inputs of the React Native builds.

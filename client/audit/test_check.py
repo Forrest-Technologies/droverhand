@@ -99,7 +99,7 @@ class AuditCheckTests(unittest.TestCase):
             copy_repo_slice(repo)
             for path in ("package.json", "yarn.lock", "package-lock.json"):
                 manifest = repo / path
-                manifest.write_text('{"dependencies":{"alias":"npm:jsc-safe-url@0.2.4"}}')
+                manifest.write_text('{"dependencies":{"alias":"npm:caniuse-lite@1.0.30001835"}}')
                 result = run_check(repo)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("outside its reviewed lockfile", result.stderr)

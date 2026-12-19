@@ -1,6 +1,6 @@
 # N1–N5 review for the React client
 
-Brian approved N1, N2, N4 and N5 on 2026-12-19 and approved N3 subject to data verification and notices. The verification is below. This audit grants no license approval. An independent maintainer must explicitly review N1–N5 on [PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858) before merge. Record that review link when available.
+Brian approved N1, N2, N4 and N5 on 2026-12-19 and approved N3 subject to data verification and notices. The verification is below. This audit grants no license approval. The [policy merged in #1860](https://github.com/Forrest-Technologies/droverhand/pull/1860) settled all five entries without a separate vote. N1 uses the general 0BSD allowance. N2–N5 are cleared by name under the [dependency policy](../../docs/architecture/05-dependencies.md#metadata-gaps-and-packages-cleared-by-name).
 
 The scope is the five [pinned artifacts](pins.json), their listed parents and the two recorded lockfiles. The general package allowlist, vulnerability checks and native distribution gates are unchanged.
 
@@ -20,4 +20,4 @@ All 772 entries in the pinned mappings file match the [Unicode 17 property alias
 
 ## Enforcement
 
-The [pinned GitHub action](https://github.com/actions/dependency-review-action/blob/bbc44d14a204704ccc493733616cd1e93a0321ec/src/purl.ts) ignores versions when comparing package URLs. CI therefore checks the complete lockfile hashes, package URLs, integrity, licenses, parents, workflow and evidence before applying the five license exclusions. Other dependency graphs cannot reuse those names. Review changed pins before updating hashes. Repeat the review for changes to terms, versions, parents, scope or distribution. Keep the standard vulnerability review for all five.
+The [pinned GitHub action](https://github.com/actions/dependency-review-action/blob/bbc44d14a204704ccc493733616cd1e93a0321ec/src/purl.ts) ignores versions when comparing package URLs. CI therefore checks the complete lockfile hashes, package URLs, integrity, licenses, parents, workflow and evidence before applying the four name-based license exclusions. Other dependency graphs cannot reuse those names. Review changed pins before updating hashes. Refresh the evidence on upgrade. Shipping the Browserslist dataset or CC BY documentation requires separate approval. Keep the standard vulnerability review for all five.
