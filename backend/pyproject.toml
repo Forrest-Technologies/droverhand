@@ -15,10 +15,20 @@ dependencies = [
     "uvicorn>=0.38,<1",
     "pillow==13.0.0",
     "pypdf==7.4.1",
+    "websockets==17.4",
+]
+
+[project.optional-dependencies]
+# Live avatar media transport. Only the API image installs it, beside its H.264 decoder library.
+media = [
+    "aioice==0.15.1",
+    "pylibsrtp==1.1.0",
+    "pyopenssl==26.5.1",
 ]
 
 [dependency-groups]
 dev = [
+    "drover-backend[media]",
     "asyncpg-stubs",
     "httpx>=0.28,<1",
     "mypy>=1.18,<2",

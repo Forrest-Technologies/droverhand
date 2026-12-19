@@ -11,9 +11,14 @@ import asyncpg
 import pytest
 
 from drover.data import DatabasePool
+from drover.voice.avatar_signaling import AvatarFrame
 from drover.voice.video import Picture, Video
 
 _JPEG = b"\xff\xd8\xff\xd9"
+
+
+def _frame(jpeg: bytes = _JPEG) -> AvatarFrame:
+    return AvatarFrame(jpeg, 9000)
 
 
 def test_voice_frame_encoding() -> None:
@@ -38,7 +43,7 @@ def test_voice_frame_encoding() -> None:
 class SyntheticFace:
     def __init__(self) -> None:
         self.audio: asyncio.Queue[bytes | None] = asyncio.Queue()
-        self.images: asyncio.Queue[bytes] = asyncio.Queue()
+        self.images: asyncio.Queue[AvatarFrame] = asyncio.Queue()
         self.closed = False
 
     @asynccontextmanager
@@ -54,7 +59,7 @@ class SyntheticFace:
     async def clear(self) -> None:
         self.audio.put_nowait(None)
 
-    async def video(self) -> AsyncIterator[bytes]:
+    async def video(self) -> AsyncIterator[AvatarFrame]:
         while True:
             yield await self.images.get()
             self.images.task_done()
@@ -71,10 +76,10 @@ async def test_avatar_backpressure_interrupt_and_stop() -> None:
             video.observe(bytes(4800))
             assert await face.audio.get() == bytes(3200)
             for _ in range(3):
-                face.images.put_nowait(_JPEG)
+                face.images.put_nowait(_frame())
                 assert await sent.get() == Picture(_JPEG, 1, 0).encode(True)
-            face.images.put_nowait(_JPEG + b"a")
-            face.images.put_nowait(_JPEG + b"b")
+            face.images.put_nowait(_frame(_JPEG + b"a"))
+            face.images.put_nowait(_frame(_JPEG + b"b"))
             await face.images.join()
             assert sent.empty()
             await video.command({"type": "avatar_ack", "frames": 1})
@@ -87,7 +92,7 @@ async def test_avatar_backpressure_interrupt_and_stop() -> None:
             video.observe(bytes(6))
             assert await face.audio.get() == bytes(4)
             await video.command({"type": "avatar_ack", "frames": 2})
-            face.images.put_nowait(_JPEG)
+            face.images.put_nowait(_frame())
             assert await sent.get() == Picture(_JPEG, 3, 0).encode(True)
         finally:
             await video.command({"type": "video_off"})
@@ -133,7 +138,7 @@ async def test_key_rotation_ends_original_face_grant(
     await connections.save(seed.space, seed.owner, "simli_key", secrets.token_hex(16), "simli")
     provider = AsyncMock()
     monkeypatch.setattr(SimliSignalingProvider, "open", provider)
-    faces = CallFaces(app_pool, vault, DEFAULT, SyntheticPeer)
+    faces = CallFaces(app_pool, vault, DEFAULT, lambda _limits: SyntheticPeer())
     factory = faces.for_call(seed.space, seed.owner, seed.thread, seed.bot)
     async with factory():
         assert provider.await_args is not None

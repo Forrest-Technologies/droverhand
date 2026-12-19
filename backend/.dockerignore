@@ -4,5 +4,6 @@
 !pyproject.toml
 !uv.lock
 !install-claude.sh
+!build-openh264.sh
 **/__pycache__/
 **/*.pyc

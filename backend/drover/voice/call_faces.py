@@ -12,12 +12,17 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.policy import Policy
 from drover.vault import Vault
 from drover.voice.avatar_signaling import (
+    AvatarFrame,
     AvatarSession,
     Peer,
     SimliSignalingProvider,
     TalkingAvatarSignalingProvider,
 )
+from drover.voice.media_worker import DEFAULT_LIMITS, VideoLimits
 from drover.voice.video import Face, OpenFace
+
+# Makes the receiving end of one face's media, held to the picture size and rate the client asked for.
+type PeerFactory = Callable[[VideoLimits], Peer]
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,18 +43,13 @@ class ConnectedFace:
     async def clear(self) -> None:
         await self._session.interrupt()
 
-    async def video(self) -> AsyncIterator[bytes]:
-        frames = self._session.video()
-        try:
-            async for frame in frames:
-                yield frame.jpeg
-        finally:
-            await frames.aclose()
+    def video(self) -> AsyncIterator[AvatarFrame]:
+        return self._session.video()
 
 
 class CallFaces:
     def __init__(
-        self, pool: DatabasePool, vault: Vault, policy: Policy, peer: Callable[[], Peer] | None
+        self, pool: DatabasePool, vault: Vault, policy: Policy, peer: PeerFactory | None
     ) -> None:
         self._pool = pool
         self._vault = vault
@@ -57,7 +57,14 @@ class CallFaces:
         self._policy = policy
         self._slot = asyncio.Lock()
 
-    def for_call(self, space: UUID, user: UUID, thread: UUID, bot: UUID) -> OpenFace:
+    def for_call(
+        self,
+        space: UUID,
+        user: UUID,
+        thread: UUID,
+        bot: UUID,
+        limits: VideoLimits = DEFAULT_LIMITS,
+    ) -> OpenFace:
         scope = TenantScope(self._pool.raw_pool, TenantContext(space, user))
 
         async def selection() -> Selection | None:
@@ -115,7 +122,7 @@ class CallFaces:
                     else TalkingAvatarSignalingProvider()
                 )
                 async with asyncio.timeout(30):
-                    session = await provider.open(key, selected.face, self._peer(), access)
+                    session = await provider.open(key, selected.face, self._peer(limits), access)
                 async with session:
                     yield ConnectedFace(session)
 

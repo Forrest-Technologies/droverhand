@@ -9,6 +9,20 @@ COPY --from=uv /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-build --no-cache --python /usr/local/bin/python
 
+# The live avatar media stack, for the image that serves calls only.
+FROM python AS media-dependencies
+COPY --from=uv /uv /usr/local/bin/uv
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --extra media --no-install-project --no-build --no-cache --python /usr/local/bin/python
+
+# OpenH264 (BSD-2-Clause) decodes avatar video. It is built from its pinned source and kept a
+# separate library: docs/architecture/05-dependencies.md says why, and what that means for patents.
+FROM python AS openh264
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git g++ make nasm \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0755 build-openh264.sh /usr/local/bin/build-openh264
+RUN build-openh264 /opt/openh264
+
 FROM python AS engine-gate
 COPY drover/__init__.py drover/
 COPY drover/engine_gate/ drover/engine_gate/
@@ -42,5 +56,15 @@ ENTRYPOINT ["python", "-m", "drover"]
 FROM server AS worker
 CMD ["--worker"]
 
-FROM server AS api
+# The API serves calls, so it alone carries the media stack.
+FROM python AS api
+COPY --from=media-dependencies /app/.venv /app/.venv
+COPY --from=openh264 /opt/openh264/lib/libopenh264.so.8 /usr/local/lib/libopenh264.so.8
+COPY --from=openh264 /opt/openh264/share/licenses/openh264/LICENSE /usr/share/licenses/openh264/LICENSE
+RUN install -d -o 1654 -g 1654 -m 0700 /var/lib/drover/files /run/drover
+COPY drover/ drover/
+ENV PATH="/app/.venv/bin:$PATH" DROVER_BIND=0.0.0.0 Files__Root=/var/lib/drover/files \
+    DROVER_OPENH264_LIBRARY=/usr/local/lib/libopenh264.so.8
+USER 1654:1654
 EXPOSE 8080
+ENTRYPOINT ["python", "-m", "drover"]

@@ -4,16 +4,34 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import struct
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from drover.voice.avatar_signaling import AvatarFrame
+from drover.voice.avatar_speech import AvatarSpeech
 from drover.voice.frames import AvatarPcm
 
 _MAGIC = b"DRVF\0\x01\xfa\xce"
 _MAX_JPEG = 4 << 20
+# How many pictures may be on their way to a client that says which ones it has shown.
+MAX_FRAMES_IN_FLIGHT = 3
+# A picture that waited this long for the socket is older than the one behind it.
+_FRAME_LIFETIME = 0.25
+_FIRST_PICTURE_SECONDS = 15
+_STALL_SECONDS = 4
+# A face that has shown nothing for this long after it stalled is closed, and the call goes on with its voice.
+_GONE_SECONDS = 20
+# While the call's sound waits for the socket, pictures go out at most this often, and take at most
+# one part in this many of the socket's time: a link too slow for five pictures a second gets fewer.
+_BACKLOG_INTERVAL = 0.2
+_BACKLOG_SHARE = 4
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +41,8 @@ class Picture:
     audio_ms: int | None = None
 
     def encode(self, binary: bool) -> bytes | dict[str, object]:
+        # Not a Rust candidate: measured with a 40 kB picture, placing, framing and handing one to
+        # the socket takes 22 us in binary and 72 us as JSON, under 0.2% of a core at 25 a second.
         if not self.jpeg.startswith(b"\xff\xd8\xff") or len(self.jpeg) > _MAX_JPEG:
             raise ValueError("Invalid avatar frame")
         if binary:
@@ -50,7 +70,7 @@ class Picture:
 class Face(Protocol):
     async def speak(self, pcm: bytes) -> None: ...
     async def clear(self) -> None: ...
-    def video(self) -> AsyncIterator[bytes]: ...
+    def video(self) -> AsyncIterator[AvatarFrame]: ...
 
 
 type OpenFace = Callable[[], AbstractAsyncContextManager[Face]]
@@ -58,39 +78,64 @@ type Send = Callable[[bytes | dict[str, object]], Awaitable[None]]
 
 
 class Video:
-    def __init__(self, factory: OpenFace | None, send: Send, *, binary: bool, acks: bool) -> None:
+    """The call's side of one live face: what the call says goes in, timed pictures come out.
+
+    `connect` opens the face's session ahead of the call, so a call that starts with its face waits for
+    the slower of the face and the voice and not for one after the other. `start` shows it. `ready` is
+    set once the face has a first picture or will show none. `stop` closes a face whether or not the call
+    ever showed it.
+    """
+
+    def __init__(
+        self,
+        factory: OpenFace | None,
+        send: Send,
+        *,
+        binary: bool,
+        acks: bool,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.factory = factory
         self.send = send
         self.binary = binary
         self.acks = acks
+        self._clock = clock
         self._sent = self._shown = 0
         self._answer = self._number = self._bytes = 0
-        self._interrupted = False
+        self._person_started = False
         self._session: asyncio.Task[None] | None = None
-        self._pending: Picture | None = None
+        self.speech: AvatarSpeech | None = None
+        self._pending: tuple[Picture, float] | None = None
+        self._stalled = False
         self._wake = asyncio.Event()
-        self._audio: asyncio.Queue[tuple[int, int, bytes] | None] = asyncio.Queue(16)
-        self._position: tuple[int, int] | None = None
+        self._sound = asyncio.Event()
+        self._showing = asyncio.Event()
+        self._last_picture = clock()
+        self._picture_seconds = 0.0
+        # Set once the face has a picture to show or will show none.
+        self.ready = asyncio.Event()
+        # How many of the call's sound frames are waiting for the socket. The call counts them.
+        self.sound_waiting = 0
 
-    def start(self) -> None:
+    def connect(self) -> None:
+        """Opens the face's session now. Its pictures are sent from `start` on."""
         if self._session and not self._session.done():
             return
-        self._discard()
-        self._session = asyncio.create_task(self._run())
+        self._pending = None
+        self._showing = asyncio.Event()
+        self.ready = asyncio.Event()
+        self._session = asyncio.create_task(self._run(self._showing, self.ready))
+
+    def start(self) -> None:
+        self.connect()
+        self._showing.set()
 
     async def stop(self) -> None:
         if self._session:
             self._session.cancel()
             await asyncio.gather(self._session, return_exceptions=True)
             self._session = None
-        self._discard()
-
-    def _discard(self) -> None:
         self._pending = None
-        self._position = None
-        self._wake.clear()
-        while not self._audio.empty():
-            self._audio.get_nowait()
 
     async def command(self, frame: dict[str, object]) -> bool:
         kind = frame.get("type")
@@ -100,90 +145,132 @@ class Video:
             await self.stop()
         elif kind == "avatar_ack":
             count = frame.get("frames")
-            if type(count) is int and count > self._shown:
-                self._shown = min(count, self._sent)
+            if type(count) is int and (shown := min(count, self._sent)) > self._shown:
+                self._shown = shown
                 self._wake.set()
         else:
-            if kind == "interrupt":
-                self._interrupt()
+            if kind == "interrupt" and self.speech:
+                self.speech.interrupt()
             return False
         return True
 
-    def _interrupt(self) -> None:
-        self._interrupted = True
-        self._discard()
-        self._audio.put_nowait(None)
-
     def observe(self, frame: bytes | dict[str, object]) -> None:
+        """Called with each frame after the client was sent it, so the face says what was heard."""
         if isinstance(frame, dict):
-            if frame.get("type") == "person_started":
-                self._interrupt()
-            elif frame.get("type") in {"bot_said", "person_said"}:
-                self._interrupted = False
+            kind = frame.get("type")
+            if kind in {"bot_said", "person_said"}:
+                interrupted = self.speech.resume() if self.speech else False
+                if interrupted or self._person_started or kind == "bot_said":
+                    self._bytes = 0
+                if kind == "person_said":
+                    self._person_started = False
+            elif kind == "person_started":
                 self._bytes = 0
+                self._person_started = True
             return
         self._number += 1
         if not self._bytes:
             self._answer = self._number
-        start = self._bytes
+        if self.speech:
+            self.speech.speak(frame, self._answer, self._bytes)
         self._bytes += len(frame)
-        if self._interrupted or not self._session or self._session.done():
-            return
-        for i in range(0, len(frame), 9000):
-            if self._audio.full():
-                # Clear late speech instead of replaying it over a subsequent answer.
-                self._interrupt()
-                return
-            self._audio.put_nowait((self._answer, (start + i) // 48, frame[i : i + 9000]))
 
-    async def _run(self) -> None:
+    async def _run(self, showing: asyncio.Event, ready: asyncio.Event) -> None:
+        speech = AvatarSpeech(self._clock, self._sound.set)
+        began = time.monotonic()
         try:
             if self.factory is None:
                 raise ValueError("Avatar unavailable")
-            async with self.factory() as face, asyncio.TaskGroup() as tasks:
-                tasks.create_task(self._speak(face))
-                tasks.create_task(self._show())
-                await self._watch(face)
-        except Exception:  # noqa: BLE001 - an optional video provider cannot take down audio
-            # Video failure must not end a voice call or expose a provider exception.
+            async with self.factory() as face:
+                _log.info("The live avatar connected in %d ms", (time.monotonic() - began) * 1000)
+                # Speech is taken from here on, and said in order behind the opening silence.
+                speech.streaming = True
+                self.speech = speech
+                async with asyncio.timeout(5):
+                    # A short silence lets the service show a face before the first answer.
+                    await face.speak(bytes(3200))
+                # The provider's session waits here for the call to show it.
+                await showing.wait()
+                async with asyncio.TaskGroup() as tasks:
+                    tasks.create_task(self._speak(face, speech))
+                    tasks.create_task(self._show())
+                    await self._watch(face, speech, ready, began)
+        except Exception as problem:  # noqa: BLE001 - an optional video provider cannot take down audio
+            # Video failure must not end a voice call or expose a provider exception. A provider's
+            # exception can carry a credential or a response body, so only its type is logged.
+            cause: BaseException = problem
+            while isinstance(cause, BaseExceptionGroup):
+                cause = cause.exceptions[0]
+            _log.warning("The live avatar stopped (%s)", type(cause).__name__)
+            ready.set()
+            # A face that failed ahead of its call says so once the call can be told.
+            await showing.wait()
             try:
                 async with asyncio.timeout(2):
                     await self.send({"type": "avatar_unavailable"})
             except (TimeoutError, OSError, RuntimeError):
                 pass
         finally:
-            self._discard()
+            ready.set()
+            speech.streaming = False
+            if self.speech is speech:
+                self.speech = None
+            self._pending = None
+            self._stalled = False
 
-    async def _speak(self, face: Face) -> None:
+    async def _speak(self, face: Face, speech: AvatarSpeech) -> None:
         converter = AvatarPcm()
-        async with asyncio.timeout(5):
-            await face.speak(bytes(3200))
         while True:
-            item = await self._audio.get()
+            while (item := speech.take()) is None:
+                if speech.closed:
+                    raise ValueError("The avatar fell behind the call")
+                self._sound.clear()
+                await self._sound.wait()
             async with asyncio.timeout(5):
-                if item is None:
+                if not item:
                     converter.reset()
-                    self._position = None
                     await face.clear()
-                else:
-                    answer, ms, chunk = item
-                    data = converter.from_call(chunk)
-                    if data:
-                        self._position = (answer, ms)
-                        await face.speak(data)
+                    speech.cleared()
+                elif data := converter.from_call(item):
+                    speech.sending()
+                    await face.speak(data)
 
-    async def _watch(self, face: Face) -> None:
+    async def _watch(
+        self, face: Face, speech: AvatarSpeech, ready: asyncio.Event, began: float
+    ) -> None:
         frames = face.video()
-        async with asyncio.timeout(15):
+        async with asyncio.timeout(_FIRST_PICTURE_SECONDS):
             frame = await anext(frames)
+        _log.info(
+            "The live avatar gave its first picture %d ms after it began connecting",
+            (time.monotonic() - began) * 1000,
+        )
         while True:
-            self._pending = Picture(frame, *(self._position or (None, None)))
-            self._wake.set()
+            self._stalled = False
+            shown, position = speech.place(frame.rtp_timestamp, frame.speaking)
+            # A client shows no empty picture and so never says it has, which would use up its place.
+            if shown and frame.jpeg:
+                picture = (
+                    Picture(frame.jpeg, position.answer, position.milliseconds)
+                    if position
+                    else Picture(frame.jpeg)
+                )
+                self._pending = (picture, self._clock())
+                self._wake.set()
+            # Told after the picture is on its way, so a call that waited for it begins with it.
+            ready.set()
             pending = asyncio.create_task(_next(frames))
             try:
-                done, _ = await asyncio.wait({pending}, timeout=4)
+                done, _ = await asyncio.wait({pending}, timeout=_STALL_SECONDS)
                 if not done:
+                    self._stalled = True
+                    self._pending = None
                     await self.send({"type": "avatar_stalled"})
+                    # A picture that comes back is shown again. A face that stays gone is closed,
+                    # which the call says with avatar_unavailable.
+                    async with asyncio.timeout(_GONE_SECONDS):
+                        frame = await asyncio.shield(pending)
+                    continue
                 frame = await pending
             finally:
                 if not pending.done():
@@ -194,12 +281,23 @@ class Video:
         while True:
             await self._wake.wait()
             self._wake.clear()
-            if not self._pending or (self.acks and self._sent - self._shown >= 3):
+            # The picture stays where it is, to be replaced by a newer one or sent on an ack.
+            if not self._pending or (
+                self.acks and self._sent - self._shown >= MAX_FRAMES_IN_FLIGHT
+            ):
                 continue
-            frame, self._pending = self._pending, None
-            await self.send(frame.encode(self.binary))
+            (picture, queued), self._pending = self._pending, None
+            now = self._clock()
+            # The voice goes first: while sound waits for the socket, only an overdue picture is sent.
+            rest = max(_BACKLOG_INTERVAL, _BACKLOG_SHARE * self._picture_seconds)
+            behind = self.sound_waiting > 0 and now - self._last_picture < rest
+            if self._stalled or behind or now - queued >= _FRAME_LIFETIME:
+                continue
+            await self.send(picture.encode(self.binary))
             self._sent += 1
+            self._last_picture = self._clock()
+            self._picture_seconds = self._last_picture - now
 
 
-async def _next(frames: AsyncIterator[bytes]) -> bytes:
+async def _next(frames: AsyncIterator[AvatarFrame]) -> AvatarFrame:
     return await anext(frames)

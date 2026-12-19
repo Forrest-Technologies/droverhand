@@ -15,7 +15,7 @@ import aiohttp
 
 from drover.providers import ProviderConfig
 from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
-from drover.voice.avatar_signaling import Peer
+from drover.voice.call_faces import PeerFactory
 from drover.voice.protocols import (
     LiveCallProvider,
     PhoneCallDetails,
@@ -484,7 +484,7 @@ class VoiceProviders:
     talking_avatar: TalkingAvatarHttpProvider | None
     phone: tuple[BlandPhoneProvider, ...]
     realtime: LiveCallProvider | None = None
-    avatar_peer: Callable[[], Peer] | None = None
+    avatar_peer: PeerFactory | None = None
 
     async def close(self) -> None:
         items = (self.speech, self.simli, self.talking_avatar, *self.phone)
@@ -514,7 +514,21 @@ def voice_providers_from_environment(
         SimliHttpProvider(),
         TalkingAvatarHttpProvider(),
         (BlandPhoneProvider(),),
+        avatar_peer=_media_peer(),
     )
+
+
+def _media_peer() -> PeerFactory | None:
+    """The receiving end of a live face's media, where this image carries the media stack.
+
+    Only the image that serves calls installs the ``media`` extra. Without it a call that asks
+    for a face is told ``avatar_unavailable`` and goes on with its voice.
+    """
+    try:
+        from drover.voice.media_peer import MediaPeer
+    except ImportError:
+        return None
+    return MediaPeer
 
 
 async def _bounded(response: aiohttp.ClientResponse, limit: int) -> bytes:

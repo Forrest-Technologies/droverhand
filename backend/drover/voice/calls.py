@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -18,6 +20,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.spaces import require_space
+from drover.voice.media_worker import DEFAULT_LIMITS, NARROW_LIMITS, VideoLimits
 from drover.voice.protocols import LiveCallInput, LiveCallProvider
 from drover.voice.providers import VoiceProviderError
 from drover.voice.realtime import RealtimeCallProvider
@@ -27,6 +30,8 @@ _CHECK_SECONDS = 15.0
 _MAX_AUDIO_FRAME = 1024 * 1024
 _MAX_COMMAND = 64 * 1024
 _MAX_TRANSCRIPT = 200_000
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +65,7 @@ def call_routes(
     auth: Authentication,
     pool: DatabasePool,
     provider: LiveCallProvider | None,
-    face_for: Callable[[UUID, UUID, UUID, UUID], OpenFace] | None = None,
+    face_for: Callable[[UUID, UUID, UUID, UUID, VideoLimits], OpenFace] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}/threads/{thread_id:uuid}")
 
@@ -107,13 +112,26 @@ def call_routes(
                     await websocket.send_text(json.dumps(value, separators=(",", ":")))
 
         video = Video(
-            face_for(space_id, access.identity.user_id, thread_id, access.bot)
+            face_for(
+                space_id,
+                access.identity.user_id,
+                thread_id,
+                access.bot,
+                # Only a client that says it is narrow gets the smaller, slower pictures.
+                NARROW_LIMITS
+                if websocket.query_params.getlist("video") == ["narrow"]
+                else DEFAULT_LIMITS,
+            )
             if face_for
             else None,
             send_frame,
             binary=websocket.query_params.getlist("vf") == ["bin"],
             acks=websocket.query_params.getlist("va") == ["1"],
         )
+
+        # A call that starts with its face holds its voice until the face has a picture or will show
+        # none, so the two begin together.
+        video_at_start = websocket.query_params.getlist("avatar") == ["1"]
 
         async def incoming() -> AsyncIterator[LiveCallInput]:
             await accepted.wait()
@@ -125,7 +143,9 @@ def call_routes(
                 if binary is not None:
                     if len(binary) > _MAX_AUDIO_FRAME:
                         raise ValueError("audio frame")
-                    yield binary
+                    # What the person says before the call has begun for them is not heard.
+                    if not video_at_start or video.ready.is_set():
+                        yield binary
                     continue
                 text = message.get("text")
                 if not isinstance(text, str) or len(text.encode()) > _MAX_COMMAND:
@@ -139,6 +159,11 @@ def call_routes(
         async def stream(source: LiveCallProvider) -> None:
             nonlocal model
             started = False
+            began = time.monotonic()
+            if video_at_start:
+                # The face starts connecting while the model does. One the call never comes to show
+                # is closed below.
+                video.connect()
             events = source.connect(space_id, access.identity.user_id, thread_id, incoming())
             try:
                 async for frame in events:
@@ -146,15 +171,29 @@ def call_routes(
                         if isinstance(frame, dict) and frame.get("type") == "failed":
                             await websocket.close(code=1013)
                             return
+                        _log.info(
+                            "The live model of a call opened in %d ms",
+                            (time.monotonic() - began) * 1000,
+                        )
                         await websocket.accept()
                         accepted.set()
                         started = True
-                        if websocket.query_params.getlist("avatar") == ["1"]:
+                        if video_at_start:
                             video.start()
+                            await video.ready.wait()
+                            _log.info(
+                                "A call that starts with its face began %d ms after it was asked for",
+                                (time.monotonic() - began) * 1000,
+                            )
                     if isinstance(frame, bytes):
                         if len(frame) > _MAX_AUDIO_FRAME:
                             raise ValueError("provider audio frame")
-                        await send_frame(frame)
+                        # Pictures give way to sound that is waiting for the socket.
+                        video.sound_waiting += 1
+                        try:
+                            await send_frame(frame)
+                        finally:
+                            video.sound_waiting -= 1
                         video.observe(frame)
                         continue
                     model_value = frame.get("model")
