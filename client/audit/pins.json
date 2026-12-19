@@ -1,0 +1,248 @@
+{
+  "evidenceDate": "2026-12-19",
+  "purpose": "Reproduce the npm license blockers on PR 1858 for #1836 and #1838. Not an approval, allowlist change, or dependency change.",
+  "issues": [
+    "https://github.com/Forrest-Technologies/droverhand/issues/1836",
+    "https://github.com/Forrest-Technologies/droverhand/issues/1838"
+  ],
+  "pullRequest": "https://github.com/Forrest-Technologies/droverhand/pull/1858",
+  "failingCheck": {
+    "name": "New dependencies (vulnerabilities and licenses)",
+    "job": "https://github.com/Forrest-Technologies/droverhand/actions/runs/50511944235/job/155858038518",
+    "headSha": "dd5147e106b86d44c21569f6a8e3a38be49f63bf",
+    "allowLicenses": [
+      "Apache-2.0",
+      "MIT",
+      "BSD-2-Clause",
+      "BSD-3-Clause",
+      "ISC",
+      "PostgreSQL",
+      "MS-PL"
+    ],
+    "incompatible": [
+      {
+        "lockfile": "client/browser/scratch/package-lock.json",
+        "name": "css-in-js-utils",
+        "version": "3.1.0",
+        "githubLicense": "CC-BY-4.0 AND MIT"
+      },
+      {
+        "lockfile": "client/browser/scratch/package-lock.json",
+        "name": "inline-style-prefixer",
+        "version": "7.0.1",
+        "githubLicense": "CC-BY-4.0 AND MIT"
+      },
+      {
+        "lockfile": "client/package-lock.json",
+        "name": "caniuse-lite",
+        "version": "1.0.30001835",
+        "githubLicense": "CC-BY-4.0"
+      },
+      {
+        "lockfile": "client/package-lock.json",
+        "name": "jsc-safe-url",
+        "version": "0.2.4",
+        "githubLicense": "0BSD"
+      },
+      {
+        "lockfile": "client/package-lock.json",
+        "name": "unicode-match-property-value-ecmascript",
+        "version": "2.2.1",
+        "githubLicense": "LicenseRef-scancode-unicode AND MIT"
+      }
+    ]
+  },
+  "policyFiles": {
+    "licenses/allowed.json": "e3e864cd50538fbf3e789848d202e4cc5ac15bffb1858c379b0900a26b17a5e3",
+    "licenses/allowed-exceptions.json": "e10b54fd71021799cc2b064032ab938749358eb08cf42a1a460077f4a7909d70",
+    ".github/workflows/security.yml": "08319efa99dea0582f5275a37f888c931078eb479bd2e8e596c38d06b17019b8"
+  },
+  "lockfiles": {
+    "client/package-lock.json": "be9dac20231c435e130d57fd1aec2788034d3207979fd74a44e220a64435e835",
+    "client/browser/scratch/package-lock.json": "32d0dc5e8e2ddcbeb1aef0d696e4723116dcaca1256dcaf66873ea2067d746bc"
+  },
+  "packages": {
+    "caniuse-lite": {
+      "version": "1.0.30001835",
+      "lockfile": "client/package-lock.json",
+      "lockPath": "node_modules/caniuse-lite",
+      "npmLicense": "CC-BY-4.0",
+      "resolved": "https://registry.npmjs.org/caniuse-lite/-/caniuse-lite-1.0.30001835.tgz",
+      "integrity": "sha512-IG9v1v4TDMba/t3JZ1D1z1N+t2WIkFg3OnHbYwKR0tgbFbDK86BjYKUF1tPV4AzSESzvrSEDCPHvNs6oL5oyww==",
+      "tarballSha256": "afc931590b2b0ac587355b14f3367ae0726cadf7dc2594e211612ff1f8074102",
+      "tarballBytes": 121289,
+      "fileCount": 842,
+      "featureFileCount": 584,
+      "requiredBy": [
+        "node_modules/browserslist@4.29.6"
+      ],
+      "files": {
+        "LICENSE": "fd3a263fe19ed8faa9068b43abaebafc02c77897b0c6fc09abc04bb592e5f16e",
+        "package.json": "42f5408c53065074230288ae579b7f03b751d0cff81ebafb2425f6777d82f0d6",
+        "README.md": "1b187a29e2e4bcf3f3f9c608389d4f355741b043fa614c3ca0c454d646949310",
+        "data/agents.js": "3c0b67aef26fb39ec296c010024d2600d6e7762c96e254999d91004afe42ef86",
+        "data/features.js": "581d52f59c64e3e49dbd4c1fcf5890ed807f19fa21bf45997501b0d802b89607",
+        "data/browserVersions.js": "5693d94897c8ec83e7bbf4cbe96c915236450225065bee906383849db2ae1219",
+        "dist/unpacker/index.js": "921391c922d90db5da7f6cfd6bdb0c80fc9b636876d8740a35e184a65ea91e14"
+      },
+      "outputMarkers": [
+        "caniuse-lite",
+        "CSS Grid Layout (level 1)"
+      ]
+    },
+    "jsc-safe-url": {
+      "version": "0.2.4",
+      "lockfile": "client/package-lock.json",
+      "lockPath": "node_modules/jsc-safe-url",
+      "npmLicense": "0BSD",
+      "resolved": "https://registry.npmjs.org/jsc-safe-url/-/jsc-safe-url-0.2.4.tgz",
+      "integrity": "sha512-0wM3YBWtYePOjfyXQH5MWQ8H7sdk5EXSwZvmSLKk2RboVQ2Bu239jycHDz5J/8Blf3K0Qnoy2b6xD+z10MFB+Q==",
+      "tarballSha256": "a615038fb0c6a6cbbdc9fa7bfb9ab3e9e2e753789636b60faa906daf277f2dac",
+      "tarballBytes": 2771,
+      "fileCount": 5,
+      "requiredBy": [
+        "node_modules/metro@0.87.4"
+      ],
+      "files": {
+        "LICENSE": "096ff3c9ceea6df46491b0d04e4a9dca7b4be87b1b7f0b7c08a8aea08a0ffb40",
+        "package.json": "e009478958e2904fee4372b756aa5d28043919919b1d0f713a26c5b06c730f84",
+        "README.md": "317c1e7b610e1296a63014e8a1fbea2d0118dd76891a5f0f469d0bc8c30de53a",
+        "index.js": "47401d18dd95aaccaa6568a830dd3b00dd1685fa64cbb59937f7e0f6206d65a5",
+        "index.d.ts": "e86eb8bfff4ce87209ec5c29164f6d73e82af5d93e87c4aef03d327bf81c37fd"
+      },
+      "outputMarkers": [
+        "jsc-safe-url",
+        "JavaScriptCore stack traces",
+        "toJscSafeUrl"
+      ]
+    },
+    "unicode-match-property-value-ecmascript": {
+      "version": "2.2.1",
+      "lockfile": "client/package-lock.json",
+      "lockPath": "node_modules/unicode-match-property-value-ecmascript",
+      "npmLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/unicode-match-property-value-ecmascript/-/unicode-match-property-value-ecmascript-2.2.1.tgz",
+      "integrity": "sha512-JQ84qTuMg4nVkx8ga4A16a1epI9H6uTXAknqxkGF/aFfRLw1xC/Bp24HNLaZhHSkWd3+84t8iXnp1J0kYcZHhg==",
+      "tarballSha256": "1b6dc0be9197ddb41e5ce5287eb0489f5dcdba480d1952ee061ff20d8674d888",
+      "tarballBytes": 5597,
+      "fileCount": 5,
+      "requiredBy": [
+        "node_modules/regexpu-core@6.6.0"
+      ],
+      "files": {
+        "LICENSE-MIT.txt": "483acb265f182907d1caf6cff9c16c96f31325ed23792832cc5d8b12d5f88c8a",
+        "package.json": "eb149dbbb32a9493efdb25352598dfda8d98cb10423a3f0d24e1573e472a1e34",
+        "README.md": "a345eba4a83f21b71fd4222bea12bc358e512a38874a5e76a3f377e94b1f1406",
+        "index.js": "bb9c5efbdb20730de8419cfa633f286213f8c3cde226139373f782c52e737e3a",
+        "data/mappings.js": "7fc10290a13a31e876d9196cf3cdc508aa99066a701161c6dffc630d576e04fb"
+      },
+      "outputMarkers": [
+        "unicode-match-property-value-ecmascript",
+        "Caucasian_Albanian"
+      ]
+    },
+    "css-in-js-utils": {
+      "version": "3.1.0",
+      "lockfile": "client/browser/scratch/package-lock.json",
+      "lockPath": "node_modules/css-in-js-utils",
+      "npmLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/css-in-js-utils/-/css-in-js-utils-3.1.0.tgz",
+      "integrity": "sha512-fJAcud6B3rRu+KHYk+Bwf+WFL2MDCJJ1XG9x137tJQ0xYxor7XziQtuGFbWNdqrvF4Tk26O3H73nfVqXt/fW1A==",
+      "tarballSha256": "2ccc8401c759d89d978247c8a03f342266e3e28929b6f4c8df97239752621162",
+      "tarballBytes": 17937,
+      "fileCount": 47,
+      "requiredBy": [
+        "node_modules/inline-style-prefixer@7.0.1"
+      ],
+      "files": {
+        "LICENSE": "350d3529dc75e7a9b463b62c959a2abd24b568b8a6a39e3fb006f1a3c8cb31a0",
+        "README.md": "26e82aafd82d460fd4ca756b1cfa2d2daedf74e1b2b9b72554d6d2ee3b87c10e",
+        "package.json": "c812b15d475fe37e52ae20be11811419d48627fe3ef027deb14b1b6f662a1b76"
+      },
+      "outputMarkers": [
+        "css-in-js-utils"
+      ]
+    },
+    "inline-style-prefixer": {
+      "version": "7.0.1",
+      "lockfile": "client/browser/scratch/package-lock.json",
+      "lockPath": "node_modules/inline-style-prefixer",
+      "npmLicense": "MIT",
+      "resolved": "https://registry.npmjs.org/inline-style-prefixer/-/inline-style-prefixer-7.0.1.tgz",
+      "integrity": "sha512-lhYo5qNTQp3EvSSp3sRvXMbVQTLrvGV6DycRMJ5dm2BLMiJ30wpXKdDdgX+GmJZ5uQMucwRKHamXSst3Sj/Giw==",
+      "tarballSha256": "66e35b65b9d5a899eb1332e886f738e447490452e031ea2be841be0021463b6b",
+      "tarballBytes": 14354,
+      "fileCount": 59,
+      "requiredBy": [
+        "node_modules/react-native-web@0.21.2"
+      ],
+      "files": {
+        "LICENSE": "4345c259177dc1f552479360a7deed393207504d75603111c81efeba2202c559",
+        "README.md": "afbd4f21c74a3bf63d02cb8555430f1affc05508d53122d8b515845e2b70a140",
+        "package.json": "f40a742dd64fb55507ced2a4a93699f67ddc31dabb68f801bc71abd2e6e753e0",
+        "lib/data.js": "5fb71ba1568342e9f9f295240c415b0328be9a53f1dd33e2acd6a27195841d75"
+      },
+      "outputMarkers": [
+        "inline-style-prefixer"
+      ]
+    }
+  },
+  "relatedUnlockedByThisCheck": {
+    "unicode-match-property-ecmascript": {
+      "version": "2.0.0",
+      "npmLicense": "MIT",
+      "note": "GitHub did not list this package on the failing PR 1858 check. ClearlyDefined currently declares MIT."
+    },
+    "unicode-canonical-property-names-ecmascript": {
+      "version": "2.0.1",
+      "npmLicense": "MIT",
+      "note": "GitHub did not list this package on the failing PR 1858 check. ClearlyDefined currently discovers LicenseRef-scancode-unicode AND MIT on README.md while declaring MIT."
+    },
+    "unicode-property-aliases-ecmascript": {
+      "version": "2.2.0",
+      "npmLicense": "MIT",
+      "generatedFile": "index.js",
+      "note": "GitHub did not list this package on the failing PR 1858 check. ClearlyDefined currently declares LicenseRef-scancode-unicode AND MIT. A later graph refresh could add it."
+    },
+    "regenerate-unicode-properties": {
+      "version": "10.3.0",
+      "npmLicense": "MIT",
+      "unicodeVersion": "18.0.0",
+      "fileCount": 459,
+      "note": "Ships generated Unicode property tables. GitHub did not list it on the failing PR 1858 check."
+    }
+  },
+  "evidenceFiles": {
+    "evidence/caniuse-lite-1.0.30001835-LICENSE.txt": "fd3a263fe19ed8faa9068b43abaebafc02c77897b0c6fc09abc04bb592e5f16e",
+    "evidence/jsc-safe-url-0.2.4-LICENSE.txt": "096ff3c9ceea6df46491b0d04e4a9dca7b4be87b1b7f0b7c08a8aea08a0ffb40",
+    "evidence/unicode-match-property-value-ecmascript-2.2.1-LICENSE-MIT.txt": "483acb265f182907d1caf6cff9c16c96f31325ed23792832cc5d8b12d5f88c8a",
+    "evidence/css-in-js-utils-3.1.0-LICENSE.txt": "350d3529dc75e7a9b463b62c959a2abd24b568b8a6a39e3fb006f1a3c8cb31a0",
+    "evidence/inline-style-prefixer-7.0.1-LICENSE.txt": "4345c259177dc1f552479360a7deed393207504d75603111c81efeba2202c559",
+    "evidence/attribution.txt": "65c4ac63b3939d2611703dc6c539c47e4121f289b158ac6f33450024f93eaa99",
+    "evidence/Unicode-3.0.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+  },
+  "outputSearchRoots": [
+    "client/dist"
+  ],
+  "blockedOutputNeedles": [
+    "node_modules/caniuse-lite",
+    "node_modules/jsc-safe-url",
+    "node_modules/unicode-match-property-value-ecmascript",
+    "node_modules/css-in-js-utils",
+    "node_modules/inline-style-prefixer",
+    "caniuse-lite/data/agents.js",
+    "unicode-match-property-value-ecmascript/data/mappings.js",
+    "CSS Grid Layout (level 1)",
+    "Caucasian_Albanian",
+    "JavaScriptCore stack traces"
+  ],
+  "noticeFiles": [
+    "evidence/attribution.txt",
+    "evidence/caniuse-lite-1.0.30001835-LICENSE.txt",
+    "evidence/jsc-safe-url-0.2.4-LICENSE.txt",
+    "evidence/unicode-match-property-value-ecmascript-2.2.1-LICENSE-MIT.txt",
+    "evidence/css-in-js-utils-3.1.0-LICENSE.txt",
+    "evidence/inline-style-prefixer-7.0.1-LICENSE.txt",
+    "evidence/Unicode-3.0.txt"
+  ]
+}

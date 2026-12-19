@@ -1,0 +1,665 @@
+{
+  "preset": "self_hosted",
+  "rules": [
+    {
+      "rule": "AllowPrivateAddresses",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "OutboundHttp, on every outbound connection to an address a space, a person, or a bot supplied"
+    },
+    {
+      "rule": "MaxModelListBytes",
+      "setting": "8388608",
+      "isEnforced": true,
+      "enforcedBy": "Model discovery, in each provider adapter"
+    },
+    {
+      "rule": "MaxModelsPerConnection",
+      "setting": "5000",
+      "isEnforced": true,
+      "enforcedBy": "Model discovery, in ModelConnectionService"
+    },
+    {
+      "rule": "AllowToolConnections",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "ToolConnectionService, wherever a tool server is added or reached"
+    },
+    {
+      "rule": "MaxToolResponseBytes",
+      "setting": "8388608",
+      "isEnforced": true,
+      "enforcedBy": "Every answer from a tool server, in the tool source adapter"
+    },
+    {
+      "rule": "MaxToolsPerConnection",
+      "setting": "500",
+      "isEnforced": true,
+      "enforcedBy": "Tool listing, in the tool source adapter and the tool catalog"
+    },
+    {
+      "rule": "MaxToolSignInRenewalsPerPass",
+      "setting": "50",
+      "isEnforced": true,
+      "enforcedBy": "Background renewal of tool server sign-ins, in ToolSignInRenewal"
+    },
+    {
+      "rule": "MaxToolSignInRenewalPassesPerHour",
+      "setting": "12",
+      "isEnforced": true,
+      "enforcedBy": "Background renewal of tool server sign-ins, in ToolSignInRenewer"
+    },
+    {
+      "rule": "MaxToolSignInRenewalLeadMinutes",
+      "setting": "15",
+      "isEnforced": true,
+      "enforcedBy": "Background renewal of tool server sign-ins, in ToolSignInRenewal"
+    },
+    {
+      "rule": "SandboxAdapters",
+      "setting": "All",
+      "isEnforced": true,
+      "enforcedBy": "Sandbox provider registration, at server start"
+    },
+    {
+      "rule": "MaxSandboxCommandSeconds",
+      "setting": "3600",
+      "isEnforced": true,
+      "enforcedBy": "SandboxBroker, on every sandbox command"
+    },
+    {
+      "rule": "MaxSandboxFileBytes",
+      "setting": "52428800",
+      "isEnforced": true,
+      "enforcedBy": "SandboxBroker, on every sandbox file read and write"
+    },
+    {
+      "rule": "MaxSandboxIdleMinutes",
+      "setting": "60",
+      "isEnforced": true,
+      "enforcedBy": "SandboxBroker, on every use of a sandbox, and BotService, when a bot is saved"
+    },
+    {
+      "rule": "MaxSandboxCpu",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "SandboxBroker, when a sandbox is made, and BotService, when a bot is saved; the bot editor's sandbox options"
+    },
+    {
+      "rule": "MaxSandboxMemoryMb",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "SandboxBroker, when a sandbox is made, and BotService, when a bot is saved; the bot editor's sandbox options"
+    },
+    {
+      "rule": "MaxSandboxRetentionDays",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "BotService, when a bot is removed and its sandbox is retired"
+    },
+    {
+      "rule": "AllowOpenSandboxNetwork",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "SandboxBroker, on every use of a sandbox, and BotService, when a bot or the space's bot defaults are saved"
+    },
+    {
+      "rule": "AllowDesktopSandboxes",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "SandboxBroker, on every use of a sandbox; RunExecutor, which offers no computer tool; BotService, when a bot or the space's bot defaults are saved; the bot editor's sandbox options"
+    },
+    {
+      "rule": "AllowLocalConnectors",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "ConnectorService, when creating or redeeming a pairing code"
+    },
+    {
+      "rule": "AllowLocalScreen",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "RunExecutor, which offers no screen tool of a person's own computer; LocalScreens, on every call of one, before any screen job is queued"
+    },
+    {
+      "rule": "AllowBotsBuildingBots",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "RunExecutor, which offers no crew tool; CrewService, on every crew tool call; BotService, which grants no crew tool to a new bot"
+    },
+    {
+      "rule": "AllowBotMessaging",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "RunExecutor, when listing tools or starting a bot request"
+    },
+    {
+      "rule": "MaxBotsPerSpace",
+      "setting": "1000",
+      "isEnforced": true,
+      "enforcedBy": "BotService, on every path that makes a bot: created, created beneath a parent, duplicated, or made by a bot"
+    },
+    {
+      "rule": "MaxRulesPerBot",
+      "setting": "50",
+      "isEnforced": true,
+      "enforcedBy": "RuleService, when a bot rule is saved"
+    },
+    {
+      "rule": "LoosestApprovalLevel",
+      "setting": "NeverAsk",
+      "isEnforced": true,
+      "enforcedBy": "ApprovalLevelService, when a space's or a bot's level is saved, and the tool gate, on every call"
+    },
+    {
+      "rule": "MinScheduleIntervalMinutes",
+      "setting": "1",
+      "isEnforced": true,
+      "enforcedBy": "ScheduleService, when a schedule is added, changed or turned on, against the bot's other schedules that are on"
+    },
+    {
+      "rule": "InitiativeCheckMinutes",
+      "setting": "15",
+      "isEnforced": true,
+      "enforcedBy": "InitiativeChecks, which writes a person's next change check"
+    },
+    {
+      "rule": "InitiativePassMinutes",
+      "setting": "30",
+      "isEnforced": true,
+      "enforcedBy": "InitiativeChecks, which holds back a pass started by a change"
+    },
+    {
+      "rule": "MaxSchedulesPerSpace",
+      "setting": "1000",
+      "isEnforced": true,
+      "enforcedBy": "ScheduleService, when a schedule is added"
+    },
+    {
+      "rule": "AllowCallRoutines",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "ScheduleService, when a call routine is added or its secret replaced; RoutineCalls, on every call; the bot editor's routine options"
+    },
+    {
+      "rule": "MaxCallBodyBytes",
+      "setting": "1048576",
+      "isEnforced": true,
+      "enforcedBy": "RoutineCalls, on every call, after the space's own value"
+    },
+    {
+      "rule": "MaxCallsPerRoutinePerHour",
+      "setting": "60",
+      "isEnforced": true,
+      "enforcedBy": "RoutineCalls, on every call, after the space's own value"
+    },
+    {
+      "rule": "MaxCallDeliveriesPerRoutinePerDay",
+      "setting": "500",
+      "isEnforced": true,
+      "enforcedBy": "ScheduleFiring, before queuing a verified call"
+    },
+    {
+      "rule": "RoutineDeliveryLogDays",
+      "setting": "7",
+      "isEnforced": true,
+      "enforcedBy": "ScheduleFiring and ScheduleService, when a routine records or lists deliveries"
+    },
+    {
+      "rule": "MaxSchedulesPerBot",
+      "setting": "20",
+      "isEnforced": true,
+      "enforcedBy": "ScheduleService, when a schedule is added, counting that one bot's schedules"
+    },
+    {
+      "rule": "MaxSandboxSecretsPerSpace",
+      "setting": "100",
+      "isEnforced": true,
+      "enforcedBy": "SandboxSecretService, when a secret is added"
+    },
+    {
+      "rule": "MaxBrokerConnectionsPerSandbox",
+      "setting": "64",
+      "isEnforced": true,
+      "enforcedBy": "CredentialBrokerListener, when a sandbox opens a connection"
+    },
+    {
+      "rule": "MaxBrokerMegabytesPerSandboxPerHour",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "CredentialBrokerListener, when a sandbox opens a connection and while a connection moves bytes"
+    },
+    {
+      "rule": "MaxGitAccountsPerSpace",
+      "setting": "50",
+      "isEnforced": true,
+      "enforcedBy": "GitAccountService, when an account is connected"
+    },
+    {
+      "rule": "GitTokens",
+      "setting": "Space",
+      "isEnforced": true,
+      "enforcedBy": "GitAccountService, when a token account is connected, changed or disconnected, and GitHostAccess, when a command asks for its credentials"
+    },
+    {
+      "rule": "MaxFileBytes",
+      "setting": "26214400",
+      "isEnforced": true,
+      "enforcedBy": "FileService, on every upload, and the upload endpoint's body limit"
+    },
+    {
+      "rule": "MaxFilesPerMessage",
+      "setting": "10",
+      "isEnforced": true,
+      "enforcedBy": "RunService, on every message sent with files"
+    },
+    {
+      "rule": "MaxSpaceFileMegabytes",
+      "setting": "10240",
+      "isEnforced": true,
+      "enforcedBy": "FileService, on every upload, against the space's stored total"
+    },
+    {
+      "rule": "MaxDocumentPages",
+      "setting": "500",
+      "isEnforced": true,
+      "enforcedBy": "FileService on upload and RunFiles on every run, when a document's text is read"
+    },
+    {
+      "rule": "MaxDelegationDepth",
+      "setting": "5",
+      "isEnforced": true,
+      "enforcedBy": "RunGovernor, when a bot delegates"
+    },
+    {
+      "rule": "MaxRunsPerDelegationTree",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "RunGovernor, when a bot delegates"
+    },
+    {
+      "rule": "MaxDelegationTreeCostCents",
+      "setting": "10000",
+      "isEnforced": true,
+      "enforcedBy": "RunGovernor, when a bot delegates"
+    },
+    {
+      "rule": "MaxStepsPerRun",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "RunSession, before every model call of a run"
+    },
+    {
+      "rule": "MaxUnmeteredModelCallsPerRun",
+      "setting": "200",
+      "isEnforced": true,
+      "enforcedBy": "RunGovernor, when a model call is recorded; RunSession, before every model call"
+    },
+    {
+      "rule": "MaxTokensPerRun",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "RunSession, before every model call of a run"
+    },
+    {
+      "rule": "MaxCardsPerReply",
+      "setting": "3",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardBytes",
+      "setting": "16384",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardReplies",
+      "setting": "4",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardChoices",
+      "setting": "8",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardFormFields",
+      "setting": "6",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardChecklistItems",
+      "setting": "20",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardTableColumns",
+      "setting": "8",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardTableRows",
+      "setting": "50",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardBoardFigures",
+      "setting": "4",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardBoardStates",
+      "setting": "6",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxCardBoardRows",
+      "setting": "8",
+      "isEnforced": true,
+      "enforcedBy": "conversation.show, before a card is stored"
+    },
+    {
+      "rule": "MaxVoiceRecordingBytes",
+      "setting": "26214400",
+      "isEnforced": true,
+      "enforcedBy": "POST .../voice/transcribe: the body limit, and VoiceService while the recording is read"
+    },
+    {
+      "rule": "MaxReadAloudCharacters",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "VoiceService, on every message or sample read aloud"
+    },
+    {
+      "rule": "MaxCallMinutes",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "The live call endpoint, which ends a call at this many minutes"
+    },
+    {
+      "rule": "AllowLiveAvatars",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "Live avatar connections, face discovery, and live call sessions"
+    },
+    {
+      "rule": "AllowPhoneCalls",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "PhoneConnectionService, RunExecutor, and PhoneTools"
+    },
+    {
+      "rule": "AllowExpoPush",
+      "setting": "false",
+      "isEnforced": true,
+      "enforcedBy": "ExpoPushService, ExpoPushNotifier, and the Expo registration routes"
+    },
+    {
+      "rule": "MaxPhoneCallMinutes",
+      "setting": "15",
+      "isEnforced": true,
+      "enforcedBy": "PhoneTools, before a provider is asked to place a call"
+    },
+    {
+      "rule": "AllowHostStdioMcp",
+      "setting": "false",
+      "isEnforced": false,
+      "enforcedBy": "Phase 1: MCP tool servers (06-mcp.md)"
+    },
+    {
+      "rule": "SubscriptionSignIn",
+      "setting": "Available",
+      "isEnforced": true,
+      "enforcedBy": "ModelSignIns, on every sign-in route, and ModelCredentials, on every use of a sign-in"
+    },
+    {
+      "rule": "AgentRuntimes",
+      "setting": "All",
+      "isEnforced": true,
+      "enforcedBy": "AgentRuntimeCatalog, on runtime discovery and selection"
+    },
+    {
+      "rule": "AllowedAgentRuntimeKinds",
+      "setting": "None",
+      "isEnforced": true,
+      "enforcedBy": "AgentRuntimeCatalog, when AgentRuntimes is OperatorList"
+    },
+    {
+      "rule": "ModelProviders",
+      "setting": "All",
+      "isEnforced": true,
+      "enforcedBy": "ModelProviderCatalog, which offers a kind only where the rule and the list allow it"
+    },
+    {
+      "rule": "AllowedModelProviderKinds",
+      "setting": "None",
+      "isEnforced": true,
+      "enforcedBy": "ModelProviderCatalog, when ModelProviders is OperatorList"
+    },
+    {
+      "rule": "DecisionModelKinds",
+      "setting": "All",
+      "isEnforced": true,
+      "enforcedBy": "DecisionConnectionService, when a decision model is connected, and every check of a run"
+    },
+    {
+      "rule": "AllowedDecisionModelKinds",
+      "setting": "None",
+      "isEnforced": true,
+      "enforcedBy": "DecisionConnectionService, when DecisionModelKinds is OperatorList"
+    },
+    {
+      "rule": "OpenRegistration",
+      "setting": "false",
+      "isEnforced": true,
+      "enforcedBy": "POST /api/register"
+    },
+    {
+      "rule": "RequireEmailVerification",
+      "setting": "false",
+      "isEnforced": true,
+      "enforcedBy": "POST /api/register"
+    },
+    {
+      "rule": "RequireTermsAcceptance",
+      "setting": "false",
+      "isEnforced": true,
+      "enforcedBy": "POST /api/register"
+    },
+    {
+      "rule": "RequireSetupCode",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "POST /api/setup"
+    },
+    {
+      "rule": "SpaceQuotas",
+      "setting": "Unlimited",
+      "isEnforced": false,
+      "enforcedBy": "Quotas, after Phase 0"
+    },
+    {
+      "rule": "SpaceMayAutoLoadRemoteImages",
+      "setting": "true",
+      "isEnforced": false,
+      "enforcedBy": "Chat rendering of bot output"
+    },
+    {
+      "rule": "KeyRingProtection",
+      "setting": "FilePermissions",
+      "isEnforced": true,
+      "enforcedBy": "Server start"
+    },
+    {
+      "rule": "AllowMigrationCredentialInServer",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "Server start"
+    },
+    {
+      "rule": "AuditRetention",
+      "setting": "OperatorChoice",
+      "isEnforced": false,
+      "enforcedBy": "Audit log retention and export"
+    },
+    {
+      "rule": "AllowDisablingDataRights",
+      "setting": "true",
+      "isEnforced": false,
+      "enforcedBy": "Data export and account deletion endpoints"
+    },
+    {
+      "rule": "AllowTelemetryContent",
+      "setting": "false",
+      "isEnforced": false,
+      "enforcedBy": "Telemetry export"
+    },
+    {
+      "rule": "AllowOperatorContentAccess",
+      "setting": "false",
+      "isEnforced": false,
+      "enforcedBy": "Support access, if it is ever added"
+    },
+    {
+      "rule": "SpaceAdminsSeeServerStatus",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "GET /api/spaces/{spaceId}/status"
+    },
+    {
+      "rule": "AllowWrittenRulePatterns",
+      "setting": "false",
+      "isEnforced": true,
+      "enforcedBy": "RuleService, when a rule is saved, tried, or read for a run"
+    },
+    {
+      "rule": "AllowConversationSummaries",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "ConversationSummarizer, after each run on a main thread"
+    },
+    {
+      "rule": "MaxConversationSummarySeconds",
+      "setting": "120",
+      "isEnforced": true,
+      "enforcedBy": "ConversationSummarizer, on every summary's model call"
+    },
+    {
+      "rule": "AllowJudgedRules",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "RuleService, when a rule is saved, tried, or read for a run"
+    },
+    {
+      "rule": "MaxJudgedRuleSeconds",
+      "setting": "5",
+      "isEnforced": true,
+      "enforcedBy": "JudgedChecks, on every rule check"
+    },
+    {
+      "rule": "MaxJudgedChecksPerRun",
+      "setting": "No limit",
+      "isEnforced": true,
+      "enforcedBy": "RunRules, before every rule check of a run"
+    },
+    {
+      "rule": "AllowScreenPilot",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "RunExecutor, which offers the tool to no run; LocalPilot, on every call"
+    },
+    {
+      "rule": "MaxPilotActions",
+      "setting": "60",
+      "isEnforced": true,
+      "enforcedBy": "LocalPilot, on every plan, whatever budget the plan asks for"
+    },
+    {
+      "rule": "MaxPilotSeconds",
+      "setting": "120",
+      "isEnforced": true,
+      "enforcedBy": "LocalPilot, on every plan, whatever budget the plan asks for"
+    },
+    {
+      "rule": "MaxMemoryNoteCharacters",
+      "setting": "1000",
+      "isEnforced": true,
+      "enforcedBy": "MemoryService, on every note saved or changed; BotService, when a bot is saved"
+    },
+    {
+      "rule": "MaxMemoryCharactersPerPerson",
+      "setting": "20000",
+      "isEnforced": true,
+      "enforcedBy": "MemoryService, on every note saved or changed and on every recall; BotService, when a bot is saved"
+    },
+    {
+      "rule": "AllowMemoryService",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "Memory service registration at server start, MemoryFeed, and RunExecutor"
+    },
+    {
+      "rule": "AllowInitiative",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "RunExecutor, InitiativeService, and every plan tool"
+    },
+    {
+      "rule": "AllowWebTools",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "RunExecutor, which offers no web tool, and every web.search and web.fetch call"
+    },
+    {
+      "rule": "MaxWebPageBytes",
+      "setting": "4194304",
+      "isEnforced": true,
+      "enforcedBy": "Every web.fetch page and every web.search answer"
+    },
+    {
+      "rule": "MaxWebRequestSeconds",
+      "setting": "30",
+      "isEnforced": true,
+      "enforcedBy": "Every web.fetch and web.search call"
+    },
+    {
+      "rule": "AllowImageGeneration",
+      "setting": "true",
+      "isEnforced": true,
+      "enforcedBy": "RunExecutor, which offers no image.create tool, and every image.create call"
+    },
+    {
+      "rule": "MaxGeneratedLookOptions",
+      "setting": "4",
+      "isEnforced": true,
+      "enforcedBy": "Bot look generation, before the first image request"
+    },
+    {
+      "rule": "MaxLookFramesPerState",
+      "setting": "24",
+      "isEnforced": true,
+      "enforcedBy": "Bot look sheets and animation generation, before a state is made"
+    },
+    {
+      "rule": "MaxLookFrameEdgePixels",
+      "setting": "512",
+      "isEnforced": true,
+      "enforcedBy": "Bot look sheets and animation generation, when a frame is written"
+    },
+    {
+      "rule": "MaxPushTestsPerMinute",
+      "setting": "5",
+      "isEnforced": true,
+      "enforcedBy": "The test notification endpoint's rate limit, kept for each signed-in person"
+    }
+  ]
+}

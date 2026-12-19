@@ -95,7 +95,7 @@ The benefit of temporary acceptance is earlier testing with upstream builds whil
 
 ## npm packages from PR 1858
 
-These five lockfile packages made the required check `New dependencies (vulnerabilities and licenses)` fail on [PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858). The evidence is the client audit on `origin/feat/react-wave-three`: [results](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/RESULTS.md), [recommended treatment](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/MAINTAINER-REVIEW.md) and [remaining decisions](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/REMAINING-DECISIONS.md). That audit is not merged here.
+These five lockfile packages made the required check `New dependencies (vulnerabilities and licenses)` fail on [PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858). See the [audit results](../../client/audit/RESULTS.md) and [current treatment](../../client/audit/REMAINING-DECISIONS.md).
 
 Each row is settled under the [license policy](05-dependencies.md#metadata-gaps-and-packages-cleared-by-name). The dependency-review check stays fail-closed for every package it does not name.
 

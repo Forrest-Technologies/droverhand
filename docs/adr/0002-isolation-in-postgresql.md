@@ -1,6 +1,6 @@
 # 0002. Isolate users and groups with PostgreSQL row-level security
 
-- Status: Accepted
+- Status: Accepted; superseded in part by [0056](0056-the-python-server-writes-its-own-sql-in-the-tenant-scope.md): in the Python server `TenantScope` sets the identity, not an EF Core interceptor
 - Date: 2026-11-11
 - Source: [04-tenancy-and-permissions.md](../architecture/04-tenancy-and-permissions.md)
 

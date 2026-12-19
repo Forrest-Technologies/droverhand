@@ -1,0 +1,22 @@
+DroverHand React build inputs and browser components
+
+Metro uses jsc-safe-url 0.2.4 (0BSD).
+https://www.npmjs.com/package/jsc-safe-url/v/0.2.4
+
+Browser compatibility data from Can I use by Alexis Deveria and contributors
+(https://caniuse.com/), packed by Ben Briggs and caniuse-lite contributors
+(https://www.npmjs.com/package/caniuse-lite/v/1.0.30001835).
+CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+Used for build target selection and generated browser prefix tables.
+DroverHand makes no further changes to the source dataset.
+
+Unicode property aliases from the Unicode Character Database, © 2025 Unicode, Inc.
+https://www.unicode.org/Public/17.0.0/ucd/PropertyValueAliases.txt
+https://www.unicode.org/license.txt
+unicode-match-property-value-ecmascript 2.2.1 uses MIT code and generated alias tables.
+https://www.npmjs.com/package/unicode-match-property-value-ecmascript/v/2.2.1
+
+Browser only — MIT code by Robin Frischmann and contributors.
+Documentation under CC BY 4.0 is excluded from the browser bundle.
+https://www.npmjs.com/package/css-in-js-utils/v/3.1.0
+https://www.npmjs.com/package/inline-style-prefixer/v/7.0.1

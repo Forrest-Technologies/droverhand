@@ -5,9 +5,38 @@ per app, and serves it behind its own HTTPS proxy. DroverHand runs there without
 told to do the things the compose files do for you. This page lists them. The compose path
 ([architecture/13-deployment-and-push.md](architecture/13-deployment-and-push.md)) is unchanged and still the simplest.
 
-CapRover reads `captain-definition` and builds the root `Dockerfile`. The image listens on port 8080 and serves
-the browser client at `/`. The address it was served at before, `/native/`, sends the browser to the same address
-at `/`.
+CapRover reads `captain-definition` and builds the root `Dockerfile`, the Python server. The image runs the API and
+the worker together in one container and listens on port 8080. It serves the browser client at `/` from the static
+bundle built by `client/`'s `browser` script inside the image. Other platforms build the same file: its last stage is
+the one to run.
+
+## Moving an older install
+
+The same app keeps its database, its files and its keys volume, and the first start converts what the older server
+left. There is no way back to the older server; the backup is for recovering data.
+
+1. Add a persistent directory at `/var/lib/drover/upgrade-backup`. The upgrade writes a full backup of the database
+   and the older key ring there before it changes anything. Without it the container stops, says the directory is not
+   a persistent volume, and changes nothing.
+2. Give the app `Database__Password` (the superuser password) for this deploy. It backs up, converts and stops the
+   older server's database access with it. Remove it once the log says "Upgraded from the .NET server", unless you use
+   the simple migration path below.
+3. Keep the variables the older app had. `DataProtection__KeyPath` names the keys directory: the older key ring stays
+   there, and the new server's own key files (`vault`, `tickets`, `egress`) are created beside it at the first start,
+   only on a persistent volume. `Files__Path`, the `Drover__Sandbox__Docker__*` settings and the Claude runner settings
+   keep working under their legacy names. A start without a needed setting stops with a line that names it, such as
+   "Not set: Database__Host".
+4. Deploy. The first container takes a lock in the database, checks the directory has room, takes and verifies the
+   backup, and converts the stored secrets and the Web Push key in one transaction. Direct tool grants a bot issued
+   are removed, and the log names the bots (only an admin may issue one). Another container starting at the same time
+   waits for the lock and then finds nothing to do. Later starts find the database converted and take no backup.
+
+Everyone signs in again and paired devices pair again; everything else is kept. If the conversion fails, nothing is
+changed and the older server's role stays unable to sign in; fix the cause and deploy again, and the same backup is
+used. [python-backend/upgrade.md](python-backend/upgrade.md) describes the backup and how to restore from it.
+
+The sandbox and Claude runner apps below build from `captain-definition-docker-gate` and
+`captain-definition-claude-runner`, which now build the Python gate and runner; their settings are unchanged.
 
 ## What you set up
 
@@ -125,6 +154,7 @@ Volumes, both writable by the image's user:
 | Path | Holds |
 | --- | --- |
 | `/var/lib/drover/keys` | The key ring used by web cookies, native sessions, and stored secrets. Reuse the same mounted volume on every deploy. Back it up along with the database. |
+| `/var/lib/drover/upgrade-backup` | The backup taken when an older install is upgraded. Written once; Drover never deletes it. Needed only for that move, and harmless to keep. |
 | `/var/lib/drover/files` | Files people attach to messages. The image defaults `Files__Path` to this directory. Mount persistent storage here, or set `Files__Path` to the existing writable file volume. Back it up with the database: a message's file is read from here. Nothing scans these files for viruses. |
 
 The image runs as a non-root user (uid 1654) and owns these paths. Leave the user as it is. If the platform lets you,

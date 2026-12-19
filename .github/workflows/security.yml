@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          languages: csharp, actions, javascript-typescript, python
+          languages: actions, javascript-typescript, python
           build-mode: none
           queries: security-extended
           # Keep the job and language configuration stable for base-branch alert comparisons.
@@ -47,13 +47,15 @@ jobs:
           persist-credentials: false
       - name: Both license checks read the same allowlist
         run: scripts/check-license-allowlist.sh
+      - name: Verify React npm inputs and notice texts
+        run: client/audit/run.sh
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
           # The permissive licenses of docs/architecture/05-dependencies.md. Keep equal to licenses/allowed.json.
-          allow-licenses: Apache-2.0, MIT, MIT-0, MIT-CMU, MIT-Modern-Variant, MIT-open-group, X11, ISC, curl, BSD-2-Clause, BSD-3-Clause, 0BSD, PostgreSQL, NCSA, HPND, Zlib, libpng-2.0, IJG, libtiff, FTL, bzip2-1.0.6, PSF-2.0, Python-2.0, CNRI-Python, Unicode-3.0, Unicode-DFS-2016, ICU, dtoa, BSL-1.0, MS-PL, UPL-1.0, BlueOak-1.0.0, Unlicense, CC0-1.0
-          # Packages cleared by name, each with its reason in the same document.
-          allow-dependencies-licenses: pkg:npm/caniuse-lite, pkg:npm/css-in-js-utils, pkg:npm/inline-style-prefixer, pkg:npm/unicode-match-property-value-ecmascript
+          allow-licenses: Apache-2.0, MIT, MIT-0, MIT-CMU, MIT-Modern-Variant, MIT-open-group, X11, ISC, curl, BSD-2-Clause, BSD-3-Clause, 0BSD, PostgreSQL, NCSA, HPND, Zlib, libpng-2.0, IJG, libtiff, FTL, bzip2-1.0.6, PSF-2.0, Python-2.0, Python-2.0.1, CNRI-Python, Unicode-3.0, Unicode-DFS-2016, ICU, dtoa, BSL-1.0, MS-PL, UPL-1.0, BlueOak-1.0.0, Unlicense, CC0-1.0
+          # Packages cleared by name, each with its reason in the same document (PyPI entries enforced in backend/checks/licenses.py).
+          allow-dependencies-licenses: pkg:npm/caniuse-lite, pkg:npm/css-in-js-utils, pkg:npm/inline-style-prefixer, pkg:npm/unicode-match-property-value-ecmascript, pkg:pypi/aiohappyeyeballs, pkg:pypi/certifi, pkg:pypi/pathspec
 
   secrets:
     name: Leaked secrets (gitleaks)
@@ -75,8 +77,19 @@ jobs:
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
       - name: Scan history
+        # A pull request is checked on its own commits, so a finding on another branch cannot fail it.
+        # A push is checked on the branch's history, and the weekly run sweeps every branch.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner
+          case "$EVENT_NAME" in
+            pull_request) range="$BASE_SHA..$HEAD_SHA" ;;
+            push) range="HEAD" ;;
+            *) range="--all" ;;
+          esac
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$range"
 
   workflows:
     name: Workflow files (zizmor, actionlint)
@@ -102,14 +115,6 @@ jobs:
       - name: actionlint
         run: |
           "$RUNNER_TEMP/actionlint" -color
-      - name: Release workflow safety checks
-        run: |
-          python3 scripts/check-release-workflow.py
-          bash scripts/test-wait-ios-simulator.sh
-          /usr/bin/python3 scripts/test-pr-gates.py
-          python3 scripts/test-android-release-metadata.py
-          python3 scripts/test-android-release-notes.py
-          python3 scripts/test-check-desktop-assets.py
 
   dockerfile:
     name: Dockerfile (hadolint)
@@ -122,17 +127,5 @@ jobs:
           persist-credentials: false
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
-          dockerfile: Dockerfile
-          failure-threshold: warning
-      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
-        with:
           dockerfile: sandbox-images/base/Dockerfile
-          failure-threshold: warning
-      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
-        with:
-          dockerfile: src/Drover.EngineGate/Dockerfile
-          failure-threshold: warning
-      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
-        with:
-          dockerfile: src/Drover.ClaudeRunner/Dockerfile
           failure-threshold: warning

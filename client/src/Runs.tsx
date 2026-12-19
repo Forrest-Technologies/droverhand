@@ -1,0 +1,580 @@
+import React, { useEffect, useState } from 'react'
+import { ActivityIndicator, Alert, FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { failure, type Request, type Thread, type Bot } from './client'
+import { Button, Face, Problem, Row, T, s } from './ui'
+import { price, runFilter, statusName, type Filter, type Totals } from './runActivity'
+import { useTheme } from './theme'
+
+type RowInfo = {
+    id: string
+    threadId: string
+    status: string
+    startedAt?: string
+    finishedAt?: string
+    statusReason?: string
+    error?: { message: string }
+}
+type Summary = RowInfo & { rootRunId: string; attempt: number }
+type Run = RowInfo & {
+    botId: string
+    botName: string
+    waitingForCaller: boolean
+    asked?: string
+    started: string
+}
+type Call = {
+    id: string
+    runId: string
+    rootRunId: string
+    threadId: string
+    botId: string
+    botName: string
+    toolName: string
+    toolTitle?: string
+    arguments: string
+    kind: string
+    since?: string
+}
+type Page = { runs: Run[]; next?: string }
+type Pending = { calls: Call[]; next?: string }
+type Usage = { currency: string; own: Totals; tree?: Totals; modelOutputRate?: number }
+type Tool = {
+    toolCallId: string
+    toolName: string
+    title: string
+    state: string
+    preview?: string
+    output?: string
+    arguments?: string
+    effect?: string
+    approvedByPerson: boolean
+    isError: boolean
+    durationMs: number
+    depth: number
+    outcome?: string
+}
+type Journal = { bots: Bot[]; request: Request; show: (thread: Thread) => void; close: () => void }
+type Details = {
+    id: string
+    request: Request
+    close: () => void
+    show?: (thread: Thread) => void
+    retried?: (id: string) => void
+}
+const controls = { flexDirection: 'row', flexWrap: 'wrap', gap: 5 } as const
+function time(stamp?: string) {
+    return stamp
+        ? new Date(stamp).toLocaleString(undefined, {
+              month: 'short',
+              day: 'numeric',
+              hour: 'numeric',
+              minute: '2-digit',
+          })
+        : ''
+}
+export default function Runs({ request, show, bots, close }: Journal) {
+    const c = useTheme()
+    const [filter, change] = useState<Filter>('All'),
+        [selected, inspect] = useState<string>()
+    const [pages, stack] = useState<string[]>([]),
+        [page, loaded] = useState<Page>(),
+        [rev, refresh] = useState(0)
+    const [error, problem] = useState('')
+    const [waiting, calls] = useState<Pending>(),
+        [call, answer] = useState<Call>()
+    function reload() {
+        refresh((v) => v + 1)
+    }
+    useEffect(() => {
+        let active = true
+        problem('')
+        loaded(undefined)
+        calls(undefined)
+        if (runFilter(filter).waiting) {
+            request<Pending>('waiting', { after: pages.at(-1) })
+                .then((value) => {
+                    if (active) calls(value)
+                })
+                .catch((e) => {
+                    if (active) problem(failure(e))
+                })
+        } else
+            request<Page>('runs', { after: pages.at(-1), ...runFilter(filter) })
+                .then((value) => {
+                    if (active) loaded(value)
+                })
+                .catch((e) => {
+                    if (active) problem(failure(e))
+                })
+        return () => {
+            active = false
+        }
+    }, [request, filter, pages, rev])
+    const next = waiting?.next ?? page?.next
+    function back() {
+        if (call) answer(undefined)
+        else if (selected) inspect(undefined)
+        else close()
+    }
+    return (
+        <Modal
+            visible
+            supportedOrientations={['portrait', 'landscape']}
+            presentationStyle="pageSheet"
+            onRequestClose={back}
+        >
+            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
+                {call ? (
+                    <Decision
+                        call={call}
+                        request={request}
+                        show={(thread) => {
+                            close()
+                            show(thread)
+                        }}
+                        close={back}
+                        settled={() => {
+                            answer(undefined)
+                            stack([])
+                            reload()
+                        }}
+                    />
+                ) : selected ? (
+                    <RunDetail
+                        id={selected}
+                        request={request}
+                        close={back}
+                        show={(thread) => {
+                            close()
+                            show(thread)
+                        }}
+                    />
+                ) : (
+                    <>
+                        <View style={[s.bar, { borderColor: c.line }]}>
+                            <Button title="Close runs" icon="×" press={close} />
+                            <View style={s.fill}>
+                                <T kind="name">Runs</T>
+                            </View>
+                            <Button title="Reload runs" icon="↻" press={reload} />
+                        </View>
+                        <View style={[s.page, s.fill]}>
+                            <View style={controls}>
+                                {(['All', 'Waiting for me', 'Failed'] as const).map((name) => (
+                                    <Button
+                                        title={name}
+                                        key={name}
+                                        active={filter === name}
+                                        press={() => {
+                                            change(name)
+                                            stack([])
+                                        }}
+                                    />
+                                ))}
+                            </View>
+                            {error ? (
+                                <Problem text={error} retry={reload} />
+                            ) : waiting ? (
+                                <FlatList
+                                    data={waiting.calls}
+                                    keyExtractor={(item) => item.id}
+                                    renderItem={({ item }) => (
+                                        <Entry
+                                            bot={bots.find((b) => b.id === item.botId)}
+                                            name={item.botName}
+                                            status={item.kind}
+                                            stamp={item.since}
+                                            detail={item.toolTitle || item.toolName}
+                                            press={() => answer(item)}
+                                        />
+                                    )}
+                                    ListEmptyComponent={<T>Nothing is waiting for you.</T>}
+                                />
+                            ) : !page ? (
+                                <ActivityIndicator accessibilityLabel="Loading runs" color={c.live} />
+                            ) : (
+                                <FlatList
+                                    data={page.runs}
+                                    keyExtractor={(r) => r.id}
+                                    renderItem={({ item: r }) => (
+                                        <Entry
+                                            bot={bots.find((bot) => bot.id === r.botId)}
+                                            name={r.botName}
+                                            status={r.waitingForCaller ? 'needs you' : r.status}
+                                            stamp={r.startedAt}
+                                            detail={r.asked || statusName(r.started)}
+                                            press={() => inspect(r.id)}
+                                        />
+                                    )}
+                                    ListEmptyComponent={
+                                        <T>
+                                            {filter === 'Failed'
+                                                ? 'No failed runs.'
+                                                : 'No runs to show.'}
+                                        </T>
+                                    }
+                                />
+                            )}
+                            {(pages.length > 0 || next) && (
+                                <View style={controls}>
+                                    {pages.length > 0 && (
+                                        <Button
+                                            title="Newer runs"
+                                            press={() => stack(pages.slice(0, -1))}
+                                        />
+                                    )}
+                                    {!!next && (
+                                        <Button
+                                            title="Earlier runs"
+                                            press={() => stack([...pages, next])}
+                                        />
+                                    )}
+                                </View>
+                            )}
+                        </View>
+                    </>
+                )}
+            </SafeAreaView>
+        </Modal>
+    )
+}
+function Numbers({ data, currency, title }: { data: Totals; currency: string; title: string }) {
+    const c = useTheme()
+    return (
+        <View style={[s.panel, { backgroundColor: c.panel }]}>
+            <T kind="name">{title}</T>
+            <View style={controls}>
+                <T>Input {data.inputTokens.toLocaleString()}</T>
+                <T>Output {data.outputTokens.toLocaleString()}</T>
+                {!!data.cachedTokens && <T>Cached {data.cachedTokens.toLocaleString()}</T>}
+            </View>
+            <T>{price(data, currency)}</T>
+            {data.leavesOutUnpriced && <T kind="sub">Some calls have no known price.</T>}
+            {!!data.uncountedCurrencies && (
+                <T kind="sub">Excluded currencies: {data.uncountedCurrencies}</T>
+            )}
+        </View>
+    )
+}
+function Step({ tool }: { tool: Tool }) {
+    const c = useTheme(),
+        [open, expand] = useState(false)
+    return (
+        <View style={{ marginLeft: Math.min(tool.depth, 3) * 12 }}>
+            <Row
+                title={tool.title || tool.toolName}
+                detail={tool.effect}
+                tag={tool.isError ? 'Failed' : statusName(tool.state)}
+                active={open}
+                press={() => expand(!open)}
+            />
+            {open && (
+                <View style={[s.panel, { backgroundColor: c.panel }]}>
+                    <T kind="mono" one select>
+                        {tool.toolName}
+                    </T>
+                    {tool.approvedByPerson && <T>Approved by a person</T>}
+                    {tool.durationMs > 0 && <T>{tool.durationMs.toLocaleString()} ms</T>}
+                    {!!tool.arguments && (
+                        <>
+                            <T kind="name">Arguments</T>
+                            <T kind="mono" select>
+                                {tool.arguments}
+                            </T>
+                        </>
+                    )}
+                    {!!tool.output && (
+                        <>
+                            <T kind="name">Output</T>
+                            <T kind="mono" select>
+                                {tool.output}
+                            </T>
+                        </>
+                    )}
+                    {!!tool.preview && tool.preview !== tool.output && (
+                        <>
+                            <T kind="name">Result</T>
+                            <T select>{tool.preview}</T>
+                        </>
+                    )}
+                    {!!tool.outcome && <T>{statusName(tool.outcome)}</T>}
+                </View>
+            )}
+        </View>
+    )
+}
+
+export function RunDetail({ id, request, close, show, retried }: Details) {
+    const c = useTheme()
+    const [summary, set] = useState<Summary>(),
+        [usage, meter] = useState<Usage>(),
+        [tools, steps] = useState<Tool[]>()
+    const [error, problem] = useState(''),
+        [issues, report] = useState<string[]>([]),
+        [busy, work] = useState(false),
+        [rev, refresh] = useState(0)
+    const [newRun, setNewRun] = useState<string>()
+    function reload() {
+        refresh((v) => v + 1)
+    }
+    useEffect(() => {
+        let active = true
+        problem('')
+        report([])
+        set(undefined)
+        meter(undefined)
+        steps(undefined)
+        request<Summary>('run', { run: id })
+            .then(async (value) => {
+                if (!active) return
+                set(value)
+                const [cost, activity] = await Promise.allSettled([
+                    request<Usage>('usage', { run: id }),
+                    request<Tool[]>('activity', { thread: value.threadId, run: value.rootRunId }),
+                ])
+                if (!active) return
+                const errors: string[] = []
+                if (cost.status === 'fulfilled') meter(cost.value)
+                else errors.push('Usage: ' + failure(cost.reason))
+                if (activity.status === 'fulfilled') steps(activity.value)
+                else errors.push('Tools: ' + failure(activity.reason))
+                report(errors)
+            })
+            .catch((e) => {
+                if (active) problem(failure(e))
+            })
+        return () => {
+            active = false
+        }
+    }, [request, id, rev])
+    async function open(retry = false) {
+        if (!summary || busy) return
+        work(true)
+        problem('')
+        try {
+            if (retry) {
+                const result = await request<Summary>('retryRun', { run: id })
+                setNewRun(result.id)
+                if (retried) {
+                    retried(result.id)
+                    return
+                }
+            }
+            if (show) show(await request<Thread>('thread', { thread: summary.threadId }))
+        } catch (e) {
+            problem(failure(e))
+        } finally {
+            work(false)
+        }
+    }
+    function confirm() {
+        Alert.alert(
+            'Retry this run?',
+            'This sends the original message to the bot again and may incur usage charges.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Retry', onPress: () => open(true) },
+            ],
+        )
+    }
+    return (
+        <View style={s.fill}>
+            <View style={[s.bar, { borderColor: c.line }]}>
+                <Button title="Back from run" icon="‹" press={close} disabled={busy} />
+                <View style={s.fill}>
+                    <T kind="name">Run details</T>
+                </View>
+                <Button title="Refresh run" icon="↻" press={reload} disabled={busy} />
+            </View>
+            {!!error && <Problem text={error} retry={summary ? undefined : reload} />}
+            {((!error && !summary) || busy) && <ActivityIndicator color={c.live} />}
+            {summary && (
+                <FlatList
+                    data={tools ?? []}
+                    keyExtractor={(tool) => tool.toolCallId}
+                    renderItem={({ item }) => <Step tool={item} />}
+                    contentContainerStyle={s.page}
+                    ListHeaderComponent={
+                        <View style={s.group}>
+                            <T kind="title" color={summary.status === 'failed' ? c.error : c.ink}>
+                                {statusName(summary.status)}
+                            </T>
+                            {!!summary.startedAt && <T>Started {time(summary.startedAt)}</T>}
+                            {!!summary.finishedAt && <T>Ended {time(summary.finishedAt)}</T>}
+                            {summary.attempt > 1 && <T>Attempt {summary.attempt}</T>}
+                            {!!(summary.error?.message || summary.statusReason) && (
+                                <T select>{summary.error?.message || summary.statusReason}</T>
+                            )}
+                            <View style={controls}>
+                                {show && (
+                                    <Button
+                                        title="Open chat"
+                                        primary
+                                        disabled={busy}
+                                        press={() => open()}
+                                    />
+                                )}
+                                {summary.status === 'failed' && !newRun && (
+                                    <Button title="Retry run" disabled={busy} press={confirm} />
+                                )}
+                            </View>
+                            {!!newRun && <T>The retry started. Open the chat to follow it.</T>}
+                            {issues.map((v) => (
+                                <Problem text={v} key={v} />
+                            ))}
+                            {usage && (
+                                <>
+                                    <Numbers
+                                        data={usage.own}
+                                        currency={usage.currency}
+                                        title="Tokens for this run"
+                                    />
+                                    {usage.modelOutputRate != null && (
+                                        <T kind="sub">
+                                            {usage.modelOutputRate.toFixed(1)} output tokens per second
+                                        </T>
+                                    )}
+                                    {!!usage.tree && (
+                                        <Numbers
+                                            data={usage.tree}
+                                            currency={usage.currency}
+                                            title="Including delegated work"
+                                        />
+                                    )}
+                                </>
+                            )}
+                            {tools?.length ? (
+                                <T kind="name">Tool activity</T>
+                            ) : tools ? (
+                                <T kind="sub">No tool activity recorded.</T>
+                            ) : (
+                                !issues.length && <ActivityIndicator color={c.live} />
+                            )}
+                        </View>
+                    }
+                />
+            )}
+        </View>
+    )
+}
+
+function Entry({
+    bot,
+    name,
+    stamp,
+    status,
+    detail,
+    press,
+}: {
+    bot?: Bot
+    name: string
+    stamp?: string
+    status: string
+    detail: string
+    press: () => void
+}) {
+    const c = useTheme()
+    const label = statusName(status)
+    return (
+        <Button
+            title={[name, label, time(stamp), detail].filter(Boolean).join(', ')}
+            press={press}
+            style={[s.item, { paddingHorizontal: 2 }]}
+        >
+            <Face
+                bot={bot}
+                size={44}
+                pose={status === 'failed' ? 'Failed' : status === 'needs you' ? 'Waiting' : 'Rest'}
+            />
+            <View style={[s.fill, { gap: 3 }]}>
+                <View style={s.row}>
+                    <View style={s.fill}>
+                        <T one kind="name">
+                            {name}
+                        </T>
+                    </View>
+                    <T kind="sub" color={status === 'failed' ? c.error : c.live}>
+                        {label}
+                    </T>
+                </View>
+                <T one kind="sub">
+                    {detail}
+                </T>
+                {!!stamp && <T kind="sub">{time(stamp)}</T>}
+            </View>
+        </Button>
+    )
+}
+function Decision({
+    call,
+    request,
+    show,
+    close,
+    settled,
+}: {
+    call: Call
+    request: Request
+    show: (t: Thread) => void
+    close: () => void
+    settled: () => void
+}) {
+    const c = useTheme(),
+        [busy, work] = useState(false),
+        [error, problem] = useState('')
+    async function decide(approve?: boolean) {
+        if (busy) return
+        work(true)
+        problem('')
+        try {
+            if (approve == null) show(await request<Thread>('thread', { thread: call.threadId }))
+            else if (call.kind === 'approval') {
+                await request('answer', { run: call.runId, call: call.id, approve })
+                settled()
+            }
+        } catch (e) {
+            problem(failure(e))
+            work(false)
+        }
+    }
+    return (
+        <View style={s.fill}>
+            <View style={[s.bar, { borderColor: c.line }]}>
+                <Button title="Back to waiting" icon="‹" disabled={busy} press={close} />
+                <View style={s.fill}>
+                    <T kind="name" one>
+                        {call.botName}
+                    </T>
+                </View>
+            </View>
+            <ScrollView contentContainerStyle={s.page}>
+                <T kind="name">{call.toolTitle || statusName(call.kind)}</T>
+                <T kind="mono" one>
+                    {call.toolName}
+                </T>
+                {!!call.since && <T kind="sub">Waiting since {time(call.since)}</T>}
+                {!!call.arguments && (
+                    <T kind="mono" select>
+                        {call.arguments}
+                    </T>
+                )}
+                {error && <Problem text={error} />}
+                {call.kind === 'approval' ? (
+                    <View style={controls}>
+                        <Button title="Deny" disabled={busy} press={() => decide(false)} />
+                        <Button
+                            primary
+                            title="Approve once"
+                            disabled={busy}
+                            press={() => decide(true)}
+                        />
+                    </View>
+                ) : (
+                    <T>
+                        This request requires a supported client. You can review the conversation here.
+                    </T>
+                )}
+                <Button title="Open chat" disabled={busy} press={() => decide()} />
+            </ScrollView>
+        </View>
+    )
+}

@@ -1,0 +1,70 @@
+{
+  "id": "connection",
+  "summary": "The call is a GET probe, then a WebSocket on the same path. The microphone stays closed until ready.",
+  "cases": [
+    {
+      "name": "ready opens the microphone",
+      "session": { "askVideo": false },
+      "steps": [
+        {
+          "probe": { "status": 426, "title": "Open a live call as a WebSocket." },
+          "expect": {
+            "authorization": "upgrade",
+            "phase": "connecting",
+            "audio": { "microphone": "closed", "playback": "closed" },
+            "upgrade": {
+              "method": "GET",
+              "path": "/api/spaces/00000000-0000-4000-8000-000000000001/threads/00000000-0000-4000-8000-000000000002/call",
+              "query": "vf=bin&va=1",
+              "avatar": false,
+              "narrow": false,
+              "binaryVideo": true,
+              "avatarAcks": true
+            }
+          }
+        },
+        {
+          "accept": true,
+          "expect": {
+            "authorization": "upgrade",
+            "phase": "connecting",
+            "audio": { "microphone": "closed", "playback": "open" }
+          }
+        },
+        {
+          "receive": {
+            "kind": "text",
+            "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice", "maxMinutes": 15 }
+          },
+          "expect": {
+            "phase": "listening",
+            "model": "fixture-live",
+            "voice": "fixture-voice",
+            "maxMinutes": 15,
+            "face": "still",
+            "videoRequested": false,
+            "audio": { "microphone": "open", "playback": "open", "muted": false }
+          }
+        },
+        {
+          "receive": { "kind": "audio", "pcmHex": "01000200" },
+          "expect": {
+            "phase": "speaking",
+            "audio": { "queuedBytes": 4, "heldBytes": 0, "microphone": "open" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a call with no server limit omits maxMinutes",
+      "steps": [
+        { "probe": { "status": 426 }, "expect": { "authorization": "upgrade" } },
+        { "accept": true },
+        {
+          "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } },
+          "expect": { "maxMinutes": null, "phase": "listening", "audio": { "microphone": "open" } }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "evidenceDate": "2026-12-18",
+  "purpose": "Isolated Bolts 1.4.0 replacement experiment for #1836. Not an adoption, publication, or policy change.",
+  "upstream": {
+    "repository": "https://github.com/BoltsFramework/Bolts-Android",
+    "archived": true,
+    "tag": "1.5.0",
+    "tagObject": "16ca1f4e80bbe8747f749bc9ebee8ae379645d16",
+    "tagSigned": false,
+    "commit": "54e9cb8bdd4950aa4d418dcbc0ea65414762aef5",
+    "tagTarballUrl": "https://github.com/BoltsFramework/Bolts-Android/archive/refs/tags/1.5.0.tar.gz",
+    "tagTarballSha256": "44c5735f8a35cbd9d82606428d3ed2e86c5aeb67d55163beab592e3c61e0aace",
+    "licenseSha256": "52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85",
+    "requiredSubset": "bolts-tasks",
+    "sourceSha256": {
+      "bolts-tasks/src/main/java/bolts/AggregateException.java": "81f57ee5c88d9e7d3319b248a7c4d5fbcc28fc24afd29fc56d56d3cceba56388",
+      "bolts-tasks/src/main/java/bolts/AndroidExecutors.java": "85d45a9a99898ad47d13cc36152e3551e6cb48ad36a611f68545c8fe71b3b627",
+      "bolts-tasks/src/main/java/bolts/BoltsExecutors.java": "f6c9d73f1d9386321a4ea6b512f0f688b9100c30e029629faef71ba088eae858",
+      "bolts-tasks/src/main/java/bolts/CancellationToken.java": "c23383b8a2d6f938fe9e679fb42ffe9fdda90df81229f39377c13269328fa38e",
+      "bolts-tasks/src/main/java/bolts/CancellationTokenRegistration.java": "ef31b6be3a0bae4b6e6cdbff0abc265b84cd384b633e37e30a1551402e682125",
+      "bolts-tasks/src/main/java/bolts/CancellationTokenSource.java": "a9fe83e52b0a913fe8b1a752febc12e1046df581567d026f3011f77bd4ea8b1b",
+      "bolts-tasks/src/main/java/bolts/Capture.java": "1a045ba0550e2de7ebea9d1bc82522ee0b0432d35f7108eff25e7496584be399",
+      "bolts-tasks/src/main/java/bolts/Continuation.java": "a1b51d44840cf78e128d67741a5ebee96ccf3ef4903c58dba845db4023e49e2b",
+      "bolts-tasks/src/main/java/bolts/ExecutorException.java": "a84183c9f67976ebcb853490e2d0bd103d1196bbaf94969d1909558de699e012",
+      "bolts-tasks/src/main/java/bolts/Task.java": "4ebacd03b8f1257870b102bb95c59103aeab5dd2a30a8d3c9d6f7c60aeb13f5a",
+      "bolts-tasks/src/main/java/bolts/TaskCompletionSource.java": "9ee6e13c3061b3c6ee5c896f9cd183c3e9a698031d61c18cee0f0db845c6ce46",
+      "bolts-tasks/src/main/java/bolts/UnobservedErrorNotifier.java": "f739dff4af51fc1cf96f76a038c226c558b660bd89a420f9c89951e61a3b23ad",
+      "bolts-tasks/src/main/java/bolts/UnobservedTaskException.java": "1c360284ec52853fea46f3db591549a9bca760c8b8198e30b2d23eab2485318d"
+    }
+  },
+  "shippedBolts140": {
+    "coordinate": "com.parse.bolts:bolts-tasks:1.4.0",
+    "jarSha256": "9bc51e3eca853a9df2fbac62c2317db2c9ea619b95b5531c30440243daaccee2",
+    "mavenUrl": "https://repo1.maven.org/maven2/com/parse/bolts/bolts-tasks/1.4.0/bolts-tasks-1.4.0.jar"
+  },
+  "fresco370": {
+    "imagepipelineAarSha256": "eaa89d908d53b57c5b959f346cdfc3feee2c0216291570a3c43161be65b17027",
+    "imagepipelineBaseAarSha256": "0e11ba10b15daa902f29f6b4addead9c3c0df42ef59ea8737eda09bc05f22111",
+    "fbcoreAarSha256": "84bf53391952f657dcd855aea304338cb5874acc5cf0cb2328e1b72e56208dde"
+  }
+}

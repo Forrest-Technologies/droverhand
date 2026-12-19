@@ -1,0 +1,303 @@
+"""HTTP invariants shared by the backend routes."""
+
+import asyncio
+import re
+from dataclasses import dataclass
+from functools import partial
+from http import HTTPStatus
+from urllib.parse import urlsplit
+
+from fastapi import Request
+from starlette.datastructures import Headers, MutableHeaders, QueryParams
+from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from drover.proxies import TrustedProxies
+from drover.throttle import RateLimits
+
+_CSP = (
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
+    "connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+_ACCOUNT_PATHS = frozenset(
+    {
+        "/api/push/device/test",
+        "/api/push/expo",
+        "/api/setup",
+        "/api/sign-in",
+        "/api/register",
+        "/api/account/password",
+        "/api/account/appearance",
+        "/api/account/style",
+        "/api/password-reset",
+        "/api/native/session",
+        "/api/native/refresh",
+        "/api/connector/pair",
+        "/api/connector/refresh",
+    }
+)
+# Attempts that check a credential share one allowance for each address. The push test has a
+# limit of its own for each person, kept by its route once the person is known.
+_SIGN_IN_PATHS = _ACCOUNT_PATHS - {
+    "/api/push/device/test",
+    "/api/push/expo",
+    "/api/account/appearance",
+    "/api/account/style",
+}
+# These two need a session. Their attempts are counted by their routes once the session is
+# known to be good, so a caller without one is answered 401 and spends nothing.
+_SIGNED_IN_ATTEMPTS = frozenset({"/api/account/password", "/api/native/session"})
+_SIGN_IN_RETURN = "/api/model-sign-in/return/"
+_ASK_EVERY_TIME = "no-cache, no-store"
+
+
+@dataclass
+class Problem(Exception):
+    status: int
+    title: str = ""
+
+
+BAD_REQUEST_TYPE = "https://tools.ietf.org/html/rfc9110#section-15.5.1"
+
+_PROBLEM_TYPES = {
+    400: BAD_REQUEST_TYPE,
+    404: "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+    409: "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+}
+
+
+def problem_reply(request: Request, error: Exception) -> Response:
+    if not isinstance(error, Problem):
+        raise error
+    if error.status == 404 and not error.title:
+        return Response(status_code=404)
+    return JSONResponse(
+        {
+            "status": error.status,
+            "title": error.title or HTTPStatus(error.status).phrase,
+            **({"type": _PROBLEM_TYPES[error.status]} if error.status in _PROBLEM_TYPES else {}),
+        },
+        status_code=error.status,
+        media_type="application/problem+json",
+    )
+
+
+class Boundary:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        max_voice_bytes: int = 25 * 1024 * 1024,
+        max_file_bytes: int = 25 * 1024 * 1024,
+        max_call_bytes: int = 1024 * 1024,
+        preview_origin: str | None = None,
+        proxies: TrustedProxies | None = None,
+        limits: RateLimits | None = None,
+    ) -> None:
+        self._max_voice_bytes = max_voice_bytes
+        self._max_file_bytes = max_file_bytes
+        self._max_call_bytes = min(max_call_bytes, 16 * 1024 * 1024)
+        self._preview = urlsplit(preview_origin) if preview_origin else None
+        # The client frames previews from their own site, and nothing else, as the previous server.
+        frames = f"{self._preview.scheme}://{self._preview.netloc}" if self._preview else "'none'"
+        self._policy = f"{_CSP}; frame-src {frames}"
+        self.app = app
+        # With no proxy named the forwarded headers are never looked at.
+        self._proxies = proxies or None
+        limits = limits or RateLimits()
+        self._sign_ins = limits.sign_in.windows()
+        self._calls = limits.routine_call.windows()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # The client address and the scheme are settled here, once, for everything behind this
+        # boundary: the limits below, the preview origin, HSTS, and every route and socket that
+        # reads the request's address, scheme or URL.
+        if self._proxies is not None and scope["type"] in {"http", "websocket"}:
+            self._proxies.apply(scope)
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"]
+        headers_in = Headers(scope=scope)
+        if any(
+            len(headers_in.getlist(h)) > 1
+            for h in ("host", "authorization", "content-length", "x-xsrf-token")
+        ):
+            await Response(status_code=400)(scope, receive, send)
+            return
+        if self._preview:
+            try:
+                host = urlsplit("//" + headers_in.get("host", "")).hostname
+            except ValueError:
+                await Response(status_code=400)(scope, receive, send)
+                return
+            if host and host.rstrip(".") == self._preview.hostname:
+                if (
+                    path != "/preview/file"
+                    or scope["method"] != "GET"
+                    or scope.get("scheme") != self._preview.scheme
+                    or headers_in.get("host") != self._preview.netloc
+                    or "cookie" in headers_in
+                    or len(QueryParams(scope.get("query_string", b"")).getlist("grant")) != 1
+                ):
+                    await Response(status_code=404)(scope, receive, send)
+                    return
+                await self.app(scope, receive, send)
+                return
+        if path == "/preview" or path.startswith("/preview/"):
+            await Response(status_code=404)(scope, receive, send)
+            return
+        first = path.lstrip("/").lower().split("/", 1)[0]
+        api = first == "api"
+        health = first == "health"
+
+        async def respond(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("content-security-policy", self._policy)
+                headers["x-content-type-options"] = "nosniff"
+                headers["referrer-policy"] = "no-referrer"
+                headers["x-frame-options"] = "DENY"
+                if not api:
+                    # The previous server said this of everything that was not the API, a health
+                    # check, or a client file that chose a policy of its own.
+                    if not health:
+                        headers.setdefault("cache-control", _ASK_EVERY_TIME)
+                else:
+                    headers.setdefault("cache-control", "no-store")
+                    # An explicit sign-out, stamp change or antiforgery rotation takes priority.
+                    if message["status"] < 400 and "set-cookie" not in headers:
+                        for cookie in scope.get("state", {}).get("session_renewal", ()):
+                            headers.append("set-cookie", cookie)
+                if scope.get("scheme") == "https":
+                    headers["strict-transport-security"] = "max-age=15552000"
+            await send(message)
+
+        if api and "//" in path:
+            await Response(status_code=404)(scope, receive, respond)
+            return
+        if api and path.endswith("/"):
+            scope = dict(scope, path=path[:-1])
+        peer = scope.get("client")
+        address = peer[0] if peer else "unknown"
+        if (
+            scope["path"] in _SIGN_IN_PATHS
+            if scope["method"] == "POST"
+            else scope["method"] == "GET"
+            and scope["path"].startswith(_SIGN_IN_RETURN)
+            and "/" not in scope["path"][len(_SIGN_IN_RETURN) :]
+        ):
+            if scope["path"] in _SIGNED_IN_ATTEMPTS:
+                scope.setdefault("state", {})["sign_in_attempt"] = partial(
+                    self._sign_ins.permit, address
+                )
+            elif not self._sign_ins.permit(address):
+                await Response(status_code=429)(scope, receive, respond)
+                return
+        if scope["method"] == "POST" and re.fullmatch(
+            r"/api/spaces/[a-fA-F0-9-]{32,36}/(?:(?:threads|projects)/[a-fA-F0-9-]{32,36}/files|bots/[a-fA-F0-9-]{32,36}/look/picture)",
+            scope["path"],
+        ):
+            length = headers_in.get("content-length")
+            if length is not None:
+                if not length.isascii() or not length.isdecimal() or len(length) > 19:
+                    await Response(status_code=400)(scope, receive, respond)
+                    return
+                if int(length) > self._max_file_bytes:
+                    await Response(status_code=413)(scope, receive, respond)
+                    return
+            total = 0
+
+            async def upload() -> Message:
+                nonlocal total
+                try:
+                    async with asyncio.timeout(30):
+                        chunk = await receive()
+                except TimeoutError as exc:
+                    raise Problem(408) from exc
+                total += len(chunk.get("body", b""))
+                if total > self._max_file_bytes:
+                    raise Problem(413)
+                return chunk
+
+            await self.app(scope, upload, respond)
+            return
+        public_call = (
+            scope["method"] == "POST"
+            and re.fullmatch(r"/api/calls/[^/]+", scope["path"]) is not None
+        )
+        limit = 65536 if scope["path"] in _ACCOUNT_PATHS else 1048576
+        if public_call:
+            # One address's calls are counted across every routine. A call past the limit is
+            # answered as every other refused call is.
+            if not self._calls.permit(address):
+                await Response(status_code=404)(scope, receive, respond)
+                return
+            limit = self._max_call_bytes
+            declared = headers_in.get("content-length", "0")
+            if (
+                not limit
+                or len(declared) > 19
+                or not declared.isascii()
+                or not declared.isdecimal()
+                or int(declared) > limit
+            ):
+                await Response(status_code=404)(scope, receive, respond)
+                return
+        if re.fullmatch(r"/api/connector/jobs/[^/]+/output", scope["path"]):
+            limit = 256 * 1024
+        elif re.fullmatch(r"/api/connector/jobs/[^/]+/result", scope["path"]):
+            limit = 2 * 1024 * 1024 + (((4 * 1024 * 1024 + 2) // 3) * 4) + 1024
+        elif re.fullmatch(r"/api/spaces/[^/]+/git/accounts/[^/]+/access", scope["path"]):
+            limit = 4 * 1024 * 1024
+        elif re.fullmatch(r"/api/spaces/[^/]+/git/(?:sign-in|token|accounts)", scope["path"]):
+            limit = 4 * 1024
+        if re.fullmatch(
+            r"/api/spaces/[^/]+/sandbox-secrets(?:/[^/]+/(?:scope|binding|description|value))?",
+            scope["path"],
+        ):
+            limit = (
+                128 * 1024 if scope["path"].endswith(("/sandbox-secrets", "/value")) else 16 * 1024
+            )
+        if scope["method"] == "POST" and re.fullmatch(
+            r"/api/spaces/[^/]+/bots/[^/]+/sandbox/.*", scope["path"]
+        ):
+            limit = 65536
+        if re.fullmatch(r"/api/spaces/[^/]+/voice/transcribe", scope["path"]):
+            limit = self._max_voice_bytes
+        elif re.fullmatch(
+            r"/api/spaces/[^/]+/(?:decision-model|voice|phone-connections)(?:/.*)?", scope["path"]
+        ):
+            limit = 65536
+        if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}:
+            body = bytearray()
+            while True:
+                try:
+                    async with asyncio.timeout(15):
+                        message = await receive()
+                except TimeoutError:
+                    await Response(status_code=404 if public_call else 408)(scope, receive, respond)
+                    return
+                if message["type"] == "http.disconnect":
+                    return
+                part = message.get("body", b"")
+                if len(body) + len(part) > limit:
+                    await Response(status_code=404 if public_call else 413)(scope, receive, respond)
+                    return
+                body.extend(part)
+                if not message.get("more_body"):
+                    break
+            delivered = False
+
+            async def bounded() -> Message:
+                nonlocal delivered
+                if delivered:
+                    return await receive()
+                delivered = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+            await self.app(scope, bounded, respond)
+        else:
+            await self.app(scope, receive, respond)

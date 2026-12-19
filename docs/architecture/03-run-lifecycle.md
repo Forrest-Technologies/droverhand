@@ -511,25 +511,32 @@ A live call is a spoken conversation with a thread's bot through a speech-to-spe
 
 `GET /api/spaces/{space}/threads/{thread}/call`, as a WebSocket. It is authorized like sending a message in that thread: the same session (browser cookie or native bearer), the same membership check, and a thread row-level security shows the caller. A handshake is a GET and carries no antiforgery token, so a request with an `Origin` header must come from the server's own origin (the request's scheme and host, or `DROVER_PUBLIC_URL`); any other origin is refused with 403. A native client sends no `Origin`.
 
+`GET /api/spaces/{space}/threads/{thread}/call/capabilities` is the same sign-in, membership, and conversation read, and answers `{ "videoAvailable": true }` or `{ "videoAvailable": false }`. Video is available only when `AllowLiveAvatars` is on, the bot has a live face, and the space holds the matching provider key. The answer names no provider, face, or key. The request opens no provider and does not start a call. Connecting a live avatar, listing faces, and opening a live avatar session stay as they were, including the admin-only settings routes.
+
 Everything that can refuse does so before the upgrade, as a problem with a sentence: the thread is not found (404); it is a bot's handed-over work, the bot is paused or removed, a run is active on the thread ("The bot is still working in this conversation. Call when it has finished."), or the space has no model marked for live calls (409); the provider refuses the connection (502). The same request without the upgrade headers runs the same checks, opens nothing, and answers 426 when the call would be let in; the typed client asks that way first, because a refused handshake cannot carry a sentence back.
 
 On accept, one short transaction as the caller reads the bot's name, description and instructions, the text parts of the newest visible messages that fit within the call history budget (up to 20 messages and 8,000 characters total, whole turns only, clipping a single newest message that alone exceeds the budget), the space's live choice ([15-model-providers.md](15-model-providers.md#voice)), the connection's key and the space's outbound rule, and closes. The session is told to speak as the selected bot and to use its configured name and description for introductions. A model that answers by itself also receives the bot's instructions and, when the bot holds an effective `Allow` grant for `conversation.show` (after syncing built-ins if the catalog changed), the `conversation_show` tool definition and inline card guidance so it can post validated cards in the conversation alongside its spoken reply. Both styles of call ask for short, plain spoken answers. No transaction is open while the socket is.
 
 ### Wire protocol
 
-Binary frames in both directions are audio: 16-bit little-endian samples, one channel, 24,000 a second (`RealtimeAudio`). Text frames are JSON with a `type`.
+Client binary frames are microphone audio: 16-bit little-endian samples, one channel, 24,000 a second (`RealtimeAudio`). Server binary frames are the same audio, except when the client asked for `vf=bin`: a frame whose first eight bytes are `44 52 56 46 00 01 FA CE` is an avatar JPEG, and every other binary frame is audio. Text frames are JSON with a `type`. The executable client reading, sanitized fixtures, and the split between the authorization probe and platform audio are in [contracts/voice](../../contracts/voice/README.md).
 
 | Direction | Frame | Meaning |
 | --- | --- | --- |
 | Client to server | binary | What the microphone heard. The provider decides when the person has finished speaking |
 | Client to server | `{"type":"interrupt","heardMs":N}` | The person talked over the bot; `heardMs` is how much of the answer they heard, so the model's memory of the conversation matches what was said aloud |
 | Client to server | `{"type":"hangup"}` | End the call |
+| Client to server | `{"type":"video_on"}` or `{"type":"video_off"}` | Open or close the provider face. The voice continues |
+| Client to server | `{"type":"avatar_ack","frames":N}` | How many avatar pictures the client has taken off the socket since the call began |
 | Server to client | `{"type":"ready","model":"..","voice":"..","maxMinutes":N}` | The call is connected. `maxMinutes` is left out when the server sets no limit |
-| Server to client | binary | The bot's voice |
+| Server to client | binary | The bot's voice, or an avatar JPEG when the frame is the binary picture layout |
 | Server to client | `{"type":"person_started"}` | The person started speaking. Audio still playing should stop |
 | Server to client | `{"type":"person_said","text":".."}` | The words of what the person just said |
 | Server to client | `{"type":"bot_saying","text":".."}` | The next words of the answer being spoken |
 | Server to client | `{"type":"bot_said","text":".."}` | The whole answer, once spoken or cut off |
+| Server to client | `{"type":"avatar_frame",...}` | An avatar JPEG when the client did not ask for binary pictures. `avatarAnswer` and `avatarAudioMs` place it in the answer |
+| Server to client | `{"type":"avatar_stalled"}` | Pictures have paused. The provider stream and the call stay open |
+| Server to client | `{"type":"avatar_unavailable"}` | The face is gone. The voice continues |
 | Server to client | `{"type":"failed","message":".."}` | Something failed; the message is a sentence to show. The call may go on |
 | Server to client | `{"type":"ended","reason":".."}` | The last frame: `hung_up`, `time_limit`, `provider` or `server` |
 

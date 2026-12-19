@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+from uuid import uuid4
+
+import asyncpg
+import pytest
+from cryptography.fernet import Fernet
+from test_connectors_postgres import _paired, _seed
+
+from drover.accounts.credentials import Tickets
+from drover.catalog import builtins
+from drover.connectors.broker import ConnectorBroker
+from drover.connectors.contracts import ConnectorJobResultRequest
+from drover.connectors.pilot import (
+    PilotAction,
+    PilotComputer,
+    PilotContext,
+    PreparedPilot,
+    _BrokerTransport,
+    _DatabaseAuthority,
+)
+from drover.connectors.pilot_plan import PilotPlan
+from drover.connectors.previews import ScreenPreviews
+from drover.data import DatabasePool
+from drover.decisions.service import Decisions
+from drover.policy import DEFAULT
+from drover.worker.ledger import Claim
+from drover.worker.tools import Governor
+
+
+# The reference writes the model's name into the row and reads either (RunContext.NewToolCallRow).
+@pytest.mark.parametrize("stored", ["local.pilot", "local_pilot"])
+async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, stored: str
+) -> None:
+    seed = await _seed(database)
+    pilot_id = uuid4()
+    definitions = {t.name: t.definitionHash for t in builtins()}
+    await database.execute(
+        """UPDATE tools SET name='local.look',definition_hash=$2 WHERE id=$1""",
+        seed.tool,
+        definitions["local.look"],
+    )
+    await database.execute(
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+           definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+           VALUES($1,$2,'builtin','local.pilot','Pilot','Pilot','{}',
+           $3,'critical','available',now(),now())""",
+        pilot_id,
+        seed.space,
+        definitions["local.pilot"],
+    )
+    await database.execute(
+        """UPDATE tool_calls SET tool_name=$3,tool_id=$2,status='running'
+             WHERE id=$1""",
+        seed.call,
+        pilot_id,
+        stored,
+    )
+    await database.execute(
+        """INSERT INTO decision_connections (id,space_id,kind,model,status)
+            VALUES($1,$2,'typesafe','test','ready')""",
+        uuid4(),
+        seed.space,
+    )
+    await database.execute(
+        """UPDATE runs SET status='running',status_reason=NULL,lease_owner='worker-1',
+             lease_expires_at=now()+interval '45 seconds',attempt=1 WHERE id=$1""",
+        seed.run,
+    )
+    paired, _ = await _paired(app_pool, Tickets([Fernet.generate_key()]), seed)
+    await database.execute(
+        """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,
+           audience_user_id,approved_by,scope) VALUES($1,$2,$3,$4,$5,$5,$6)""",
+        seed.space,
+        paired.identity.connector_id,
+        seed.thread,
+        seed.bot,
+        seed.owner,
+        "screen",
+    )
+    claim = Claim(
+        seed.run, seed.space, seed.owner, "worker-1", 1, seed.thread, seed.bot, seed.owner
+    )
+    governor = Governor(app_pool, claim)
+    async with claim.begin(app_pool) as work:
+        assert "local_pilot" not in await governor.grants(work)
+    await database.execute(
+        """UPDATE spaces SET settings='{"fast_computer_use":true}' WHERE id=$1""", seed.space
+    )
+    async with claim.begin(app_pool) as work:
+        grants = await governor.grants(work)
+        assert grants["local_pilot"].id == pilot_id
+        assert grants["local_pilot"].effect == grants["local_look"].effect
+    worker_previews = ScreenPreviews()
+    api_previews = ScreenPreviews()
+    worker_broker = ConnectorBroker(app_pool, worker_previews)
+    api_broker = ConnectorBroker(app_pool, api_previews)
+    context = PilotContext(
+        seed.space,
+        seed.owner,
+        seed.owner,
+        seed.bot,
+        seed.thread,
+        seed.run,
+        seed.call,
+        "worker-1",
+        1,
+    )
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "click twice",
+            "steps": [
+                {"intent": "one", "do": "tap", "on": "One", "routine": True},
+                {"intent": "two", "do": "tap", "on": "Two", "routine": True},
+            ],
+        }
+    )
+    transport = _BrokerTransport(
+        worker_broker,
+        PreparedPilot(
+            context,
+            plan,
+            PilotComputer(paired.identity.connector_id, "Mac mini", "macos", "Helper"),
+        ),
+    )
+    pending = asyncio.create_task(
+        transport.batch(
+            "window-1",
+            (
+                PilotAction("local.click", {"do": "click", "on": "One"}),
+                PilotAction("local.click", {"do": "click", "on": "Two"}),
+            ),
+        )
+    )
+    assignment = None
+    for _ in range(100):
+        assignment = await api_broker.claim(paired.identity, wait_seconds=0.02)
+        if assignment is not None:
+            break
+        await asyncio.sleep(0.01)
+    assert assignment is not None
+    assert assignment.kind == "screen_queue"
+    assert assignment.request == {
+        "run": seed.run.hex,
+        "conversation": seed.thread.hex,
+        "window": "window-1",
+        "steps": [
+            {"do": "click", "on": "One"},
+            {"do": "click", "on": "Two"},
+        ],
+        "bot": "Helper",
+        "settleMs": 0,
+        "picture": False,
+    }
+    picture = b"\x89PNG\r\n\x1a\nfixture"
+    await api_broker.result(
+        paired.identity,
+        assignment.id,
+        ConnectorJobResultRequest(
+            claimId=assignment.claimId,
+            result={"ran": 2, "stop": "done", "tree": "[done] Complete"},
+            picture=picture,
+        ),
+    )
+    result = await pending
+    assert result.done and result.ran == 2
+    assert api_previews.read(seed.space, seed.owner, seed.call) == picture
+    assert worker_previews.read(seed.space, seed.owner, seed.call) is None
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM connector_jobs WHERE tool_call_id=$1)", seed.call
+    )
+
+    authority = _DatabaseAuthority(
+        app_pool,
+        PreparedPilot(
+            context,
+            plan,
+            PilotComputer(paired.identity.connector_id, "Mac mini", "macos", "Helper"),
+        ),
+        DEFAULT,
+        Decisions(app_pool, DEFAULT, None, seed.space, seed.owner),
+    )
+    assert await authority.interrupted() is None
+    await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", seed.tool)
+    async with claim.begin(app_pool) as work:
+        assert "local_pilot" not in await governor.grants(work)
+        assert not await api_broker._authorized(
+            work.connection, seed.call, paired.identity.connector_id, False
+        )
+    await database.execute(
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,role,author_user_id,
+             parts,steers) VALUES($1,$2,$3,$4,'user',$3,'[]'::jsonb,true)""",
+        uuid4(),
+        seed.space,
+        seed.owner,
+        seed.thread,
+    )
+    assert await authority.interrupted() == "steered"
+    await database.execute("UPDATE runs SET cancel_requested_at=now() WHERE id=$1", seed.run)
+    assert await authority.interrupted() == "device_gone"

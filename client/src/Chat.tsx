@@ -1,0 +1,1435 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, AppState, Platform, FlatList, View, useWindowDimensions } from 'react-native'
+import {
+    nextSubscription,
+    type Reaction,
+    failure,
+    label,
+    type Activity,
+    type Bot,
+    type History,
+    type Message,
+    type Request,
+    type Thread,
+} from './client'
+import type { CellRendererProps } from '@react-native/virtualized-lists'
+import {
+    replyRest,
+    anchorAt,
+    restoreAnchor,
+    type LineBox,
+    typingLayout,
+    isNearEnd,
+    remember,
+    canRestore,
+    refreshOnReturn,
+    type ReadingPosition,
+} from './reading'
+import { actionName, alternative, sendGesture, readingStyle, type ChatPreferences } from './typing'
+import { useTheme } from './theme'
+import { ordered, recover } from './outbox'
+import FilePreview from './FilePreview'
+import type { StoredFile } from './client'
+import Reply from './Reply'
+import ReplyLinks from './ReplyLinks'
+import MessagePanel from './MessagePanel'
+import {
+    canCopy,
+    quoteDraft,
+    quoteTarget,
+    reactions,
+    undoOffer,
+    type UndoTurn,
+    type Removed,
+} from './messageActions'
+import Options from './Options'
+import ConversationCall from './ConversationCall'
+import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
+import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
+import { Button, Face, Icon, Input, Problem, T, s } from './ui'
+
+type Props = {
+    reloadBots: () => void
+    prefs: ChatPreferences
+    change: { history: boolean; reactions: string[] }
+    forked: (thread: Thread) => void
+    places: Map<string, ReadingPosition>
+    scope: string
+    thread: Thread
+    focus?: string
+    bot?: Bot
+    request: Request
+    back: () => void
+    details: () => void
+    updated: (t: Thread) => void
+}
+export default function Chat({
+    reloadBots,
+    prefs,
+    change,
+    forked,
+    places,
+    scope,
+    thread,
+    focus,
+    bot,
+    request,
+    back,
+    details,
+    updated,
+}: Props) {
+    const c = useTheme(),
+        { width, fontScale } = useWindowDimensions()
+    const { busy: preferred, scrolling: reading } = prefs
+    const { document, maxWidth } = readingStyle(prefs, c.document)
+    const [viewport, setViewport] = useState({ width: 0, height: 0 })
+    const [messages, setMessages] = useState<Message[]>([]),
+        [run, setRun] = useState(thread.activeRunId),
+        [activity, setActivity] = useState<Activity>()
+    const [fileError, fileProblem] = useState(''),
+        [percent, progress] = useState<number>()
+    const [parts, setParts] = useState<Parts>(empty),
+        [fileBusy, setFileBusy] = useState(false)
+    const [draft, setDraft] = useState(''),
+        [sending, setSending] = useState(false),
+        [ready, setReady] = useState(false)
+    const [error, setError] = useState(''),
+        [notice, setNotice] = useState(''),
+        [savingFailed, setSavingFailed] = useState(false)
+    const [nextPage, setNextPage] = useState<string>()
+    const [pageSize, setPageSize] = useState(0)
+    const [earlier, setEarlier] = useState(false),
+        [loading, setLoading] = useState(false),
+        [away, setAway] = useState(false)
+    const [undo, setUndo] = useState<UndoTurn>()
+    useEffect(() => {
+        if (!undo) return
+        const timer = setTimeout(() => setUndo(undefined), Math.max(0, undo.until - Date.now()))
+        return () => clearTimeout(timer)
+    }, [undo])
+    const [options, setOptions] = useState(false),
+        [model, setModel] = useState('')
+    const [reconnect, setReconnect] = useState(0)
+    const [expandedCall, expandCall] = useState(false)
+    const [preview, setPreview] = useState<StoredFile>()
+    const [actionId, setActionId] = useState<string>()
+    const [replyId, returnTo] = useState<string>()
+    const [match, setMatch] = useState(focus),
+        [draftReady, setDraftReady] = useState(false)
+    const bookmark = useRef(focus ? undefined : places.get(thread.id))
+    const anchor = useRef(bookmark.current?.anchor)
+    const positions = useRef(new Map<string, LineBox>())
+    const offset = useRef(0),
+        dragging = useRef(false),
+        seen = useRef(false)
+    const botPaused = bot?.status === 'paused'
+    const [paused, pause] = useState(AppState.currentState === 'background')
+    const cursor = useRef<(string | undefined)[]>(bookmark.current?.cursors.slice() ?? [undefined]),
+        follow = useRef(!focus && !bookmark.current),
+        live = useRef(true),
+        counter = useRef(0),
+        pending = useRef(false),
+        list = useRef<FlatList<Message>>(null)
+    // Browser wheel and key scrolling don't send native drag callbacks.
+    const listWidth = useRef(0),
+        dragWidth = useRef(0)
+    const gesture = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    React.useLayoutEffect(() => {
+        dragging.current = false
+        clearTimeout(gesture.current)
+    }, [width])
+    function beginGesture() {
+        dragWidth.current = listWidth.current
+        dragging.current = true
+    }
+    function webScroll() {
+        beginGesture()
+        clearTimeout(gesture.current)
+        gesture.current = setTimeout(() => {
+            dragging.current = false
+        }, 260)
+    }
+    const scrolling =
+        Platform.OS === 'web'
+            ? {
+                  tabIndex: 0 as const,
+                  onWheel: webScroll,
+                  onTouchMove: webScroll,
+                  onPointerMove: (e: { nativeEvent: { buttons: number } }) => {
+                      if (e.nativeEvent.buttons === 1) webScroll()
+                  },
+                  onKeyDown: (e: { nativeEvent: { key: string } }) => {
+                      if (
+                          ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(
+                              e.nativeEvent.key,
+                          )
+                      )
+                          webScroll()
+                  },
+              }
+            : {}
+    useEffect(() => () => clearTimeout(gesture.current), [])
+    const input = useRef(''),
+        submitting = useRef(false)
+    const id = thread.id,
+        key = scope + id,
+        name = bot?.name ?? label(thread)
+    useEffect(() => {
+        let active = true
+        request<{ chosen?: string; botModelName: string; models: { name: string; model: string }[] }>(
+            'models',
+            { thread: id },
+        )
+            .then((result) => {
+                if (active)
+                    setModel(
+                        result.models.find((v) => v.model === result.chosen)?.name ||
+                            result.chosen ||
+                            result.botModelName,
+                    )
+            })
+            .catch(() => {
+                if (active) setModel('Chat settings')
+            })
+        return () => {
+            active = false
+        }
+    }, [id])
+    const bodyHeight = useRef(0),
+        listHeight = useRef(0)
+    const stream = useRef<{ id: string; height: number } | undefined>(undefined),
+        pastStart = useRef<string | undefined>(undefined)
+    const layoutFrame = useRef<number | undefined>(undefined)
+    useEffect(
+        () => () => {
+            if (layoutFrame.current !== undefined) cancelAnimationFrame(layoutFrame.current)
+        },
+        [],
+    )
+    function settleStream() {
+        if (layoutFrame.current !== undefined) cancelAnimationFrame(layoutFrame.current)
+        layoutFrame.current = requestAnimationFrame(() => {
+            if (!follow.current || dragging.current || older) return
+            const reply = stream.current
+            if (
+                run &&
+                reply?.id === run &&
+                pastStart.current !== run &&
+                reading === 'PauseAtStart' &&
+                listHeight.current > 0 &&
+                !approval
+            ) {
+                const top = bodyHeight.current - reply.height - (short ? 5 : 15)
+                const { forget, rest } = replyRest(
+                    offset.current,
+                    top,
+                    bodyHeight.current - listHeight.current,
+                    false,
+                )
+                if (forget) pastStart.current = run
+                if (rest !== undefined) {
+                    follow.current = false
+                    setAway(true)
+                    seek(rest)
+                    return
+                }
+            }
+            scrollToNewest()
+        })
+    }
+    function latest() {
+        anchor.current = undefined
+        follow.current = true
+        dragging.current = false
+        setAway(false)
+        remember(places, id, undefined)
+        requestAnimationFrame(scrollToNewest)
+    }
+    function scrollToNewest() {
+        if (!follow.current || dragging.current) return
+        const native = list.current?.getScrollResponder()
+        if (native) native.scrollToEnd({ animated: false })
+        else list.current?.scrollToEnd({ animated: false })
+    }
+    function seek(y: number) {
+        offset.current = y
+        requestAnimationFrame(() => {
+            if (!follow.current && !dragging.current)
+                list.current?.scrollToOffset({ offset: y, animated: false })
+        })
+    }
+    const Cell = React.useMemo(
+        () =>
+            function MessageCell({
+                item,
+                style,
+                children,
+                onLayout,
+                onFocusCapture,
+            }: CellRendererProps<Message>) {
+                React.useEffect(
+                    () => () => {
+                        positions.current.delete(item.id)
+                    },
+                    [item.id],
+                )
+                return (
+                    <View
+                        style={style}
+                        {...{ onFocusCapture }}
+                        onLayout={(event) => {
+                            onLayout?.(event)
+                            const { y, height } = event.nativeEvent.layout
+                            positions.current.set(item.id, { y, height })
+                            const saved = anchor.current
+                            if (saved?.id === item.id && !follow.current && !dragging.current)
+                                seek(restoreAnchor(saved, { y, height }))
+                        }}
+                    >
+                        {children}
+                    </View>
+                )
+            },
+        [],
+    )
+    function restoreLayout() {
+        if (!ready) return
+        if (!older && follow.current) scrollToNewest()
+        else if (!match && !dragging.current && offset.current > 0) {
+            const saved = anchor.current
+            const box = saved && positions.current.get(saved.id)
+            seek(saved && box ? restoreAnchor(saved, box) : offset.current)
+        }
+    }
+    async function load(
+        before?: string,
+        mode: 'refresh' | 'older' | 'newer' | 'latest' | 'signal' | 'next' | 'quote' = 'refresh',
+        link?: { target: string; reply?: string },
+    ) {
+        const revision = ++counter.current
+        if (mode !== 'signal') {
+            setLoading(true)
+            setError('')
+        }
+        try {
+            const around = link
+                ? link.target
+                : mode === 'next'
+                  ? nextPage
+                  : mode === 'latest' || before
+                    ? undefined
+                    : match
+            const page = await request<History>('history', { thread: id, before, around })
+            if (!live.current || revision !== counter.current) return
+            if (link) {
+                const state = quoteTarget(page.messages, link.target)
+                if (
+                    state !== 'current' ||
+                    !page.messages.some((item) => item.id === link.target && shown(item))
+                ) {
+                    setNotice(
+                        state === 'earlier'
+                            ? 'This quote is from an earlier version.'
+                            : 'This message is no longer visible.',
+                    )
+                    if (!link.reply) returnTo(undefined)
+                    return
+                }
+                setNotice('')
+                returnTo(link.reply)
+            } else if (mode === 'older' || mode === 'newer' || mode === 'latest' || mode === 'next')
+                returnTo(undefined)
+            if (mode === 'older' || mode === 'newer' || mode === 'next' || link) {
+                anchor.current = undefined
+                dragging.current = false
+                follow.current = false
+                offset.current = 0
+            }
+            if (mode === 'next' || link) {
+                cursor.current = [undefined]
+                setMatch(around)
+                follow.current = false
+                dragging.current = false
+                offset.current = 0
+            }
+            if (mode === 'older') cursor.current.push(before)
+            if (mode === 'newer') cursor.current.pop()
+            if (mode === 'latest') {
+                cursor.current = [undefined]
+                setMatch(undefined)
+            }
+            seen.current = false
+            updated(page.summary)
+            setMessages(page.messages)
+            setRun(page.summary.activeRunId ?? undefined)
+            setEarlier(page.hasEarlier)
+            setNextPage(page.next)
+            setPageSize(page.pageSize)
+            setReady(true)
+            if (!before && !around && follow.current && page.summary.attention?.hasNew) {
+                seen.current = true
+                request('seen', { thread: id }).catch(() => {
+                    seen.current = false
+                })
+            }
+            if (page.summary.attention?.failed) setNotice('The last run failed.')
+            const saved = bookmark.current
+            bookmark.current = undefined
+            if (saved) {
+                if (saved.anchor && page.messages.some((m) => m.id === saved.anchor?.id)) {
+                    anchor.current = saved.anchor
+                    setAway(true)
+                    seek(saved.offset)
+                } else if (canRestore(saved, page.messages[0]?.id, width)) {
+                    setAway(true)
+                    seek(saved.offset)
+                } else if (before) seek(0)
+                else latest()
+            } else if (around && mode !== 'signal') {
+                const index = page.messages.filter(shown).findIndex((m) => m.id === around)
+                if (index >= 0)
+                    requestAnimationFrame(() =>
+                        list.current?.scrollToIndex({ index, viewPosition: 0.35, animated: false }),
+                    )
+                else setNotice('This message is no longer visible.')
+            } else if (!before && follow.current && page.messages.length) latest()
+            else if (mode === 'newer' || mode === 'older') {
+                setAway(!before)
+                seek(0)
+            }
+            // A refresh or the end of a run must leave readers at their current offset.
+        } catch (e) {
+            if (revision !== counter.current) return
+            if (link && (e as { status?: number })?.status === 404) {
+                setNotice('This message is no longer visible.')
+                if (!link.reply) returnTo(undefined)
+            } else setError(failure(e))
+        } finally {
+            if (revision === counter.current) setLoading(false)
+        }
+    }
+    useEffect(() => {
+        live.current = true
+        ordered(key, () =>
+            Promise.all([
+                request<string | null>('draft', { thread: id }),
+                request<string | null>('parts', { thread: id }),
+            ]),
+        )
+            .then(([v, raw]) => {
+                if (!live.current) return
+                input.current = v || ''
+                setDraft(input.current)
+                setParts(decode(raw))
+            })
+            .catch(() => setSavingFailed(true))
+            .finally(() => {
+                if (live.current) {
+                    setDraftReady(true)
+                    load(cursor.current.at(-1))
+                }
+            })
+        return () => {
+            live.current = false
+            counter.current++
+        }
+    }, [id])
+    const lastChange = useRef(change)
+    const reactionReads = useRef(new Map<string, number>())
+    const applyChange = React.useEffectEvent(() => {
+        if (change.history) {
+            if (!run && !match && !loading && !pending.current && !sending && !error)
+                load(cursor.current.at(-1), 'signal')
+            return
+        }
+        for (const message of change.reactions) {
+            if (!messages.some((row) => row.id === message)) continue
+            const reads = reactionReads.current
+            const seq = (reads.get(message) ?? 0) + 1
+            reads.set(message, seq)
+            request<Reaction[]>('reactions', { thread: id, message })
+                .then((reactions) => {
+                    if (live.current && reads.get(message) === seq)
+                        setMessages((rows) =>
+                            rows.map((row) => (row.id === message ? { ...row, reactions } : row)),
+                        )
+                })
+                .catch(() => {
+                    if (live.current)
+                        setNotice('Reactions may be out of date. Reload this chat to check.')
+                })
+                .finally(() => {
+                    if (reads.get(message) === seq) reads.delete(message)
+                })
+        }
+    })
+    useEffect(() => {
+        if (lastChange.current === change || !ready || paused) return
+        lastChange.current = change
+        applyChange()
+    }, [change, ready, paused])
+    const onReturn = React.useEffectEvent(() => {
+        if (refreshOnReturn('background', 'active', draftReady, pending.current))
+            load(cursor.current.at(-1))
+    })
+    useEffect(() => {
+        let background = AppState.currentState === 'background'
+        const observation = AppState.addEventListener('change', (next) => {
+            if (next === 'background') {
+                background = true
+                pause(true)
+            } else if (next === 'active' && background) {
+                background = false
+                pause(false)
+                onReturn()
+            }
+        })
+        return () => observation.remove()
+    }, [])
+    useEffect(() => {
+        if (paused) return
+        if (!run) {
+            setActivity(undefined)
+            return
+        }
+        let watching = true
+        const subscription = nextSubscription()
+        request<{ status: string; reason?: string }>(
+            'watch',
+            { thread: id, run, subscription },
+            (next) => {
+                if (watching && !('kind' in next)) setActivity(next)
+            },
+        )
+            .then((end) => {
+                if (!watching) return
+                setActivity(undefined)
+                setRun(undefined)
+                setNotice(
+                    end.status === 'failed'
+                        ? end.reason || 'The run failed.'
+                        : end.status === 'cancelled'
+                          ? 'Stopped.'
+                          : '',
+                )
+                load(cursor.current.at(-1))
+            })
+            .catch((e) => {
+                if (watching) setError(failure(e))
+            })
+        return () => {
+            watching = false
+            request('unwatch', { run, subscription }).catch(() => {})
+        }
+    }, [run, reconnect, paused])
+    function edit(text: string) {
+        input.current = text
+        setDraft(text)
+        if (submitting.current) return
+        ordered(key, () => request('saveDraft', { thread: id, text }))
+            .then(() => setSavingFailed(false))
+            .catch(() => setSavingFailed(true))
+    }
+    function saveParts(next: Parts) {
+        setParts(next)
+        ordered(key, () => request('saveParts', { thread: id, text: encode(next) })).catch(() =>
+            setSavingFailed(true),
+        )
+    }
+    const transfer = React.useEffectEvent((ticket?: number, problem?: string) => {
+        if (problem) {
+            fileProblem(problem)
+            return
+        }
+        if (!ready || !draftReady || fileBusy || sending || run) {
+            fileProblem('Wait until the chat is ready, then attach the file again.')
+            return
+        }
+        if (ticket !== undefined) attach(undefined, ticket)
+    })
+    useEffect(() => {
+        if (preview || actionId || options || expandedCall) return
+        return composerTransfers((ticket, problem) => transfer(ticket, problem))
+    }, [preview, actionId, options, expandedCall, id])
+    async function attach(remove?: Attachment, ticket?: number) {
+        if (fileBusy || sending || !draftReady) return
+        setFileBusy(true)
+        fileProblem('')
+        progress(undefined)
+        try {
+            if (remove) {
+                await request('detach', { thread: id, file: remove.id })
+                saveParts({ ...parts, files: parts.files.filter((f) => f.id !== remove.id) })
+            } else {
+                const file = await request<(Attachment & { problem?: string }) | null>(
+                    'attach',
+                    { thread: id, count: parts.files.length, ticket },
+                    (event) => {
+                        if ('kind' in event && event.kind === 'upload' && event.total && event.sent)
+                            progress(Math.floor((100 * event.sent) / event.total))
+                    },
+                )
+                if (file?.problem) fileProblem(file.problem)
+                else if (file) saveParts({ ...parts, files: [...parts.files, file] })
+            }
+        } catch (e) {
+            fileProblem(failure(e))
+        } finally {
+            setFileBusy(false)
+            progress(undefined)
+        }
+    }
+    async function send(busy?: 'queue' | 'steer') {
+        if (botPaused || pending.current || fileBusy || !canSend(draft, parts) || !ready || !draftReady)
+            return
+        pending.current = true
+        setSending(true)
+        setError('')
+        fileProblem('')
+        setNotice('')
+        submitting.current = true
+        input.current = ''
+        setDraft('')
+        try {
+            const result = await ordered(key, async () => {
+                let accepted = false
+                try {
+                    const result = await request<{ message: Message; run: string }>('send', {
+                        thread: id,
+                        text: draft,
+                        run,
+                        busy,
+                        files: parts.files.map((f) => f.id),
+                        quote: parts.quote?.id,
+                    })
+                    accepted = true
+                    return result
+                } finally {
+                    submitting.current = false
+                    if (!accepted) input.current = recover(draft, input.current)
+                    if (live.current) {
+                        setDraft(input.current)
+                        if (accepted) setParts(empty)
+                    }
+                    // Preserve the original draft on disk until the server acknowledges the turn.
+                    const writes = [request('saveDraft', { thread: id, text: input.current })]
+                    if (accepted) writes.push(request('saveParts', { thread: id, text: '' }))
+                    const saves = await Promise.allSettled(writes)
+                    if (live.current) setSavingFailed(saves.some((v) => v.status === 'rejected'))
+                }
+            })
+            if (!live.current) return
+            if (match || cursor.current.length > 1 || messages.length >= pageSize)
+                await load(undefined, 'latest')
+            else
+                setMessages((previous) => [
+                    ...previous.filter((item) => item.id !== result.message.id),
+                    result.message,
+                ])
+            setUndo(undefined)
+            setRun(result.run)
+            latest()
+        } catch (e) {
+            setError(failure(e) + ' Check history before resending.')
+        } finally {
+            pending.current = false
+            setSending(false)
+        }
+    }
+    function removed(result: Removed) {
+        if (!actionId) return
+        const offer = undoOffer(actionId, result, Date.now())
+        setUndo(offer)
+        setNotice(offer ? '' : 'Message removed.')
+        if (parts.quote && result.ids.includes(parts.quote.id)) saveParts({ ...parts, quote: undefined })
+        setMessages((rows) => rows.filter((row) => !result.ids.includes(row.id)))
+        setActionId(undefined)
+        if (match && result.ids.includes(match)) load(undefined, 'latest')
+        else load(cursor.current.at(-1))
+    }
+    async function restore() {
+        if (!undo || pending.current) return
+        pending.current = true
+        setSending(true)
+        setError('')
+        try {
+            await request('undoTurn', { thread: id, message: undo.message })
+            setUndo(undefined)
+            setNotice('')
+            await load(cursor.current.at(-1))
+        } catch (e) {
+            setError(failure(e))
+        } finally {
+            pending.current = false
+            setSending(false)
+        }
+    }
+    async function control(action: string, call?: string, approve?: boolean) {
+        if (sending) return
+        setSending(true)
+        setError('')
+        try {
+            await request(action, { thread: id, run, call, approve })
+        } catch (e) {
+            setError(failure(e))
+        } finally {
+            setSending(false)
+        }
+    }
+    const older = cursor.current.length > 1 || !!match
+    function shown(m: Message) {
+        return (
+            m.text || m.links?.length || m.quote || m.files.length || m.tools.length || m.role === 'user'
+        )
+    }
+    const visible = messages.filter(shown)
+    const content = (m: Message) => {
+        const previewQuote = quoteDraft(m)
+        const user = m.role === 'user'
+        const mine = user && m.owned
+        const bubble = mine && !document
+        const buttons = (
+            <View
+                style={[
+                    s.row,
+                    {
+                        justifyContent: bubble ? 'flex-end' : 'flex-start',
+                        gap: 0,
+                        marginVertical: bubble ? -5 : -3,
+                        flexWrap: 'wrap',
+                    },
+                ]}
+            >
+                <T kind="sub">
+                    {m.pending ? (m.steers ? 'Steering requested' : 'Queued') : m.timeLabel}
+                    {m.edited ? '  Edited' : ''}
+                    {(m.versions?.length ?? 0) > 1 ? '  ' + m.versions!.length + ' versions' : ''}
+                </T>
+                {previewQuote && (
+                    <Button
+                        title="Quote message"
+                        style={
+                            bubble ? undefined : { flexDirection: 'row', gap: 6, paddingHorizontal: 9 }
+                        }
+                        disabled={sending || fileBusy || !draftReady}
+                        press={() => saveParts({ ...parts, quote: previewQuote })}
+                    >
+                        <Icon name="Reply" size={18} color={c.sub} />
+                        {!bubble && <T kind="sub">Reply</T>}
+                    </Button>
+                )}
+                <Button
+                    title="Message actions"
+                    disabled={sending || fileBusy}
+                    press={() => setActionId(m.id)}
+                    icon="…"
+                />
+            </View>
+        )
+        return (
+            <View
+                style={{
+                    alignSelf: bubble ? 'flex-end' : 'stretch',
+                    maxWidth: bubble ? '85%' : '100%',
+                    gap: bubble ? 4 : 1,
+                    paddingVertical: 7,
+                }}
+            >
+                {match === m.id && cursor.current.length === 1 && (
+                    <T color={c.live} kind="name">
+                        {replyId ? 'Quoted message' : 'Selected message'}
+                    </T>
+                )}
+                {!bubble && (
+                    <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
+                        {!user && <Face bot={bot} size={36} />}
+                        <View style={s.fill}>
+                            <T kind="name">
+                                {mine ? 'You' : user ? 'Member' : m.role === 'assistant' ? name : m.role}
+                            </T>
+                        </View>
+                    </View>
+                )}
+                <View
+                    style={
+                        bubble
+                            ? {
+                                  backgroundColor: c.mine,
+                                  borderRadius: 21,
+                                  borderBottomRightRadius: 5,
+                                  paddingHorizontal: 16,
+                                  paddingTop: 12,
+                                  paddingBottom: 6,
+                                  gap: 3,
+                              }
+                            : { paddingLeft: width > 440 && !document ? 44 : 2, gap: 6 }
+                    }
+                >
+                    {m.quote && (
+                        <Button
+                            title={
+                                'Open quoted message from ' +
+                                (m.quote.author || 'the conversation') +
+                                ': ' +
+                                (m.quote.text || 'Attachment')
+                            }
+                            disabled={loading}
+                            press={() => load(undefined, 'quote', { target: m.quote!.id, reply: m.id })}
+                            style={{ alignItems: 'stretch', paddingHorizontal: 0, paddingVertical: 4 }}
+                        >
+                            <View style={[s.row, { gap: 7 }]}>
+                                <Icon name="Reply" size={18} color={c.sub} />
+                                <View style={s.fill}>
+                                    <T one kind="name">
+                                        {m.quote.author || 'Quoted message'}
+                                    </T>
+                                    <T kind="sub" one>
+                                        {m.quote.text || 'Attachment'}
+                                    </T>
+                                </View>
+                            </View>
+                        </Button>
+                    )}
+                    {!!m.text && <Reply copy={canCopy(m)} text={m.text} blocks={m.blocks} />}
+                    {m.files.map((f) => (
+                        <Button
+                            title={'Open ' + f.name}
+                            key={f.id}
+                            press={() => setPreview(f)}
+                            style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 1 }}
+                        >
+                            <Icon name="File" color={c.live} />
+                            <View style={{ flexShrink: 1 }}>
+                                <T color={c.live} one>
+                                    {f.name}
+                                </T>
+                            </View>
+                        </Button>
+                    ))}
+                    {m.tools.map((t, i) => (
+                        <T kind="mono" key={i} one>
+                            {t}
+                        </T>
+                    ))}
+                    {!!m.links?.length && <ReplyLinks links={m.links} />}
+                    {!!m.reactions?.length && (
+                        <T kind="sub">
+                            {m.reactions
+                                .map(
+                                    (v) =>
+                                        (reactions.find(([key]) => key === v.key)?.[2] || v.key) +
+                                        ' ' +
+                                        v.count,
+                                )
+                                .join('  ')}
+                        </T>
+                    )}
+                    {buttons}
+                </View>
+            </View>
+        )
+    }
+    const reconnecting = !!run && !!activity?.reconnecting
+    const onHardwareReturn = React.useEffectEvent((text: string) => {
+        if (
+            text === input.current &&
+            text === draft &&
+            enable &&
+            !paused &&
+            !expandedCall &&
+            !options &&
+            !actionId &&
+            !preview
+        )
+            send(run ? preferred : undefined)
+    })
+    useEffect(() => composerReturn((text) => onHardwareReturn(text)), [])
+    const other = alternative(preferred)
+    const enable =
+        !botPaused &&
+        !reconnecting &&
+        canSend(draft, parts) &&
+        !sending &&
+        !fileBusy &&
+        ready &&
+        draftReady
+    const approval = reconnecting
+        ? undefined
+        : activity?.tools.find((tool) => tool.state === 'awaiting_approval')
+    const working = activity?.tools.find((tool) => tool.state === 'running')
+    const pose = reconnecting
+        ? 'Waiting'
+        : approval
+          ? 'Waiting'
+          : working
+            ? 'Tool'
+            : activity?.text
+              ? 'Writing'
+              : run
+                ? 'Thinking'
+                : thread.attention?.failed
+                  ? 'Failed'
+                  : 'Rest'
+    const transcript = (
+        <>
+            {older ? (
+                (cursor.current.length > 1 || nextPage) && (
+                    <Button
+                        title="Newer messages"
+                        disabled={loading}
+                        press={() =>
+                            cursor.current.length > 1
+                                ? load(cursor.current.at(-2), 'newer')
+                                : load(undefined, 'next')
+                        }
+                    />
+                )
+            ) : run ? (
+                <View style={s.group}>
+                    <View style={s.row}>
+                        <Face bot={bot} size={44} pose={pose} working={!approval && !reconnecting} />
+                        <View style={s.fill} accessibilityLiveRegion="polite">
+                            <T kind="name">
+                                {reconnecting
+                                    ? 'Reconnecting…'
+                                    : approval
+                                      ? 'Approval needed'
+                                      : working?.title || 'Working…'}
+                            </T>
+                        </View>
+                    </View>
+                    {!!activity?.text && !visible.some((m) => m.id === activity.message) && (
+                        <View
+                            testID="live-reply"
+                            onLayout={(event) => {
+                                stream.current = { id: run, height: event.nativeEvent.layout.height }
+                                settleStream()
+                            }}
+                        >
+                            <T select>{activity.text}</T>
+                        </View>
+                    )}
+                    {approval && (
+                        <View style={[s.panel, { backgroundColor: c.panel }]}>
+                            <T kind="name">{approval.title}</T>
+                            <T kind="mono" one>
+                                {approval.toolName}
+                            </T>
+                            <T>{approval.effect}</T>
+                            {!!approval.arguments && (
+                                <T kind="mono" select>
+                                    {approval.arguments}
+                                </T>
+                            )}
+                            <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                <Button
+                                    title="Deny"
+                                    disabled={sending}
+                                    press={() => control('answer', approval.toolCallId, false)}
+                                />
+                                <Button
+                                    title="Approve once"
+                                    primary
+                                    disabled={sending}
+                                    press={() => control('answer', approval.toolCallId, true)}
+                                />
+                            </View>
+                        </View>
+                    )}
+                </View>
+            ) : undefined}
+            {!!notice && <T kind="sub">{notice}</T>}
+        </>
+    )
+    const { short, inline, maxHeight } = typingLayout(viewport.width, viewport.height, !!run, fontScale)
+    const selected = messages.find((v) => v.id === actionId)
+    useBackAction(!!preview || !!selected, () => {
+        if (preview) setPreview(undefined)
+        else if (selected) setActionId(undefined)
+    })
+    if (preview)
+        return <FilePreview file={preview} request={request} close={() => setPreview(undefined)} />
+    if (selected)
+        return (
+            <MessagePanel
+                message={selected}
+                {...{ removed, forked, messages, run, request }}
+                thread={id}
+                close={() => setActionId(undefined)}
+                replace={(item) => {
+                    setMessages((rows) => rows.map((v) => (v.id === item.id ? item : v)))
+                    setActionId(undefined)
+                }}
+                changed={(next) => {
+                    setActionId(undefined)
+                    setUndo(undefined)
+                    setNotice('')
+                    setActivity(undefined)
+                    setRun(next)
+                    follow.current = true
+                    load(undefined, 'latest')
+                }}
+            />
+        )
+    const narrow = (viewport.width || width) < 420
+    const header = (dial?: React.ReactNode) => (
+        <View
+            style={[
+                s.bar,
+                { borderColor: c.line },
+                narrow && { gap: 2, paddingHorizontal: 4 },
+                short && { minHeight: 48, paddingVertical: 0 },
+            ]}
+        >
+            {width < 800 && <Button title="Back to chats" icon="‹" press={back} />}
+            <Face
+                bot={bot}
+                working={!!run && !approval && !reconnecting}
+                pose={pose}
+                size={narrow ? 32 : 45}
+            />
+            <View style={s.fill}>
+                <T kind={narrow ? 'name' : 'chatName'} lines={narrow ? 2 : 1}>
+                    {name}
+                </T>
+                <T kind="sub" one>
+                    {thread.contextFromPosition != null
+                        ? 'Earlier context off'
+                        : thread.isShared
+                          ? 'Shared chat'
+                          : label(thread)}
+                </T>
+            </View>
+            {dial}
+            {bot && <Button title="All chats" icon="☰" press={details} />}
+            <Button
+                title="Reload conversation"
+                icon="↻"
+                press={() => {
+                    reloadBots()
+                    load(cursor.current.at(-1))
+                    setReconnect((r) => r + 1)
+                }}
+            />
+        </View>
+    )
+    return (
+        <View
+            style={s.fill}
+            onLayout={(event) => {
+                const { width, height } = event.nativeEvent.layout
+                setViewport((previous) =>
+                    previous.width === width && previous.height === height
+                        ? previous
+                        : { width, height },
+                )
+            }}
+        >
+            {options && (
+                <Options
+                    locked={!!run || messages.some((m) => m.pending) || !ready}
+                    {...{ thread, request, updated }}
+                    close={() => setOptions(false)}
+                    changed={setModel}
+                />
+            )}
+            <ConversationCall key={key} thread={id} {...{ request, bot, header }} expand={expandCall} />
+            <View
+                style={[
+                    s.fill,
+                    expandedCall && { display: 'none' },
+                    { width: '100%', maxWidth, alignSelf: 'center' },
+                ]}
+            >
+                {loading && <ActivityIndicator color={c.live} />}
+                {ready && (
+                    <FlatList
+                        {...scrolling}
+                        testID="chat-history"
+                        CellRendererComponent={Cell}
+                        initialNumToRender={pageSize}
+                        maxToRenderPerBatch={pageSize}
+                        accessibilityLabel="Conversation history"
+                        ref={list}
+                        data={visible}
+                        renderItem={({ item }) => content(item)}
+                        keyExtractor={(item) => item.id}
+                        onScrollToIndexFailed={({ index, averageItemLength }) => {
+                            list.current?.scrollToOffset({
+                                offset: averageItemLength * index,
+                                animated: false,
+                            })
+                        }}
+                        keyboardShouldPersistTaps="handled"
+                        keyboardDismissMode="interactive"
+                        style={s.fill}
+                        contentContainerStyle={{
+                            paddingHorizontal: width > 620 ? 26 : 16,
+                            paddingVertical: short ? 5 : 15,
+                            gap: 5,
+                        }}
+                        removeClippedSubviews={false}
+                        onScrollBeginDrag={() => {
+                            beginGesture()
+                            follow.current = false
+                        }}
+                        onMomentumScrollBegin={() => {
+                            dragging.current = true
+                        }}
+                        onMomentumScrollEnd={() => {
+                            dragging.current = false
+                        }}
+                        onScroll={(e) => {
+                            const { contentSize, layoutMeasurement, contentOffset } = e.nativeEvent
+                            if (!ready || !messages.length || !layoutMeasurement.height) return
+                            // A resize can clamp the old offset to the new bottom before React sees the
+                            // new window dimensions. It is not a new scroll choice by the reader.
+                            if (
+                                dragging.current &&
+                                dragWidth.current &&
+                                Math.abs(layoutMeasurement.width - dragWidth.current) > 1
+                            ) {
+                                dragging.current = false
+                                return
+                            }
+                            offset.current = Math.max(0, contentOffset.y)
+                            if (dragging.current) {
+                                if (run) pastStart.current = run
+                                const near =
+                                    !older &&
+                                    isNearEnd(
+                                        contentSize.height,
+                                        layoutMeasurement.height,
+                                        contentOffset.y,
+                                    )
+                                follow.current = near
+                                setAway(!near)
+                                if (near && thread.attention?.hasNew && !seen.current) {
+                                    seen.current = true
+                                    request('seen', { thread: id }).catch(() => {
+                                        seen.current = false
+                                    })
+                                }
+                                anchor.current = near
+                                    ? undefined
+                                    : anchorAt(positions.current, offset.current)
+                                if (!match)
+                                    remember(
+                                        places,
+                                        id,
+                                        near
+                                            ? undefined
+                                            : {
+                                                  first: messages[0].id,
+                                                  width,
+                                                  anchor: anchor.current,
+                                                  offset: offset.current,
+                                                  cursors: cursor.current.slice(),
+                                              },
+                                    )
+                            }
+                        }}
+                        scrollEventThrottle={32}
+                        onScrollEndDrag={(e) => {
+                            if (!e.nativeEvent.velocity?.y) dragging.current = false
+                        }}
+                        onContentSizeChange={(_, height) => {
+                            bodyHeight.current = height
+                            if (!older) settleStream()
+                        }}
+                        onLayout={(event) => {
+                            listWidth.current = event.nativeEvent.layout.width
+                            listHeight.current = event.nativeEvent.layout.height
+                            restoreLayout()
+                        }}
+                        ListHeaderComponent={
+                            earlier ? (
+                                <Button
+                                    title="Earlier messages"
+                                    disabled={loading}
+                                    press={() => load(messages[0]?.id, 'older')}
+                                />
+                            ) : undefined
+                        }
+                        ListEmptyComponent={
+                            ready && !run && !error ? (
+                                <View style={[s.center, s.inset]}>
+                                    <Face bot={bot} full size={106} />
+                                    <T kind="name">{botPaused ? name : 'Start a chat with ' + name}</T>
+                                </View>
+                            ) : undefined
+                        }
+                        ListFooterComponent={transcript}
+                    />
+                )}
+                {away && !older && (
+                    <Button
+                        title="Jump to latest"
+                        press={() => {
+                            pastStart.current = run
+                            latest()
+                            if (thread.attention?.hasNew && !seen.current)
+                                request('seen', { thread: id }).catch(() => {})
+                        }}
+                    />
+                )}
+                {replyId ? (
+                    <Button
+                        title="Back to reply"
+                        disabled={loading}
+                        press={() => load(undefined, 'quote', { target: replyId })}
+                    />
+                ) : (
+                    older && (
+                        <Button
+                            title="Return to latest"
+                            press={() => {
+                                follow.current = true
+                                load(undefined, 'latest')
+                            }}
+                        />
+                    )
+                )}
+                {!!error && (
+                    <Problem
+                        text={error}
+                        retry={() => {
+                            load(cursor.current.at(-1))
+                            setReconnect((v) => v + 1)
+                        }}
+                    />
+                )}
+                {botPaused && (
+                    <View
+                        style={{ paddingHorizontal: 16, paddingVertical: 6 }}
+                        accessibilityLiveRegion="polite"
+                    >
+                        <T kind="sub">
+                            Bot paused. You can keep drafting. Reload after an admin resumes it.
+                        </T>
+                    </View>
+                )}
+                {undo && (
+                    <View style={[s.row, { paddingHorizontal: 14, backgroundColor: c.panel }]}>
+                        <View style={s.fill}>
+                            <T>Message deleted</T>
+                        </View>
+                        <Button
+                            title="Undo deletion"
+                            disabled={sending || fileBusy || !!run}
+                            press={restore}
+                        >
+                            <T kind="name" color={c.live}>
+                                Undo
+                            </T>
+                        </Button>
+                    </View>
+                )}
+                {!!fileError && (
+                    <View style={[s.row, { paddingHorizontal: 14 }]}>
+                        <View style={s.fill} accessibilityRole="alert">
+                            <T kind="sub" color={c.error}>
+                                {fileError}
+                            </T>
+                        </View>
+                        <Button title="Dismiss file error" icon="×" press={() => fileProblem('')} />
+                    </View>
+                )}
+                {percent !== undefined && (
+                    <T kind="sub" center>
+                        {percent >= 100 ? 'Processing file…' : 'Uploading ' + percent + '%'}
+                    </T>
+                )}
+                {savingFailed && (
+                    <T kind="sub" color={c.error}>
+                        This draft couldn’t be saved on this device.
+                    </T>
+                )}
+                <View
+                    style={{
+                        borderRadius: 22,
+                        backgroundColor: c.card,
+                        borderWidth: 1,
+                        borderColor: c.edge,
+                        marginHorizontal: width >= 800 ? 28 : 10,
+                        marginBottom: short ? 12 : width >= 800 ? 16 : 9,
+                        padding: short ? 4 : 6,
+                        gap: 3,
+                    }}
+                >
+                    {parts.quote && (
+                        <View style={s.row}>
+                            <View style={{ flex: 1, paddingLeft: 12 }}>
+                                <T one kind="sub">
+                                    ↳ {parts.quote.text}
+                                </T>
+                            </View>
+                            <Button
+                                disabled={sending || fileBusy}
+                                title="Remove quote"
+                                icon="×"
+                                press={() => saveParts({ ...parts, quote: undefined })}
+                            />
+                        </View>
+                    )}
+                    {!!parts.files.length && (
+                        <FlatList
+                            style={{ maxHeight: short ? 48 : 104 }}
+                            data={parts.files}
+                            keyExtractor={(file) => file.id}
+                            renderItem={({ item: file }) => {
+                                const staged = previewOf(file)
+                                const label = (
+                                    <>
+                                        <Icon name="File" color={staged ? c.live : c.sub} />
+                                        <View style={s.fill}>
+                                            <T kind="sub" color={staged ? c.live : c.sub} one>
+                                                {file.name}
+                                            </T>
+                                        </View>
+                                    </>
+                                )
+                                return (
+                                    <View style={s.row}>
+                                        {staged ? (
+                                            <Button
+                                                title={'Preview ' + file.name}
+                                                press={() => setPreview(staged)}
+                                                disabled={sending || fileBusy}
+                                                style={[s.row, s.fill]}
+                                            >
+                                                {label}
+                                            </Button>
+                                        ) : (
+                                            <View style={[s.row, s.fill]}>{label}</View>
+                                        )}
+                                        <Button
+                                            title={'Remove ' + file.name}
+                                            icon="×"
+                                            disabled={sending || fileBusy}
+                                            press={() => attach(file)}
+                                        />
+                                    </View>
+                                )
+                            }}
+                        />
+                    )}
+                    <View
+                        style={
+                            inline ? { flexDirection: 'row', alignItems: 'center', gap: 3 } : { gap: 3 }
+                        }
+                    >
+                        <Input
+                            testID="chat-composer"
+                            onLayout={revealComposerCaret}
+                            label={'Message ' + name}
+                            multiline
+                            onKeyPress={(event) => {
+                                if (Platform.OS !== 'web') return
+                                const press = event.nativeEvent as {
+                                    key: string
+                                    metaKey?: boolean
+                                    ctrlKey?: boolean
+                                    isComposing?: boolean
+                                    repeat?: boolean
+                                }
+                                if (
+                                    press.key === 'Escape' &&
+                                    !press.isComposing &&
+                                    parts.quote &&
+                                    !sending &&
+                                    !fileBusy
+                                ) {
+                                    event.preventDefault()
+                                    saveParts({ ...parts, quote: undefined })
+                                    return
+                                }
+                                if (!sendGesture(press)) return
+                                event.preventDefault()
+                                if (!press.repeat && enable) send(run ? preferred : undefined)
+                            }}
+                            style={[
+                                { borderWidth: 0, maxHeight, minHeight: 46, paddingHorizontal: 11 },
+                                short && { paddingVertical: 5 },
+                                inline && { flex: 1 },
+                            ]}
+                            editable={ready && draftReady}
+                            value={draft}
+                            onChangeText={edit}
+                        />
+                        <View style={[s.row, { gap: 4 }]}>
+                            {run ? (
+                                <>
+                                    <Button
+                                        title="Stop"
+                                        disabled={sending || reconnecting}
+                                        press={() => control('stop')}
+                                    />
+                                    {!inline && <View style={s.fill} />}
+                                    {canSend(draft, parts) && (
+                                        <>
+                                            <Button
+                                                title={actionName[other]}
+                                                disabled={!enable}
+                                                press={() => send(other)}
+                                            />
+                                            <Button
+                                                title={actionName[preferred]}
+                                                primary
+                                                disabled={!enable}
+                                                press={() => send(preferred)}
+                                                hold={() => send(other)}
+                                            />
+                                        </>
+                                    )}
+                                </>
+                            ) : (
+                                <>
+                                    <Button
+                                        title="Attach file"
+                                        disabled={!ready || !draftReady || sending || fileBusy}
+                                        press={() => attach()}
+                                    >
+                                        {fileBusy ? (
+                                            <ActivityIndicator color={c.live} />
+                                        ) : (
+                                            <Icon name="Attach" color={c.ink} />
+                                        )}
+                                    </Button>
+                                    <Button
+                                        title="Chat settings"
+                                        press={() => setOptions(true)}
+                                        style={{
+                                            flexDirection: 'row',
+                                            gap: 7,
+                                            maxWidth: inline ? 48 : '56%',
+                                            flexShrink: inline ? 0 : 1,
+                                        }}
+                                    >
+                                        <Icon name="Controls" size={20} color={c.sub} />
+                                        {!inline && (
+                                            <View style={{ flexShrink: 1 }}>
+                                                <T one kind="sub">
+                                                    {model || bot?.model || 'Chat settings'}
+                                                </T>
+                                            </View>
+                                        )}
+                                    </Button>
+                                    {!inline && <View style={s.fill} />}
+                                    <Button
+                                        title="Send"
+                                        icon="↑"
+                                        primary
+                                        disabled={!enable}
+                                        press={() => send()}
+                                        style={{ borderRadius: 24 }}
+                                    />
+                                </>
+                            )}
+                        </View>
+                    </View>
+                </View>
+            </View>
+        </View>
+    )
+}

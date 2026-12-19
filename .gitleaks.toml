@@ -16,3 +16,10 @@ paths = [
   '''^tests/Drover\.Adapters\.Tests/Fixtures/docker/[^/]+\.json$''',
   '''^tests/Drover\.Adapters\.Tests/Support/DockerRig\.cs$''',
 ]
+
+[[allowlists]]
+description = "Public protocol test vectors, not credentials: the RFC 8291 Appendix A auth secret and the RFC 6455 sample WebSocket key"
+condition = "AND"
+targetRules = ['''generic-api-key''']
+paths = ['''^backend/tests/test_push\.py$''', '''^backend/tests/test_sandbox_network_guard\.py$''']
+regexes = ['''^BTBZMqHH6r4Tts7J_aSIgg$''', '''^dGhlIHNhbXBsZSBub25jZQ==$''']

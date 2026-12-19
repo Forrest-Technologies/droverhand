@@ -1,0 +1,279 @@
+"""Shared helpers for the unsigned Apple TestFlight candidate."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import plistlib
+import re
+import subprocess
+from pathlib import Path
+
+
+APPLE_ROOT = Path(__file__).resolve().parents[1]
+CLIENT_ROOT = APPLE_ROOT.parent
+REPO_ROOT = CLIENT_ROOT.parent
+NOTICES = APPLE_ROOT / "notices"
+sys.path.insert(0, str(CLIENT_ROOT / "audit"))
+import npm_notices
+
+NOTICE_ASSET = "THIRD-PARTY-NOTICES.txt"
+DEV_IDENTITY = "ai.droverhand.client.dev"
+RELEASE_IDENTITY = "ai.droverhand.client"
+DISPLAY_NAME = "DroverHand"
+EXECUTABLE = "DroverHand"
+VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+){1,3}$")
+BUILD_RE = re.compile(r"^[1-9][0-9]*$")
+FORBIDDEN = (
+    "libcoreclr.dylib",
+    "libxamarin-dotnet-coreclr.dylib",
+    "Microsoft.iOS.dll",
+    "embedded.mobileprovision",
+)
+REQUIRED_FRAMEWORKS = (
+    "React.framework",
+    "ReactNativeDependencies.framework",
+    "hermesvm.framework",
+)
+REQUIRED_USAGE = {
+    "NSMicrophoneUsageDescription": "Use the microphone to talk to a bot on a call.",
+    "NSLocalNetworkUsageDescription": "Connect to the DroverHand server you choose on your network.",
+}
+VENDORED_TEXTS = (
+    "texts/mit-react-native.txt",
+    "texts/mit-hermes.txt",
+    "texts/mit-yoga.txt",
+    "texts/folly-LICENSE.txt",
+    "texts/glog-COPYING.txt",
+    "texts/double-conversion-LICENSE.txt",
+    "texts/mit-fmt.txt",
+    "texts/boost-BSL-1.0.txt",
+    "texts/llvh-LICENSE.txt",
+    "texts/llvh-unicode.txt",
+    "texts/llvh-regex.txt",
+    "texts/llvh-md5.txt",
+    "texts/dragonbox-NOTICE.txt",
+    "texts/dragonbox-LLVM.txt",
+    "texts/dtoa-NOTICE.txt",
+    "texts/gfmt-NOTICE.txt",
+    "texts/zip-UNLICENSE.txt",
+    "texts/fastfloat-LICENSE-MIT.txt",
+    "texts/fastfloat-LICENSE-APACHE.txt",
+    "texts/fastfloat-LICENSE-BOOST.txt",
+    "texts/apache-2.0.txt",
+)
+
+
+def fail(message: str) -> None:
+    raise SystemExit(message)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes())
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_text())
+
+
+def require_version(version: str, build: str) -> None:
+    if not VERSION_RE.fullmatch(version):
+        fail(f"Marketing version must be dotted digits, found {version!r}")
+    if not BUILD_RE.fullmatch(build):
+        fail(f"Build number must be a positive integer, found {build!r}")
+
+
+def apple_sdk() -> Path:
+    value = os.environ.get("DROVER_APPLE_SDK")
+    if not value:
+        fail("Set DROVER_APPLE_SDK to the pinned React Native and Hermes Apple frameworks.")
+    sdk = Path(value)
+    if not sdk.is_dir():
+        fail(f"Pinned Apple SDK is missing: {sdk}")
+    return sdk
+
+
+def verify_vendored_texts() -> dict[str, Path]:
+    expected = {}
+    for line in (NOTICES / "texts.sha256").read_text().splitlines():
+        digest, name = line.split()
+        expected[name] = digest
+    loaded = {}
+    for relative in VENDORED_TEXTS:
+        path = NOTICES / relative
+        name = path.name
+        if not path.is_file():
+            fail(f"Missing vendored notice text: {relative}")
+        digest = sha256_file(path)
+        if expected.get(name) != digest:
+            fail(f"Vendored notice text changed: {name}")
+        loaded[relative] = path
+    if set(expected) != {Path(relative).name for relative in VENDORED_TEXTS}:
+        fail("texts.sha256 does not match the Apple notice inventory.")
+    return loaded
+
+
+def pending_reviews() -> dict:
+    pending = read_json(NOTICES / "pending-reviews.json")
+    if pending.get("grantsApproval") is not False:
+        fail("pending-reviews.json must not grant approval.")
+    if pending.get("applicationId") != RELEASE_IDENTITY:
+        fail("pending-reviews.json must name the production Apple identity.")
+    if "items" not in pending:
+        fail("pending-reviews.json must list remaining Apple license gates.")
+    return pending
+
+
+def license_file(package_dir: Path) -> Path | None:
+    for name in ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING"):
+        path = package_dir / name
+        if path.is_file():
+            return path
+    return None
+
+
+def load_js_packages(packages_path: Path) -> list[dict[str, str]]:
+    recorded = read_json(packages_path).get("packages") or []
+    if not recorded:
+        fail("The Apple JavaScript package list is empty.")
+    lock = read_json(CLIENT_ROOT / "package-lock.json")["packages"]
+    allowed = set(read_json(REPO_ROOT / "licenses" / "allowed.json"))
+    loaded = []
+    for key in recorded:
+        meta = lock.get(key) or {}
+        license_name = meta.get("license")
+        if license_name not in allowed:
+            fail(f"JavaScript package {key} is not on licenses/allowed.json.")
+        package_dir = CLIENT_ROOT / key
+        path = license_file(package_dir)
+        license_text = None
+        if path is not None:
+            license_text = path.read_text().replace("\r\n", "\n")
+        elif license_name == "MIT" and (
+            "/@react-native/" in f"/{key}" or key.endswith("/metro-runtime") or "/metro-runtime" in key
+        ):
+            license_text = (NOTICES / "texts" / "mit-react-native.txt").read_text().replace("\r\n", "\n")
+        if license_text is None:
+            fail(f"JavaScript package {key} has no LICENSE file in {package_dir}.")
+        loaded.append(
+            {
+                "key": key,
+                "name": meta.get("name") or Path(key).name,
+                "version": meta.get("version") or "",
+                "license": license_name,
+                "licenseText": license_text,
+            }
+        )
+    loaded.sort(key=lambda item: item["key"])
+    return loaded
+
+
+def section(title: str, body: str) -> str:
+    bar = "=" * 64
+    return f"{bar}\n{title}\n{bar}\n\n{body.rstrip()}\n"
+
+
+def render_notices(*, version: str, build: str, js_packages: list[dict[str, str]], sdk: Path) -> str:
+    texts = verify_vendored_texts()
+    pending = pending_reviews()
+    hermes_license = sdk / "hermes" / "LICENSE"
+    if not hermes_license.is_file():
+        fail(f"Pinned Hermes license is missing: {hermes_license}")
+    hermes_text = hermes_license.read_text().replace("\r\n", "\n")
+    if sha256_bytes(hermes_text.encode()) != sha256_file(texts["texts/mit-hermes.txt"]):
+        fail("Pinned Hermes LICENSE does not match the vendored MIT text.")
+
+    parts = [
+        "DroverHand Apple React host — third-party notices",
+        f"Application: {RELEASE_IDENTITY}",
+        f"Version: {version} ({build})",
+        "These notices ship with the unsigned staging app.",
+        "This file grants no license approval and no permission to distribute.",
+        "Pending maintainer reviews remain listed at the end.",
+        "",
+        section(
+            "1. Native frameworks",
+            "\n".join(
+                [
+                    "React Native 0.88.2 React.xcframework ios-arm64",
+                    "React Native 0.88.2 ReactNativeDependencies.xcframework ios-arm64",
+                    "Hermes 260318099.0.5 local/hermesvm.xcframework ios-arm64, built without Boost.Context",
+                    "Archive SHA-256 values are in client/apple/frameworks.sha256.",
+                ]
+            ),
+        ),
+        section("2. Hermes 260318099.0.5", hermes_text),
+    ]
+
+    vendored_order = [
+        ("React Native 0.88.2", "texts/mit-react-native.txt"),
+        ("Yoga in React Native 0.88.2", "texts/mit-yoga.txt"),
+        ("Folly", "texts/folly-LICENSE.txt"),
+        ("glog", "texts/glog-COPYING.txt"),
+        ("double-conversion", "texts/double-conversion-LICENSE.txt"),
+        ("fmt", "texts/mit-fmt.txt"),
+        ("Boost Software License 1.0", "texts/boost-BSL-1.0.txt"),
+        ("LLVH / LLVM Support", "texts/llvh-LICENSE.txt"),
+        ("LLVH ConvertUTF", "texts/llvh-unicode.txt"),
+        ("LLVH regular expressions", "texts/llvh-regex.txt"),
+        ("LLVH MD5 attribution", "texts/llvh-md5.txt"),
+        ("Dragonbox", "texts/dragonbox-NOTICE.txt"),
+        ("Dragonbox Apache option", "texts/dragonbox-LLVM.txt"),
+        ("Lucent dtoa.c", "texts/dtoa-NOTICE.txt"),
+        ("Lucent g_fmt.c", "texts/gfmt-NOTICE.txt"),
+        ("ZIP / miniz Unlicense", "texts/zip-UNLICENSE.txt"),
+        ("fast_float MIT option", "texts/fastfloat-LICENSE-MIT.txt"),
+        ("fast_float Apache option", "texts/fastfloat-LICENSE-APACHE.txt"),
+        ("fast_float Boost option", "texts/fastfloat-LICENSE-BOOST.txt"),
+        ("Apache License 2.0", "texts/apache-2.0.txt"),
+    ]
+    vendored_blocks = []
+    for title, key in vendored_order:
+        vendored_blocks.append(
+            f"----- {title} -----\n{texts[key].read_text().replace(chr(13)+chr(10), chr(10)).rstrip()}\n"
+        )
+    parts.append(
+        section(
+            "3. Notices for components whose Apple frameworks omit LICENSE files",
+            "The pinned React Native and Hermes xcframeworks ship no LICENSE files beside the binaries. "
+            "The texts below are the tagged upstream notices already recorded for these versions.\n\n"
+            + "\n".join(vendored_blocks),
+        )
+    )
+
+    js_blocks = []
+    for package in js_packages:
+        js_blocks.append(
+            f"----- {package['name']} {package['version']} ({package['license']}) -----\n"
+            f"{package['licenseText'].rstrip()}\n"
+        )
+    parts.append(section("4. JavaScript packages in the Apple host bundle", "\n".join(js_blocks)))
+
+    pending_lines = [f"- {item['id']}: {item['reason']}" for item in pending["items"]]
+    parts.append(
+        section(
+            "5. Pending maintainer reviews",
+            "Distribution stays closed while any of these remain.\n\n" + "\n".join(pending_lines),
+        )
+    )
+    parts.append(npm_notices.render())
+    return "\n".join(parts).rstrip() + "\n"
+
+
+def codesign_text(app: Path) -> str:
+    result = subprocess.run(
+        ["codesign", "-dv", "--verbose=2", str(app)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return f"{result.stdout}{result.stderr}"
+
+
+def load_plist(path: Path) -> dict:
+    return plistlib.loads(path.read_bytes())

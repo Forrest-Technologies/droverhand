@@ -1,0 +1,23 @@
+def boltsJar = gradle.startParameter.projectProperties.get("boltsJar")
+if (boltsJar == null || boltsJar.isBlank()) {
+    throw new GradleException("Pass -PboltsJar=/absolute/path/to/scratch.jar")
+}
+
+allprojects {
+    afterEvaluate {
+        if (name == "app") {
+            configurations.configureEach {
+                exclude group: "com.parse.bolts", module: "bolts-tasks"
+            }
+            dependencies.add("implementation", files(boltsJar))
+            tasks.register("printReleaseRuntimeArtifacts") {
+                doLast {
+                    def config = configurations.getByName("releaseRuntimeClasspath")
+                    config.incoming.artifactView { }.artifacts.each { artifact ->
+                        println "ARTIFACT ${artifact.id.componentIdentifier.displayName} ${artifact.file.name} ${artifact.file.absolutePath}"
+                    }
+                }
+            }
+        }
+    }
+}

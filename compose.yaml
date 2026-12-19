@@ -1,12 +1,74 @@
 # docker compose up --build
 # Builds Drover from source and starts it at http://localhost:8080. No file to edit, no secret to type.
+#
+# Upgrading an older install: pull, then run the same command. The volumes keep their names, so the data stays.
+# Before the new server starts, upgrade-backup backs the older data up (database and key ring) and proves the backup
+# restores, then upgrade converts the stored secrets and the Web Push key. Nothing is converted without that backup,
+# and a failure changes nothing. Sign-ins start again and paired devices pair again. docs/python-backend/upgrade.md
+# says what happens, where the backup is, and how to restore from it.
 name: drover
 
 x-postgres-image: &postgres-image pgvector/pgvector:0.8.2-pg17-bookworm@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966
 
+# What the API and the worker both read. Each lists only what it needs beyond this.
+x-server-environment: &server-environment
+  Database__Host: db
+  Database__AppPasswordFile: /run/secrets/app_password
+  DROVER_TICKET_KEYS_FILE: /var/lib/drover/keys/tickets
+  DROVER_VAULT_KEYS_FILE: /var/lib/drover/keys/vault
+  DROVER_EGRESS_KEYS_FILE: /var/lib/drover/keys/egress
+  # Files people attach to messages. Back this volume up with the database and the keys volume.
+  Files__Root: /var/lib/drover/files
+  # The address people open Drover at. Tool server sign-ins and notifications need it. Empty is fine on this machine.
+  DROVER_PUBLIC_URL: ${DROVER_PUBLIC_URL:-}
+  # The API and the worker talk over these sockets on the drover-run volume, which only they mount.
+  DROVER_CELLULAR_SOCKET: /run/drover/cellular.sock
+  DROVER_PICTURE_SOCKET: /run/drover/pictures.sock
+  # Sandboxes on this machine's Docker engine, through the docker-gate and docker-proxy services below.
+  DROVER_ENGINE_GATE_URL: http://docker-gate:2375
+  # Sandboxes reach the internet only through the egress proxy in the API, on this port of their own network.
+  DROVER_EGRESS_PORT: "8081"
+  # The API's container, which the sandbox networks are joined to so sandboxes reach its egress proxy.
+  DROVER_SERVER_CONTAINER: drover-api
+  # Docker sandboxes with a screen use the image sandbox-desktop-image builds. Set DROVER_SANDBOX_DESKTOP_IMAGE= (empty)
+  # in .env to offer no desktops, and remove that service.
+  DROVER_SANDBOX_DESKTOP_IMAGE: ${DROVER_SANDBOX_DESKTOP_IMAGE-drover-sandbox-desktop:local}
+  # Sandboxes at E2B (optional): put E2B_API_KEY=... in .env beside this file. With a key, Drover uses E2B instead
+  # of Docker.
+  Drover__Sandbox__E2B__ApiKey: ${E2B_API_KEY:-}
+  # External memory (optional). Configure in .env or leave the provider empty.
+  Drover__Memory__Provider: ${DROVER_MEMORY_PROVIDER:-}
+  Drover__Memory__Honcho__BaseUrl: ${DROVER_HONCHO_BASE_URL:-}
+  Drover__Memory__Honcho__ApiKey: ${DROVER_HONCHO_API_KEY:-}
+  # Git for bots (optional): your GitHub App, set up as docs/self-hosting.md#git-hosts describes. Put
+  # DROVER_GITHUB_CLIENT_ID, DROVER_GITHUB_APP_SLUG and DROVER_GITHUB_PRIVATE_KEY (the PEM, one line with \n) in .env.
+  # The worker issues the app's credentials to sandbox git commands, so both processes need all three.
+  DROVER__GIT__GITHUB__CLIENTID: ${DROVER_GITHUB_CLIENT_ID:-}
+  DROVER__GIT__GITHUB__APPSLUG: ${DROVER_GITHUB_APP_SLUG:-}
+  DROVER__GIT__GITHUB__PRIVATEKEY: ${DROVER_GITHUB_PRIVATE_KEY:-}
+
+x-server: &server
+  user: "1654:1654"
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp
+  # Not on each other: the engine gate learns its callers' addresses on its first request, so both start together.
+  depends_on:
+    database-init:
+      condition: service_completed_successfully
+    sandbox-image:
+      condition: service_completed_successfully
+    sandbox-desktop-image:
+      condition: service_completed_successfully
+    docker-gate:
+      condition: service_started
+
 services:
-  # Runs once. Creates each database password on the drover-secrets volume if it is not there yet, then exits.
-  # Later starts find the files and change nothing, so `down` then `up` keeps the same secrets.
+  # Runs once. Creates each database password, the server's keys and the runner secret if they are not there yet,
+  # then exits. Later starts find the files and change nothing, so `down` then `up` keeps the same secrets.
   init:
     image: *postgres-image
     user: "0:0"
@@ -21,32 +83,41 @@ services:
       - |
         set -eu
         umask 077
+        # $$1 is the path, $$2 the owner, $$3 the mode; $$4 is "key" for a 256-bit key, else a 48-letter password.
         create() {
-          if [ ! -s "/secrets/$$1" ]; then
-            tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 48 > "/secrets/.$$1.new"
-            mv "/secrets/.$$1.new" "/secrets/$$1"
+          if [ ! -s "$$1" ]; then
+            if [ "$${4:-}" = key ]; then
+              head -c 32 /dev/urandom | base64 | tr '+/' '-_' > "$$1.new"
+            else
+              tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 48 > "$$1.new"
+            fi
+            mv "$$1.new" "$$1"
           fi
-          chown "$$2" "/secrets/$$1"
-          chmod "$$3" "/secrets/$$1"
+          chown "$$2" "$$1"
+          chmod "$$3" "$$1"
         }
         # Only db and the root initialization command receive these credentials.
-        create postgres_password 999:999 0400
-        create owner_password 0:0 0400
-        create app_password 1654:1654 0400
+        create /secrets/postgres_password 999:999 0400
+        create /secrets/owner_password 0:0 0400
+        create /secrets/app_password 1654:1654 0400
         cp /secrets/app_password /app-secrets/app_password
         chown 1654:1654 /app-secrets/app_password
         chmod 0400 /app-secrets/app_password
-        # The secret the server and the Claude runner share. It is on a volume of its own, so the runner never
-        # mounts the database password.
-        if [ ! -s /runner-secret/secret ]; then
-          tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 48 > /runner-secret/.secret.new
-          mv /runner-secret/.secret.new /runner-secret/secret
-        fi
-        chown 1654:1654 /runner-secret/secret
-        chmod 0400 /runner-secret/secret
+        # The server's own keys: sign-in tickets, the secret vault and sandbox egress tokens. One key a line; a new
+        # first line rotates. The push key is written beside them at the first start with an https public address.
+        chown 1654:1654 /keys /run-drover
+        chmod 0700 /keys /run-drover
+        create /keys/tickets 1654:1654 0400 key
+        create /keys/vault 1654:1654 0400 key
+        create /keys/egress 1654:1654 0400 key
+        # The secret the API and the Claude runner share, on a volume of its own, so the runner never mounts the
+        # database password or the server's keys.
+        create /runner-secret/secret 1654:1654 0400
     volumes:
       - drover-secrets:/secrets
       - drover-app-secrets:/app-secrets
+      - drover-keys:/keys
+      - drover-run:/run-drover
       - drover-runner-secret:/runner-secret
 
   db:
@@ -60,6 +131,11 @@ services:
     tmpfs:
       - /var/run/postgresql
       - /tmp
+    # Every process holds its own pool, and up to 24 more sessions for sandbox command locks. The API takes 10 + 24,
+    # each worker 2 x Runs__Workers + 8 + 24 (48 at the default of 8), and PostgreSQL keeps 3 for itself: 85 for one
+    # API and one worker. 200 leaves room for a second worker or a larger Runs__Workers. Raise it when you add either;
+    # docs/python-backend/self-hosting.md#database-connections has the sum.
+    command: ["postgres", "-c", "max_connections=${DROVER_POSTGRES_MAX_CONNECTIONS:-200}"]
     environment:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     volumes:
@@ -76,10 +152,71 @@ services:
       retries: 12
       start_period: 10s
 
-  database-init:
-    build: &drover-build
+  # Runs at every start and does nothing unless the database holds unconverted older data. Then it stops the
+  # older server's database role, writes a full backup to the drover-upgrade-backup volume, restores it into a scratch
+  # database to prove it, and marks the database backed-up. If any step fails, nothing else starts.
+  upgrade-backup:
+    image: *postgres-image
+    user: "0:0"
+    restart: "no"
+    read_only: true
+    # Root only to read the older key ring, which another user owns, and to keep the backup owner-only.
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
+    entrypoint: ["sh", "/upgrade/backup.sh"]
+    environment:
+      Database__Host: db
+      Database__PasswordFile: /run/secrets/postgres_password
+    volumes:
+      - drover-secrets:/run/secrets:ro
+      - drover-keys:/dotnet-keys:ro
+      - drover-upgrade-backup:/backup
+      - ./backend/drover/upgrade:/upgrade:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Runs at every start and does nothing unless upgrade-backup has just backed up older data. Then, in one
+  # transaction, it re-seals every stored secret for this server and converts the Web Push key, keeping the older
+  # file beside it. A failure changes nothing and stops the start; the next `up` tries again.
+  upgrade:
+    build:
       context: .
-    image: drover:local
+      target: worker
+    image: drover-worker:local
+    user: "0:0"
+    restart: "no"
+    read_only: true
+    # Root only to read the database password; it then runs as the owner of the keys volume.
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
+    entrypoint: ["python", "-m", "drover.upgrade"]
+    environment:
+      Database__Host: db
+      Database__PasswordFile: /run/secrets/postgres_password
+      DROVER_VAULT_KEYS_FILE: /var/lib/drover/keys/vault
+      DROVER_UPGRADE_BACKUP: /backup
+    volumes:
+      - drover-secrets:/run/secrets:ro
+      - drover-keys:/var/lib/drover/keys
+      - drover-upgrade-backup:/backup:ro
+    depends_on:
+      upgrade-backup:
+        condition: service_completed_successfully
+
+  # Runs once: creates the roles and applies the migrations, then exits. The serving processes never hold the
+  # superuser or owner password.
+  database-init:
+    build:
+      context: .
+      target: worker
+    image: drover-worker:local
     user: "0:0"
     restart: "no"
     read_only: true
@@ -98,115 +235,96 @@ services:
     volumes:
       - drover-secrets:/run/secrets:ro
     depends_on:
-      db:
-        condition: service_healthy
+      upgrade:
+        condition: service_completed_successfully
 
+  # Serves the API, live calls and the sandbox egress proxy. Named drover, as the previous server was, so
+  # compose.proxy.yaml puts HTTPS in front of it unchanged.
   drover:
-    build: *drover-build
-    image: drover:local
-    # The image's own non-root user. It owns the key ring and files volumes and the copy of the app password.
-    user: "1654:1654"
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs:
-      - /tmp
-    # Only this machine can reach it. To reach it from another device, put the HTTPS proxy in front (compose.proxy.yaml).
+    <<: *server
+    build:
+      context: .
+      target: api
+    image: drover-api:local
+    # Named, so the sandbox networks can be joined to it (DROVER_SERVER_CONTAINER). Only one API runs.
+    container_name: drover-api
+    # Only this machine can reach it. To reach it from another device, put the HTTPS proxy in front:
+    # docker compose -f compose.yaml -f compose.proxy.yaml up --build
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      Database__Host: db
-      Database__AppPasswordFile: /run/secrets/app_password
-      DataProtection__KeyPath: /var/lib/drover/keys
-      # Files people attach to messages. Back this volume up with the database.
-      Files__Path: /var/lib/drover/files
-      # The address people open Drover at. Tool server sign-ins need it. Empty is fine on this machine alone.
-      DROVER_PUBLIC_URL: ${DROVER_PUBLIC_URL:-}
-      # Sandboxes on this machine's Docker engine, through the docker-gate and docker-proxy services below. Nothing to set.
-      Drover__Sandbox__Docker__Endpoint: tcp://docker-gate:2375
-      # Docker sandboxes with a screen use the image the sandbox-desktop-image service builds. Nothing to set. Set
-      # Drover__Sandbox__Docker__DesktopImage to an empty value to offer no desktops (and remove that service).
-      # Sandboxes at E2B (optional): put E2B_API_KEY=... in .env beside this file. Held in memory only.
-      # With a key, Drover uses E2B instead of Docker.
-      Drover__Sandbox__E2B__ApiKey: ${E2B_API_KEY:-}
-      # External memory (optional). Configure in .env or leave the provider empty.
-      Drover__Memory__Provider: ${DROVER_MEMORY_PROVIDER:-}
-      Drover__Memory__Honcho__BaseUrl: ${DROVER_HONCHO_BASE_URL:-}
-      Drover__Memory__Honcho__ApiKey: ${DROVER_HONCHO_API_KEY:-}
-      # Web search (optional): the address of a SearXNG instance with JSON output on (search.formats lists json).
-      # Drover__WebSearch__SearXng__BaseUrl: http://searxng:8080/
-      # Git for bots (optional): your GitHub App, set up as docs/self-hosting.md#git-hosts describes. Put
-      # DROVER_GITHUB_CLIENT_ID, DROVER_GITHUB_APP_SLUG and DROVER_GITHUB_PRIVATE_KEY (the PEM, one line with \n) in .env.
-      Drover__Git__GitHub__ClientId: ${DROVER_GITHUB_CLIENT_ID:-}
-      Drover__Git__GitHub__AppSlug: ${DROVER_GITHUB_APP_SLUG:-}
-      Drover__Git__GitHub__PrivateKey: ${DROVER_GITHUB_PRIVATE_KEY:-}
-      # The Claude plan works with nothing to set: the server reaches the claude-runner service below. To turn it off,
+      <<: *server-environment
+      # The Claude plan works with nothing to set: the API reaches the claude-runner service below. To turn it off,
       # set DROVER_CLAUDE_RUNNER_URL= (empty) in .env. docs/self-hosting.md#claude-plan explains it.
-      Drover__Models__ClaudeRunner__Address: ${DROVER_CLAUDE_RUNNER_URL-http://claude-runner:8080}
+      DROVER_CLAUDE_RUNNER_URL: ${DROVER_CLAUDE_RUNNER_URL-http://claude-runner:8080}
       Drover__Models__ClaudeRunner__SecretFile: /run/claude-runner/secret
     volumes:
       - drover-app-secrets:/run/secrets:ro
       - drover-runner-secret:/run/claude-runner:ro
       - drover-keys:/var/lib/drover/keys
       - drover-files:/var/lib/drover/files
+      - drover-run:/run/drover
     networks:
       - default
       - claude-runner
-    depends_on:
-      database-init:
-        condition: service_completed_successfully
-      # So `up --wait` finishes, and so the first sandbox finds its image. The proxy is not waited for: Drover
-      # starts without Docker and its status page says when the engine does not answer.
-      sandbox-image:
-        condition: service_completed_successfully
-      sandbox-desktop-image:
-        condition: service_completed_successfully
     healthcheck:
-      # The runtime image has no curl. This asks /health/ready over a plain socket with bash.
+      # The image has no curl. Python asks /health/ready; anything but 200 raises and fails the check.
       test:
         - CMD
-        - bash
+        - python
         - -c
-        - >-
-          exec 3<>/dev/tcp/127.0.0.1/8080 &&
-          printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3 &&
-          read -r status <&3 &&
-          [[ $$status == *' 200 '* ]]
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=4)"
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 20s
 
-  # Runs the official Claude Code command line tool for the Claude plan (docs/adr/0040). It installs the tool with the
-  # provider's own installer at the first Claude sign-in, not when it starts, so a server where nobody signs in with a
-  # Claude plan never fetches it. It is on its own networks: one the server reaches it on, which has no way out, and
-  # one with a way out to the internet. It cannot reach the database, and nothing is published to the host.
+  # Runs the bots: claims runs, calls models and tools, and keeps schedules, renewals and clean-up going. Add
+  # workers with `--scale worker=2`, and raise max_connections on db first.
+  worker:
+    <<: *server
+    build:
+      context: .
+      target: worker
+    image: drover-worker:local
+    environment:
+      <<: *server-environment
+      Runs__Workers: ${DROVER_RUN_WORKERS:-8}
+      # Claude plan turns run here (signins/service.py load_signed_in_provider), so the worker reaches the runner too.
+      DROVER_CLAUDE_RUNNER_URL: ${DROVER_CLAUDE_RUNNER_URL-http://claude-runner:8080}
+      Drover__Models__ClaudeRunner__SecretFile: /run/claude-runner/secret
+    volumes:
+      - drover-app-secrets:/run/secrets:ro
+      - drover-runner-secret:/run/claude-runner:ro
+      - drover-keys:/var/lib/drover/keys
+      - drover-files:/var/lib/drover/files
+      - drover-run:/run/drover
+    networks:
+      - default
+      - claude-runner
+
+  # Runs the official Claude Code command line tool for the Claude plan (docs/adr/0040): on its own networks, with
+  # no way to the database, and nothing published to the host.
   claude-runner:
     build:
       context: .
-      dockerfile: src/Drover.ClaudeRunner/Dockerfile
-    image: drover-claude-runner:local
+      dockerfile: backend/claude-runner.Dockerfile
+    image: drover-runner:local
     user: "1654:1654"
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # Each turn is one run of the tool. These bound what all of them together may take from the machine: 8 turns and
-    # 4 waiting sign-ins by default, about 2.7 GB and 250 threads at most. docs/self-hosting.md#claude-plan has the rule.
     mem_limit: ${DROVER_CLAUDE_RUNNER_MEMORY:-3g}
     pids_limit: 512
     tmpfs:
       - /tmp
     environment:
-      ClaudeRunner__SecretFile: /run/claude-runner/secret
-      # Which release of the tool the first sign-in installs: stable, latest, or a version number.
+      CLAUDE_RUNNER_SECRET_FILE: /run/claude-runner/secret
       CLAUDE_CODE_VERSION: ${DROVER_CLAUDE_CODE_VERSION:-2.1.332}
     volumes:
       - drover-runner-secret:/run/claude-runner:ro
-      # The tool, as the provider's installer left it.
       - drover-claude-cli:/opt/claude
-      # One private folder for each sign-in. Back it up only if you want sign-ins to survive a lost volume.
       - drover-claude-profiles:/var/lib/claude-runner/profiles
     networks:
       - claude-runner
@@ -215,15 +333,13 @@ services:
       init:
         condition: service_completed_successfully
     healthcheck:
-      # Healthy once the runner answers. The tool itself is installed later, at the first Claude sign-in.
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 20s
 
-  # Runs once. Builds the image every Docker sandbox starts from (sandbox-images/base) and exits. The adapter never
-  # pulls an image, so this is what makes a first sandbox work with no step from you.
+  # Runs once each. The images every Docker sandbox starts from; the adapter never pulls one.
   sandbox-image:
     build:
       context: sandbox-images/base
@@ -235,9 +351,6 @@ services:
     network_mode: none
     entrypoint: ["true"]
 
-  # Runs once. Builds the image a sandbox with a screen starts from (sandbox-images/desktop) and exits, so Desktop
-  # works with no step from you. It adds several minutes and some gigabytes to the first build. To offer no desktops
-  # and skip it, set Drover__Sandbox__Docker__DesktopImage to empty and remove this service.
   sandbox-desktop-image:
     build:
       context: sandbox-images/desktop
@@ -249,12 +362,8 @@ services:
     network_mode: none
     entrypoint: ["true"]
 
-  # Drover reaches the Docker engine only through docker-gate, and the gate only through this. It forwards the few
-  # calls the sandbox adapter makes, on containers and volumes named drover-<32 hex digits> and networks named
-  # drover-net-<32 hex digits>, and answers 403 to everything else (images, other networks, swarm, plugins,
-  # system). It refuses any bind mount. The socket is never mounted into drover or a sandbox. Only docker-gate
-  # may connect, and no port is published. Runs as root with every capability dropped, because the host's socket
-  # belongs to root. The match covers the path, not the query string or the body: docker-gate reads the body.
+  # A socket proxy: the few engine calls the sandbox adapter makes, on drover-<hex> names, and 403 to everything
+  # else. Only docker-gate may connect.
   docker-proxy:
     image: ghcr.io/wollomatic/socket-proxy:1.14.0@sha256:b9e5b7e320287ea329229c9cbe9c2f78492befe408c4510c6c76cd897696fa88
     user: "0:0"
@@ -274,28 +383,25 @@ services:
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
 
-  # Reads the body of each call that makes a container, an exec, a network or a volume and forwards it to
-  # docker-proxy only when it is exactly what the sandbox adapter sends: no privileged mode, no added capability,
-  # no host mount, namespace or device, no other network, the sandbox image, the sandbox user, the limits within
-  # their ceilings. Anything it cannot read exactly (a repeated key, a chunked body, an odd header) gets 403.
-  # Holds no secret and no socket, publishes no port and answers only drover. See docs/architecture/07-sandbox.md.
+  # The engine gate: reads each body and forwards only what the sandbox adapter sends (docs/architecture/07-
+  # sandbox.md). Answers the API and the worker only; holds no secret and no socket, publishes no port. Named
+  # docker-gate, as the previous server's gate was, so `up` replaces that container.
   docker-gate:
     build:
       context: .
-      dockerfile: src/Drover.EngineGate/Dockerfile
-    image: drover-gate:local
+      dockerfile: backend/engine-gate.Dockerfile
+    image: drover-engine-gate:local
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      DROVER_GATE_ALLOW_FROM: drover
+      DROVER_GATE_ALLOW_FROM: drover,worker
       DROVER_GATE_UPSTREAM: docker-proxy:2375
     depends_on:
       - docker-proxy
 
   # Optional: a self-hosted notification server for phones, started with `docker compose --profile push up`.
-  # Drover does not send to it yet; push arrives in Phase 1 (docs/architecture/13-deployment-and-push.md).
   ntfy:
     profiles: [push]
     image: binwiederhier/ntfy:v2.14.0@sha256:5a051798d14138c3ecb12c038652558ab6a077e1aceeb867c151cbf5fa8451ef
@@ -315,11 +421,10 @@ services:
 
 networks:
   default:
-  # The server and the Claude runner, and nothing else. No way out.
+  # The API, the workers and the Claude runner, and nothing else. No way out.
   claude-runner:
     internal: true
-  # The Claude runner's way out. It is an ordinary network: it reaches the internet, not only the provider. Limit
-  # it with your own firewall if you want it narrower (docs/self-hosting.md#claude-plan).
+  # The Claude runner's way out to the internet.
   claude-egress:
 
 volumes:
@@ -329,6 +434,9 @@ volumes:
   drover-keys:
   drover-files:
   drover-ntfy:
+  drover-run:
+  # Written once, by upgrade-backup, when an older install is upgraded. Never deleted by Drover.
+  drover-upgrade-backup:
   drover-runner-secret:
   drover-claude-cli:
   drover-claude-profiles:

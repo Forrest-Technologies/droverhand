@@ -1,6 +1,6 @@
 # 0001. Build on Microsoft Agent Framework fully, inside one project
 
-- Status: Accepted
+- Status: Accepted; superseded in part by [0055](0055-the-server-is-written-in-python.md): in the Python server the framework's types live in the `drover/agents` package, not the `Drover.Agents` project
 - Date: 2026-11-11
 - Source: [14-agent-framework.md](../architecture/14-agent-framework.md)
 

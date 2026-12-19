@@ -8,24 +8,18 @@ on:
       - ".github/workflows/dev-postgres.yml"
       - "scripts/dev-postgres.sh"
       - "scripts/check-dev-postgres.py"
-      - "global.json"
   push:
     branches: [main, develop]
     paths:
       - ".github/workflows/dev-postgres.yml"
       - "scripts/dev-postgres.sh"
       - "scripts/check-dev-postgres.py"
-      - "global.json"
 
 permissions: {}
 
 concurrency:
   group: dev-postgres-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  DOTNET_NOLOGO: "true"
-  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
 
 jobs:
   dev-postgres:
@@ -42,9 +36,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
       - name: Install PostgreSQL on macOS
         if: runner.os == 'macOS'
         run: brew install postgresql@17
@@ -64,4 +55,4 @@ jobs:
           postgres_environment=$(scripts/dev-postgres.sh start)
           eval "$postgres_environment"
           test -n "$DROVER_TEST_POSTGRES"
-          dotnet test --project tests/Drover.Data.Tests -- --filter-class '*ThreadReadTests'
+          psql -h 127.0.0.1 -p "$DROVER_PG_PORT" -U postgres -c "SELECT 1"

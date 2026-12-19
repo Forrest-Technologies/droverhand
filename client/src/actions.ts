@@ -1,0 +1,287 @@
+import { botRoutineActions } from './botRoutinesHandlers.ts'
+import { botRuleActions } from './botRulesHandlers.ts'
+import { botVoiceActions } from './botVoiceHandlers.ts'
+import { chatAttachmentActions } from './attachmentHandlers.ts'
+import { botDefinitionActions } from './botDefinitionHandlers.ts'
+import { botEditorActions } from './botEditorHandlers.ts'
+import { botSandboxActions } from './botSandboxHandlers.ts'
+import { botModelFallbackActions } from './botModelFallbacksHandlers.ts'
+import { botToolGrantActions } from './botToolGrantHandlers.ts'
+import { botLifecycleActions } from './botLifecycleHandlers.ts'
+import { memoryActions } from './memoryHandlers.ts'
+import { projectActions } from './projectHandlers.ts'
+import { toolConnectionActions } from './toolConnectionHandlers.ts'
+import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
+import { crewUsageActions } from './crewUsageHandlers.ts'
+import { exchangeActions } from './exchangeHandlers.ts'
+import { replyStyleActions } from './accountStyleHandlers.ts'
+import { runDetailActions } from './runDetailHandlers.ts'
+import { conversationModelActions } from './conversationModelHandlers.ts'
+import { threadActions } from './threadHandlers.ts'
+import { turnActions } from './turnActionHandlers.ts'
+import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
+import { voiceOptionActions } from './voiceOptionsHandlers.ts'
+import { pictureActions } from './pictureHandlers.ts'
+import { conversationActions } from './conversationHandlers.ts'
+import { conversationExportActions } from './conversationExport.ts'
+import { typingActions } from './chatTyping.ts'
+import type { Activity, Params, Request, Signal } from './client.ts'
+import { createDroverClient, type DroverClientOptions } from './api.ts'
+import { isPushAction, pushActions } from './pushHandlers.ts'
+import { callActions, isCallAction } from './callHandlers.ts'
+
+/** Pilot actions this transport speaks. Every other inventory name stays on the pilot gateway. */
+export const implementedActions = [
+    ...botDefinitionActions,
+    ...botEditorActions,
+    ...botSandboxActions,
+    ...botModelFallbackActions,
+    ...botToolGrantActions,
+    ...botLifecycleActions,
+    ...botVoiceActions,
+    ...botRuleActions,
+    ...botRoutineActions,
+    ...memoryActions,
+    ...projectActions,
+    ...toolConnectionActions,
+    ...catalogRefreshActions,
+    ...crewUsageActions,
+    ...exchangeActions,
+    ...runDetailActions,
+    ...conversationModelActions,
+    ...threadActions,
+    ...turnActions,
+    ...spaceInstructionActions,
+    ...replyStyleActions,
+    ...voiceOptionActions,
+    ...pictureActions,
+    ...conversationActions,
+    ...conversationExportActions,
+    ...typingActions,
+    'address',
+    'appearance',
+    'attach',
+    'bots',
+    'detach',
+    'draft',
+    'history',
+    'inbox',
+    'login',
+    'logout',
+    'open',
+    'openNotification',
+    'parts',
+    'preview',
+    'disableNotifications',
+    'enableNotifications',
+    'notifications',
+    ...callActions,
+    'resume',
+    'rotateNotifications',
+    'syncNotifications',
+    'saveDraft',
+    'saveParts',
+    'seen',
+    'send',
+    'setAppearance',
+    'signals',
+    'stop',
+    'themes',
+    'unwatch',
+    'watch',
+] as const
+
+export function createApiTransport(options: DroverClientOptions): Request {
+    const client = createDroverClient(options)
+    const implemented = new Set<string>(implementedActions)
+    return async function transport<T>(
+        action: string,
+        args: Params = {},
+        onEvent?: (event: Activity | Signal) => void,
+    ): Promise<T> {
+        if (!implemented.has(action)) {
+            return Promise.reject(new Error(`The shared client has no HTTP mapping for '${action}' yet.`))
+        }
+        return dispatch(client, action, args, onEvent) as Promise<T>
+    }
+}
+
+async function dispatch(
+    client: ReturnType<typeof createDroverClient>,
+    action: string,
+    args: Params,
+    onEvent: Parameters<Request>[2],
+): Promise<unknown> {
+    if (action === 'address') return client.origin()
+    if (action === 'themes') return client.themes()
+    if (typingActions.some((name) => name === action)) return client.typing(args)
+    if (action === 'login') {
+        const address = text(args, 'address', 'Choose a server first.')
+        const email = text(args, 'email', 'Enter an email and a password.')
+        const password = text(args, 'password', 'Enter an email and a password.')
+        await client.bindForAuth(address, email)
+        return client.signIn(email, password)
+    }
+    if (action === 'resume') {
+        await client.bindForAuth(text(args, 'address', 'Choose a server first.'))
+        return client.restore()
+    }
+    if (action === 'logout') return client.signOut()
+    if (isPushAction(action)) return dispatchPush(client, action, args)
+    if (isCallAction(action)) {
+        scope(client, args)
+        return dispatchCall(client, action, args)
+    }
+    if (action === 'unwatch') {
+        const subscription = args.subscription
+        if (typeof subscription === 'number') client.cancel(subscription)
+        return undefined
+    }
+    scope(client, args)
+    if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
+    if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
+    if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
+    if (botSandboxActions.some(name => name === action)) return client.botSandbox(action, args)
+    if (botModelFallbackActions.some((name) => name === action)) return client.botModelFallbacks(action, args)
+    if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
+    if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
+    if (botVoiceActions.some((name) => name === action)) return client.botVoice(action, args)
+    if (botRuleActions.some((name) => name === action)) return client.botRules(action, args)
+    if (botRoutineActions.some((name) => name === action)) return client.botRoutines(action, args)
+    if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
+    if (projectActions.some((name) => name === action)) return client.projects(action, args)
+    if (toolConnectionActions.some((name) => name === action)) return client.toolConnections(action, args)
+    if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)
+    if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
+    if (exchangeActions.some((name) => name === action)) return client.exchanges(action, args)
+    if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
+    if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
+    if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)
+    if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
+    if (threadActions.some((name) => name === action)) return client.threadAction(action, args)
+    if (conversationModelActions.some((name) => name === action)) return client.conversationModel(action, args)
+    if (turnActions.some((name) => name === action)) return client.turnAction(action, args)
+    if (conversationActions.some((name) => name === action)) return client.conversation(action, args)
+    if (conversationExportActions.some((name) => name === action)) return client.exportConversation(args)
+    if (action === 'picture') return client.picture(args)
+    if (action === 'choosePortrait') return client.choosePortrait(args)
+    if (action === 'appearance') return client.appearance()
+    if (action === 'setAppearance') {
+        return client.setAppearance({
+            themeId: text(args, 'themeId', 'Choose a theme, mode, accent, and liveness.'),
+            mode: modeOf(text(args, 'mode', 'Choose a supported mode.')),
+            accent: text(args, 'accent', 'Choose a supported accent.'),
+            liveness: text(args, 'liveness', 'Choose a supported liveness.'),
+        })
+    }
+    if (action === 'bots') return client.listBots()
+    if (action === 'inbox') return client.listThreads()
+    if (action === 'open') return client.openMainThread(text(args, 'bot', 'Choose a bot first.'))
+    if (action === 'seen') return client.markSeen(text(args, 'thread', 'Choose a conversation first.'))
+    if (action === 'draft') return client.readLocal(text(args, 'thread', 'Choose a conversation first.'), 'draft')
+    if (action === 'parts') return client.readLocal(text(args, 'thread', 'Choose a conversation first.'), 'parts')
+    if (action === 'saveDraft') return client.writeLocal(text(args, 'thread', 'Choose a conversation first.'), 'draft', savedText(args))
+    if (action === 'saveParts') return client.writeLocal(text(args, 'thread', 'Choose a conversation first.'), 'parts', savedText(args))
+    if (action === 'history') {
+        return client.history(text(args, 'thread', 'Choose a conversation first.'), {
+            before: optional(args, 'before'),
+            around: optional(args, 'around'),
+            from: optional(args, 'from'),
+        })
+    }
+    if (action === 'send') {
+        const files = Array.isArray(args.files) ? args.files.filter((item): item is string => typeof item === 'string') : []
+        return client.sendMessage(text(args, 'thread', 'Choose a conversation first.'), {
+            text: typeof args.text === 'string' ? args.text : undefined,
+            whenBusy: typeof args.busy === 'string' ? args.busy : undefined,
+            fileIds: files,
+            quoteId: typeof args.quote === 'string' ? args.quote : undefined,
+        })
+    }
+    if (action === 'stop') return client.cancelRun(text(args, 'run', 'There is no run to stop.'))
+    if (action === 'watch') {
+        const subscription = args.subscription
+        if (typeof subscription !== 'number') throw new Error('Choose a subscription first.')
+        const signal = client.subscribe(subscription)
+        return client.watchRun(text(args, 'run', 'There is no run to watch.'), signal, (activity) => onEvent?.(activity))
+    }
+    if (action === 'signals') {
+        const subscription = args.subscription
+        if (typeof subscription !== 'number') throw new Error('Choose a subscription first.')
+        const signal = client.subscribe(subscription)
+        await client.watchSignals(signal, (event) => onEvent?.(event))
+        return undefined
+    }
+    throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+}
+
+async function dispatchCall(
+    client: ReturnType<typeof createDroverClient>,
+    action: (typeof callActions)[number],
+    args: Params,
+): Promise<unknown> {
+    const thread = text(args, 'thread', 'Choose a conversation first.')
+    if (action === 'callStatus') return client.callStatus(thread)
+    if (action === 'startCall') return client.startCall(thread, args.video === true)
+    if (action === 'muteCall') {
+        if (typeof args.muted !== 'boolean') throw new Error('Choose whether the call is muted.')
+        return client.muteCall(thread, args.muted)
+    }
+    if (action === 'videoCall') {
+        if (typeof args.on !== 'boolean') throw new Error('Choose whether the live face is on.')
+        return client.videoCall(thread, args.on)
+    }
+    return client.endCall(thread)
+}
+
+async function dispatchPush(
+    client: ReturnType<typeof createDroverClient>,
+    action: (typeof pushActions)[number],
+    args: Params,
+): Promise<unknown> {
+    if (action === 'syncNotifications') return client.syncNotifications()
+    if (action === 'rotateNotifications') return client.rotateNotifications()
+    if (action === 'openNotification') {
+        if (typeof args.account === 'string' && typeof args.space === 'string') {
+            client.useSpace(args.account, args.space)
+        }
+        return client.openNotification(args.data)
+    }
+    // A stale Preferences request must never switch the active workspace.
+    if (args.account !== undefined || args.space !== undefined) {
+        const current = client.chosenSpace()
+        if (current && current !== args.space) throw new Error('This request belongs to another space.')
+        scope(client, args)
+    }
+    if (action === 'enableNotifications') return client.enableNotifications()
+    if (action === 'disableNotifications') return client.disableNotifications()
+    return client.notificationState()
+}
+
+function scope(client: ReturnType<typeof createDroverClient>, args: Params) {
+    const account = args.account
+    const space = args.space
+    if (typeof account !== 'string' || typeof space !== 'string') throw new Error('Choose an account and a space first.')
+    client.useSpace(account, space)
+}
+
+function text(args: Params, name: string, missing: string): string {
+    const value = args[name]
+    if (typeof value !== 'string' || !value.trim()) throw new Error(missing)
+    return value
+}
+
+function optional(args: Params, name: string): string | undefined {
+    const value = args[name]
+    return typeof value === 'string' && value ? value : undefined
+}
+
+function savedText(args: Params): string {
+    if (typeof args.text !== 'string') throw new Error('The draft could not be saved.')
+    return args.text
+}
+
+function modeOf(value: string): 'system' | 'dark' | 'light' | 'black' {
+    if (value === 'system' || value === 'dark' || value === 'light' || value === 'black') return value
+    throw new Error('Choose a supported mode.')
+}

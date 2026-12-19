@@ -1,0 +1,61 @@
+{
+  "id": "mute",
+  "summary": "Mute is local. It sends no frame, drops microphone audio, and still plays the bot. Echo guard is also local and only applies when the device does not cancel echo.",
+  "cases": [
+    {
+      "name": "mute sends nothing and unmute sends audio",
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "mute": true,
+          "expect": {
+            "phase": "muted",
+            "authorization": "upgrade",
+            "audio": { "muted": true, "microphone": "open", "playback": "open" },
+            "outbound": []
+          }
+        },
+        {
+          "capture": { "pcmHex": "0100" },
+          "expect": { "outbound": [], "phase": "muted" }
+        },
+        {
+          "receive": { "kind": "audio", "pcmHex": "0200" },
+          "expect": { "phase": "speaking", "audio": { "muted": true, "queuedBytes": 2 }, "outbound": [] }
+        },
+        {
+          "capture": { "pcmHex": "0300" },
+          "expect": { "outbound": [], "audio": { "muted": true } }
+        },
+        { "mute": false, "expect": { "phase": "speaking", "audio": { "muted": false }, "outbound": [] } },
+        {
+          "capture": { "pcmHex": "0400" },
+          "expect": { "outbound": [{ "kind": "binary", "role": "audio", "byteLength": 2, "pcmHex": "0400" }] }
+        }
+      ]
+    },
+    {
+      "name": "a device that does not cancel echo ignores the microphone for 600 ms",
+      "session": { "cancelsEcho": false },
+      "steps": [
+        { "probe": { "status": 426 } },
+        { "accept": true },
+        { "receive": { "kind": "text", "frame": { "type": "ready", "model": "fixture-live", "voice": "fixture-voice" } } },
+        {
+          "receive": { "kind": "audio", "pcmHex": "0100" },
+          "expect": { "audio": { "echoGuard": true, "queuedBytes": 2 } }
+        },
+        { "capture": { "pcmHex": "0200" }, "expect": { "outbound": [] } },
+        { "advance": 599, "expect": { "audio": { "echoGuard": true } } },
+        { "capture": { "pcmHex": "0300" }, "expect": { "outbound": [] } },
+        { "advance": 1, "expect": { "audio": { "echoGuard": false } } },
+        {
+          "capture": { "pcmHex": "0400" },
+          "expect": { "outbound": [{ "kind": "binary", "role": "audio", "pcmHex": "0400" }] }
+        }
+      ]
+    }
+  ]
+}
