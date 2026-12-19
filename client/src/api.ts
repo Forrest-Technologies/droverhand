@@ -20,6 +20,10 @@ import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
+import { handleToolConnections } from './toolConnectionHandlers.ts'
+import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
+import { handleCrewUsage } from './crewUsageHandlers.ts'
+import { handleExchanges } from './exchangeHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
@@ -161,6 +165,18 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botMemory(action: string, args: Record<string, unknown>) {
             return handleMemory(scopedHttp(), action, args)
+        },
+        async toolConnections(action: string, args: Record<string, unknown> = {}) {
+            return handleToolConnections(scopedHttp(), action, args)
+        },
+        async catalogRefresh(action: string, args: Record<string, unknown> = {}) {
+            return handleCatalogRefresh(scopedHttp(), action, args)
+        },
+        async crewUsage(action: string, args: Record<string, unknown> = {}) {
+            return handleCrewUsage(scopedHttp(), action, args)
+        },
+        async exchanges(action: string, args: Record<string, unknown> = {}) {
+            return handleExchanges(scopedHttp(), action, args)
         },
         async spaceInstructions(action: string, args: Record<string, unknown> = {}) {
             return handleSpaceInstructions(scopedHttp(), action, args)
