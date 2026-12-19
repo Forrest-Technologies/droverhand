@@ -41,7 +41,8 @@ test('audit covers every inventory id once and totals match the counted statuses
     assert.match(auditDoc, /360 and 1280 px in Daybreak light, Daybreak dark and Night Yard dark/)
     for (const id of ['model.reasoning_effort', 'model.web_search', 'model.structured_output', 'model.screen_reader',
         'look.live_avatar_simli', 'look.live_avatar_talking_avatar', 'voice.speak', 'voice.live', 'bot.lifecycle.remove',
-        'sandbox.staged_tool_grants', 'tools.definition_review_confirm', 'rules.space_rule_bot_toggle']) {
+        'sandbox.staged_tool_grants', 'tools.definition_review_confirm', 'rules.space_rule_bot_toggle',
+        'secondary.chat_thread_model_override']) {
         assert.equal(audit.entries.find(entry => entry.id === id)?.status, 'editable', id)
     }
 
@@ -109,9 +110,9 @@ test('audit covers every inventory id once and totals match the counted statuses
         counted.editable + counted.preserved + counted.pilot_only + counted.missing,
         74,
     )
-    assert.match(auditDoc, /\| `editable` \| 35 \|/)
+    assert.match(auditDoc, /\| `editable` \| 36 \|/)
     assert.match(auditDoc, /\| `preserved` \| 15 \|/)
-    assert.match(auditDoc, /\| `pilot_only` \| 2 \|/)
+    assert.match(auditDoc, /\| `pilot_only` \| 1 \|/)
     assert.match(auditDoc, /\| `missing` \| 22 \|/)
     assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*74\*\* \|/)
 })

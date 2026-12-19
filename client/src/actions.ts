@@ -10,6 +10,8 @@ import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
+import { conversationModelActions } from './conversationModelHandlers.ts'
+import { threadActions } from './threadHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
 import { voiceOptionActions } from './voiceOptionsHandlers.ts'
 import { pictureActions } from './pictureHandlers.ts'
@@ -29,6 +31,8 @@ export const implementedActions = [
     ...botRoutineActions,
     ...memoryActions,
     ...runDetailActions,
+    ...conversationModelActions,
+    ...threadActions,
     ...spaceInstructionActions,
     ...replyStyleActions,
     ...voiceOptionActions,
@@ -121,6 +125,8 @@ async function dispatch(
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
     if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
+    if (threadActions.some((name) => name === action)) return client.threadAction(action, args)
+    if (conversationModelActions.some((name) => name === action)) return client.conversationModel(action, args)
     if (action === 'picture') return client.picture(args)
     if (action === 'choosePortrait') return client.choosePortrait(args)
     if (action === 'appearance') return client.appearance()

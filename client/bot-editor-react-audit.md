@@ -8,9 +8,9 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The #1841 [inv
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 35 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 36 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 15 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
-| `pilot_only` | 2 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
+| `pilot_only` | 1 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
 | `missing` | 22 | The full job is absent. A partial screen can expose a subset, such as pausing an existing schedule. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
@@ -20,8 +20,8 @@ The same entries also track the evidence for each layer.
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 45 |
-| All required TypeScript actions registered | 56 |
-| Reachable on a live `createApiTransport` host | 35 |
+| All required TypeScript actions registered | 57 |
+| Reachable on a live `createApiTransport` host | 36 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -104,7 +104,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.space_routines` | missing | no | yes | no | No space or mine routine lists. |
 | `secondary.chat_rule_suggestion` | missing | no | no | no | Chat has no rule-suggestion card. |
 | `secondary.chat_bot_notify` | missing | no | no | no | Chat has no per-bot notify toggle. |
-| `secondary.chat_thread_model_override` | pilot_only | yes | no | no | Chat settings Options calls `models` and `choose`. Neither is registered. |
+| `secondary.chat_thread_model_override` | editable | yes | yes | yes | Chat settings Options lists models across connections and can choose or clear a thread override. |
 | `secondary.chat_bot_memory_notes` | editable | yes | yes | yes | Memory can load, add, change, forget and restore notes. Show in chat still requires thread. |
 | `secondary.bot_initiative_and_plan` | missing | no | no | no | No initiative or plan screen. |
 | `secondary.bot_sandbox_console` | missing | no | no | no | No sandbox console. |
@@ -120,7 +120,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 - The model default action copies the current choice. Fallback-chain editing, space defaults administration and first-bot onboarding remain open.
 - Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
 - Sandbox policy, sharing, network, size, console, compaction and run or build limits still lack editors.
-- Thread model override and project bot scope still depend on pilot actions.
+- Project bot scope still depends on pilot actions.
 
 ## 5. Evidence from the sample
 
@@ -147,14 +147,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 35,
+    "editable": 36,
     "preserved": 15,
-    "pilot_only": 2,
+    "pilot_only": 1,
     "missing": 22,
     "serverPresent": 74,
     "screenPresent": 45,
-    "tsComplete": 56,
-    "liveReachable": 35
+    "tsComplete": 57,
+    "liveReachable": 36
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -223,7 +223,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
     {"id":"secondary.chat_rule_suggestion","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.chat_bot_notify","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"secondary.chat_thread_model_override","status":"pilot_only","screen":"yes","ts":"no","server":"yes","live":"no","actions":["models","choose"]},
+    {"id":"secondary.chat_thread_model_override","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["models","choose"]},
     {"id":"secondary.chat_bot_memory_notes","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["memory","addNote","changeNote","forgetNote","restoreNote"]},
     {"id":"secondary.bot_initiative_and_plan","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.bot_sandbox_console","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
