@@ -23,6 +23,7 @@ from drover.providers import (
     OpenAIResponsesClient,
     ProviderError,
 )
+from drover.providers.failures import ProviderFailure
 from drover.providers.openai_compatible import OpenAICompatibleChatClient
 from drover.providers.transport import SecureTransport
 from drover.signins.protocols import (
@@ -36,7 +37,7 @@ from drover.signins.protocols import (
     revoke_protocol,
 )
 from drover.signins.protocols import SignInKind as OAuthSignInKind
-from drover.signins.runner import ClaudeRunnerClient
+from drover.signins.runner import RUNNER_MISSING, ClaudeRunnerClient
 from drover.vault import Vault
 
 SignInKind = Literal[
@@ -1039,7 +1040,8 @@ def _runner_settings() -> tuple[str, str]:
     url = os.environ.get("DROVER_CLAUDE_RUNNER_URL", "").strip()
     secret = os.environ.get("DROVER_CLAUDE_RUNNER_SECRET", "").strip()
     if not url or len(secret) < 32:
-        raise ProviderError("The Claude runner is not configured.")
+        # A runner that is not configured is unreachable, never a rejected sign-in.
+        raise ProviderFailure("unreachable", RUNNER_MISSING)
     return url, secret
 
 

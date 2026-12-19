@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import AsyncIterator, Callable
 from uuid import uuid4
@@ -17,6 +18,7 @@ from drover.agents.events import AgentEvent, RunFinished
 from drover.data import DatabasePool
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT
+from drover.providers.failures import ProviderError
 from drover.threads.service import _CAUSES
 from drover.vault import Vault
 from drover.worker.delegation import begin
@@ -403,14 +405,38 @@ async def test_a_refused_run_fails_with_the_error_alone_and_no_status_reason(
     assert event["error"] == {"kind": code, "message": message}
 
 
-async def test_a_run_whose_model_cannot_be_set_up_fails_as_model_unavailable_without_a_reason(
+async def test_a_run_that_fails_unexpectedly_is_internal_and_logged(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _, claim = await _meter(database, app_pool)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        raise ValueError("a bug in this server")
+        yield RunFinished("completed")
+
+    with caplog.at_level(logging.ERROR):
+        await Runner(app_pool, execute).run(claim)
+    status, reason, error, event = await _ended(database, claim)
+    assert (status, reason) == ("failed", None)
+    assert error == {
+        "code": "internal",
+        "message": "The run failed unexpectedly. The server log has the details.",
+    }
+    assert event["error"] == {"kind": "internal", "message": error["message"]}
+    assert "Run failed unexpectedly" in caplog.text
+
+
+async def test_a_connection_that_cannot_be_set_up_keeps_its_own_sentence(
     database: asyncpg.Connection[asyncpg.Record], app_pool: DatabasePool
 ) -> None:
     _, claim = await _meter(database, app_pool)
 
     async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
         del claim
-        raise ValueError("Unavailable provider key=synthetic-secret")
+        raise ProviderError("The Claude plan needs the Claude runner, and this server has none.")
         yield RunFinished("completed")
 
     await Runner(app_pool, execute).run(claim)
@@ -418,7 +444,7 @@ async def test_a_run_whose_model_cannot_be_set_up_fails_as_model_unavailable_wit
     assert (status, reason) == ("failed", None)
     assert error == {
         "code": "model_unavailable",
-        "message": "The bot's model connection is missing or this server has no adapter for it.",
+        "message": "The Claude plan needs the Claude runner, and this server has none.",
     }
     assert event["error"] == {"kind": "model_unavailable", "message": error["message"]}
 
