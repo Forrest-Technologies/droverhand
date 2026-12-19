@@ -26,7 +26,8 @@ from apple_release import (
 )
 
 
-def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool) -> dict:
+def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool, signed: bool = False) -> dict:
+    """Inspect the staging app. The signer passes signed=True, then checks the signature itself."""
     require_version(version, build)
     if not app.is_dir():
         fail(f"Missing app bundle: {app}")
@@ -94,7 +95,7 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool) 
             fail("React.framework is missing its privacy manifest")
     names = {path.name for path in app.rglob("*") if path.is_file()}
     for banned in FORBIDDEN:
-        if banned in names:
+        if banned in names and not (signed and banned == "embedded.mobileprovision"):
             fail(f"Managed or signing payload is present: {banned}")
     if any(name.endswith(".dll") for name in names):
         fail("A .NET assembly is present in the Apple staging app")
@@ -106,11 +107,12 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool) 
     unsigned = "code object is not signed at all" in detail
     if require_unsigned and not unsigned:
         fail("Production staging payload must stay unsigned")
-    if "TeamIdentifier=" in detail and "TeamIdentifier=not set" not in detail:
-        fail("Production staging payload must not carry a team identifier")
-    config = load_push_config()
-    planned = load_plist(packaged_entitlements_path(app))
-    inspect_packaged_push(info, planned, config)
+    if not signed:
+        if "TeamIdentifier=" in detail and "TeamIdentifier=not set" not in detail:
+            fail("Production staging payload must not carry a team identifier")
+        config = load_push_config()
+        planned = load_plist(packaged_entitlements_path(app))
+        inspect_packaged_push(info, planned, config)
     return {
         "identity": identity,
         "version": version,

@@ -7,6 +7,7 @@ build=${2:-1}
 
 python3 "$apple_root/tools/test-packaging.py"
 "$apple_root/tools/check-upgrade-session.sh"
+python3 "$apple_root/tools/test-testflight-signing.py"
 "$apple_root/tools/package-testflight.sh" "$version" "$build"
 python3 "$apple_root/tools/verify-testflight.py" \
   "$apple_root/build/testflight/DroverHand.app" \
