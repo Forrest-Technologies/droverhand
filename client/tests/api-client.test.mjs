@@ -9,6 +9,7 @@ import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { pushActions } from '../src/pushHandlers.ts'
 import { callActions } from '../src/callHandlers.ts'
 import { botSandboxActions } from '../src/botSandboxHandlers.ts'
+import { botModelFallbackActions } from '../src/botModelFallbacksHandlers.ts'
 import { memoryStore, refreshKey } from '../src/session.ts'
 
 const password = 'correct-horse-battery'
@@ -463,7 +464,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
     assert.equal(new Set(actions).size, actions.length)
     assert.equal(actions.length, 92)
     const extraActions = new Set([
-        ...botSandboxActions, ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
+        ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange', 'modelOptions',
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
