@@ -5,6 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 import asyncpg
+import pytest
 from cryptography.fernet import Fernet
 from test_connectors_postgres import _paired, _seed
 
@@ -29,8 +30,10 @@ from drover.worker.ledger import Claim
 from drover.worker.tools import Governor
 
 
+# The reference writes the model's name into the row and reads either (RunContext.NewToolCallRow).
+@pytest.mark.parametrize("stored", ["local.pilot", "local_pilot"])
 async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, stored: str
 ) -> None:
     seed = await _seed(database)
     pilot_id = uuid4()
@@ -50,10 +53,11 @@ async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
         definitions["local.pilot"],
     )
     await database.execute(
-        """UPDATE tool_calls SET tool_name='local.pilot',tool_id=$2,status='running'
+        """UPDATE tool_calls SET tool_name=$3,tool_id=$2,status='running'
              WHERE id=$1""",
         seed.call,
         pilot_id,
+        stored,
     )
     await database.execute(
         """INSERT INTO decision_connections (id,space_id,kind,model,status)

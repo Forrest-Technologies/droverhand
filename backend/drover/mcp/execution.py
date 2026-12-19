@@ -114,7 +114,7 @@ class GovernedMcp:
                  JOIN tool_connections c ON c.id=t.tool_connection_id AND c.space_id=t.space_id
                  JOIN effective_grants($2) g ON g.tool_id=t.id
                 WHERE tc.id=$1 AND tc.run_id=$3 AND tc.thread_id=$4
-                  AND tc.tool_id=$5 AND tc.tool_name=$6 AND tc.tool_definition_hash=$7
+                  AND tc.tool_id=$5 AND t.name=$6 AND tc.tool_definition_hash=$7
                   AND tc.arguments=$8::jsonb AND tc.audience_user_id=h.audience_user_id
                   AND t.source_kind='mcp'
                   AND r.bot_id=$2 AND r.space_id=$9 AND r.principal_user_id=$10

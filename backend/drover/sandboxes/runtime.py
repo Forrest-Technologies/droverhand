@@ -22,7 +22,7 @@ import asyncpg
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.git.command import scrub
 from drover.policy import Policy
-from drover.runs.screen import HANDOVERS
+from drover.runs.screen import HANDOVERS, SECRET_REQUESTS
 from drover.sandboxes.contracts import SandboxInput
 from drover.sandboxes.desktop import DISPLAY
 from drover.sandboxes.holds import (
@@ -1744,7 +1744,7 @@ async def _secret_call(
         raise SandboxRefusal(404, "This secret request is not here.")
     if (
         row["status"] != status
-        or not str(row["tool_name"]).endswith("computer.ask_secret")
+        or row["tool_name"] not in SECRET_REQUESTS
         or row["bot_id"] != bot_id
         or row["principal_user_id"] != user_id
         or row["run_status"] != "waiting"
@@ -1801,10 +1801,10 @@ async def _append_secret_events(
         """UPDATE runs SET status_reason='awaiting_approval' WHERE id=$1
         AND NOT EXISTS(SELECT 1 FROM tool_calls pending
           WHERE pending.run_id=$1 AND pending.id<>$2 AND pending.status='pending_approval'
-          AND (pending.tool_name LIKE '%computer.ask_secret'
-               OR pending.tool_name LIKE '%computer.handover'))""",
+          AND pending.tool_name=ANY($3::text[]))""",
         call["run_id"],
         call["id"],
+        list(HANDOVERS | SECRET_REQUESTS),
     )
     for kind, data in (
         (

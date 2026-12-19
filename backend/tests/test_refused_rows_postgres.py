@@ -54,7 +54,8 @@ def _assert_refused(
     assert row["run_id"] == run
     assert (row["status"], row["is_error"]) == ("failed", True)
     assert json.loads(row["result"]) == {"error": reason}
-    assert (row["tool_id"], row["tool_name"]) == (tool["id"], "time.now")
+    # The name the model was given (ToolCallLedger.Finish: NewToolCallRow(request.ToolName)).
+    assert (row["tool_id"], row["tool_name"]) == (tool["id"], "time_now")
     assert row["tool_definition_hash"] == tool["definition_hash"]
     assert row["model_call_id"] == call
     assert row["approval_request_id"] is None

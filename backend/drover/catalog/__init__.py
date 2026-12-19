@@ -31,6 +31,41 @@ def builtins() -> tuple[Builtin, ...]:
     return tuple(TypeAdapter(list[Builtin]).validate_json(payload))
 
 
+def model_name(name: str) -> str:
+    """BuiltinTool.ModelName: the name a model is given for a built-in, its dots made underscores."""
+    return name.replace(".", "_")
+
+
+@lru_cache(maxsize=1)
+def _catalog_names() -> dict[str, str]:
+    # The sandbox's built-ins are listed apart (they exist only while a provider runs them), and
+    # that module reads this one.
+    from drover.sandboxes.tools import ALL_SANDBOX_NAMES
+
+    known = [t.name for t in builtins()] + list(ALL_SANDBOX_NAMES)
+    names = {name: name for name in known}
+    names.update({model_name(name): name for name in known})
+    return names
+
+
+def catalog_name(stored: str) -> str:
+    """The catalog name of a built-in from either name a ``tool_calls`` row may hold for it.
+
+    .NET writes the name the model was given (``computer_ask_secret``) and reads either form
+    (ComputerTools.IsAskSecret), since rows of other versions hold the catalog name. A name that
+    is no built-in's (a tool server's tool, ``bot_mention``) comes back as it is.
+    """
+    return _catalog_names().get(stored, stored)
+
+
+def stored_names(*names: str) -> list[str]:
+    """Every name a ``tool_calls`` row may hold for these built-ins: each catalog name and the
+    name the model was given, for SQL that filters rows by tool name."""
+    found = dict.fromkeys(names)
+    found.update(dict.fromkeys(model_name(name) for name in names))
+    return list(found)
+
+
 async def seed_tools(work: TenantWork, space: UUID) -> None:
     """Only called inside the creating transaction of a brand new space."""
     import json

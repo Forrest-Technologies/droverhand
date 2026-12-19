@@ -810,6 +810,17 @@ async def test_a_pass_waiting_on_an_approval_shows_its_conversation_and_says_so(
         thread,
         tool,
     )
+    # A hand-over holds the screen and is no draft, whichever name its row holds: the reference
+    # writes the model's (RunContext.NewToolCallRow) and reads either (ComputerTools.HoldsScreen).
+    await database.execute(
+        """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
+           tool_definition_hash,arguments,model_call_id,status,is_error)
+           SELECT $1,space_id,audience_user_id,run_id,thread_id,tool_id,'computer_handover',
+           tool_definition_hash,arguments,'call-2','pending_approval',false
+           FROM tool_calls WHERE id=$2""",
+        uuid4(),
+        call,
+    )
     async with TenantScope(app_pool.raw_pool, TenantContext(space, user)).begin() as work:
         row = await work.connection.fetchrow("SELECT * FROM runs WHERE id=$1", run)
         assert row is not None
@@ -820,6 +831,7 @@ async def test_a_pass_waiting_on_an_approval_shows_its_conversation_and_says_so(
     pass_thread = await database.fetchrow("SELECT * FROM threads WHERE id=$1", thread)
     assert pass_thread is not None
     assert pass_thread["archived_at"] is None and pass_thread["title"] == "Prepared by Planner"
+    assert await database.fetchval("SELECT count(*) FROM initiative_outreach") == 1
     item = await database.fetchrow("SELECT * FROM initiative_outreach")
     assert item is not None
     assert item["kind"] == "draft_ready" and item["ref"] == f"tool-call:{call}"

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import cast
 from uuid import UUID
 
+from drover.catalog import stored_names
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.voice.cellular import CellularQueue
 from drover.voice.protocols import (
@@ -174,7 +175,7 @@ class CellularRelayServer:
                 context.tool_call,
                 context.run,
                 context.bot,
-                list(names),
+                stored_names(*names),
                 context.user,
                 context.thread,
                 context.audience,

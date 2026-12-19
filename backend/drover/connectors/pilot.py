@@ -625,7 +625,7 @@ class LocalPilot:
                  JOIN tools sight ON sight.space_id=r.space_id AND sight.source_kind='builtin'
                   AND sight.name='local.look' AND sight.state='available'
                  JOIN effective_grants(r.bot_id) own ON own.tool_id=sight.id
-                WHERE tc.id=$1 AND tc.run_id=$2 AND tc.tool_name='local.pilot'
+                WHERE tc.id=$1 AND tc.run_id=$2 AND tc.tool_name IN ('local.pilot','local_pilot')
                   AND tc.status='running'
                   AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
                   AND h.audience_user_id=$8
@@ -1358,7 +1358,7 @@ async def _authority_effect(work: TenantWork, context: PilotContext, tool: str) 
                   AND sight.name='local.look' AND sight.state='available'
                  JOIN effective_grants(r.bot_id) own ON own.tool_id=sight.id
             WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
-              AND tc.tool_name='local.pilot'
+              AND tc.tool_name IN ('local.pilot','local_pilot')
               AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
               AND r.status='running' AND r.cancel_requested_at IS NULL
               AND r.lease_owner=$6 AND r.attempt=$7

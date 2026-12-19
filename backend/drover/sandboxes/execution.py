@@ -165,7 +165,7 @@ class GovernedSandbox:
                  JOIN tools t ON t.id=tc.tool_id AND t.space_id=tc.space_id
                  JOIN effective_grants($2) g ON g.tool_id=t.id
                 WHERE tc.id=$1 AND tc.run_id=$3 AND tc.thread_id=$4
-                  AND tc.tool_id=$5 AND tc.tool_name=$6 AND tc.tool_definition_hash=$7
+                  AND tc.tool_id=$5 AND tc.tool_name IN ($6::text,replace($6::text,'.','_')) AND tc.tool_definition_hash=$7
                   AND tc.arguments=$8::jsonb AND tc.audience_user_id=h.audience_user_id
                   AND t.source_kind='builtin' AND r.bot_id=$2 AND r.space_id=$9
                   AND r.principal_user_id=$10 AND r.status='running'
@@ -257,7 +257,7 @@ class GovernedSandbox:
                  JOIN owner ON true JOIN sandboxes s ON s.owner_bot_id=owner.id
                   AND s.state IN ('running','paused')
                 WHERE tc.id=$1 AND tc.run_id=$3 AND tc.thread_id=$4 AND tc.tool_id=$5
-                  AND tc.tool_name=$6 AND tc.tool_definition_hash=$7 AND tc.arguments=$8::jsonb
+                  AND tc.tool_name IN ($6::text,replace($6::text,'.','_')) AND tc.tool_definition_hash=$7 AND tc.arguments=$8::jsonb
                   AND tc.status='pending_approval' AND tc.approval_request_id IS NOT NULL
                   AND r.bot_id=$2 AND r.space_id=$9 AND r.principal_user_id=$10
                   AND r.status='running' AND r.lease_owner=$11 AND r.attempt=$12
@@ -459,7 +459,8 @@ async def _screen_held(work: TenantWork, run_id: UUID, call_id: UUID) -> bool:
                  SELECT 1 FROM runs current JOIN runs tree ON tree.root_run_id=current.root_run_id
                  JOIN tool_calls hold ON hold.run_id=tree.id
                  WHERE current.id=$1 AND hold.id<>$2
-                   AND hold.tool_name IN ('computer.handover','computer.ask_secret')
+                   AND hold.tool_name IN ('computer.handover','computer.ask_secret',
+                                         'computer_handover','computer_ask_secret')
                    AND hold.status IN ('pending_approval','claimed'))""",
             run_id,
             call_id,

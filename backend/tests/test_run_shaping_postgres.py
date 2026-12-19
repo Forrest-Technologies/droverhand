@@ -410,8 +410,10 @@ async def test_past_thirty_tools_an_unlisted_tool_is_called_through_tools_use(
             "SELECT tool_name,status,model_call_id FROM tool_calls WHERE run_id=$1", run
         )
         assert row is not None
+        # The row keeps the name the model was given (ToolNames.ForConnection), the event the
+        # tool's own (RunSession.RequestTool: tool.Tool.Name).
         assert (row["tool_name"], row["status"], row["model_call_id"]) == (
-            chosen[0].removeprefix("crm__"),
+            chosen[0],
             "pending_approval",
             "call-1",
         )

@@ -17,6 +17,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.catalog import stored_names
 from drover.ids import uuid7
 from drover.memory.service import flatten
 from drover.policy import Policy
@@ -32,7 +33,8 @@ _MOST_DRAFTS = 5
 _MOST_BRIEF_LINES = 5
 _TOPIC_LENGTH = 100
 _TOOL_CALL_REF = "tool-call:"
-_HOLDS_SCREEN = ("computer.handover", "computer.ask_secret")
+# Either name a row may hold for them (ComputerTools.HoldsScreen takes both).
+_HOLDS_SCREEN = tuple(stored_names("computer.handover", "computer.ask_secret"))
 _KIND_WORDS = {
     "heads_up": "heads-ups",
     "prep": "preparation notes",

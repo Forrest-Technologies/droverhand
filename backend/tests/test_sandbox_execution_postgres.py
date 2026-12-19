@@ -468,6 +468,8 @@ async def test_secret_hold_binds_live_sandbox_and_blocks_other_screen_calls(
     assert saved["secret_origin"] == "sandbox"  # noqa: S105
 
 
+# The reference writes the model's name into the row and reads either (RunContext.NewToolCallRow).
+@pytest.mark.parametrize("model", [False, True])
 @pytest.mark.parametrize("cleared", [False, True])
 async def test_sandbox_publication_stays_private_until_governed_attachment(
     database: asyncpg.Connection[Any],
@@ -475,6 +477,7 @@ async def test_sandbox_publication_stays_private_until_governed_attachment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     cleared: bool,
+    model: bool,
 ) -> None:
     """A running call publishes its file whether a person approved it or a rule check cleared it
     (ToolCall.ClearedAt): the publication reads that the call is running, nothing more."""
@@ -500,7 +503,7 @@ async def test_sandbox_publication_stays_private_until_governed_attachment(
            WHERE id=$1""",
         seed.call,
         tool,
-        share.name,
+        share.name.replace(".", "_") if model else share.name,
         share.definitionHash,
         cleared,
     )

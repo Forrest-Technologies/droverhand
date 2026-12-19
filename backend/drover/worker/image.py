@@ -332,7 +332,7 @@ class ImageTool:
         return await connection.fetchrow(
             """SELECT c.id FROM tool_calls c JOIN tools t ON t.id=c.tool_id
                 WHERE c.id=$1 AND c.run_id=$2 AND c.status='running'
-                  AND c.tool_name='image.create' AND t.name='image.create'
+                  AND c.tool_name IN ('image.create','image_create') AND t.name='image.create'
                   AND c.tool_definition_hash=t.definition_hash
                   AND EXISTS(SELECT 1 FROM effective_grants($3) g
                               WHERE g.tool_id=c.tool_id AND g.effect IN ('ask','allow'))

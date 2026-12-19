@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
 
 from drover.accounts.routes import Authentication
+from drover.catalog import catalog_name
 from drover.connectors import consent
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
@@ -72,7 +73,8 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             ):
                 raise Problem(409, "This call is no longer waiting for an answer.")
             source = await db.fetchval("SELECT source_kind FROM tools WHERE id=$1", call["tool_id"])
-            name = call["tool_name"]
+            # Either name a row may hold for a built-in (.NET writes the model's).
+            name = catalog_name(call["tool_name"])
             secret = name in SECRET_REQUESTS
             if (name in PERSONAL_TOOLS or source == "mcp" or name.startswith("local.")) and run[
                 "acting_user"

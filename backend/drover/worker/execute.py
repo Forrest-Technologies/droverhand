@@ -25,6 +25,7 @@ from drover.agents.events import (
 from drover.agents.governance import ChildWaiting, RunEnded
 from drover.agents.history import _tool_call_id
 from drover.agents.sessions import PostgresSessionStore, SessionKey
+from drover.catalog import model_name, stored_names
 from drover.data import DatabasePool, TenantWork
 from drover.ids import uuid7
 from drover.limits import RunLimit, Selection
@@ -197,7 +198,7 @@ async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
         claim.run,
         claim.root or claim.run,
         claim.space,
-        list(RUNS_AGAIN),
+        stored_names(*RUNS_AGAIN),
     )
     if state is None:
         raise LeaseLost()
@@ -223,7 +224,7 @@ async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
             {
                 "outcome": status,
                 "isError": bool(row["is_error"]),
-                "preview": preview(row["result"], (), str(row["tool_name"]).replace(".", "_")),
+                "preview": preview(row["result"], (), model_name(str(row["tool_name"]))),
                 "durationMs": row["ms"],
             }
             if row["result"] is not None and status != "running"
@@ -448,7 +449,8 @@ class Runner:
             await work.connection.execute(
                 """UPDATE tool_calls SET status='completed',finished_at=now(),
                 result='{"typed":false,"note":"The value was not confirmed typed."}'::jsonb
-                WHERE run_id=$1 AND status='claimed' AND tool_name='computer.ask_secret'""",
+                WHERE run_id=$1 AND status='claimed'
+                AND tool_name IN ('computer.ask_secret','computer_ask_secret')""",
                 claim.run,
             )
             cancelled = row["cancel_requested_at"] is not None
@@ -854,7 +856,8 @@ class Runner:
             if status == "waiting" and await work.connection.fetchval(
                 """SELECT true FROM tool_calls
                 WHERE run_id=$1 AND status='pending_approval'
-                AND tool_name IN ('computer.handover','computer.ask_secret')""",
+                AND tool_name IN ('computer.handover','computer.ask_secret',
+                                  'computer_handover','computer_ask_secret')""",
                 claim.run,
             ):
                 reason = "awaiting_takeover"

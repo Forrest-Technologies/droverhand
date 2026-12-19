@@ -23,7 +23,7 @@ from drover.agents.governance import ChildWaiting, JsonValue, RunEnded
 from drover.agents.history import _tool_call_id
 from drover.agents.lookup import LOOKUP_NAMES, VIA
 from drover.approvals import bot_limit, effect
-from drover.catalog import Builtin, builtins
+from drover.catalog import Builtin, builtins, catalog_name
 from drover.connectors import consent
 from drover.connectors.pilot_plan import PilotPlanError
 from drover.data import DatabasePool, TenantWork
@@ -645,7 +645,7 @@ class Governor:
             c.run,
             c.thread,
             grant.id,
-            grant.tool.name,
+            grant.model_name,
             dotnet_json(redact_json(arguments, self.secrets)),
             call,
             held.request_id if held is not None else None,
@@ -766,7 +766,9 @@ class Governor:
             call,
             approval,
             grant.tool.definitionHash,
-            grant.tool.name,
+            # The name the model was given, as .NET keeps it (GovernedToolFunction: ToolName =
+            # definition.Name, the RunTool's ModelName); readers accept either form.
+            grant.model_name,
             cleared,
         )
         if not row:
@@ -1194,7 +1196,7 @@ class Governor:
                     c.root or c.run,
                     c.stream,
                 )
-                tool = _CATALOG[rec["tool_name"]]
+                tool = _CATALOG[catalog_name(rec["tool_name"])]
                 grant = (await self.grants(work)).get(tool.name)
                 request = ToolCallRequest(
                     str(c.run),

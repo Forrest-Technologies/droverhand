@@ -115,7 +115,7 @@ class ConnectorExecution:
                      JOIN bots b ON b.id=r.bot_id
                      JOIN connectors c ON c.space_id=r.space_id
                        AND c.audience_user_id=r.principal_user_id
-                    WHERE tc.id=$1 AND tc.run_id=$2 AND r.bot_id=$3 AND tc.tool_name=$5
+                    WHERE tc.id=$1 AND tc.run_id=$2 AND r.bot_id=$3 AND tc.tool_name IN ($5::text,replace($5::text,'.','_'))
                       AND r.principal_user_id=$4 AND tc.status='running'
                       AND r.cancel_requested_at IS NULL AND root.cancel_requested_at IS NULL
                       AND r.status IN ('queued','running','waiting')

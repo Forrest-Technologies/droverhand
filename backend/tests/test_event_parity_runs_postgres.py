@@ -247,7 +247,8 @@ async def test_a_held_call_refused_before_anyone_is_asked_keeps_its_row(
             "failed",
             True,
             "held",
-            "time.now",
+            # The name the model was given (ToolCallLedger.RecordPendingApproval: call.Name).
+            "time_now",
         )
         assert row["approval_request_id"] and row["started_at"] and row["finished_at"]
         assert json.loads(row["result"]) == json.loads(tools[1][1]["preview"])
