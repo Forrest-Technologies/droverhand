@@ -16,6 +16,7 @@ test('Apple build includes sibling Networking and Media modules when those files
     const build = readFileSync(resolve(root, 'apple/tools/build.sh'), 'utf8')
     assert.match(build, /Networking\/\*\.mm/)
     assert.match(build, /Media\/\*\.mm/)
+    assert.match(build, /Push\/\*\.mm/)
     const bundle = readFileSync(resolve(root, 'bundle.cjs'), 'utf8')
     assert.doesNotMatch(bundle, /appleFetchAbsent/)
     const entry = readFileSync(resolve(root, 'index.apple.js'), 'utf8')
