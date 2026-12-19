@@ -505,12 +505,12 @@ class Governor:
 
         A call a person approved was asked for when it was held, so it is not asked again.
         """
+        if decision.verdict == "refuse":
+            self.refused_arguments[request.call_id] = request.arguments
         if not request.approved:
             arguments = request.arguments
             if decision.verdict == "run" and decision.arguments is not None:
                 arguments = decision.arguments
-            elif decision.verdict == "refuse":
-                self.refused_arguments[request.call_id] = arguments
             self._ask(request.call_id, request.tool_name, arguments, grant)
         return decision
 
@@ -566,17 +566,20 @@ class Governor:
         refusal as its result and no time, since it never started. A held call refused before a
         person is asked (RefusesBeforeAsking) ends as "failed", as the engine reports it, and
         keeps the row the engine wrote as it was held (ToolCallLedger.RecordPendingApproval),
-        completed as failed with the refusal as its result (ToolCallLedger.RefuseHeld)."""
+        completed as failed with the refusal as its result (ToolCallLedger.RefuseHeld). Any other
+        refused call of a catalog tool gets a failed row with the refusal as its result
+        (ToolGate.Finish, ToolCallLedger.Finish), unless a rule stopped the run."""
         self._ask(call, model_name, {})
         if call in self.claim.calls.completed:
             return
         self.claim.calls.completed.add(call)
         c = self.claim
-        grant = self.offered.get(model_name) if held is not None else None
+        grant = self.offered.get(model_name)
+        arguments = self.refused_arguments.pop(call, {})
         ruled = self._ruled(call, refused=reason)
         async with c.begin(self.pool) as work:
             if held is not None and grant is not None:
-                await self._refuse_held(work, grant, held, reason)
+                await self._finish_refused(work, grant, call, arguments, {"error": reason}, held)
             if ruled is not None and held is not None:
                 # RefusesBeforeAsking decides before the held call is requested.
                 await append(
@@ -594,6 +597,8 @@ class Governor:
                 # end is not written, and the run's end closes nothing for it.
                 await work.commit()
                 raise self._end(ruled)
+            if held is None and grant is not None:
+                await self._finish_refused(work, grant, call, arguments, {"error": reason})
             await append(
                 work,
                 c,
@@ -608,11 +613,23 @@ class Governor:
             )
             await work.commit()
 
-    async def _refuse_held(
-        self, work: TenantWork, grant: Grant, held: ApprovalRequested, reason: str
+    async def _finish_refused(
+        self,
+        work: TenantWork,
+        grant: Grant,
+        call: str,
+        arguments: Mapping[str, JsonValue],
+        result: JsonValue,
+        held: ApprovalRequested | None = None,
     ) -> None:
-        """The held call's row, ended before anyone is asked. A row the call id already has is
-        ended only while it still waits for a person, as RefuseHeld ends it."""
+        """A refused call's row, failed with the refusal as its result, started and finished
+        now (ToolCallLedger.Finish and Complete; NewToolCallRow keeps the arguments redacted and
+        the definition hash the run was offered). A row the call already has is ended whatever
+        its status, as Finish ends it; a held call's row only while it still waits for a person,
+        as RefuseHeld ends it. The model's call id is kept, as every row here keeps it, so
+        tool_result_read finds the refusal by it (ToolResultReader reads the row by its id)."""
+        if not 0 < len(call) <= 200:
+            return
         c = self.claim
         await work.connection.execute(
             """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
@@ -621,19 +638,19 @@ class Governor:
                VALUES($1,$2,$3,$4,$5,$6,$7,$8,'failed',true,$9,$10,$11,$12,now(),now())
                ON CONFLICT (id) DO UPDATE SET status='failed',is_error=true,result=EXCLUDED.result,
                  started_at=coalesce(tool_calls.started_at,now()),finished_at=now()
-               WHERE tool_calls.status='pending_approval'""",
-            _tool_call_id(c.run, held.call_id),
+               WHERE $10::text IS NULL OR tool_calls.status='pending_approval'""",
+            _tool_call_id(c.run, call),
             c.space,
             c.audience,
             c.run,
             c.thread,
             grant.id,
             grant.tool.name,
-            dotnet_json(redact_json(self.refused_arguments.pop(held.call_id, {}), self.secrets)),
-            held.call_id,
-            held.request_id,
+            dotnet_json(redact_json(arguments, self.secrets)),
+            call,
+            held.request_id if held is not None else None,
             grant.tool.definitionHash,
-            json.dumps({"error": reason}),
+            json.dumps(result),
         )
 
     async def _resolve(
@@ -1074,13 +1091,19 @@ class Governor:
         self, work: TenantWork, request: ToolCallRequest, refused: ToolOutcome
     ) -> ToolOutcome:
         """RunGovernor.InvokeTool: the call started, and what it hands back is the refusal, so the
-        log ends it as failed (RunSession.StartTool and CompleteTool). It never had a row."""
+        log ends it as failed (RunSession.StartTool and CompleteTool). The gate refused it, so its
+        row, when the run was offered the tool, ends failed with the refusal (ToolGate.Finish)."""
         c = self.claim
         self._ask(request.call_id, request.tool_name, request.arguments)
         await self._say_asked(work)
         await announce(work, c)
         if request.call_id not in self.claim.calls.completed:
             self.claim.calls.completed.add(request.call_id)
+            offered = self.offered.get(request.tool_name)
+            if offered is not None and str(offered.id) == request.tool_id:
+                await self._finish_refused(
+                    work, offered, request.call_id, request.arguments, refused.result
+                )
             call = _tool_call_id(c.run, request.call_id)
             await append(work, c, "tool.started", {"toolCallId": call})
             await append(

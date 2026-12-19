@@ -469,7 +469,9 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
         assert (
             await client.put(approvals, json={"level": "writes", "locked": True})
         ).status_code == 200
-        assert (await guard.invoke(request)).is_error
+        # A refused call ends its row failed (ToolGate.Finish), and a call id whose row ended is
+        # never run again (ToolCallLedger.Claim), so each refused attempt is a call of its own.
+        assert (await guard.invoke(replace(request, call_id="held-back"))).is_error
         assert await database.fetchval("SELECT count(*) FROM memories") == 0
         assert (
             await client.put(approvals, json={"level": "risky", "locked": True})
@@ -483,7 +485,7 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
             space,
             bot,
         )
-        assert (await guard.invoke(request)).is_error
+        assert (await guard.invoke(replace(request, call_id="blocked"))).is_error
         assert await database.fetchval("SELECT count(*) FROM memories") == 0
         await database.execute("DELETE FROM bot_rules WHERE id=$1", rule_id)
         assert not (await guard.invoke(request)).is_error
