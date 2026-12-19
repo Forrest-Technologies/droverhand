@@ -15,11 +15,18 @@ what it stored.
 
 Every link is this event loop's. A loop that ends closes what it kept: the reaper task that closes
 idle links is cancelled with the loop, and closes the rest then.
+
+.NET runs one host, so a change to a connection closes every link kept for it. Here the API and
+the worker are separate processes: a change announces the connection's id on a PostgreSQL channel
+when its transaction commits, and a source that keeps links listens on one pinned connection of
+its pool while it keeps any, and forgets the connection it hears. The id is all a notice says; a
+process that keeps nothing for it does nothing.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -31,7 +38,9 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import aiohttp
+import asyncpg
 
+from drover.data import TenantWork
 from drover.mcp import oauth
 from drover.mcp.client import (
     MAX_PAGES,
@@ -55,6 +64,13 @@ _LOG = logging.getLogger(__name__)
 _T = TypeVar("_T")
 type _Key = tuple[UUID, UUID | None]
 
+CHANGES = "drover_tool_connections"
+"""The channel a committed change to a tool connection is announced on, as the connection's id."""
+_LISTEN_RETRY = 5.0
+_LOOK_EVERY = 0.5
+"""How often a listening source looks whether its links or its pool are gone, in seconds."""
+_GATE_SWEEP = 1024
+"""Gates kept before an unheld one is let go of outside the reaper's sweep."""
 _MARGIN = 30.0
 """A token this close to running out is treated as run out, so one use renews it and none races."""
 _SIGN_IN_REQUIRED = "This connection needs a sign-in before it can be used."
@@ -79,6 +95,15 @@ class McpToolSource:
         self._legacy: set[_Key] = set()
         self._gates: dict[UUID, _Gate] = {}
         self._reaper: asyncio.Task[None] | None = None
+        self._pool: asyncpg.Pool[asyncpg.Record] | None = None
+        self._listener: asyncio.Task[None] | None = None
+        self._forgetting: set[asyncio.Task[None]] = set()
+
+    def follow(self, pool: asyncpg.Pool[asyncpg.Record]) -> None:
+        """Lets this source hear changes made in other processes, through the pool's database.
+        The first pool named is kept; it is asked for a connection only while links are kept."""
+        if self._pool is None:
+            self._pool = pool
 
     # region IToolSource
 
@@ -135,6 +160,10 @@ class McpToolSource:
         reaper, self._reaper = self._reaper, None
         if reaper is not None and not reaper.done():
             reaper.cancel()
+        listener, self._listener = self._listener, None
+        if listener is not None and not listener.done():
+            listener.cancel()
+            await asyncio.gather(listener, return_exceptions=True)
         for key in list(self._links):
             await self._close(key)
 
@@ -154,6 +183,7 @@ class McpToolSource:
         A tool call never is: the server may have acted before it answered."""
         key: _Key = (endpoint.connection_id, endpoint.credential_key)
         use = _Use(endpoint, self._gate(endpoint))
+        use.gate.users += 1
         try:
             async with asyncio.timeout(endpoint.timeout_seconds):
                 return await self._run(key, endpoint, use, work, may_repeat)
@@ -171,6 +201,8 @@ class McpToolSource:
             raise refused from None
         except (aiohttp.ClientError, OSError, ValueError) as failure:
             raise _transport_failure(failure) from failure
+        finally:
+            use.gate.users -= 1
 
     async def _run(
         self,
@@ -214,6 +246,7 @@ class McpToolSource:
                 await link.close()
         self._links[key] = link
         self._start_reaper()
+        self._start_listening()
         return await _on(link, use, work)
 
     async def _close(self, key: _Key) -> None:
@@ -234,6 +267,7 @@ class McpToolSource:
                 for key, link in list(self._links.items()):
                     if link.uses == 0 and now - link.last_used >= self.IDLE_LIMIT:
                         await self._close(key)
+                self._sweep_gates()
         except asyncio.CancelledError:
             # The loop is ending: what is kept goes with it, without a goodbye that could wait.
             links, self._links = list(self._links.values()), {}
@@ -247,10 +281,101 @@ class McpToolSource:
         name = endpoint.credential_key or endpoint.connection_id
         gate = self._gates.get(name)
         if gate is None:
+            if len(self._gates) >= _GATE_SWEEP:
+                self._sweep_gates()
             gate = self._gates[name] = _Gate()
         return gate
 
+    def _sweep_gates(self) -> None:
+        """Lets go of the gates nothing needs: no use holds one, it renewed nothing a moment ago,
+        and no link is kept for its credential (whose sign-in service it remembers)."""
+        kept = {credential or connection for connection, credential in self._links}
+        for name, gate in list(self._gates.items()):
+            if (
+                gate.users == 0
+                and not gate.lock.locked()
+                and not gate.renewed_within(_MARGIN)
+                and name not in kept
+            ):
+                del self._gates[name]
+
     # endregion
+
+    # region Changes made elsewhere
+
+    def _start_listening(self) -> None:
+        if self._pool is not None and (self._listener is None or self._listener.done()):
+            self._listener = asyncio.get_running_loop().create_task(self._listen(self._pool))
+
+    async def _listen(self, pool: asyncpg.Pool[asyncpg.Record]) -> None:
+        """Hears changes while links are kept, on one pinned connection, reconnecting after a drop.
+        It lets the connection go when no link is left or the pool starts closing, so neither waits
+        for it. A pool too small to spare one leaves other processes' changes to the next refusal."""
+        if pool.get_max_size() < 4:
+            return
+        while self._links and not pool.is_closing():
+            dropped = asyncio.Event()
+            try:
+                connection = await pool.acquire()
+            except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as failure:
+                _LOG.warning(
+                    "Listening for tool connection changes failed: %s", type(failure).__name__
+                )
+                await asyncio.sleep(_LISTEN_RETRY)
+                continue
+            try:
+                connection.add_termination_listener(lambda _, ended=dropped: ended.set())
+                await connection.add_listener(CHANGES, self._heard)
+                # A timer in this process while links are kept; nothing is asked of the database.
+                while self._links and not pool.is_closing() and not dropped.is_set():
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(_LOOK_EVERY):
+                            await dropped.wait()
+            except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as failure:
+                _LOG.warning(
+                    "Listening for tool connection changes failed: %s", type(failure).__name__
+                )
+                dropped.set()
+            finally:
+                await _let_go(pool, connection, self._heard)
+            if dropped.is_set() and self._links and not pool.is_closing():
+                await asyncio.sleep(_LISTEN_RETRY)
+
+    def _heard(self, connection: object, process: int, channel: str, payload: object) -> None:
+        del connection, process, channel
+        if not isinstance(payload, str):
+            return
+        try:
+            connection_id = UUID(payload)
+        except ValueError:
+            return
+        if any(key[0] == connection_id for key in self._links):
+            task = asyncio.get_running_loop().create_task(self.forget(connection_id))
+            self._forgetting.add(task)
+            task.add_done_callback(self._forgetting.discard)
+
+    # endregion
+
+
+async def _let_go(
+    pool: asyncpg.Pool[asyncpg.Record],
+    connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+    heard: Callable[..., None],
+) -> None:
+    """Returns the listening connection to its pool; one that cannot stop listening is closed."""
+    try:
+        if not connection.is_closed():
+            await connection.remove_listener(CHANGES, heard)
+    except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
+        connection.terminate()
+    finally:
+        await pool.release(connection)
+
+
+async def announce_change(work: TenantWork, connection_id: UUID) -> None:
+    """Has every process forget what it keeps for the connection once this transaction commits.
+    The notice holds the connection's id alone, and nothing happens if the change rolls back."""
+    await work.connection.execute("SELECT pg_notify($1,$2)", CHANGES, str(connection_id))
 
 
 async def _on[T](link: McpLink, use: _Use, work: Callable[[McpLink, _Use], Awaitable[T]]) -> T:
@@ -282,8 +407,8 @@ def tool_sessions() -> McpToolSource:
 
 async def forget_connection(connection_id: UUID) -> None:
     """Closes what this process keeps for a connection whose credential, protocol setting or
-    existence changed. Another process's kept links are closed by the change itself: a link is
-    kept per credential and setting, and a credential the server refuses closes its link."""
+    existence changed, once the change is committed. Other processes hear the change through
+    ``announce_change``, made in the change's own transaction."""
     await tool_sessions().forget(connection_id)
 
 
@@ -295,6 +420,7 @@ class _Gate:
 
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
+        self.users = 0
         self.renewed_at: float | None = None
         self.metadata: oauth.OAuthMetadata | None = None
 

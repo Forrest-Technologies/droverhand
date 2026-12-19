@@ -13,10 +13,14 @@ import asyncpg
 from drover.data import DatabasePool, TenantWork
 from drover.mcp.client import McpClient, McpEndpoint, McpError, McpFailure, ToolSignIn
 from drover.mcp.service import KeptToolTokens, McpConnections, protocol_mode_of, transport_of
+from drover.mcp.source import tool_sessions
 from drover.policy import Policy
+from drover.threads.handoff import dotnet_json
 from drover.vault import Vault
 
 _MAX_ARGUMENT_BYTES = 64 * 1024
+MAX_TOOL_RESULT_CHARACTERS = 100_000
+"""RunOptions.MaxToolResultCharacters: the most of a tool server's result a model is sent."""
 _REDACTED = "[redacted]"
 _SHARED = UUID(int=0)
 
@@ -60,7 +64,9 @@ class PreparedMcpInvocation:
 
 @dataclass(frozen=True, slots=True)
 class McpInvocationResult:
-    result: dict[str, object]
+    result: object
+    """What the model, the call's row and its event are given (McpToolSource.ToJson, scrubbed and
+    cut as RunGovernor does): the structured content, else the text blocks joined."""
     is_error: bool
     taints_run: bool
 
@@ -71,6 +77,7 @@ class GovernedMcp:
     def __init__(self, vault: Vault, policy: Policy, pool: DatabasePool | None = None) -> None:
         self._vault = vault
         self._policy = policy
+        self._pool = pool
         self._connections = McpConnections(pool, vault, policy) if pool is not None else None
 
     async def prepare(
@@ -142,6 +149,9 @@ class GovernedMcp:
 
     async def invoke(self, prepared: PreparedMcpInvocation) -> McpInvocationResult:
         tokens = prepared.tokens
+        if self._pool is not None:
+            # A link this call leaves kept must hear a change made in another process.
+            tool_sessions().follow(self._pool.raw_pool)
         try:
             value = await McpClient(prepared.endpoint).call_tool(
                 prepared.tool_name, prepared.arguments
@@ -151,14 +161,12 @@ class GovernedMcp:
                 # The refresh token was refused: the person signs in again (RunGovernor).
                 await tokens.needs_reconnect()
             raise
-        secrets = prepared.secrets if tokens is None else (*prepared.secrets, *tokens.seen)
-        scrubbed = _scrub(value, secrets)
-        if not isinstance(scrubbed, dict):
+        if not isinstance(value, dict):
             raise TypeError("The tool server returned an invalid result.")
-        result = cast(dict[str, object], scrubbed)
+        secrets = prepared.secrets if tokens is None else (*prepared.secrets, *tokens.seen)
         return McpInvocationResult(
-            result,
-            result.get("isError") is True,
+            model_result(_scrub(tool_result(value), secrets)),
+            value.get("isError") is True,
             prepared.taints_run,
         )
 
@@ -263,6 +271,51 @@ class GovernedMcp:
             tuple(secrets),
             tokens,
         )
+
+
+def tool_result(result: dict[str, object]) -> object:
+    """A tool server's answer as DroverHand hands it on (McpToolSource.ToJson): its structured
+    content when it sent some, otherwise its text blocks joined by a line break, each block of
+    another kind named and not shown. The ``isError`` flag travels beside it, never in it."""
+    structured = result.get("structuredContent")
+    if structured is not None:
+        return structured
+    blocks = result.get("content")
+    if not isinstance(blocks, list):
+        return ""
+    return "\n".join(
+        (text if isinstance(text := block.get("text"), str) else "")
+        if block.get("type") == "text"
+        else f"[{block.get('type')} content is not shown]"
+        for block in blocks
+        if isinstance(block, dict)
+    )
+
+
+def model_result(result: object) -> object:
+    """A result too long for a model, cut to the limit and saying so (RunGovernor.Cut). A text is
+    measured as itself, anything else as the JSON text .NET writes for it, in UTF-16 units."""
+    limit = MAX_TOOL_RESULT_CHARACTERS
+    if isinstance(result, str):
+        text = result
+    else:
+        # The JSON .NET writes is never shorter than Python's ASCII-escaped spelling, and at most
+        # six times it (one escaped unit per character): most results are decided without it.
+        rough = len(json.dumps(result, separators=(",", ":")))
+        if 6 * rough <= limit:
+            return result
+        text = dotnet_json(result)
+    narrow = text.isascii()
+    length = len(text) if narrow else len(text.encode("utf-16-le", "surrogatepass")) >> 1
+    if length <= limit:
+        return result
+    if narrow:
+        shown = text[:limit]
+    else:
+        # A pair cut in half is written as the replacement character, as .NET's encoder does.
+        units = text.encode("utf-16-le", "surrogatepass")[: 2 * limit]
+        shown = units.decode("utf-16-le", "replace")
+    return f"{shown}\n[The result was {length} characters long. Only the first {limit} are shown.]"
 
 
 def _authorized(row: object, stamp: McpCallStamp) -> bool:

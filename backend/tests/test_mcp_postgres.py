@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
@@ -24,12 +29,18 @@ from drover.mcp import (
     McpAuthorizationError,
     McpCallStamp,
     McpConnections,
+    McpError,
+    McpFailure,
+    McpInvocationResult,
     McpRunContext,
+    oauth,
 )
+from drover.mcp.client import McpEndpoint
 from drover.mcp.oauth import OAuthMetadata, RegisteredClient
 from drover.mcp.routes import mcp_routes
 from drover.mcp.service import McpRefresh
-from drover.policy import DEFAULT
+from drover.mcp.source import McpToolSource, announce_change, tool_sessions
+from drover.policy import DEFAULT, Policy
 from drover.vault import Vault
 
 
@@ -1204,3 +1215,277 @@ async def test_governed_execution_rechecks_authority_and_taint(
             ),
         )
     assert approved.tool_call_id == seed.tool_call
+
+
+# region In-call renewal
+
+_REDIRECT = "https://drover.example.test/oauth/mcp/callback"
+
+
+def _stand_ins() -> None:
+    """Makes the conformance stand-ins importable when this file runs alone."""
+    conformance = str(Path(__file__).parent / "conformance")
+    if conformance not in sys.path:
+        sys.path.insert(0, conformance)
+
+
+@asynccontextmanager
+async def _signed_in(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, token_lifetime: float
+) -> AsyncIterator[_SignedIn]:
+    """The execution seed, its connection made a space-shared sign-in to a stand-in tool server
+    that is its own sign-in service, signed in through the sign-in routes' own store."""
+    _stand_ins()
+    from tool_server import ServerGeneration, ToolServer, ToolServerSignIn, ToolServerSpec
+
+    vault = Vault([b"x" * 32])
+    policy = Policy.resolve(overrides={"AllowPrivateAddresses": "true"})
+    seed = await _seed_execution(database, vault)
+    spec = ToolServerSpec(
+        ServerGeneration.SESSION_BASED, sign_in=ToolServerSignIn(token_lifetime=token_lifetime)
+    )
+    async with ToolServer(spec) as server:
+        metadata = await oauth.discover_oauth(server.origin, allow_private_network=True)
+        client = await oauth.register_client(
+            metadata, redirect_uri=_REDIRECT, allow_private_network=True
+        )
+        attempt = oauth.begin_oauth(metadata, client_id=client.client_id, redirect_uri=_REDIRECT)
+        answer = server.approve(attempt.authorization_url)
+        tokens = await oauth.exchange_code(
+            metadata,
+            client_id=client.client_id,
+            client_secret=None,
+            redirect_uri=_REDIRECT,
+            code=answer.code,
+            verifier=attempt.verifier,
+            allow_private_network=True,
+        )
+        connection = cast(
+            UUID,
+            await database.fetchval("SELECT tool_connection_id FROM tools WHERE id=$1", seed.tool),
+        )
+        await database.execute(
+            """UPDATE tool_connections SET auth_kind='oauth',url=$2,oauth=$3::jsonb
+                WHERE id=$1""",
+            connection,
+            server.url,
+            json.dumps({"issuer": server.origin, "clientId": client.client_id}),
+        )
+        await database.execute(
+            """UPDATE spaces SET settings='{"allow_private_addresses":true}' WHERE id=$1""",
+            seed.space,
+        )
+        # The stand-in's own read-only tool stands in for the seed's.
+        await database.execute("UPDATE tools SET name='echo' WHERE id=$1", seed.tool)
+        await database.execute(
+            """UPDATE tool_calls SET tool_name='echo',arguments='{"text":"one"}' WHERE id=$1""",
+            seed.tool_call,
+        )
+        connections = McpConnections(app_pool, vault, policy)
+        assert await connections.store_oauth_tokens(
+            seed.space, seed.user, connection, UUID(int=0), dict(tokens)
+        )
+        bridge = GovernedMcp(vault, policy, app_pool)
+        context = McpRunContext(
+            seed.run, seed.bot, seed.thread, seed.space, seed.user, "worker-one", 1
+        )
+        stamp = McpCallStamp(seed.tool_call, seed.tool, "echo", "definition-one", {"text": "one"})
+
+        async def call() -> McpInvocationResult:
+            async with TenantScope(
+                app_pool.raw_pool, TenantContext(seed.space, seed.user)
+            ).begin() as work:
+                prepared = await bridge.prepare(work, context, stamp)
+            assert prepared.endpoint.sign_in is not None
+            assert "authorization" not in prepared.endpoint.headers
+            return await bridge.invoke(prepared)
+
+        async def stored() -> tuple[UUID, str, dict[str, object]]:
+            row = await database.fetchrow(
+                """SELECT secret_id,status,audience_user_id FROM tool_connection_credentials
+                    WHERE tool_connection_id=$1""",
+                connection,
+            )
+            assert row is not None and row["audience_user_id"] == UUID(int=0)
+            async with TenantScope(
+                app_pool.raw_pool, TenantContext(seed.space, seed.user)
+            ).begin() as work:
+                text = await vault.reveal(
+                    work, seed.space, row["secret_id"], "oauth_tokens", audience=UUID(int=0)
+                )
+            return row["secret_id"], row["status"], json.loads(text)
+
+        try:
+            yield _SignedIn(server, call, stored)
+        finally:
+            await tool_sessions().aclose()
+
+
+@dataclass(frozen=True, slots=True)
+class _SignedIn:
+    server: Any
+    call: Callable[[], Awaitable[McpInvocationResult]]
+    stored: Callable[[], Awaitable[tuple[UUID, str, dict[str, object]]]]
+
+
+async def test_a_governed_call_renews_a_spent_token_inside_the_call_and_a_withdrawn_one_ends_it(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    """KeptToolTokens and RunGovernor.CallConnected: a refused access token is renewed inside
+    the call, the renewed tokens replace the old secret under row-level security, and a refused
+    refresh token asks for a new sign-in and marks the credential."""
+    async with _signed_in(database, app_pool, 3600) as signed_in:
+        first_secret, _, _ = await signed_in.stored()
+        signed_in.server.expire_access_tokens()
+
+        answer = await signed_in.call()
+
+        assert (answer.result, answer.is_error) == ("echo: one", False)
+        assert signed_in.server.refreshes == 1
+        secret, status, tokens = await signed_in.stored()
+        assert secret != first_secret and status == "active"
+        assert isinstance(tokens.get("expires_at"), str)
+        assert not await database.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM secrets WHERE id=$1)", first_secret
+        )
+
+        signed_in.server.withdraw_consent()
+        with pytest.raises(McpError) as ended:
+            await signed_in.call()
+
+        assert ended.value.failure is McpFailure.SIGN_IN_REQUIRED
+        _, status, _ = await signed_in.stored()
+        assert status == "needs_reconnect"
+
+
+async def test_a_token_from_the_sign_in_routes_is_renewed_before_it_runs_out(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    """SignIn.RunsOutAt: the first tokens carry when they run out, so a call made when they are
+    about to is renewed before the request instead of after a refusal."""
+    async with _signed_in(database, app_pool, 10) as signed_in:
+        _, _, first = await signed_in.stored()
+        assert isinstance(first.get("expires_at"), str), "the first tokens say when they run out"
+
+        answer = await signed_in.call()
+
+        assert answer.result == "echo: one"
+        # The token still worked: only a renewal ahead of time renews it.
+        assert signed_in.server.refreshes == 1, "renewed ahead of time"
+
+
+# endregion
+
+
+# region Changes reach every process
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    """Waits up to ten seconds for something another task does."""
+    for _ in range(500):
+        if condition():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("It did not happen in time.")
+
+
+async def test_a_connection_change_closes_the_links_another_process_keeps(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    """ToolConnectionService.Forget on one host, across processes: a header replaced, a protocol
+    setting changed, a connection removed, each committed in one process, closes what a tool
+    source elsewhere keeps for that connection, and nothing it keeps for another."""
+    _stand_ins()
+    from tool_server import ServerGeneration, ToolServer, ToolServerSpec
+
+    vault = Vault([b"x" * 32])
+    seed = await _seed_execution(database, vault)
+    connection = cast(
+        UUID,
+        await database.fetchval("SELECT tool_connection_id FROM tools WHERE id=$1", seed.tool),
+    )
+    connections = McpConnections(app_pool, vault, DEFAULT)
+    # The worker's source: another process, sharing only the database.
+    worker = McpToolSource()
+    worker.follow(app_pool.raw_pool)
+    try:
+        async with ToolServer(ToolServerSpec(ServerGeneration.SESSION_BASED)) as server:
+            changed = McpEndpoint(connection, server.url, {}, allow_private_network=True)
+            other = McpEndpoint(uuid4(), server.url, {}, allow_private_network=True)
+
+            async def keep_both() -> None:
+                await worker.list_tools(changed)
+                await worker.list_tools(other)
+                await _until(lambda: worker._listener is not None)
+                # The listener is attached once its connection is out of the pool.
+                await _until(lambda: app_pool.raw_pool.get_idle_size() < 4)
+
+            await keep_both()
+            assert server.handshakes == 2
+            await connections.replace_header(
+                seed.space, seed.user, connection, "X-Api-Key", "key-" + uuid4().hex
+            )
+            await _until(lambda: server.sessions_closed == 1)
+            assert [key[0] for key in worker._links] == [other.connection_id]
+
+            await worker.list_tools(changed)
+            await connections.update(
+                seed.space, seed.user, connection, trust=None, protocol_mode="session_only"
+            )
+            await _until(lambda: server.sessions_closed == 2)
+
+            await worker.list_tools(changed)
+            await connections.update(
+                seed.space, seed.user, connection, trust="trusted", protocol_mode=None
+            )
+            await worker.list_tools(other)
+            assert server.sessions_closed == 2, "a change to trust alone keeps the link"
+
+            # The seed's recorded call would hold the tool back from removal.
+            await database.execute("DELETE FROM tool_calls WHERE id=$1", seed.tool_call)
+            assert await connections.remove(seed.space, seed.user, connection)
+            await _until(lambda: server.sessions_closed == 3)
+            assert [key[0] for key in worker._links] == [other.connection_id]
+    finally:
+        await worker.aclose()
+        await tool_sessions().aclose()
+    assert worker._listener is None
+
+
+async def test_a_change_that_rolls_back_closes_nothing(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    _stand_ins()
+    from tool_server import ServerGeneration, ToolServer, ToolServerSpec
+
+    seed = await _seed_execution(database, Vault([b"x" * 32]))
+    connection = cast(
+        UUID,
+        await database.fetchval("SELECT tool_connection_id FROM tools WHERE id=$1", seed.tool),
+    )
+    worker = McpToolSource()
+    worker.follow(app_pool.raw_pool)
+    try:
+        async with ToolServer(ToolServerSpec(ServerGeneration.SESSION_BASED)) as server:
+            endpoint = McpEndpoint(connection, server.url, {}, allow_private_network=True)
+            await worker.list_tools(endpoint)
+            await _until(lambda: app_pool.raw_pool.get_idle_size() < 4)
+            async with TenantScope(
+                app_pool.raw_pool, TenantContext(seed.space, seed.user)
+            ).begin() as work:
+                await announce_change(work, connection)
+            # Not committed: rolled back, unheard. A heard notice arrives within milliseconds.
+            await asyncio.sleep(0.3)
+            assert worker._links and server.sessions_closed == 0
+            async with TenantScope(
+                app_pool.raw_pool, TenantContext(seed.space, seed.user)
+            ).begin() as work:
+                await announce_change(work, connection)
+                await work.commit()
+            await _until(lambda: server.sessions_closed == 1)
+            assert not worker._links
+    finally:
+        await worker.aclose()
+
+
+# endregion

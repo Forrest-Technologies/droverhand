@@ -28,7 +28,7 @@ from drover.mcp.client import (
     ToolTransport,
 )
 from drover.mcp.names import names as model_names
-from drover.mcp.source import forget_connection
+from drover.mcp.source import announce_change, forget_connection, tool_sessions
 from drover.policy import Policy
 from drover.providers.transport import outbound_host
 from drover.vault import Vault
@@ -215,6 +215,7 @@ class McpConnections:
         endpoint: McpEndpoint | None = None
         try:
             endpoint = await self.resolve(space, user, connection_id)
+            tool_sessions().follow(self._pool.raw_pool)
             client = McpClient(endpoint)
             listed = await client.list_tools()
             protocol = f"{'stateless' if client.stateless else 'session-based'} {client.protocol}"
@@ -399,6 +400,8 @@ class McpConnections:
             )
             if row is None:
                 raise LookupError("Tool connection not found.")
+            if protocol_mode is not None:
+                await announce_change(work, connection_id)
             await work.commit()
         if protocol_mode is not None:
             await forget_connection(connection_id)
@@ -458,6 +461,7 @@ class McpConnections:
                     secret,
                 )
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", old["secret_id"])
+            await announce_change(work, connection_id)
             await work.commit()
         await forget_connection(connection_id)
         return _connection_view(row)
@@ -559,6 +563,7 @@ class McpConnections:
             await work.connection.execute("DELETE FROM tool_connections WHERE id=$1", connection_id)
             if client_secret_id is not None:
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", client_secret_id)
+            await announce_change(work, connection_id)
             await work.commit()
         await forget_connection(connection_id)
         return True
@@ -589,6 +594,7 @@ class McpConnections:
                 await work.connection.execute(
                     "DELETE FROM secrets WHERE id=$1", credential["secret_id"]
                 )
+            await announce_change(work, connection_id)
             await work.commit()
         await forget_connection(connection_id)
         return True
@@ -705,6 +711,10 @@ class McpConnections:
         attempt: OAuthAttempt | None = None,
     ) -> bool:
         expires_at = _token_expiry(tokens)
+        if expires_at is not None and "expires_at" not in tokens:
+            # The tool source renews by when tokens run out (SignIn.RunsOutAt), so the first tokens
+            # say it as renewed ones do; a lifetime alone would never be renewed ahead of time.
+            tokens = {**tokens, "expires_at": expires_at.isoformat()}
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             if attempt is not None:
                 try:
