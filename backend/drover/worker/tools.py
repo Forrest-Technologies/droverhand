@@ -19,7 +19,7 @@ from drover.agents import (
     ToolOutcome,
 )
 from drover.agents.events import ApprovalRule
-from drover.agents.governance import ChildWaiting, JsonValue
+from drover.agents.governance import ChildWaiting, JsonValue, RunEnded
 from drover.agents.history import _tool_call_id
 from drover.agents.lookup import LOOKUP_NAMES, VIA
 from drover.approvals import bot_limit, effect
@@ -54,7 +54,14 @@ from drover.websearch.tool import search_tools
 from drover.worker import delegation
 from drover.worker.conversations import conversation
 from drover.worker.crew import crew_change
-from drover.worker.guardrails import enabled, tool_rule
+from drover.worker.guardrails import (
+    call_refusal,
+    enabled,
+    fired,
+    stopped,
+    tool_rule,
+    withheld_result,
+)
 from drover.worker.ledger import Claim, announce, append
 from drover.worker.notes import NAMES, notes
 from drover.worker.plans import crew, plan
@@ -255,6 +262,11 @@ class Governor:
         # Held calls a rule check let go on with no person (ToolCallLedger.Clear): their rows carry
         # cleared_at from the clear on, and they never count as a person's approval.
         self.cleared: set[UUID] = set()
+        # What the rules said about each call the gate decided, by model call id, when a rule
+        # applied that the gate writes down (RunGovernor.RuleOnCall: every effect but ask, which
+        # is written when the person is asked): written to the log when the call is refused or
+        # starts, with the call's id.
+        self.ruled: dict[str, RuleDecision] = {}
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
@@ -463,6 +475,7 @@ class Governor:
             )
             if not self.service or not rules.judgments_due(subject):
                 decision = await tool_rule(work, self.claim, rules, grant.tool, args)
+                self._note(request.call_id, decision)
                 return self._asked(
                     request, await self._resolve(work, grant, request, decision), grant
                 )
@@ -474,6 +487,7 @@ class Governor:
             if live.rules != rules.rules:
                 return self._asked(request, denied, grant)
             decision = await tool_rule(work, self.claim, rules, grant.tool, args, scores=scores)
+            self._note(request.call_id, decision)
             verdict = await self._resolve(work, grant, request, decision)
             if verdict.verdict == "run":
                 encoded = json.dumps(
@@ -559,10 +573,27 @@ class Governor:
         self.claim.calls.completed.add(call)
         c = self.claim
         grant = self.offered.get(model_name) if held is not None else None
+        ruled = self._ruled(call, refused=reason)
         async with c.begin(self.pool) as work:
             if held is not None and grant is not None:
                 await self._refuse_held(work, grant, held, reason)
+            if ruled is not None and held is not None:
+                # RefusesBeforeAsking decides before the held call is requested.
+                await append(
+                    work, c, "rule.fired", fired(ruled, "before_tool", _tool_call_id(c.run, call))
+                )
             await self._say_asked(work)
+            if ruled is not None and held is None:
+                # RunGovernor.Decide: the reply that asked is announced before the call's rule.
+                await announce(work, c)
+                await append(
+                    work, c, "rule.fired", fired(ruled, "before_tool", _tool_call_id(c.run, call))
+                )
+            if ruled is not None and ruled.effect == "stop":
+                # RunSession.EndByRule cancels the run: the refused call never started, so its
+                # end is not written, and the run's end closes nothing for it.
+                await work.commit()
+                raise self._end(ruled)
             await append(
                 work,
                 c,
@@ -638,6 +669,30 @@ class Governor:
             rule=verdict.rule,
         )
 
+    def _note(self, call: str, decision: RuleDecision | None) -> None:
+        if decision is not None and decision.effect != "ask":
+            self.ruled[call] = decision
+        else:
+            self.ruled.pop(call, None)
+
+    def _ruled(self, call: str, *, refused: str | None = None) -> RuleDecision | None:
+        """The rule the gate decided the call by, taken once. A refusal is the rule's only when
+        it is the rule's own sentence: anything else refused the call before the rules."""
+        ruled = self.ruled.pop(call, None)
+        if ruled is None:
+            return None
+        if refused is None:
+            return ruled if ruled.effect == "redact" else None
+        return (
+            ruled if ruled.effect in {"block", "stop"} and refused == call_refusal(ruled) else None
+        )
+
+    def _end(self, outcome: RuleDecision) -> RunEnded:
+        """RunSession.EndByRule: the first rule to end the run is the one the run reports."""
+        if self.claim.calls.ended is None:
+            self.claim.calls.ended = stopped(outcome)
+        return RunEnded(self.claim.calls.ended)
+
     @staticmethod
     def verdict(decision: RuleDecision | None) -> ToolCallDecision:
         if not decision:
@@ -648,7 +703,7 @@ class Governor:
             )
         if decision.effect == "redact" and isinstance(decision.redacted_json, dict):
             return ToolCallDecision("run", arguments=decision.redacted_json)
-        return ToolCallDecision("refuse", "Stopped by a rule.", {})
+        return ToolCallDecision("refuse", call_refusal(decision), {})
 
     async def _record(
         self,
@@ -880,6 +935,10 @@ class Governor:
             await self._say_asked(work)
             # RunGovernor.Decide: the reply that asked is announced before its call starts.
             await announce(work, c)
+            ruled = self._ruled(request.call_id)
+            if ruled is not None:
+                # RunGovernor.RuleOnCall writes the rule that redacted the call at the gate.
+                await append(work, c, "rule.fired", fired(ruled, "before_tool", row["id"]))
             await append(work, c, "tool.started", {"toolCallId": row["id"]})
             asked: dict[str, object] = {
                 "type": "tool_call",
@@ -1005,10 +1064,11 @@ class Governor:
                 raise ValueError("Unsupported tool")
             outcome = await tool_rule(work, c, rules, grant.tool, result.result, after=True)
             if outcome:
-                if outcome.effect != "redact":
-                    return refused
-                result = ToolOutcome(cast("JsonValue", outcome.redacted_json), result.is_error)
-            return await self._complete(work, row["id"], request, result)
+                result = await self._rule_on_result(work, row["id"], outcome, result)
+            done = await self._complete(work, row["id"], request, result)
+            if outcome and outcome.effect == "stop":
+                raise self._end(outcome)
+            return done
 
     async def _unauthorized(
         self, work: TenantWork, request: ToolCallRequest, refused: ToolOutcome
@@ -1254,6 +1314,7 @@ class Governor:
                 c.run,
             ):
                 return ToolOutcome({"error": "The call is no longer active."}, True)
+            decision: RuleDecision | None = None
             if current != grant or live.rules != rules.rules:
                 result = ToolOutcome({"error": "Authorization changed during the call."}, True)
                 taints = False
@@ -1262,13 +1323,8 @@ class Governor:
                     work, c, live, grant.tool, result.result, after=True, scores=scores
                 )
                 if decision:
-                    if decision.effect == "redact":
-                        result = ToolOutcome(
-                            cast("JsonValue", decision.redacted_json), result.is_error
-                        )
-                    else:
-                        result = ToolOutcome({"error": "Stopped by a rule."}, True)
-                        taints = False
+                    result = await self._rule_on_result(work, call, decision, result)
+                    taints = taints and decision.effect == "redact"
                 elif pending and not result.is_error and not await pending.attach(work):
                     result = ToolOutcome({"error": "This file could not be attached."}, True)
                     taints = False
@@ -1288,7 +1344,21 @@ class Governor:
                         "handoffMessageId": await find_note(work, child.run),
                     },
                 )
-            return await self._complete(work, call, request, result)
+            done = await self._complete(work, call, request, result)
+            if decision and decision.effect == "stop":
+                raise self._end(decision)
+            return done
+
+    async def _rule_on_result(
+        self, work: TenantWork, call: UUID, outcome: RuleDecision, result: ToolOutcome
+    ) -> ToolOutcome:
+        """RunGovernor.RuleOnResult: the rule is written to the run's log (RunRules.Check); a
+        redaction hands on what is left, and anything else keeps what the tool answered from the
+        model. The caller ends the run after the call's end when the rule stops it."""
+        await append(work, self.claim, "rule.fired", fired(outcome, "after_tool", call))
+        if outcome.effect == "redact":
+            return ToolOutcome(cast("JsonValue", outcome.redacted_json), result.is_error)
+        return ToolOutcome({"error": withheld_result(outcome)}, True)
 
     async def _complete(
         self, work: TenantWork, call: UUID, request: ToolCallRequest, result: ToolOutcome

@@ -22,7 +22,7 @@ from drover.agents.events import (
     ToolCallRequested,
     UsageRecorded,
 )
-from drover.agents.governance import ChildWaiting
+from drover.agents.governance import ChildWaiting, RunEnded
 from drover.agents.history import _tool_call_id
 from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.data import DatabasePool, TenantWork
@@ -544,6 +544,11 @@ class Runner:
             raise
         except ChildWaiting:
             await self._finish(claim, step, "waiting", "awaiting_approval")
+        except RunEnded as ended:
+            # RunSession.EndByRule at a tool call: the run ends as the rule says.
+            if not isinstance(ended.ending, Refused):
+                raise
+            await self._refuse(claim, step, ended.ending)
         except Refused as refused:
             await self._refuse(claim, step, refused)
         except RunLimit as error:

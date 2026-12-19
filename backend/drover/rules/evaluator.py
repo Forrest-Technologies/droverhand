@@ -71,6 +71,7 @@ async def evaluate(
             tuple(item[0].name for item in applicable),
             judgment,
             probability,
+            next((c.statement for c in rule.conditions if c.kind == "judged"), None),
         )
     except RuleEnforcementError:
         raise

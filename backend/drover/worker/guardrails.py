@@ -40,16 +40,47 @@ async def counters(work: TenantWork, claim: Claim) -> dict[str, int]:
     return {"tokens": record["tokens"], "tool_calls": record["calls"]}
 
 
-def fired(outcome: RuleDecision, checkpoint: Checkpoint) -> dict[str, object]:
-    """RunRules.Record: a rule that applied, as the run's log keeps it, without what matched."""
+def fired(
+    outcome: RuleDecision, checkpoint: Checkpoint, tool_call: UUID | None = None
+) -> dict[str, object]:
+    """RunRules.Record: a rule that applied, as the run's log keeps it, without what matched.
+    A rule on a tool call or its result names the call (ToolCallIds.For)."""
     return {
         "ruleId": outcome.rule_id,
         "ruleName": outcome.rule_name,
         "checkpoint": checkpoint,
         "effect": outcome.effect,
         "why": outcome.why,
-        "toolCallId": None,
+        "toolCallId": tool_call,
     }
+
+
+def stopped(outcome: RuleDecision) -> Refused:
+    """RunSession.EndByRule: the run fails with stopped_by_rule and the sentence naming the rule."""
+    return Refused(
+        STOPPED_BY_RULE,
+        f'Stopped by the rule "{outcome.rule_name}": {outcome.why}.',
+        is_reason=True,
+    )
+
+
+def call_refusal(outcome: RuleDecision) -> str:
+    """RunGovernor.RuleOnCall: what the bot is told about a call a rule blocks or stops. A rule
+    written as a sentence is quoted, so the bot can do what it requires first and try again."""
+    name, why = outcome.rule_name, outcome.why
+    if outcome.effect == "stop":
+        return f'The rule "{name}" stopped the run: {why}.'
+    if outcome.statement is not None:
+        return (
+            f'The rule "{name}" does not allow this yet: {why}. The rule says: '
+            f'"{outcome.statement}" Do what it requires first, then try again.'
+        )
+    return f'The rule "{name}" does not allow this: {why}.'
+
+
+def withheld_result(outcome: RuleDecision) -> str:
+    """RunGovernor.RuleOnResult: the tool ran; what it answered is kept from the model."""
+    return f'The rule "{outcome.rule_name}" withheld this tool\'s result: {outcome.why}.'
 
 
 async def rule_on_reply(
@@ -77,11 +108,7 @@ async def rule_on_reply(
     if outcome.effect == "redact":
         return outcome.redacted_text if outcome.redacted_text is not None else text
     if outcome.effect == "stop" and claim.calls.ended is None:
-        claim.calls.ended = Refused(
-            STOPPED_BY_RULE,
-            f'Stopped by the rule "{outcome.rule_name}": {outcome.why}.',
-            is_reason=True,
-        )
+        claim.calls.ended = stopped(outcome)
     return f'[This reply was withheld by the rule "{outcome.rule_name}": {outcome.why}.]'
 
 

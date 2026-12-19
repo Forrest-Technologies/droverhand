@@ -116,6 +116,8 @@ class RuleDecision:
     applied: tuple[str, ...] = ()
     judgment: Judgment | None = None
     probability: float | None = None
+    # ActiveRule.Judged.Statement: the sentence of the deciding rule's first judged condition.
+    statement: str | None = None
 
 
 class RuleEnforcementError(RuntimeError):

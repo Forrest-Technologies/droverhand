@@ -1,7 +1,15 @@
 """Microsoft Agent Framework runtime behind DroverHand-owned contracts."""
 
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, cast, runtime_checkable
 
@@ -16,6 +24,7 @@ from agent_framework import (
     Content,
     FunctionTool,
     Message,
+    MiddlewareFailure,
     ResponseStream,
     SupportsChatGetResponse,
 )
@@ -45,6 +54,7 @@ from drover.agents.governance import (
     ToolOutcome,
     ToolOutcomes,
     build_tools,
+    ended_by_rule,
     legacy_result,
     model_text,
     tool_result,
@@ -379,7 +389,7 @@ class AgentRuntime:
         pending_calls: dict[str, Content] = {}
         while True:
             automatic: list[ApprovalResponse] = []
-            async for update in agent.run(inputs, session=session, stream=True):
+            async for update in _until_ended(agent.run(inputs, session=session, stream=True)):
                 if shaper is not None:
                     for step in shaper.estimates[estimated:]:
                         yield StepEstimated(step.tokens, step.shortened)
@@ -680,3 +690,18 @@ def _results(value: object) -> Iterator[dict[str, object]]:
     elif isinstance(value, list):
         for item in value:
             yield from _results(item)
+
+
+async def _until_ended(
+    updates: AsyncIterable[AgentResponseUpdate],
+) -> AsyncIterator[AgentResponseUpdate]:
+    """The run's updates. A rule that ended the run at a tool call leaves the framework's tool loop
+    as its fail-closed escape; it is handed on as the rule's end (RunSession.EndByRule)."""
+    try:
+        async for update in updates:
+            yield update
+    except MiddlewareFailure as failure:
+        ended = ended_by_rule(failure)
+        if ended is None:
+            raise
+        raise ended from None

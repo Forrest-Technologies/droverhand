@@ -14,6 +14,7 @@ from agent_framework import (
     FunctionInvocationContext,
     FunctionMiddleware,
     FunctionTool,
+    MiddlewareFailure,
 )
 from pydantic import BaseModel
 
@@ -141,6 +142,28 @@ class MetaTool:
 
 class ChildWaiting(RuntimeError):
     """A delegated agent must resume from its approved checkpoint."""
+
+
+class RunEnded(Exception):
+    """A rule ended the run at a tool call (RunSession.EndByRule): no further call starts, the
+    calls running beside it are cancelled, and the model is not called again. ``ending`` is how
+    the run ends, which the worker reports."""
+
+    def __init__(self, ending: Exception) -> None:
+        super().__init__(str(ending))
+        self.ending = ending
+
+
+def ended_by_rule(failure: BaseException) -> RunEnded | None:
+    """The rule's end a framework failure carries out of the tool loop, if that is what it is."""
+    seen: BaseException | None = failure
+    for _ in range(8):
+        if seen is None:
+            return None
+        if isinstance(seen, RunEnded):
+            return seen
+        seen = seen.__cause__ or seen.__context__
+    return None
 
 
 class ToolGovernor(Protocol):
@@ -293,7 +316,13 @@ class ToolGate(FunctionMiddleware):
             self._effective_requests[call_id] = request
             self._finish(context, call_id, _failure(decision.reason or "Refused."))
             # RunGovernor.Decide marks the call refused, and its end says so.
-            await self.refused(call_id, definition.name, decision.reason or "Refused.", held=None)
+            try:
+                await self.refused(
+                    call_id, definition.name, decision.reason or "Refused.", held=None
+                )
+            except RunEnded as ended:
+                # The framework's fail-closed escape: the batch is cancelled and no call starts.
+                raise MiddlewareFailure("A rule ended the run.") from ended
             return
 
         if decision.arguments is not None:
@@ -303,6 +332,9 @@ class ToolGate(FunctionMiddleware):
             outcome = await self._governor.invoke(request)
         except ChildWaiting:
             raise
+        except RunEnded as ended:
+            # The tool ran and a rule on its result ended the run; nothing else starts.
+            raise MiddlewareFailure("A rule ended the run.") from ended
         except Exception:  # noqa: BLE001 -- the provider boundary must redact unknown failures.
             self._finish(context, call_id, _failure("The tool failed."))
             return
