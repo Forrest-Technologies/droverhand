@@ -45,7 +45,7 @@ Release AAR hashes:
 | `bolts-tasks-1.4.0.jar` | `9bc51e3eca853a9df2fbac62c2317db2c9ea619b95b5531c30440243daaccee2` |
 | `okhttp-4.9.2.jar` | `3b2ee1b768c1df28c30d2fe6b38dda4d2c519210e30ca3d27950618c563c92de` |
 
-The unsigned APK and Play bundle built with release lint enabled for `ai.droverhand.client` version 0.1.0 (1). Both contained a Bolts Task reference and the OkHttp public-suffix data and notice. Their arm64 library hashes matched [native-arm64.sha256](native-arm64.sha256).
+The unsigned APK and Play bundle built with release lint enabled for `ai.droverhand.client` version 0.1.0 (1). Both contained a Bolts Task reference and the OkHttp public-suffix data and notice. The audit also verifies the locally compiled React Native entry point `libappmodules.so` against Gradle’s stripped output for all four ABIs in each package. The third-party arm64 library hashes matched [native-arm64.sha256](native-arm64.sha256).
 
 Shipped native libraries, all four ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`):
 

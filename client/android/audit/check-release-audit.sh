@@ -234,6 +234,17 @@ for line in (Path(sys.argv[1]) / "native-arm64.sha256").read_text().splitlines()
     sha, name = line.split()
     expected[name] = sha
 
+# Unlike the pinned AARs, the app module is built from this checkout.
+build = Path(sys.argv[1]).parent / "app/build"
+native = build / "intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib"
+modules = {}
+for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64"):
+    module = (native / abi / "libappmodules.so").read_bytes()
+    if not module.startswith(b"\x7fELF") or b"JNI_OnLoad\0" not in module:
+        raise SystemExit(f"Invalid app module for {abi}")
+    modules[abi] = hashlib.sha256(module).hexdigest()
+expected["libappmodules.so"] = modules["arm64-v8a"]
+
 for package in map(Path, sys.argv[2:]):
     bundle = package.suffix == ".aab"
     prefix = "base/" if bundle else ""
@@ -241,6 +252,10 @@ for package in map(Path, sys.argv[2:]):
     dex = "base/dex/" if bundle else ""
     with zipfile.ZipFile(package) as z:
         names = z.namelist()
+        for abi, digest in modules.items():
+            entry = f"{prefix}lib/{abi}/libappmodules.so"
+            if names.count(entry) != 1 or hashlib.sha256(z.read(entry)).hexdigest() != digest:
+                raise SystemExit(f"{package.name} has a missing or mismatched {entry}")
         if not any(b"Lbolts/Task;" in z.read(n) for n in names if re.fullmatch(dex + r"classes[0-9]*\.dex", n)):
             raise SystemExit(f"{package.name} lacks a bolts.Task reference")
         for file in ("NOTICE", "publicsuffixes.gz"):
