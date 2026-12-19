@@ -1,3 +1,4 @@
+import { handleBotVoice } from './botVoiceHandlers.ts'
 import { createBoundedAttachmentFetch, type AttachmentPlatformFetch } from './attachmentFetch.ts'
 import { createAttachmentGateway } from './sessionGateway.ts'
 import {
@@ -135,6 +136,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botLifecycle(action: string, args: Record<string, unknown>) {
             return handleBotLifecycle(scopedHttp(), action, args)
+        },
+        async botVoice(action: string, args: Record<string, unknown> = {}) {
+            return handleBotVoice(scopedHttp(), action, args)
         },
         async botMemory(action: string, args: Record<string, unknown>) {
             return handleMemory(scopedHttp(), action, args)

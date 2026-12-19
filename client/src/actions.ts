@@ -1,3 +1,4 @@
+import { botVoiceActions } from './botVoiceHandlers.ts'
 import { chatAttachmentActions } from './attachmentHandlers.ts'
 import { botDefinitionActions } from './botDefinitionHandlers.ts'
 import { botEditorActions } from './botEditorHandlers.ts'
@@ -19,6 +20,7 @@ export const implementedActions = [
     ...botEditorActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
+    ...botVoiceActions,
     ...memoryActions,
     ...runDetailActions,
     ...spaceInstructionActions,
@@ -104,6 +106,7 @@ async function dispatch(
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
+    if (botVoiceActions.some((name) => name === action)) return client.botVoice(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
     if (replyStyleActions.some((name) => name === action)) return client.replyStyle(action, args)
