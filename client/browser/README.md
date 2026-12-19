@@ -32,7 +32,7 @@ Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Test
 ## What the rendering proof checks
 
 1. The Metro web bundle of `index.browser.js` does not include the managed gateway and does not use `eval`.
-2. The page is served with the current `SecurityHeaders` policy.
+2. The page is served with the Python server’s default content security policy with no preview origin.
 3. Sign-in shows accessible names `Email address`, `Password`, and `Sign in` at 1280 px and 360 px, in dark and light.
 4. A rejected sample sign-in shows the error. Retrying with the keyboard as `Sample 1844` opens the sample bot chat.
 5. Clicking Send and pressing Control+Enter each produce a labeled sample reply.

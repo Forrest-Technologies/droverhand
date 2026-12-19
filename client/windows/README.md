@@ -242,8 +242,6 @@ The retired app is no longer available as a comparison build, so use its source 
 | Payload | No .NET files, no debugging switch, expected architecture, notices present, signature state matches the file name | Packaging step |
 | Manual | Screen readers, input methods, scaling, sleep and resume, proxy, missing or disabled WebView2 | Real Windows 10 and 11 machines, recorded in the pull request |
 
-The browser proof needs repair first. [run.mjs](../browser/run.mjs) still reads its content policy from the removed `src/Drover.Server/Security/SecurityHeaders.cs`.
-
 The repository has no Windows job now, so stage 2 adds the first one. Pull request jobs use hosted runners and hold no secrets. Build the host only when its files change.
 
 ## Packaging, signing and upgrade from the retired app
