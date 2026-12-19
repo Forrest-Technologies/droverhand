@@ -2,7 +2,7 @@
 
 This file records how a maintainer packages, signs and notarizes the shared client for the Mac. It grants no approval, no waiver, and no policy change.
 
-Nothing runs this path by default. No workflow builds, signs or publishes a Mac app. `tools/build.sh maccatalyst-arm64` still produces `DroverHand Dev.app` with `ai.droverhand.client.dev`. The candidate uses `com.forresttechnologies.drover.client`, the identity of the last released Mac client. It starts signed out, as [MAC-UPGRADE.md](MAC-UPGRADE.md) explains.
+You can run this path from your own Mac. The [apple-preview workflow](../../docs/ios-release.md) runs the same scripts for each `develop` preview. `tools/build.sh maccatalyst-arm64` still produces `DroverHand Dev.app` with `ai.droverhand.client.dev`. The candidate uses `com.forresttechnologies.drover.client`, the identity of the last released Mac client. It starts signed out, as [MAC-UPGRADE.md](MAC-UPGRADE.md) explains.
 
 **Distribution is closed today.** The signer and the notarization script refuse while any gate below is open, and they have no override.
 
@@ -121,7 +121,7 @@ export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
 ./client/apple/tools/check-catalyst.sh 0.1.0
 ```
 
-`test-catalyst-signing.py` runs the real signing, notarization and release scripts with synthetic inputs and stand-ins for the Apple tools. It needs macOS, and it uses no certificate, keychain, disk image or network. No workflow runs these tests yet, so run them before changing this path.
+`test-catalyst-signing.py` runs the real signing, notarization and release scripts with synthetic inputs and stand-ins for the Apple tools. It needs macOS, and it uses no certificate, keychain, disk image or network. The `ci` workflow runs these tests on every pull request.
 
 `check-catalyst.sh` runs the offline tests. It builds at most one unsigned Catalyst candidate, and only when `DROVER_APPLE_SDK` or `client/apple/.sdk` already exists. Distribution preflight is expected to fail closed. It reports on an unsigned candidate and never passes; the signer has its own gates.
 
@@ -132,4 +132,4 @@ export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
 3. A first real run. Signing with a real certificate, notarization, stapling and Gatekeeper have not been exercised.
 4. Installing and starting the notarized app on a clean Mac, then signing in, quitting and reopening to check that the sign-in is kept.
 5. The packaged notices still describe an unsigned candidate with pending reviews, and `verify-catalyst.py` requires the review section. Revise the wording when the reviews close.
-6. A decision to ship this app under the identity of the last released Mac client. The scripts publish nothing, and they do not write the [desktop update feed](../../docs/desktop-updates.md).
+6. A decision to ship this app under the identity of the last released Mac client. The scripts here publish nothing. After approval, the workflow publishes a prerelease under a `macos-v` tag. Neither writes the [desktop update feed](../../docs/desktop-updates.md).

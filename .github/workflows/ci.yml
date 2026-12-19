@@ -78,6 +78,7 @@ jobs:
           python3 -B test-catalyst.py
           python3 -B test-testflight-signing.py
           python3 -B test-catalyst-signing.py
+          python3 -B test-apple-preview.py
 
   build-test:
     name: Build, format, test

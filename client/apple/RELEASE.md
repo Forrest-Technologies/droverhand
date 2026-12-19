@@ -43,7 +43,7 @@ A configured unsigned candidate still cannot register for push. `DroverPush` rep
 
 ## Sign and prepare an IPA
 
-Nothing runs this path by default, and no workflow calls it. **Distribution is closed today.** The signer refuses while any license gate is open, and it has no override.
+You can run this path from your own Mac. The [apple-preview workflow](../../docs/ios-release.md) runs the same packager and signer for each `develop` preview. **Distribution is closed today.** The signer refuses while any license gate is open, and it has no override.
 
 List what is still missing. This command reads no credential:
 
@@ -74,9 +74,9 @@ python3 tools/testflight_signing.py check /path/to/output/drover-ios-0.1.0-7.ipa
 
 The signer works on a temporary copy, so the staging app stays unsigned. It records the Xcode and SDK in `Info.plist`, embeds the profile, signs each framework, then signs the app with the resolved entitlements. The finished IPA is unpacked and checked again: entries, payload, profile, each signature's team, certificate and identifier, and the exact entitlements. Only an IPA that passes reaches the output directory, with its SHA-256 file. Signing uses no timestamp server and uploads nothing.
 
-Uploading the IPA to App Store Connect is a separate, manual step. No script here does it.
+Uploading the IPA to App Store Connect is a separate step. [upload-testflight.sh](tools/upload-testflight.sh) checks the IPA and every gate again, then uploads it. Only the approved job of the workflow calls it.
 
-`tools/test-testflight-signing.py` runs these scripts with synthetic inputs and stand-ins for the Apple tools. It needs macOS, and it uses no certificate, keychain or network. No workflow runs it yet, so run it before changing this path.
+`tools/test-testflight-signing.py` runs these scripts with synthetic inputs and stand-ins for the Apple tools. It needs macOS, and it uses no certificate, keychain or network. The `ci` workflow runs it on every pull request.
 
 ## Remaining gates
 
@@ -94,6 +94,6 @@ Preflight also ties the packaged notices and the three embedded frameworks to th
 ## What this path does not do
 
 - No edit to `licenses/allowed.json`
-- No device install or App Store Connect upload
+- No device install
 - No change to the development identifier, default simulator build, or Mac Catalyst build
 - No Expo access token, APNs key, or committed project UUID
