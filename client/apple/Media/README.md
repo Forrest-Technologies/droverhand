@@ -57,7 +57,7 @@ await request('videoCall', { account, space, thread, on: false })
 await request('endCall', { account, space, thread })
 ```
 
-Each action returns `{ available, videoAvailable, view }`. Poll `callStatus` while the call is active. `callStatus` does not start a call and does not ask for the microphone. `startCall` is the explicit user start. `videoAvailable` stays false: the routes that report `AllowLiveAvatars` require a space admin.
+Each action returns `{ available, videoAvailable, view }`. Poll `callStatus` while the call is active. `callStatus` does not start a call, does not ask for the microphone, and does not fetch capabilities. `startCall` is the explicit user start. It reads `GET /api/spaces/{spaceId}/threads/{threadId}/call/capabilities` with the signed-in session. Only a literal `videoAvailable: true` offers a face. Unknown, timeout, 403, 404, and a malformed body still allow audio and leave `videoAvailable` false. The default start stays voice-only; `videoCall` turns the face on or off during the call.
 
 Mount `LiveAvatar` from `client/src/LiveAvatar.apple.tsx` where the call surface shows the face. The Apple host Metro resolver maps `./LiveAvatar` to that file, because Metro's platform suffixes are `.ios` and `.native`, not `.apple`. The native view reads the latest decoded picture from the store. `showStill` and `showStalled` hide that picture so the screen can keep the bot's usual look.
 

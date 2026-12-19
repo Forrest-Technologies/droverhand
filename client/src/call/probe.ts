@@ -25,7 +25,7 @@ export async function probeCall(scope: CallScope, fetchImpl: ProbeFetch, signal?
     try {
         response = await fetchImpl(apiUrl(origin, callPath(scope.spaceId, scope.threadId)), {
             method: 'GET',
-            headers: probeHeaders(scope, bearer),
+            headers: callAuthHeaders(scope, bearer),
             redirect: 'manual',
             credentials: scope.mode === 'browser' ? 'include' : 'omit',
             signal,
@@ -74,7 +74,8 @@ export function sameCallScope(session: ScopedSession, captured: CapturedScope, t
     return session.person.userId === captured.accountId || session.person.email === captured.accountId
 }
 
-function probeHeaders(scope: CallScope, bearer: string | null): Headers {
+/** Bearer or device cookie for a call GET. Never puts a token on the URL. */
+export function callAuthHeaders(scope: CallScope, bearer: string | null): Headers {
     const headers = new Headers()
     headers.set('Accept', 'application/problem+json, application/json')
     if (bearer) {

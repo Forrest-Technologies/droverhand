@@ -69,6 +69,11 @@ export function callPath(spaceId: string, threadId: string): string {
     return `/api/spaces/${encodeURIComponent(spaceId)}/threads/${encodeURIComponent(threadId)}/call`
 }
 
+/** Sibling of the call probe. Only a literal `videoAvailable: true` authorizes a face. */
+export function callCapabilitiesPath(spaceId: string, threadId: string): string {
+    return `${callPath(spaceId, threadId)}/capabilities`
+}
+
 /** Query order matches the typed client's OpenCall: avatar, video, vf, va. */
 export function callQuery(options: { avatar?: boolean; narrow?: boolean } = {}): string {
     const parts: string[] = []

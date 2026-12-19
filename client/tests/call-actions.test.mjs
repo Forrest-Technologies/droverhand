@@ -61,7 +61,7 @@ function fakeNative(initial = {}) {
         showStill() {},
         showStalled() {},
         showLive() {
-            return true
+            return initial.showLive !== false
         },
         async requestMicrophone() {
             state.requests += 1
@@ -165,13 +165,17 @@ function send(res, status, value, { type = 'application/json', cookies = [] } = 
     res.end(typeof value === 'string' ? value : JSON.stringify(value))
 }
 
-async function serveCall({ probe = 426, title = 'Open a live call as a WebSocket.' } = {}) {
+async function serveCall({
+    probe = 426,
+    title = 'Open a live call as a WebSocket.',
+    capabilities,
+} = {}) {
     let issued = 0
     const seen = []
     const server = await listen(async (req, res) => {
         const url = new URL(req.url, 'http://127.0.0.1')
         const payload = req.method === 'GET' || req.method === 'HEAD' ? undefined : await body(req)
-        seen.push({ method: req.method, path: url.pathname, headers: req.headers, payload })
+        seen.push({ method: req.method, path: url.pathname, search: url.search, headers: req.headers, payload })
         if (url.pathname === '/api/antiforgery') {
             send(res, 204, '', { cookies: ['XSRF-TOKEN=anti; Path=/'] })
             return
@@ -187,6 +191,23 @@ async function serveCall({ probe = 426, title = 'Open a live call as a WebSocket
         }
         if (url.pathname === '/api/session') {
             send(res, 200, user)
+            return
+        }
+        if (url.pathname.endsWith('/call/capabilities')) {
+            if (typeof capabilities?.hold === 'function') await capabilities.hold()
+            if (capabilities?.hang) {
+                await new Promise(() => {})
+                return
+            }
+            const status = capabilities?.status ?? (capabilities ? 200 : 404)
+            if (status !== 200) {
+                send(res, status, { title: 'Missing.' }, { type: 'application/problem+json' })
+                return
+            }
+            const value = Object.hasOwn(capabilities ?? {}, 'raw')
+                ? capabilities.raw
+                : (capabilities?.body ?? { videoAvailable: capabilities?.videoAvailable === true })
+            send(res, 200, value, { type: capabilities?.type ?? 'application/json' })
             return
         }
         if (url.pathname.endsWith('/call')) {
@@ -398,3 +419,259 @@ async function checkCancelledStart(switchSpace) {
         await server.close()
     }
 }
+
+test('callStatus never fetches capabilities', async () => {
+    const server = await serveCall({ capabilities: { videoAvailable: true } })
+    const media = fakeNative()
+    try {
+        const request = await signedTransport(server.origin, appleHost(media, fakeSocketNative()))
+        const status = await request('callStatus', scope)
+        assert.equal(status.available, true)
+        assert.equal(status.videoAvailable, false)
+        assert.equal(media.state.requests, 0)
+        assert.equal(
+            server.seen.some((item) => item.path.endsWith('/call/capabilities')),
+            false,
+        )
+    } finally {
+        await server.close()
+    }
+})
+
+test('startCall reads capabilities once and offers video only for a literal true', async () => {
+    const server = await serveCall({ capabilities: { videoAvailable: true } })
+    const media = fakeNative()
+    const sockets = fakeSocketNative()
+    try {
+        const request = await signedTransport(server.origin, appleHost(media, sockets))
+        sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }) })
+        const started = await request('startCall', { ...scope, video: false })
+        await waitFor(() => media.state.microphoneOpen)
+        assert.equal(started.videoAvailable, true)
+        assert.equal(sockets.state.opens[0].url.includes('avatar=1'), false)
+        const capabilities = server.seen.filter((item) => item.path.endsWith('/call/capabilities'))
+        assert.equal(capabilities.length, 1)
+        assert.equal(capabilities[0].method, 'GET')
+        assert.equal(capabilities[0].path, '/api/spaces/space-a/threads/thread-1/call/capabilities')
+        assert.equal(capabilities[0].search, '')
+        assert.equal(capabilities[0].headers.authorization, 'Bearer access-1')
+        assert.equal(capabilities[0].headers.origin, undefined)
+        assert.equal(JSON.stringify(started).includes('access-1'), false)
+        const video = await request('videoCall', { ...scope, on: true })
+        assert.equal(video.videoAvailable, true)
+        assert.equal(
+            sockets.state.sent.some((item) => item.text?.includes('video_on')),
+            true,
+        )
+        const off = await request('videoCall', { ...scope, on: false })
+        assert.equal(off.videoAvailable, true)
+        assert.equal(
+            sockets.state.sent.some((item) => item.text?.includes('video_off')),
+            true,
+        )
+        await request('callStatus', scope)
+        await request('callStatus', scope)
+        assert.equal(server.seen.filter((item) => item.path.endsWith('/call/capabilities')).length, 1)
+        assert.equal(JSON.stringify(await request('callStatus', scope)).includes('access-1'), false)
+    } finally {
+        await server.close()
+    }
+})
+
+test('an explicit video start asks for a face when capabilities authorize one', async () => {
+    const server = await serveCall({ capabilities: { videoAvailable: true } })
+    const sockets = fakeSocketNative()
+    try {
+        const request = await signedTransport(server.origin, appleHost(fakeNative(), sockets))
+        sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }) })
+        const started = await request('startCall', { ...scope, video: true })
+        await waitFor(() => sockets.state.opens.length === 1)
+        assert.equal(started.videoAvailable, true)
+        assert.match(sockets.state.opens[0].url, /avatar=1/)
+        assert.equal(sockets.state.opens[0].url.includes('access-1'), false)
+    } finally {
+        await server.close()
+    }
+})
+
+test('reduced motion keeps a granted face on the still picture', async () => {
+    const server = await serveCall({ capabilities: { videoAvailable: true } })
+    const sockets = fakeSocketNative()
+    try {
+        const request = await signedTransport(
+            server.origin,
+            appleHost(fakeNative({ reducedMotion: true }), sockets),
+        )
+        sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }) })
+        const started = await request('startCall', { ...scope, video: true })
+        await waitFor(() => sockets.state.opens.length === 1)
+        assert.equal(started.videoAvailable, true)
+        assert.equal(sockets.state.opens[0].url.includes('avatar=1'), false)
+        assert.equal(started.view.face, 'still')
+        await request('videoCall', { ...scope, on: true })
+        assert.equal(
+            sockets.state.sent.some((item) => item.text?.includes('video_on')),
+            false,
+        )
+    } finally {
+        await server.close()
+    }
+})
+
+test('unknown, refused, and malformed capabilities keep audio and withhold video', async () => {
+    const cases = [
+        { name: 'missing', capabilities: undefined },
+        { name: 'forbidden', capabilities: { status: 403 } },
+        { name: 'unsupported', capabilities: { status: 405 } },
+        { name: 'false', capabilities: { videoAvailable: false } },
+        { name: 'string true', capabilities: { body: { videoAvailable: 'true' } } },
+        { name: 'number', capabilities: { body: { videoAvailable: 1 } } },
+        { name: 'malformed', capabilities: { raw: '{', type: 'application/json' } },
+        { name: 'array', capabilities: { body: [{ videoAvailable: true }] } },
+    ]
+    for (const item of cases) {
+        const server = await serveCall({ capabilities: item.capabilities })
+        const media = fakeNative()
+        const sockets = fakeSocketNative()
+        try {
+            const request = await signedTransport(server.origin, appleHost(media, sockets))
+            sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }) })
+            const started = await request('startCall', { ...scope, video: true })
+            await waitFor(() => media.state.microphoneOpen)
+            assert.equal(started.available, true, item.name)
+            assert.equal(started.videoAvailable, false, item.name)
+            assert.equal(started.view.authorization, 'upgrade', item.name)
+            assert.equal(sockets.state.opens[0].url.includes('avatar=1'), false, item.name)
+            await request('videoCall', { ...scope, on: true })
+            assert.equal(
+                sockets.state.sent.some((entry) => entry.text?.includes('video_on')),
+                false,
+                item.name,
+            )
+        } finally {
+            await server.close()
+        }
+    }
+})
+
+test('a capabilities timeout still starts audio without granting video', async () => {
+    const server = await serveCall({ capabilities: { hang: true } })
+    const media = fakeNative()
+    const sockets = fakeSocketNative()
+    try {
+        const request = await signedTransport(
+            server.origin,
+            appleHost(media, sockets, { capabilitiesTimeoutMs: 40 }),
+        )
+        sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }) })
+        const started = await request('startCall', { ...scope, video: true })
+        await waitFor(() => media.state.microphoneOpen)
+        assert.equal(started.videoAvailable, false)
+        assert.equal(started.view.authorization, 'upgrade')
+        assert.equal(sockets.state.opens[0].url.includes('avatar=1'), false)
+    } finally {
+        await server.close()
+    }
+})
+
+test('hanging up during the capabilities read prevents a late call', async () => {
+    const held = Promise.withResolvers()
+    const server = await serveCall({
+        capabilities: {
+            videoAvailable: true,
+            hold: () => held.promise,
+        },
+    })
+    const media = fakeNative()
+    const sockets = fakeSocketNative()
+    try {
+        const request = await signedTransport(server.origin, appleHost(media, sockets))
+        const pending = request('startCall', { ...scope, video: true })
+        await waitFor(() => server.seen.some((item) => item.path.endsWith('/call/capabilities')))
+        await request('endCall', scope)
+        held.resolve()
+        await assert.rejects(pending, /session changed|cancelled/)
+        assert.equal(media.state.requests, 0)
+        assert.equal(server.seen.some((item) => item.path.endsWith('/call')), false)
+        assert.equal(sockets.state.opens.length, 0)
+        assert.equal((await request('callStatus', scope)).view, null)
+    } finally {
+        held.resolve()
+        await server.close()
+    }
+})
+
+test('switching spaces during the capabilities read prevents a late call', async () => {
+    const held = Promise.withResolvers()
+    const server = await serveCall({
+        capabilities: {
+            videoAvailable: true,
+            hold: () => held.promise,
+        },
+    })
+    const media = fakeNative()
+    const sockets = fakeSocketNative()
+    try {
+        const request = await signedTransport(server.origin, appleHost(media, sockets))
+        const pending = request('startCall', { ...scope, video: true })
+        await waitFor(() => server.seen.some((item) => item.path.endsWith('/call/capabilities')))
+        await request('callStatus', { ...scope, space: 'space-b' })
+        held.resolve()
+        await assert.rejects(pending, /session changed|cancelled/)
+        assert.equal(media.state.requests, 0)
+        assert.equal(sockets.state.opens.length, 0)
+        const after = await request('callStatus', { ...scope, space: 'space-b' })
+        assert.equal(after.view, null)
+        assert.equal(after.videoAvailable, false)
+    } finally {
+        held.resolve()
+        await server.close()
+    }
+})
+
+test('a rejected avatar picture keeps the still face and the voice', async () => {
+    const server = await serveCall({ capabilities: { videoAvailable: true } })
+    const media = fakeNative({ showLive: false })
+    const sockets = fakeSocketNative()
+    try {
+        const request = await signedTransport(server.origin, appleHost(media, sockets))
+        sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }) })
+        const started = await request('startCall', { ...scope, video: true })
+        await waitFor(() => media.state.microphoneOpen)
+        assert.equal(started.videoAvailable, true)
+        assert.equal(started.view.audio.playback, 'open')
+        assert.equal(media.state.speakerOpen, true)
+        assert.equal(started.view.face, 'still')
+    } finally {
+        await server.close()
+    }
+})
+
+test('a retry after hangup reads capabilities again', async () => {
+    let videoAvailable = true
+    const server = await serveCall({
+        capabilities: {
+            get videoAvailable() {
+                return videoAvailable
+            },
+        },
+    })
+    const sockets = fakeSocketNative()
+    try {
+        const request = await signedTransport(server.origin, appleHost(fakeNative(), sockets))
+        sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }) })
+        const first = await request('startCall', { ...scope, video: false })
+        assert.equal(first.videoAvailable, true)
+        await request('endCall', scope)
+        videoAvailable = false
+        sockets.state.ended = false
+        sockets.push({ done: false, text: JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }) })
+        const second = await request('startCall', { ...scope, video: true })
+        assert.equal(second.videoAvailable, false)
+        assert.equal(server.seen.filter((item) => item.path.endsWith('/call/capabilities')).length, 2)
+        await waitFor(() => sockets.state.opens.length === 2)
+        assert.equal(sockets.state.opens[1].url.includes('avatar=1'), false)
+    } finally {
+        await server.close()
+    }
+})

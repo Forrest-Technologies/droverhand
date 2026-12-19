@@ -13,10 +13,13 @@ export type AppleCallClock = {
 }
 
 export type AppleCallCapabilities = {
-    /** True only when the bot record says `liveFace`. Anything else stays voice-only. */
+    /**
+     * True only when the conversation capabilities response said `videoAvailable: true`.
+     * That literal also means the bot has a configured live face. Anything else stays voice-only.
+     */
     liveFace?: boolean
     /**
-     * True only when the host has confirmed live faces are allowed.
+     * True only when the same capabilities response authorized a face.
      * Unknown or omitted stays off, matching the hosted preset.
      */
     policyAllowsAvatar?: boolean
@@ -101,7 +104,7 @@ export async function createAppleCall(options: AppleCallOptions): Promise<AppleC
         const live = createLiveCall({
             scope,
             askVideo: options.askVideo === true && liveFace && policyAllowsAvatar,
-            fetch: options.fetch ?? appleProbeFetch(),
+            fetch: options.fetch ?? appleCallFetch(),
             connect: options.connect ?? appleCallConnect,
             microphone: ports.microphone,
             speaker: ports.speaker,
@@ -157,7 +160,8 @@ export function appleCallMedia(module: Parameters<typeof bindAppleMediaNative>[0
     return bindAppleMediaNative(module, emitter)
 }
 
-function appleProbeFetch(): ProbeFetch {
+/** Probe and capabilities GET for the Apple host. Uses `appleFetch` and never puts a token on the URL. */
+export function appleCallFetch(): ProbeFetch {
     return async (url, init) => {
         const response = await appleFetch(url, {
             method: init.method,
