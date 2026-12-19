@@ -46,6 +46,7 @@ from drover.worker.ledger import (
     claim_next,
     notify,
     roll_up_usage,
+    write_event,
 )
 from drover.worker.meter import (
     BOT_UNAVAILABLE,
@@ -58,7 +59,14 @@ from drover.worker.options import LEASE_SECONDS, RunOptions
 from drover.worker.replies import selected_quote
 from drover.worker.routines import is_quiet, is_silent_reply, settle_end
 from drover.worker.stream import RunStream, Sleep
-from drover.worker.tools import INTERRUPTED_END, RUNS_AGAIN, Governor, interrupt, preview
+from drover.worker.tools import (
+    INTERRUPTED_END,
+    RUNS_AGAIN,
+    Governor,
+    interrupt,
+    keep_answer,
+    preview,
+)
 
 type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
 type AfterComplete = Callable[[Claim], Awaitable[None]]
@@ -99,9 +107,19 @@ class Step:
     shortened: bool = False
     # A quiet routine or planning pass publishes complete replies only (RunSession.Delta).
     silent: bool = False
+    # The calls this step asked for that wait for a person, as the reply keeps them.
+    held: list[dict[str, object]] = field(default_factory=list)
 
     def message_parts(self) -> list[dict[str, str]]:
         return [{"type": kind, "text": "".join(pieces)} for kind, pieces in self.parts]
+
+    def reply(self) -> list[dict[str, object]]:
+        """The step's message as MessageParts.ToMessage stores a model's reply: its words, then
+        its calls, in the order the model gave them."""
+        words: list[dict[str, object]] = [
+            {"type": kind, "text": "".join(pieces)} for kind, pieces in self.parts
+        ]
+        return [*words, *self.held]
 
     @property
     def data(self) -> dict[str, object]:
@@ -182,6 +200,8 @@ async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
             continue
         if status == "running":
             cut.append((UUID(row["call"]), row["model_call"]))
+        elif row["result"] is not None and row["model_call"]:
+            claim.calls.settled[row["model_call"]] = UUID(row["call"])
         settled: dict[str, object] = (
             {
                 "outcome": status,
@@ -472,13 +492,17 @@ class Runner:
                         )
                         return
                     case ApprovalRequested():
-                        await Governor(self.pool, claim, self.policy, sandbox=self.sandbox).wait(
-                            event
+                        step.held.append(
+                            await Governor(
+                                self.pool, claim, self.policy, sandbox=self.sandbox
+                            ).wait(event)
                         )
                     case StepEstimated(estimated_input_tokens=tokens, shortened=shortened):
                         # step.started is written once, at the step's first words.
                         if not step.parts:
                             step.estimated, step.shortened = tokens, shortened
+                    case ToolCallFinished(call_id=call) if call in claim.calls.settled:
+                        await keep_answer(self.pool, claim, claim.calls.settled.pop(call))
                     case ToolCallRequested() | ToolCallFinished():
                         # The governor commits these events in the transaction that handles the call.
                         continue
@@ -504,7 +528,12 @@ class Runner:
             raise RuntimeError("Model text is streamed by a runner")
         if not step.parts:
             async with claim.begin(self.pool) as work:
-                await append(work, claim, "step.started", step.data)
+                # RunSession.BeginStep writes step.started before the model is called, so it
+                # comes before the calls this step asks for: a call that arrived beside the
+                # step's first words is requested after it.
+                if claim.stream is not None:
+                    await claim.stream.carry(work, claim)
+                await write_event(work, claim, "step.started", step.data)
                 await work.commit()
         if not step.parts or step.parts[-1][0] != kind:
             step.parts.append((kind, []))
@@ -573,7 +602,11 @@ class Runner:
             )
             await work.commit()
 
-    async def _persist(self, work: TenantWork, claim: Claim, step: Step) -> None:
+    async def _persist(
+        self, work: TenantWork, claim: Claim, step: Step, *, quote: bool = True
+    ) -> None:
+        """The step's reply at the end of the thread, and message.completed. The quote a
+        reply_to call chose joins a finished run's reply only (RunExecutor.ApplyReplyQuote)."""
         row = await work.connection.fetchrow(
             """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
                      author_bot_id,run_id,parts,parent_id,model)
@@ -587,7 +620,7 @@ class Runner:
             claim.thread,
             claim.bot,
             claim.run,
-            json.dumps([*await selected_quote(work, claim), *step.message_parts()]),
+            json.dumps([*(await selected_quote(work, claim) if quote else []), *step.reply()]),
         )
         if row is None:
             raise LeaseLost()
@@ -635,7 +668,7 @@ class Runner:
                 row,
                 claim.thread,
                 status,
-                step.message_parts() if step and step.parts else None,
+                step.reply() if step and (step.parts or step.held) else None,
             )
             swept: list[UUID] = []
             if status in {"failed", "cancelled"} and not claim.root:
@@ -653,7 +686,12 @@ class Runner:
                 if running:
                     await carry(work, claim)
                     await finish_cancelled(self.pool, work, row, running)
-            if step and step.parts:
+            if step and status == "waiting" and step.held:
+                # PostgresChatHistoryProvider.StoreChatHistoryAsync stored the reply that asked
+                # when its model call returned, and RunExecutor.Finish announces it before the
+                # run waits: the run that resumes reads it from the thread, words and calls.
+                await self._persist(work, claim, step, quote=False)
+            elif step and step.parts:
                 if status == "completed" and not ending.discard_reply:
                     await self._persist(work, claim, step)
                 else:

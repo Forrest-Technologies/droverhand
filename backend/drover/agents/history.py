@@ -19,8 +19,12 @@ from drover.agents.governance import (
     tool_result,
 )
 from drover.agents.sessions import SessionKey
-from drover.data import DatabasePool, TenantContext, TenantScope
+from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.ids import uuid7
 from drover.threads.handoff import reference_text
+
+# A call's row that is not settled yet: it waits for a person, or runs.
+_OPEN = frozenset({"pending_approval", "claimed", "approved", "running"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +185,7 @@ class PostgresCanonicalHistory:
                 if referenced
                 else set()
             )
+            repaired = await self._repair(work, decoded)
         messages = [
             CanonicalMessage(
                 # A handoff note is a user-role turn of quoted reference data (MessageParts.CarriesHandoff).
@@ -198,6 +203,8 @@ class PostgresCanonicalHistory:
             )
             for row, parts in decoded
         ]
+        if repaired:
+            messages = _results_after_calls(messages, repaired)
         if summary is not None:
             messages.insert(
                 0,
@@ -215,6 +222,82 @@ class PostgresCanonicalHistory:
                 ),
             )
         return messages
+
+    async def _repair(
+        self, work: TenantWork, decoded: Sequence[tuple[Any, list[Any]]]
+    ) -> dict[tuple[str, str], ToolResultPart]:
+        """PostgresChatHistoryProvider.LoadAndRepair: a call of an earlier run the thread holds
+        with no result, whose row is settled (its run ended while the call waited for a person,
+        and ExpirePendingApprovals gave the row its answer), is answered from its row, once, by
+        a tool message at the end of the thread (ToolCallLedger.SettledOutcome). A call still
+        waiting for a person or still running is left alone, and so is this run's own, which the
+        run settles itself (recover, and the framework's answers). Nothing more is read unless a
+        call is unanswered."""
+        answered = {
+            p.get("tool_call_id")
+            for _, parts in decoded
+            for p in parts
+            if isinstance(p, dict) and p.get("type") == "tool_result"
+        }
+        unanswered = {
+            p["tool_call_id"]: (str(row["run_id"]), p)
+            for row, parts in decoded
+            if row["role"] == "assistant" and row["run_id"] != self._run_id
+            for p in parts
+            if isinstance(p, dict)
+            and p.get("type") == "tool_call"
+            and isinstance(p.get("tool_call_id"), str)
+            and isinstance(p.get("call_id"), str)
+            and p["tool_call_id"] not in answered
+        }
+        if not unanswered:
+            return {}
+        rows = {
+            str(r["id"]): r
+            for r in await work.connection.fetch(
+                "SELECT id,status,result::text AS result,is_error FROM tool_calls WHERE id=ANY($1::uuid[])",
+                [_uuid(call) for call in unanswered if _uuid(call) is not None],
+            )
+        }
+        results: dict[tuple[str, str], ToolResultPart] = {}
+        parts: list[dict[str, object]] = []
+        for call, (run, part) in unanswered.items():
+            row = rows.get(call)
+            if row is None or row["status"] in _OPEN or row["result"] is None:
+                continue
+            result: JsonValue = json.loads(row["result"])
+            is_error = bool(row["is_error"])
+            results[run, part["call_id"]] = ToolResultPart(part["call_id"], result, is_error)
+            parts.append(
+                {
+                    "type": "tool_result",
+                    "tool_call_id": call,
+                    "call_id": part["call_id"],
+                    "is_error": is_error,
+                    "result": result,
+                }
+            )
+        if parts:
+            await work.connection.fetchval(
+                "SELECT id FROM threads WHERE id=$1 FOR UPDATE", UUID(self._key.thread_id)
+            )
+            await work.connection.execute(
+                """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                     author_bot_id,run_id,parts,parent_id)
+                   SELECT $1,t.space_id,t.audience_user_id,t.id,coalesce(last.position,0)+1,'tool',
+                     $3,$4,$5::jsonb,last.id
+                   FROM threads t LEFT JOIN LATERAL (SELECT position,id FROM messages
+                     WHERE thread_id=t.id AND position IS NOT NULL AND shelved_at IS NULL
+                     ORDER BY position DESC LIMIT 1) last ON true
+                   WHERE t.id=$2""",
+                uuid7(),
+                UUID(self._key.thread_id),
+                UUID(self._key.bot_id),
+                self._run_id,
+                json.dumps(parts),
+            )
+            await work.commit()
+        return results
 
     async def append(self, messages: Sequence[CanonicalMessage]) -> None:
         if not messages:
@@ -282,15 +365,6 @@ class RunHistory(InMemoryHistoryProvider):
     def __init__(self, seed: Sequence[Message] = ()) -> None:
         super().__init__(self.SOURCE_ID)
         self._held: dict[str, Any] = {"messages": list(seed)} if seed else {}
-
-    def last_turn(self) -> list[Message]:
-        """The model's last answer, as the run holds it: the messages after the last one that
-        is not the model's."""
-        messages: list[Message] = self._held.get("messages", [])
-        start = len(messages)
-        while start > 0 and messages[start - 1].role == "assistant":
-            start -= 1
-        return messages[start:]
 
     async def get_messages(
         self,
@@ -534,6 +608,25 @@ def _parts(
                 )
             )
     return parts
+
+
+def _results_after_calls(
+    messages: list[CanonicalMessage], results: dict[tuple[str, str], ToolResultPart]
+) -> list[CanonicalMessage]:
+    """MessageOrder.ResultsAfterCalls: each repaired result is given right after the message
+    that holds its call, whatever came after it in the thread. Calls pair with results by run,
+    as a provider may use the same call id in two runs."""
+    ordered: list[CanonicalMessage] = []
+    for message in messages:
+        ordered.append(message)
+        given = [
+            results.pop((str(message.run_id), part.call_id))
+            for part in message.parts
+            if isinstance(part, ToolCallPart) and (str(message.run_id), part.call_id) in results
+        ]
+        if given:
+            ordered.append(CanonicalMessage("tool", given, run_id=message.run_id))
+    return ordered
 
 
 def _image_caption(part: ImagePart) -> str:

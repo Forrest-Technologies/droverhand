@@ -50,6 +50,10 @@ class CallLog:
     # tool_calls ids, for the governor to run again before the model's turn
     # (PostgresChatHistoryProvider.LoadAndRepair: FindToolToRunAgain).
     rerun: list[UUID] = field(default_factory=list)
+    # Calls an earlier execution's log left open that their row settles (a person declined),
+    # by model call id: the framework answers them as the run resumes, and the thread keeps
+    # the row's result (PostgresChatHistoryProvider.StoreChatHistoryAsync, PreferRows).
+    settled: dict[str, UUID] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

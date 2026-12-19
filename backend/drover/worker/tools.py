@@ -680,7 +680,9 @@ class Governor:
             raise RuntimeError("Tool request was not recorded")
         return row
 
-    async def wait(self, event: ApprovalRequested) -> None:
+    async def wait(self, event: ApprovalRequested) -> dict[str, object]:
+        """Hold the call for a person. Answers the call as the reply that asked keeps it
+        (MessageParts.ToMessage: a ToolCallPart, its arguments redacted)."""
         c = self.claim
         async with c.begin(self.pool) as work:
             await work.connection.fetchval(
@@ -746,6 +748,13 @@ class Governor:
                 },
             )
             await work.commit()
+        return {
+            "type": "tool_call",
+            "tool_call_id": str(row["id"]),
+            "call_id": event.call_id,
+            "tool_name": event.tool_name,
+            "arguments": redact_json(json.loads(event.arguments), self.secrets),
+        }
 
     async def invoke(self, request: ToolCallRequest) -> ToolOutcome:
         c = self.claim
@@ -849,28 +858,22 @@ class Governor:
                 return await self._unauthorized(work, request, refused)
             await self._say_asked(work)
             await append(work, c, "tool.started", {"toolCallId": row["id"]})
-            # A call run again is in the history already, as the model asked for it.
+            asked: dict[str, object] = {
+                "type": "tool_call",
+                "tool_call_id": str(row["id"]),
+                "call_id": request.call_id,
+                "tool_name": grant.model_name,
+                # The history keeps the call with its arguments redacted
+                # (PostgresChatHistoryProvider.WithRedactedArguments).
+                "arguments": redact_json(dict(request.arguments), self.secrets),
+            }
+            # A call run again, or one a person was asked about, is in the history already, in
+            # the reply that asked for it (StoreChatHistoryAsync). One statement finds it, or
+            # keeps the call when no reply holds it (a run that waited under an earlier version).
             source = (
-                await db.fetchval(
-                    """SELECT id FROM messages WHERE run_id=$1 AND role='assistant'
-                       AND parts @> $2::jsonb ORDER BY position DESC LIMIT 1""",
-                    c.run,
-                    json.dumps([{"type": "tool_call", "tool_call_id": str(row["id"])}]),
-                )
-                if request.call_id in self.again
-                else None
-            ) or await self._message(
-                work,
-                "assistant",
-                {
-                    "type": "tool_call",
-                    "tool_call_id": str(row["id"]),
-                    "call_id": request.call_id,
-                    "tool_name": grant.model_name,
-                    # The history keeps the call with its arguments redacted
-                    # (PostgresChatHistoryProvider.WithRedactedArguments).
-                    "arguments": redact_json(dict(request.arguments), self.secrets),
-                },
+                await _store_once(work, c, asked)
+                if request.call_id in self.again or request.approved
+                else await self._message(work, "assistant", asked)
             )
             if not grant.remote_name and grant.tool.name in delegation.NAMES:
                 if not self.run_child:
@@ -1319,6 +1322,36 @@ class Governor:
         return await _store(work, self.claim, role, [part])
 
 
+async def _store_once(work: TenantWork, c: Claim, call: dict[str, object]) -> UUID:
+    """The run's reply that holds the call, or a new message of the call at the thread's end."""
+    message = await work.connection.fetchval(
+        """WITH kept AS (
+             SELECT id FROM messages WHERE space_id=$2 AND run_id=$6 AND role='assistant'
+               AND parts @> $8::jsonb ORDER BY position DESC LIMIT 1),
+           added AS (
+             INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,
+               run_id,parts,parent_id)
+             SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,'assistant',$5,$6,$7,last.id
+             FROM (SELECT 1) seed
+             LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$4
+               AND position IS NOT NULL AND shelved_at IS NULL ORDER BY position DESC LIMIT 1)
+               last ON true
+             WHERE NOT EXISTS(SELECT 1 FROM kept) RETURNING id)
+           SELECT id FROM kept UNION ALL SELECT id FROM added""",
+        uuid7(),
+        c.space,
+        c.audience,
+        c.thread,
+        c.bot,
+        c.run,
+        json.dumps([call]),
+        json.dumps([{"type": "tool_call", "tool_call_id": call["tool_call_id"]}]),
+    )
+    if message is None:
+        raise RuntimeError("The call was not kept in the conversation")
+    return cast("UUID", message)
+
+
 async def _store(work: TenantWork, c: Claim, role: str, parts: list[dict[str, object]]) -> UUID:
     """A message of the run's bot at the end of its thread."""
     message = uuid7()
@@ -1337,6 +1370,42 @@ async def _store(work: TenantWork, c: Claim, role: str, parts: list[dict[str, ob
         json.dumps(parts),
     )
     return message
+
+
+async def keep_answer(pool: DatabasePool, c: Claim, call: UUID) -> None:
+    """The result a settled call's row holds, kept in the thread once, as the framework answers
+    the call on resume (StoreChatHistoryAsync stores the request's results, the row's preferred:
+    ToolCallLedger.PreferRows). Only a call the thread holds: a run that waited under an earlier
+    version kept no call, and a result alone would answer nothing."""
+    async with c.begin(pool) as work:
+        await work.connection.fetchval("SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread)
+        await work.connection.execute(
+            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                 author_bot_id,run_id,parts,parent_id)
+               SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,'tool',$5,$6,
+                 jsonb_build_array(jsonb_build_object('type','tool_result',
+                   'tool_call_id',tc.id::text,'call_id',tc.model_call_id,
+                   'is_error',tc.is_error,'result',tc.result)),last.id
+               FROM tool_calls tc
+               LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$4
+                 AND position IS NOT NULL AND shelved_at IS NULL ORDER BY position DESC LIMIT 1)
+                 last ON true
+               WHERE tc.id=$7 AND tc.run_id=$6 AND tc.result IS NOT NULL
+                 AND EXISTS(SELECT 1 FROM messages WHERE space_id=$2 AND run_id=$6
+                   AND role='assistant' AND parts @> $8::jsonb)
+                 AND NOT EXISTS(SELECT 1 FROM messages WHERE space_id=$2 AND run_id=$6
+                   AND role='tool' AND parts @> $9::jsonb)""",
+            uuid7(),
+            c.space,
+            c.audience,
+            c.thread,
+            c.bot,
+            c.run,
+            call,
+            json.dumps([{"type": "tool_call", "tool_call_id": str(call)}]),
+            json.dumps([{"type": "tool_result", "tool_call_id": str(call)}]),
+        )
+        await work.commit()
 
 
 INTERRUPTED = "interrupted, outcome unknown"

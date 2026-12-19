@@ -5,8 +5,10 @@ The reference server loads a run's history only from the thread's rows
 state and never a second copy of the conversation. The run's request already holds that
 history, so a framework history kept in the session would be replayed in front of it: every
 later run in a thread would send the conversation twice. A run that waited for a person resumes
-from its rows and from the model's answer that asked, which its rows do not hold yet. Sessions
-an earlier version kept with the framework's history are read without it.
+from its rows alone: they hold the model's answer that asked, words and calls, as the reference
+stores it when its model call returns (StoreChatHistoryAsync). Sessions an earlier version kept,
+with the framework's history or with the answer that asked, are read without them and resume
+once.
 """
 
 import json
@@ -94,6 +96,15 @@ async def test_a_kept_session_holds_no_copy_of_the_conversation() -> None:
     assert "private" not in kept
 
 
+def _asked(run_id: str | None = "run-1") -> CanonicalMessage:
+    """The answer that asked, as the worker keeps it when the run waits."""
+    return CanonicalMessage(
+        "assistant",
+        [TextPart("Looking it up."), ToolCallPart("call-1", "lookup", {"query": "q"})],
+        run_id=run_id,
+    )
+
+
 async def test_a_resumed_approval_is_given_its_rows_and_the_answer_that_asked_once() -> None:
     sessions = MemorySessionStore()
     asking = _ScriptedChatClient(
@@ -113,6 +124,10 @@ async def test_a_resumed_approval_is_given_its_rows_and_the_answer_that_asked_on
     )
     approval = next(event for event in asked if isinstance(event, ApprovalRequested))
     assert asked[-1] == RunFinished("waiting")
+    # The session keeps no copy of the answer: the rows hold it.
+    kept = json.dumps(await sessions.load(_KEY))
+    assert "Looking it up." not in kept
+    assert "drover_held_turn" not in kept
 
     resuming = _ScriptedChatClient([[Content.from_text("Found it.")]])
     governor = _Governor(outcomes={"lookup": ToolOutcome({"answer": 42})})
@@ -121,7 +136,7 @@ async def test_a_resumed_approval_is_given_its_rows_and_the_answer_that_asked_on
         _request(
             tools=[_tool(requires_approval=True)],
             approvals=[ApprovalResponse(approval.request_id, True)],
-            messages=[_user("Work")],
+            messages=[_user("Work"), _asked()],
         ),
         resuming,
         governor,
@@ -140,9 +155,7 @@ async def test_a_resumed_approval_is_given_its_rows_and_the_answer_that_asked_on
     later = _ScriptedChatClient([[Content.from_text("Again.")]])
     rows = [
         _user("Work"),
-        CanonicalMessage(
-            "assistant", [ToolCallPart("call-1", "lookup", {"query": "q"})], run_id="run-1"
-        ),
+        _asked(),
         CanonicalMessage("tool", [ToolResultPart("call-1", {"answer": 42}, False)], run_id="run-1"),
         _assistant("Found it."),
         _user("More"),
@@ -150,7 +163,7 @@ async def test_a_resumed_approval_is_given_its_rows_and_the_answer_that_asked_on
     await _collect(AgentRuntime(), _request(messages=rows), later, _Governor(), sessions)
     assert _seen(later.requests[0]) == [
         ("user", ["Work"]),
-        ("assistant", ["function_call call-1"]),
+        ("assistant", ["Looking it up.", "function_call call-1"]),
         ("tool", ["function_result call-1"]),
         ("assistant", ["Found it."]),
         ("user", ["More"]),
@@ -250,8 +263,7 @@ async def test_a_run_that_waited_under_the_frameworks_history_resumes_once() -> 
     assert current is not None
     state = current["state"]
     assert isinstance(state, dict)
-    held = state.pop("drover_held_turn")
-    state["in_memory"] = {"messages": [_user_message("Work").to_dict(), *held]}
+    state["in_memory"] = {"messages": [_user_message("Work").to_dict(), *_asking_turn()]}
     await sessions.save(_KEY, json.loads(json.dumps(current, default=_dict)))
 
     resuming = _ScriptedChatClient([[Content.from_text("Found it.")]])
@@ -274,6 +286,61 @@ async def test_a_run_that_waited_under_the_frameworks_history_resumes_once() -> 
         ("user", ["Work"]),
         ("assistant", ["Looking it up.", "function_call call-1"]),
         ("tool", ["function_result call-1"]),
+    ]
+
+
+async def test_a_run_that_waited_with_the_answer_in_its_session_resumes_once() -> None:
+    """A session a run waited with under the version that kept the answer that asked in the
+    session, because the rows did not: it is given after the rows, once, and taken from it."""
+    sessions = MemorySessionStore()
+    asked = await _collect(
+        AgentRuntime(),
+        _request(tools=[_tool(requires_approval=True)], messages=[_user("Work")]),
+        _ScriptedChatClient(
+            [
+                [
+                    Content.from_text("Looking it up."),
+                    Content.from_function_call("call-1", "lookup", arguments={"query": "q"}),
+                ]
+            ]
+        ),
+        _Governor(),
+        sessions,
+    )
+    approval = next(event for event in asked if isinstance(event, ApprovalRequested))
+    current = await sessions.load(_KEY)
+    assert current is not None
+    state = current["state"]
+    assert isinstance(state, dict)
+    state["drover_held_turn"] = _asking_turn()
+    await sessions.save(_KEY, json.loads(json.dumps(current, default=_dict)))
+
+    resuming = _ScriptedChatClient([[Content.from_text("Found it.")]])
+    approved = _request(
+        tools=[_tool(requires_approval=True)],
+        approvals=[ApprovalResponse(approval.request_id, True)],
+        messages=[_user("Work")],
+    )
+    resumed = await _collect(AgentRuntime(), approved, resuming, _Governor(), sessions)
+
+    assert resumed[-1] == RunFinished("completed")
+    assert _seen(resuming.requests[0]) == [
+        ("user", ["Work"]),
+        ("assistant", ["Looking it up.", "function_call call-1"]),
+        ("tool", ["function_result call-1"]),
+    ]
+    assert "drover_held_turn" not in json.dumps(await sessions.load(_KEY))
+
+
+def _asking_turn() -> list[dict[str, object]]:
+    return [
+        Message(
+            role="assistant",
+            contents=[
+                Content.from_text("Looking it up."),
+                Content.from_function_call("call-1", "lookup", arguments={"query": "q"}),
+            ],
+        ).to_dict()
     ]
 
 

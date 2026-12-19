@@ -217,8 +217,8 @@ class AgentRuntime:
     ) -> AsyncIterator[AgentEvent]:
         session = await self._load_session(request.session_key, sessions)
         canonical = history or MemoryCanonicalHistory()
-        # The request holds the whole conversation, read from DroverHand's own messages. An
-        # approval run carries on from it and from the answer that asked (see held_turn), and
+        # The request holds the whole conversation, read from DroverHand's own messages, the
+        # answer that asked for a held call included. An approval run carries on from it and
         # hands the person's answers as its input (AgentRuntime.ApprovalMessages).
         held = held_turn(session, request)
         if request.approvals:
@@ -308,8 +308,6 @@ class AgentRuntime:
             inputs = [self._approval_message(session, automatic)]
         for call in pending_calls.values():
             yield _requested(call, None)
-        if waiting:
-            session.state[_HELD_TURN] = run_history.last_turn()
         # A cancelled or failed turn must never replace a resumable checkpoint.
         await sessions.save(
             request.session_key,
@@ -459,18 +457,18 @@ def _requested(
 
 # Where the framework kept its own copy of the conversation before RunHistory replaced it.
 _FRAMEWORK_HISTORY = "in_memory"
-# The model's answer that asked for the calls a person is deciding.
+# The model's answer that asked for the calls a person is deciding, as earlier versions kept it.
 _HELD_TURN = "drover_held_turn"
 
 
 def held_turn(session: AgentSession, request: RunRequest) -> list[Message]:
-    """The model's answer whose calls wait for a person, which DroverHand's messages do not
-    hold yet: a call is kept as a message once it starts, and the answer's words not at all.
-    The reference server stores the answer when the model call returns
-    (PostgresChatHistoryProvider.StoreChatHistoryAsync), so the run that resumes reads it from
-    its rows; this run is given it from the session, after the rows it read. It is taken from
-    the session here, so no later run is given it again. An answer one of whose calls this run
-    already keeps as a message is the rows' to tell (a resumed run stopped mid-call)."""
+    """The answer that asked, from a session a run waited with under an earlier version, which
+    kept it here because the thread's messages did not. The worker now stores that answer when
+    the run waits, as the reference server stores it when its model call returns
+    (PostgresChatHistoryProvider.StoreChatHistoryAsync), so a run that resumes reads it from its
+    rows and no session holds it. One that does is given it after the rows, once: it is taken
+    from the session here. An answer one of whose calls the rows already hold is the rows' to
+    tell."""
     raw = session.state.pop(_HELD_TURN, None)
     if not request.approvals or not isinstance(raw, list):
         return []
