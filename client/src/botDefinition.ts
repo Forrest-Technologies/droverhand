@@ -11,7 +11,16 @@ export const symbolLimit = 16
 export const buildLimit = 1_000
 export const outputTokenLimit = 1_000_000
 export const effortLimit = 32
+export const compactTokenLimit = 10_000_000
+export const compactPercentLimit = 100
+export const keepRecentLimit = 10_000
+export const defaultKeepRecentMessages = 6
+export const defaultCompactPercent = 50
+export const defaultCompactCeilingTokens = 64_000
+export const defaultReserveTokens = 4096
+export const noLimit = 2_147_483_647
 const stemRoom = 8
+const compactionChoices = ['summarization', 'sliding_window'] as const
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const handlePattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
@@ -156,7 +165,31 @@ export type ModelSettingsEdit = Partial<{
     useSpaceFallbacks: boolean
 }>
 
-export type MemorySettingsEdit = Partial<MemorySettings>
+export type MemorySettingsEdit = Partial<{
+    enabled: boolean
+    compaction: string
+    compactAtTokens: number | string | null
+    compactAtPercent: number | string | null
+    keepRecentMessages: number | string | null
+    maxNoteCharacters: number | string | null
+    maxNotesCharacters: number | string | null
+}>
+export type BuildLimitsEdit = Partial<{
+    maxChildren: number | string | null
+    maxDepthBelow: number | string | null
+}>
+export type RunLimitsEdit = Partial<{
+    maxSteps: number | string | null
+    maxTokens: number | string | null
+    maxDelegations: number | string | null
+    maxJudgedChecks: number | string | null
+}>
+export type RunLimitCeilings = {
+    maxSteps: number | null
+    maxTokens: number | null
+    maxDelegations: number | null
+    maxJudgedChecks?: number | null
+}
 export type SandboxSettingsEdit = Partial<SandboxSettings>
 export type AvatarEdit = Partial<Pick<Avatar, 'emoji' | 'fileId' | 'sheetFileId' | 'sheet'>>
 export type VoiceEdit = Partial<{ speak: VoiceChoice | null; live: VoiceChoice | null }>
@@ -175,8 +208,8 @@ export type DefinitionEdits = {
     sandboxPolicy?: string
     sandboxSettings?: SandboxSettingsEdit
     sandboxSharedWith?: string[]
-    buildLimits?: Partial<BuildLimits>
-    runLimits?: Partial<RunLimits>
+    buildLimits?: BuildLimitsEdit
+    runLimits?: RunLimitsEdit
     voice?: VoiceEdit | null
     acceptsBotRequests?: boolean
     suggestRules?: boolean
@@ -192,6 +225,7 @@ export type Draft = {
     baseline: string
     edits: DefinitionEdits
     locks?: DefinitionLocks
+    runCeilings?: RunLimitCeilings
 }
 
 export type UpdateBotRequest = {
@@ -301,8 +335,14 @@ export function fingerprint(bot: BotDefinition): string {
     return canonical(bot)
 }
 
-export function draftFrom(saved: BotDefinition, locks?: DefinitionLocks): Draft {
-    return { saved: copy(saved), baseline: fingerprint(saved), edits: {}, locks: locks ? copy(locks) : undefined }
+export function draftFrom(saved: BotDefinition, locks?: DefinitionLocks, runCeilings?: RunLimitCeilings): Draft {
+    return {
+        saved: copy(saved),
+        baseline: fingerprint(saved),
+        edits: {},
+        locks: locks ? copy(locks) : undefined,
+        runCeilings: runCeilings ? copy(runCeilings) : undefined,
+    }
 }
 
 export function previewDefinition(saved: BotDefinition, edits: DefinitionEdits): BotDefinition {
@@ -327,8 +367,8 @@ export function previewDefinition(saved: BotDefinition, edits: DefinitionEdits):
     if (edits.sandboxPolicy !== undefined) next.sandboxPolicy = edits.sandboxPolicy
     if (edits.sandboxSettings) next.sandboxSettings = mergeSandbox(saved.sandboxSettings, edits.sandboxSettings)
     if (edits.sandboxSharedWith) next.sandboxSharedWith = unique(edits.sandboxSharedWith)
-    if (edits.buildLimits) next.buildLimits = { ...saved.buildLimits, ...edits.buildLimits }
-    if (edits.runLimits) next.runLimits = { ...saved.runLimits, ...edits.runLimits }
+    if (edits.buildLimits) next.buildLimits = mergeBuild(saved.buildLimits, edits.buildLimits)
+    if (edits.runLimits) next.runLimits = mergeRuns(saved.runLimits, edits.runLimits)
     if ('voice' in edits) next.voice = edits.voice === null ? null : mergeVoice(saved.voice, edits.voice ?? {})
     if (edits.acceptsBotRequests !== undefined) next.acceptsBotRequests = edits.acceptsBotRequests
     if (edits.suggestRules !== undefined) next.suggestRules = edits.suggestRules
@@ -342,7 +382,12 @@ export function previewDefinition(saved: BotDefinition, edits: DefinitionEdits):
     return next
 }
 
-export function validateDefinition(saved: BotDefinition, edits: DefinitionEdits, locks?: DefinitionLocks): string | null {
+export function validateDefinition(
+    saved: BotDefinition,
+    edits: DefinitionEdits,
+    locks?: DefinitionLocks,
+    ceilings?: RunLimitCeilings,
+): string | null {
     if (edits.avatar && 'sheetFileId' in edits.avatar && (edits.avatar.sheetFileId ?? null) !== saved.avatar.sheetFileId) {
         return 'An animated look can no longer be replaced. Save leaves the current one in place.'
     }
@@ -412,12 +457,20 @@ export function validateDefinition(saved: BotDefinition, edits: DefinitionEdits,
     if (changed(saved, merged, 'approvalLevel') && !['space', 'writes', 'risky', 'never'].includes(merged.approvalLevel)) {
         return 'Choose an approval level of space, writes, risky, or never.'
     }
+    if (changed(saved, merged, 'memorySettings')) {
+        const memoryProblem = memoryProblemOf(merged.memorySettings)
+        if (memoryProblem) return memoryProblem
+    }
     if (changed(saved, merged, 'buildLimits')) {
         for (const value of [merged.buildLimits.maxChildren, merged.buildLimits.maxDepthBelow]) {
             if (value !== null && (!Number.isInteger(value) || value < 0 || value > buildLimit)) {
                 return `A build limit is a whole number from 0 to ${buildLimit}.`
             }
         }
+    }
+    if (changed(saved, merged, 'runLimits')) {
+        const runProblem = runLimitProblemOf(merged.runLimits, ceilings)
+        if (runProblem) return runProblem
     }
     return lockProblem(merged, locks)
 }
@@ -630,6 +683,18 @@ export function toCrewDefinition(draft: Draft) {
         sheetFileId: bot.avatar.sheetFileId ?? undefined,
         liveFace: bot.avatar.liveFace,
         memoryEnabled: bot.memorySettings.enabled,
+        compaction: bot.memorySettings.compaction,
+        compactAtTokens: bot.memorySettings.compactAtTokens,
+        compactAtPercent: bot.memorySettings.compactAtPercent,
+        keepRecentMessages: bot.memorySettings.keepRecentMessages,
+        maxNoteCharacters: bot.memorySettings.maxNoteCharacters,
+        maxNotesCharacters: bot.memorySettings.maxNotesCharacters,
+        maxChildren: bot.buildLimits.maxChildren,
+        maxDepthBelow: bot.buildLimits.maxDepthBelow,
+        maxSteps: bot.runLimits.maxSteps,
+        maxTokens: bot.runLimits.maxTokens,
+        maxDelegations: bot.runLimits.maxDelegations,
+        maxJudgedChecks: bot.runLimits.maxJudgedChecks,
         temperature: bot.modelSettings.temperature,
         maxOutputTokens: bot.modelSettings.maxOutputTokens,
         reasoningEffort: bot.modelSettings.reasoningEffort,
@@ -640,6 +705,7 @@ export function toCrewDefinition(draft: Draft) {
         baseline: draft.baseline,
         edits: draft.edits,
         locks: draft.locks,
+        runCeilings: draft.runCeilings,
     }
 }
 
@@ -670,8 +736,8 @@ export function editsFromAction(args: Record<string, unknown>): DefinitionEdits 
     if (Array.isArray(args.sandboxSharedWith)) edits.sandboxSharedWith = args.sandboxSharedWith.filter((item) => typeof item === 'string')
     const model = modelEdit(args)
     if (model) edits.modelSettings = { ...edits.modelSettings, ...model }
-    if (typeof args.memoryEnabled === 'boolean') edits.memorySettings = { enabled: args.memoryEnabled }
-    if (isRecord(args.memorySettings)) edits.memorySettings = { ...edits.memorySettings, ...(args.memorySettings as MemorySettingsEdit) }
+    const memory = memoryEdit(args)
+    if (memory) edits.memorySettings = { ...edits.memorySettings, ...memory }
     if (isRecord(args.sandboxSettings)) edits.sandboxSettings = args.sandboxSettings as SandboxSettingsEdit
     if ('screenReader' in args) {
         edits.sandboxSettings = {
@@ -679,8 +745,10 @@ export function editsFromAction(args: Record<string, unknown>): DefinitionEdits 
             screenReader: args.screenReader == null ? null : (args.screenReader as SandboxSettings['screenReader']),
         }
     }
-    if (isRecord(args.buildLimits)) edits.buildLimits = args.buildLimits as Partial<BuildLimits>
-    if (isRecord(args.runLimits)) edits.runLimits = args.runLimits as Partial<RunLimits>
+    const builds = buildEdit(args)
+    if (builds) edits.buildLimits = { ...edits.buildLimits, ...builds }
+    const runs = runEdit(args)
+    if (runs) edits.runLimits = { ...edits.runLimits, ...runs }
     if ('voice' in args) edits.voice = args.voice === null ? null : (args.voice as VoiceEdit)
     if (typeof args.simliFaceId === 'string') edits.simliFaceId = args.simliFaceId
     if (typeof args.talkingAvatarId === 'string') edits.talkingAvatarId = args.talkingAvatarId
@@ -724,16 +792,195 @@ function mergeModel(saved: ModelSettings, edit: ModelSettingsEdit): ModelSetting
     }
 }
 
-function mergeMemory(saved: MemorySettings, edit: MemorySettingsEdit): MemorySettings {
-    return {
-        enabled: edit.enabled ?? saved.enabled,
-        compaction: edit.compaction ?? saved.compaction,
-        compactAtTokens: 'compactAtTokens' in edit ? edit.compactAtTokens ?? null : saved.compactAtTokens,
-        compactAtPercent: 'compactAtPercent' in edit ? edit.compactAtPercent ?? null : saved.compactAtPercent,
-        keepRecentMessages: 'keepRecentMessages' in edit ? edit.keepRecentMessages ?? null : saved.keepRecentMessages,
-        maxNoteCharacters: 'maxNoteCharacters' in edit ? edit.maxNoteCharacters ?? null : saved.maxNoteCharacters,
-        maxNotesCharacters: 'maxNotesCharacters' in edit ? edit.maxNotesCharacters ?? null : saved.maxNotesCharacters,
+function memoryEdit(args: Record<string, unknown>): MemorySettingsEdit | undefined {
+    const memory: MemorySettingsEdit = {}
+    if (typeof args.memoryEnabled === 'boolean') memory.enabled = args.memoryEnabled
+    if (typeof args.compaction === 'string') memory.compaction = args.compaction
+    if ('compactAtTokens' in args) memory.compactAtTokens = wholeEdit(args.compactAtTokens)
+    if ('compactAtPercent' in args) memory.compactAtPercent = wholeEdit(args.compactAtPercent)
+    if ('keepRecentMessages' in args) memory.keepRecentMessages = wholeEdit(args.keepRecentMessages)
+    if ('maxNoteCharacters' in args) memory.maxNoteCharacters = wholeEdit(args.maxNoteCharacters)
+    if ('maxNotesCharacters' in args) memory.maxNotesCharacters = wholeEdit(args.maxNotesCharacters)
+    if (isRecord(args.memorySettings)) Object.assign(memory, args.memorySettings)
+    return Object.keys(memory).length > 0 ? memory : undefined
+}
+
+function buildEdit(args: Record<string, unknown>): BuildLimitsEdit | undefined {
+    const builds: BuildLimitsEdit = {}
+    if ('maxChildren' in args) builds.maxChildren = wholeEdit(args.maxChildren)
+    if ('maxDepthBelow' in args) builds.maxDepthBelow = wholeEdit(args.maxDepthBelow)
+    if (isRecord(args.buildLimits)) Object.assign(builds, args.buildLimits)
+    return Object.keys(builds).length > 0 ? builds : undefined
+}
+
+function runEdit(args: Record<string, unknown>): RunLimitsEdit | undefined {
+    const runs: RunLimitsEdit = {}
+    if ('maxSteps' in args) runs.maxSteps = wholeEdit(args.maxSteps)
+    if ('maxTokens' in args) runs.maxTokens = wholeEdit(args.maxTokens)
+    if ('maxDelegations' in args) runs.maxDelegations = wholeEdit(args.maxDelegations)
+    if ('maxJudgedChecks' in args) runs.maxJudgedChecks = wholeEdit(args.maxJudgedChecks)
+    if (isRecord(args.runLimits)) Object.assign(runs, args.runLimits)
+    return Object.keys(runs).length > 0 ? runs : undefined
+}
+
+function wholeEdit(value: unknown): number | string | null {
+    if (value == null || value === '') return null
+    if (typeof value === 'number' || typeof value === 'string') return value
+    throw new DefinitionProblem('Enter a whole number, or leave the field empty.')
+}
+
+export function canonicalCompaction(word: string): string {
+    if (word === 'sliding_window' || word === 'truncation') return 'sliding_window'
+    if (word === 'summarization' || word === 'none' || word === 'tool_results') return 'summarization'
+    throw new DefinitionProblem('Choose how long threads are kept short: summarization or sliding_window.')
+}
+
+export function compactionTokens(
+    atTokens: number | null,
+    atPercent: number | null,
+    contextTokens: number | null | undefined,
+    maxOutputTokens: number | null | undefined,
+): number | null {
+    if (atTokens != null && atTokens > 0) return atTokens
+    if (contextTokens == null || contextTokens <= 0) return null
+    const usable = contextTokens - (maxOutputTokens != null && maxOutputTokens > 0 ? maxOutputTokens : defaultReserveTokens)
+    if (usable <= 0) return null
+    if (atPercent != null && atPercent > 0 && atPercent <= compactPercentLimit) {
+        return Math.max(1, Math.floor((usable * atPercent) / 100))
     }
+    return Math.max(1, Math.min(defaultCompactCeilingTokens, Math.floor((usable * defaultCompactPercent) / 100)))
+}
+
+function mergeMemory(saved: MemorySettings, edit: MemorySettingsEdit): MemorySettings {
+    const tokensEdited = 'compactAtTokens' in edit
+    const percentEdited = 'compactAtPercent' in edit
+    const compactAtTokens = tokensEdited
+        ? editedOptionalWhole(edit.compactAtTokens, 'The size at which a thread is shortened is a whole number of tokens.')
+        : saved.compactAtTokens
+    const compactAtPercent = percentEdited
+        ? editedOptionalWhole(
+              edit.compactAtPercent,
+              'The share of the model\'s context at which a thread is shortened is a whole number of percent.',
+          )
+        : saved.compactAtPercent
+    const next = {
+        enabled: edit.enabled ?? saved.enabled,
+        compaction: 'compaction' in edit && edit.compaction !== undefined ? canonicalCompaction(edit.compaction) : saved.compaction,
+        compactAtTokens,
+        compactAtPercent,
+        keepRecentMessages:
+            'keepRecentMessages' in edit
+                ? editedOptionalWhole(edit.keepRecentMessages, 'The number of recent messages to keep is a whole number.')
+                : saved.keepRecentMessages,
+        maxNoteCharacters:
+            'maxNoteCharacters' in edit
+                ? editedOptionalWhole(edit.maxNoteCharacters, 'A note limit is a whole number of characters.')
+                : saved.maxNoteCharacters,
+        maxNotesCharacters:
+            'maxNotesCharacters' in edit
+                ? editedOptionalWhole(edit.maxNotesCharacters, 'A note limit is a whole number of characters.')
+                : saved.maxNotesCharacters,
+    }
+    if (tokensEdited && compactAtTokens != null && !percentEdited) next.compactAtPercent = null
+    if (percentEdited && compactAtPercent != null && !tokensEdited) next.compactAtTokens = null
+    if (tokensEdited && percentEdited && compactAtTokens != null) next.compactAtPercent = null
+    return next
+}
+
+function mergeBuild(saved: BuildLimits, edit: BuildLimitsEdit): BuildLimits {
+    return {
+        maxChildren:
+            'maxChildren' in edit
+                ? editedOptionalWhole(edit.maxChildren, `A build limit is a whole number from 0 to ${buildLimit}.`)
+                : saved.maxChildren,
+        maxDepthBelow:
+            'maxDepthBelow' in edit
+                ? editedOptionalWhole(edit.maxDepthBelow, `A build limit is a whole number from 0 to ${buildLimit}.`)
+                : saved.maxDepthBelow,
+    }
+}
+
+function mergeRuns(saved: RunLimits, edit: RunLimitsEdit): RunLimits {
+    return {
+        maxSteps:
+            'maxSteps' in edit
+                ? editedOptionalWhole(edit.maxSteps, 'The limit on model calls is a whole number of 1 or more.')
+                : saved.maxSteps,
+        maxTokens:
+            'maxTokens' in edit
+                ? editedOptionalWhole(edit.maxTokens, 'The limit on tokens is a whole number of 1 or more.')
+                : saved.maxTokens,
+        maxDelegations:
+            'maxDelegations' in edit
+                ? editedOptionalWhole(edit.maxDelegations, 'The limit on handoffs is a whole number of 0 or more.')
+                : saved.maxDelegations,
+        maxJudgedChecks:
+            'maxJudgedChecks' in edit
+                ? editedOptionalWhole(edit.maxJudgedChecks, 'The limit on rule checks is a whole number of 0 or more.')
+                : saved.maxJudgedChecks,
+    }
+}
+
+function memoryProblemOf(memory: MemorySettings): string | null {
+    if (!compactionChoices.includes(memory.compaction as (typeof compactionChoices)[number])) {
+        return 'Choose how long threads are kept short: summarization or sliding_window.'
+    }
+    if (memory.compactAtTokens !== null && (memory.compactAtTokens <= 0 || memory.compactAtTokens > compactTokenLimit)) {
+        return `The size at which a thread is shortened is above zero and at most ${compactTokenLimit} tokens.`
+    }
+    if (memory.compactAtPercent !== null && (memory.compactAtPercent <= 0 || memory.compactAtPercent > compactPercentLimit)) {
+        return `The share of the model's context at which a thread is shortened is from 1 to ${compactPercentLimit} percent.`
+    }
+    if (memory.keepRecentMessages !== null && (memory.keepRecentMessages < 0 || memory.keepRecentMessages > keepRecentLimit)) {
+        return `The number of recent messages to keep is at most ${keepRecentLimit} and cannot be negative.`
+    }
+    if (memory.maxNoteCharacters !== null && memory.maxNoteCharacters <= 0) {
+        return 'A note may hold more than none.'
+    }
+    if (memory.maxNotesCharacters !== null && memory.maxNotesCharacters <= 0) {
+        return "A bot's notes about one person may hold more than none."
+    }
+    return null
+}
+
+function runLimitProblemOf(limits: RunLimits, ceilings?: RunLimitCeilings): string | null {
+    const steps = limits.maxSteps
+    if (steps !== null && (!Number.isInteger(steps) || steps < 1 || aboveCeiling(steps, ceilings?.maxSteps))) {
+        return ceilingMessage('model calls', 1, ceilings?.maxSteps)
+    }
+    const tokens = limits.maxTokens
+    if (tokens !== null && (!Number.isInteger(tokens) || tokens < 1 || aboveCeiling(tokens, ceilings?.maxTokens))) {
+        return ceilingMessage('tokens', 1, ceilings?.maxTokens)
+    }
+    const delegations = limits.maxDelegations
+    if (delegations !== null && (!Number.isInteger(delegations) || delegations < 0 || aboveCeiling(delegations, ceilings?.maxDelegations))) {
+        return ceilingMessage('handoffs', 0, ceilings?.maxDelegations)
+    }
+    const checks = limits.maxJudgedChecks
+    if (checks !== null && (!Number.isInteger(checks) || checks < 0 || aboveCeiling(checks, ceilings?.maxJudgedChecks))) {
+        return ceilingMessage('rule checks', 0, ceilings?.maxJudgedChecks)
+    }
+    return null
+}
+
+function aboveCeiling(value: number, ceiling: number | null | undefined): boolean {
+    return ceiling != null && ceiling !== noLimit && value > ceiling
+}
+
+function ceilingMessage(name: string, least: number, ceiling: number | null | undefined): string {
+    if (ceiling == null || ceiling === noLimit) {
+        return least === 0
+            ? `The limit on ${name} is a whole number of 0 or more.`
+            : `The limit on ${name} is a whole number of 1 or more.`
+    }
+    return `The limit on ${name} is a whole number from ${least} to ${ceiling.toLocaleString('en-US')}, the most this space allows.`
+}
+
+function editedOptionalWhole(value: unknown, problem: string): number | null {
+    if (value == null || value === '') return null
+    const number = optionalNumber(value)
+    if (number == null || !Number.isInteger(number)) throw new DefinitionProblem(problem)
+    return number
 }
 
 function readScreenReader(value: SandboxSettings['screenReader'] | undefined): ScreenReader | null {
@@ -918,11 +1165,17 @@ function readModel(value: unknown): ModelSettings {
     }
 }
 
+function readCompaction(word: string): string {
+    if (word === 'sliding_window' || word === 'truncation') return 'sliding_window'
+    if (word === 'summarization' || word === 'none' || word === 'tool_results') return 'summarization'
+    return word
+}
+
 function readMemory(value: unknown): MemorySettings {
     const record = objectOf(value, 'memorySettings')
     return {
         enabled: bool(record, 'enabled', false),
-        compaction: text(record, 'compaction'),
+        compaction: readCompaction(text(record, 'compaction')),
         compactAtTokens: optionalWhole(record, 'compactAtTokens'),
         compactAtPercent: optionalWhole(record, 'compactAtPercent'),
         keepRecentMessages: optionalWhole(record, 'keepRecentMessages'),
