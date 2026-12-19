@@ -1,5 +1,5 @@
 DroverHand Android React host — draft third-party notices
-Audit inventory for #1836. Not packaged into an APK. Not a distribution.
+Audit inventory for #1836. The packaged notices are generated from client/android/notices.
 No component below is approved by this file.
 
 This draft lists the release runtime of client/android as resolved on

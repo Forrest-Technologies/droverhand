@@ -22,7 +22,7 @@ These block a distributable Android release of this host. None of them is waived
 
 6. **Upload signing.** Release packaging supports an external upload key. The audit requires unsigned artifacts.
 
-7. **Notices are not in the APK.** The unsigned APK contains one AndroidX LICENSE file, the OkHttp public-suffix NOTICE, and no React Native, Hermes, Fresco, Bolts, Boost, LLVH, dtoa, or libjpeg-turbo notices.
+7. **Notices were not in the APK at audit time.** The unsigned APK then contained one AndroidX LICENSE file, the OkHttp public-suffix NOTICE, and no React Native, Hermes, Fresco, Bolts, Boost, LLVH, dtoa, or libjpeg-turbo notices. Later packaging work ships generated notices; that packaging grants no review.
 
 9. **POM licenses are not the shipped terms.** Every resolved release module has a POM license that normalizes to Apache-2.0, MIT, or BSD. That is not enough. Bolts PATENTS, OkHttp MPL data, and the native libraries above are invisible to `verifyAndroidDependencyLicenses`.
 
@@ -112,6 +112,10 @@ These are options for maintainers. None of them is implemented here.
 - No rebuild of Hermes or React Native.
 - No link-map proof that ZIP objects survive into stripped `libhermesvm.so`.
 - No legal opinion. SPDX-style names above are inventory labels for maintainers.
+
+## Packaging follow-up
+
+Release and debug builds now package generated third-party notices. A release build writes a CycloneDX SBOM. Distribution preflight fails closed while [pending-reviews.json](../notices/pending-reviews.json) is non-empty. See [REMAINING-DECISIONS.md](REMAINING-DECISIONS.md).
 
 ## How to verify a later candidate
 

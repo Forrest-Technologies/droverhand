@@ -222,6 +222,9 @@ if [[ "$PACKAGE_RELEASE" -eq 1 ]]; then
     ./gradlew :app:assembleRelease :app:bundleRelease --offline -I "$INIT" \
       -Pdrover.versionCode=1 -Pdrover.versionName=0.1.0
     python3 tools/verify-release.py app/build/outputs/bundle/release/app-release.aab \
+      --app-build app/build --require-unsigned --version-code 1 --version-name 0.1.0 \
+      --sbom app/build/outputs/sbom/drover-android-0.1.0-1.cdx.json
+    python3 tools/verify-release.py app/build/outputs/apk/release/app-release-unsigned.apk \
       --app-build app/build --require-unsigned --version-code 1 --version-name 0.1.0
   )
   outputs="$ANDROID/app/build/outputs"
@@ -267,6 +270,18 @@ for package in map(Path, sys.argv[2:]):
                   if n.startswith(prefix + "lib/arm64-v8a/") and n.endswith(".so")}
         if actual != expected:
             raise SystemExit(f"{package.name} arm64 JNI hashes drifted: {actual}")
+        notice_entry = ("base/assets/" if bundle else "assets/") + "THIRD-PARTY-NOTICES.txt"
+        if notice_entry not in names:
+            raise SystemExit(f"{package.name} is missing packaged {notice_entry}")
+        notices = z.read(notice_entry).decode()
+        for marker in (
+            "Additional Grant of Patent Rights Version 2",
+            "Mozilla Public License, v. 2.0",
+            "Boost Software License 1.0",
+            "libjpeg-turbo 2.1.5.1",
+        ):
+            if marker not in notices:
+                raise SystemExit(f"{package.name} notices are missing {marker!r}")
     print(f"{package.name} contains the recorded dependencies. SHA-256 {hashlib.sha256(package.read_bytes()).hexdigest()}")
 PY
 fi
