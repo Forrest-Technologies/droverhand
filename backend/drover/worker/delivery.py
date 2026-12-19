@@ -14,7 +14,7 @@ from drover.worker.ledger import Claim, append
 async def place(work: TenantWork, claim: Claim) -> tuple[UUID, ...]:
     """Places the run's pending messages; answers the ids placed (ThreadLine.PlaceMessagesOf)."""
     db = work.connection
-    await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR UPDATE", claim.thread)
+    await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", claim.thread)
     run = await claim.lock(work)
     triggered = await db.fetchval(
         "SELECT true FROM messages WHERE id=$1 AND position IS NULL", run["trigger_message_id"]

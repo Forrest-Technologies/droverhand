@@ -686,7 +686,7 @@ class Governor:
         c = self.claim
         async with c.begin(self.pool) as work:
             await work.connection.fetchval(
-                "SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread
+                "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread
             )
             grant = (await self.grants(work)).get(event.tool_name)
             details = None
@@ -763,7 +763,7 @@ class Governor:
             return refused
         async with c.begin(self.pool) as work:
             await work.connection.fetchval(
-                "SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread
+                "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread
             )
             grant = (await self.grants(work)).get(request.tool_name)
             if not grant or str(grant.id) != request.tool_id:
@@ -1221,7 +1221,7 @@ class Governor:
             scores = await judgments(self.service, rules, subject, tool_call=call)
         async with c.begin(self.pool) as work:
             db = work.connection
-            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread)
+            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread)
             current = (await self.grants(work)).get(request.tool_name)
             live = await RuleRuntime(self.policy).load(work, c.bot)
             if not await db.fetchval(
@@ -1378,7 +1378,9 @@ async def keep_answer(pool: DatabasePool, c: Claim, call: UUID) -> None:
     ToolCallLedger.PreferRows). Only a call the thread holds: a run that waited under an earlier
     version kept no call, and a result alone would answer nothing."""
     async with c.begin(pool) as work:
-        await work.connection.fetchval("SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread)
+        await work.connection.fetchval(
+            "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread
+        )
         await work.connection.execute(
             """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
                  author_bot_id,run_id,parts,parent_id)

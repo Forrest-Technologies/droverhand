@@ -203,10 +203,11 @@ class Mentions:
         row_id = _tool_call_id(c.run, model_call)
         async with c.begin(self.pool) as work:
             db = work.connection
+            # Thread, then run: the order every run writer and the cancel command take them in.
+            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread)
             run = await c.lock(work)
             if run["cancel_requested_at"] is not None:
                 raise ValueError("Unavailable run")
-            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread)
             row = await db.fetchrow(
                 """SELECT id,parts::text parts,position FROM messages WHERE id=$1 AND thread_id=$2
                    AND author_user_id=$3 AND deleted_at IS NULL AND shelved_at IS NULL AND NOT withheld

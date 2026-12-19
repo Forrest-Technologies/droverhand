@@ -42,11 +42,11 @@ from drover.worker.ledger import (
     LeaseLost,
     LeaseState,
     append,
+    begin_step,
     carry,
     claim_next,
     notify,
     roll_up_usage,
-    write_event,
 )
 from drover.worker.meter import (
     BOT_UNAVAILABLE,
@@ -109,15 +109,46 @@ class Step:
     silent: bool = False
     # The calls this step asked for that wait for a person, as the reply keeps them.
     held: list[dict[str, object]] = field(default_factory=list)
+    # Whether step.started is in the log: written at the step's first words, or with its first
+    # held call when it said none.
+    begun: bool = False
+    # How much of ``parts`` was said by model calls that returned (parts, pieces of the last),
+    # as anything but words follows a call's words only once the call is over.
+    returned: tuple[int, int] = (0, 0)
 
     def message_parts(self) -> list[dict[str, str]]:
         return [{"type": kind, "text": "".join(pieces)} for kind, pieces in self.parts]
 
-    def reply(self) -> list[dict[str, object]]:
+    def begin(self) -> dict[str, object] | None:
+        """The step's step.started, the first time it is asked for."""
+        if self.begun:
+            return None
+        self.begun = True
+        return self.data
+
+    def estimate(self, tokens: int, shortened: bool) -> None:
+        """A model call's estimate, for the step.started not yet written."""
+        if not self.begun:
+            self.estimated, self.shortened = tokens, shortened
+
+    def mark_returned(self) -> None:
+        self.returned = (len(self.parts), len(self.parts[-1][1]) if self.parts else 0)
+
+    def reply(self, *, returned_only: bool = False) -> list[dict[str, object]]:
         """The step's message as MessageParts.ToMessage stores a model's reply: its words, then
-        its calls, in the order the model gave them."""
+        its calls, in the order the model gave them. ``returned_only`` keeps the words of the
+        model calls that returned, which the reference has stored by then
+        (StoreChatHistoryAsync), and leaves the words of a call a stop cut off."""
+        parts = self.parts
+        if returned_only:
+            count, pieces = self.returned
+            parts = (
+                [*parts[: count - 1], (parts[count - 1][0], parts[count - 1][1][:pieces])]
+                if count
+                else []
+            )
         words: list[dict[str, object]] = [
-            {"type": kind, "text": "".join(pieces)} for kind, pieces in self.parts
+            {"type": kind, "text": "".join(pieces)} for kind, pieces in parts
         ]
         return [*words, *self.held]
 
@@ -374,7 +405,9 @@ class Runner:
             stream = RunStream(self.pool, self.options, sleep=self.sleep)
             claim = replace(claim, stream=stream)
         watch = LeaseWatch(self.pool, claim, self.options, self.clock)
-        task = asyncio.create_task(self._execute(claim))
+        # The run's step outlives a stop, so the end closes it as RunSession.CloseOpenWork does.
+        step = Step()
+        task = asyncio.create_task(self._execute(claim, step))
         try:
             while not task.done():
                 tick = asyncio.ensure_future(self.sleep(self.options.watch_interval))
@@ -389,7 +422,7 @@ class Runner:
                     raise LeaseLost()
                 if lease.cancel_requested:
                     await _stop(task)
-                    await self._finish(claim, None, "cancelled", "cancelled_by_user")
+                    await self._finish(claim, step, "cancelled", "cancelled_by_user")
                     return
             await task
         except asyncio.CancelledError:
@@ -415,8 +448,7 @@ class Runner:
                 type(error).__name__,
             )
 
-    async def _execute(self, claim: Claim) -> None:
-        step = Step()
+    async def _execute(self, claim: Claim, step: Step) -> None:
         async with claim.begin(self.pool) as work:
             placed = await place(work, claim)
             row = await claim.lock(work)
@@ -475,8 +507,13 @@ class Runner:
         if not allowed:
             await self._refuse(claim, None, Refused(*THREAD_NOT_VISIBLE))
             return
+        # RunSession.BeginStep: the step begins before its model call, so whatever the call
+        # writes first (its words, a call it asks for, its usage) comes after step.started.
+        claim.calls.begin_step, claim.calls.estimated = step.begin, step.estimate
         try:
             async for event in self.execute(claim):
+                if not isinstance(event, (TextDelta, ReasoningDelta, UsageRecorded)):
+                    step.mark_returned()
                 match event:
                     case TextDelta() | ReasoningDelta():
                         await self._delta(claim, step, event)
@@ -498,9 +535,8 @@ class Runner:
                             ).wait(event)
                         )
                     case StepEstimated(estimated_input_tokens=tokens, shortened=shortened):
-                        # step.started is written once, at the step's first words.
-                        if not step.parts:
-                            step.estimated, step.shortened = tokens, shortened
+                        # step.started is written once, before the first thing the step writes.
+                        step.estimate(tokens, shortened)
                     case ToolCallFinished(call_id=call) if call in claim.calls.settled:
                         await keep_answer(self.pool, claim, claim.calls.settled.pop(call))
                     case ToolCallRequested() | ToolCallFinished():
@@ -526,14 +562,14 @@ class Runner:
             raise ValueError("Output limit exceeded")
         if claim.stream is None:
             raise RuntimeError("Model text is streamed by a runner")
-        if not step.parts:
+        if not step.begun:
             async with claim.begin(self.pool) as work:
                 # RunSession.BeginStep writes step.started before the model is called, so it
                 # comes before the calls this step asks for: a call that arrived beside the
                 # step's first words is requested after it.
                 if claim.stream is not None:
                     await claim.stream.carry(work, claim)
-                await write_event(work, claim, "step.started", step.data)
+                await begin_step(work, claim)
                 await work.commit()
         if not step.parts or step.parts[-1][0] != kind:
             step.parts.append((kind, []))
@@ -587,6 +623,8 @@ class Runner:
                 event.cached_input_tokens,
                 cost,
             )
+            # The model call that used this began the step (RunSession.BeginStep).
+            await begin_step(work, claim)
             await append(
                 work,
                 claim,
@@ -603,7 +641,13 @@ class Runner:
             await work.commit()
 
     async def _persist(
-        self, work: TenantWork, claim: Claim, step: Step, *, quote: bool = True
+        self,
+        work: TenantWork,
+        claim: Claim,
+        step: Step,
+        *,
+        quote: bool = True,
+        reply: list[dict[str, object]] | None = None,
     ) -> None:
         """The step's reply at the end of the thread, and message.completed. The quote a
         reply_to call chose joins a finished run's reply only (RunExecutor.ApplyReplyQuote)."""
@@ -620,7 +664,12 @@ class Runner:
             claim.thread,
             claim.bot,
             claim.run,
-            json.dumps([*(await selected_quote(work, claim) if quote else []), *step.reply()]),
+            json.dumps(
+                [
+                    *(await selected_quote(work, claim) if quote else []),
+                    *(step.reply() if reply is None else reply),
+                ]
+            ),
         )
         if row is None:
             raise LeaseLost()
@@ -644,9 +693,13 @@ class Runner:
         """End or pause the run. ``error`` is what a failed run keeps; a limit's is also its reason."""
         async with claim.begin(self.pool) as work:
             await work.connection.fetchval(
-                "SELECT id FROM threads WHERE id=$1 FOR UPDATE", claim.thread
+                "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", claim.thread
             )
             row = await claim.lock(work)
+            # What the run said and has not logged is written first: a call the model asked
+            # for begins its step. Nothing after this begins one.
+            await carry(work, claim)
+            claim.calls.begin_step = claim.calls.estimated = None
             if row["cancel_requested_at"]:
                 status, reason = "cancelled", "cancelled_by_user"
             elif checkpoint and status in {"waiting", "completed"}:
@@ -675,10 +728,11 @@ class Runner:
                 # RunExecutor.Finish: a running child runs inside its parent's delegation call,
                 # so the stop reaches it first and its own Finish (deepest first) is written
                 # before the root closes anything. The runs that were not running are swept
-                # after the root's end (ThreadLine.EndOpenDescendants).
+                # after the root's end (ThreadLine.EndOpenDescendants). Locked shallowest first,
+                # as a cancel locks its branch, so the two never wait on each other in a circle.
                 children = await work.connection.fetch(
                     """SELECT id,status FROM runs WHERE root_run_id=$1 AND id<>$1
-                       AND status IN ('queued','running','waiting') ORDER BY id FOR UPDATE""",
+                       AND status IN ('queued','running','waiting') ORDER BY depth,id FOR UPDATE""",
                     claim.run,
                 )
                 running = [child["id"] for child in children if child["status"] == "running"]
@@ -691,9 +745,20 @@ class Runner:
                 # when its model call returned, and RunExecutor.Finish announces it before the
                 # run waits: the run that resumes reads it from the thread, words and calls.
                 await self._persist(work, claim, step, quote=False)
-            elif step and step.parts:
-                if status == "completed" and not ending.discard_reply:
+            elif step and step.begun:
+                kept = step.reply(returned_only=True)
+                if status == "completed" and step.parts and not ending.discard_reply:
                     await self._persist(work, claim, step)
+                elif (
+                    status in {"failed", "cancelled"}
+                    and kept
+                    and not step.silent
+                    and not ending.discard_reply
+                ):
+                    # StoreChatHistoryAsync stored what the model calls that returned said
+                    # before the run stopped: it stays, and is announced. Only words a stop cut
+                    # off mid-call are lost (RunSession.CloseOpenWork).
+                    await self._persist(work, claim, step, quote=False, reply=kept)
                 else:
                     await append(work, claim, "step.discarded", step.data)
             if status in {"failed", "cancelled"}:

@@ -142,6 +142,8 @@ class RunRequest:
     # The run's own model key or sign-in tokens: removed from tool arguments and results
     # wherever they show. A redaction.Secrets is kept, so a renewed token joins it.
     secrets: Sequence[str] = field(default=(), repr=False)
+    # Told each model call's estimated input and whether it was shortened, before the call.
+    estimated: Callable[[int, bool], None] | None = None
 
 
 def lookup_tools(
@@ -241,6 +243,7 @@ class AgentRuntime:
                 too_long=request.too_long,
                 refusals=request.refusals,
                 outcomes=outcomes,
+                estimated=request.estimated,
             )
             if request.fit is not None or lookup is not None
             else None

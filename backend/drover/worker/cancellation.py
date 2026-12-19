@@ -20,14 +20,20 @@ async def request_cancel(
     if run["status"] in ("completed", "failed", "cancelled"):
         return
     db = work.connection
+    # The branch's rows are locked shallowest first, then by id: the order the root's own end
+    # takes them in (Runner._finish), so a cancel of a branch and the end of its tree never wait
+    # on each other in a circle. One statement.
     affected = await db.fetch(
         """WITH RECURSIVE branch(id) AS (
              SELECT id FROM runs WHERE id=$1
              UNION SELECT r.id FROM runs r JOIN branch b ON r.parent_run_id=b.id
               WHERE r.root_run_id=$2
+           ), locked AS (
+             SELECT r.id FROM runs r JOIN branch USING (id)
+             WHERE r.status IN ('queued','running','waiting') ORDER BY r.depth,r.id FOR UPDATE OF r
            )
            UPDATE runs r SET cancel_requested_at=coalesce(cancel_requested_at,clock_timestamp())
-           FROM branch WHERE r.id=branch.id AND r.status IN ('queued','running','waiting')
+           FROM locked WHERE r.id=locked.id
            RETURNING r.id,r.status""",
         run["id"],
         run["root_run_id"],

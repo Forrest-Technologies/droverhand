@@ -433,8 +433,12 @@ class RequestShaper(ChatMiddleware):
         too_long: Callable[[str], Exception] | None = None,
         refusals: tuple[type[BaseException], ...] = (),
         outcomes: ToolOutcomes | None = None,
+        estimated: Callable[[int, bool], None] | None = None,
     ) -> None:
         self.options = options
+        # Told each call's estimate as it is made, before the call: the step that begins
+        # before the call (RunSession.BeginStep) carries it, whatever the call writes first.
+        self.estimated = estimated
         # Whether each of the run's own results failed, as its gate recorded it.
         self.outcomes = outcomes
         # What the provider raises when it says a request is longer than the model reads.
@@ -506,6 +510,8 @@ class RequestShaper(ChatMiddleware):
             estimate = math.ceil(self.calibration * given_raw)
             shortened = changed or given is not messages
             self.estimates.append(StepEstimate(estimate, shortened, given_raw))
+            if self.estimated is not None:
+                self.estimated(estimate, shortened)
             return budget
 
         budget = prepare(None)

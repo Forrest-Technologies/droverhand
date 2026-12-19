@@ -317,10 +317,13 @@ async def test_cancelling_a_streaming_run_writes_the_buffered_text_before_run_ca
     assert await running
 
     found = await events(database, seed.runs[0])
+    # RunEngineTests.Cancel_during_streaming_stops_the_run_within_two_seconds_and_writes_run_cancelled:
+    # the step the stop cut off is discarded before run.cancelled (RunSession.CloseOpenWork).
     assert [kind for kind, _ in found] == [
         "run.started",
         "step.started",
         "message.delta",
+        "step.discarded",
         "run.cancelled",
     ]
     assert deltas(found) == ["Once upon"]

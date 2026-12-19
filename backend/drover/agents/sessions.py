@@ -85,7 +85,7 @@ class PostgresSessionStore:
         """Share a transaction with the worker's terminal state and visible output."""
         encoded = json.dumps(value, separators=(",", ":"))
         thread = await work.connection.fetchrow(
-            "SELECT audience_user_id FROM threads WHERE id=$1 AND bot_id=$2 FOR UPDATE",
+            "SELECT audience_user_id FROM threads WHERE id=$1 AND bot_id=$2 FOR NO KEY UPDATE",
             UUID(key.thread_id),
             UUID(key.bot_id),
         )

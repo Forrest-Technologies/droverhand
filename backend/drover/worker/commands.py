@@ -158,9 +158,12 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             role = await lock_membership(work, space_id, user)
             admin = role in {"owner", "admin"}
             # Same lock order as Runner._finish: the thread, when this person can see it, then
-            # the run. Row-level security keeps both to this space.
+            # the run. Row-level security keeps both to this space. NO KEY UPDATE, as every
+            # thread lock a run writer takes: a tree's sweep holds the branch's runs and inserts
+            # events that reference this thread, whose key check must not wait on this lock.
             thread = await db.fetchval(
-                "SELECT t.id FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t",
+                """SELECT t.id FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1
+                   FOR NO KEY UPDATE OF t""",
                 run_id,
             )
             # RunService.Cancel: a space admin may stop a run in a thread they cannot see.
@@ -194,7 +197,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             await lock_membership(work, space_id, identity.user_id)
             row = await db.fetchrow(
                 """SELECT t.*,r.principal_user_id,r.status run_status,r.parent_run_id,r.trigger_message_id
-                FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t""",
+                FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR NO KEY UPDATE OF t""",
                 run_id,
             )
             if not row:

@@ -25,6 +25,8 @@ from drover.threads.handoff import reference_text
 
 # A call's row that is not settled yet: it waits for a person, or runs.
 _OPEN = frozenset({"pending_approval", "claimed", "approved", "running"})
+# ToolCallLedger.Interrupted: what the model is told of a call whose outcome is unknown.
+_INTERRUPTED = "interrupted, outcome unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,12 +229,15 @@ class PostgresCanonicalHistory:
         self, work: TenantWork, decoded: Sequence[tuple[Any, list[Any]]]
     ) -> dict[tuple[str, str], ToolResultPart]:
         """PostgresChatHistoryProvider.LoadAndRepair: a call of an earlier run the thread holds
-        with no result, whose row is settled (its run ended while the call waited for a person,
-        and ExpirePendingApprovals gave the row its answer), is answered from its row, once, by
-        a tool message at the end of the thread (ToolCallLedger.SettledOutcome). A call still
-        waiting for a person or still running is left alone, and so is this run's own, which the
-        run settles itself (recover, and the framework's answers). Nothing more is read unless a
-        call is unanswered."""
+        with no result is answered once, by a tool message at the end of the thread, with what
+        ToolCallLedger.SettledOutcome says: its row's result when the row is settled (its run
+        ended while the call waited for a person, and ExpirePendingApprovals gave the row its
+        answer), and "interrupted, outcome unknown" when the row is missing, has no result, or
+        is still running after its run ended; a running row is then marked interrupted too. A
+        call still waiting for a person is left alone, and so is one whose run has not ended (a
+        delegation it still waits on gets its result from that run), and this run's own, which
+        the run settles itself (recover, and the framework's answers). Nothing more is read
+        unless a call is unanswered."""
         answered = {
             p.get("tool_call_id")
             for _, parts in decoded
@@ -255,18 +260,28 @@ class PostgresCanonicalHistory:
         rows = {
             str(r["id"]): r
             for r in await work.connection.fetch(
-                "SELECT id,status,result::text AS result,is_error FROM tool_calls WHERE id=ANY($1::uuid[])",
+                """SELECT c.id,c.status,c.result::text AS result,c.is_error,
+                     r.status IN ('completed','failed','cancelled') AS ended
+                   FROM tool_calls c JOIN runs r ON r.id=c.run_id WHERE c.id=ANY($1::uuid[])""",
                 [_uuid(call) for call in unanswered if _uuid(call) is not None],
             )
         }
         results: dict[tuple[str, str], ToolResultPart] = {}
         parts: list[dict[str, object]] = []
+        cut: list[UUID] = []
         for call, (run, part) in unanswered.items():
             row = rows.get(call)
-            if row is None or row["status"] in _OPEN or row["result"] is None:
+            result: JsonValue
+            if row is not None and row["status"] in _OPEN - {"running"}:
                 continue
-            result: JsonValue = json.loads(row["result"])
-            is_error = bool(row["is_error"])
+            if row is not None and row["status"] == "running":
+                if not row["ended"]:
+                    continue
+                cut.append(row["id"])
+            if row is None or row["status"] == "running" or row["result"] is None:
+                result, is_error = _INTERRUPTED, True
+            else:
+                result, is_error = json.loads(row["result"]), bool(row["is_error"])
             results[run, part["call_id"]] = ToolResultPart(part["call_id"], result, is_error)
             parts.append(
                 {
@@ -279,8 +294,17 @@ class PostgresCanonicalHistory:
             )
         if parts:
             await work.connection.fetchval(
-                "SELECT id FROM threads WHERE id=$1 FOR UPDATE", UUID(self._key.thread_id)
+                "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", UUID(self._key.thread_id)
             )
+            if cut:
+                # ToolCallLedger.SettledOutcome: Complete(row, Interrupted, Interrupted).
+                await work.connection.execute(
+                    """UPDATE tool_calls SET status='interrupted',result=$2::jsonb,is_error=true,
+                       started_at=coalesce(started_at,now()),finished_at=now()
+                       WHERE id=ANY($1::uuid[]) AND status='running'""",
+                    cut,
+                    json.dumps(_INTERRUPTED),
+                )
             await work.connection.execute(
                 """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
                      author_bot_id,run_id,parts,parent_id)
@@ -304,7 +328,7 @@ class PostgresCanonicalHistory:
             return
         async with self._scope().begin() as work:
             thread = await work.connection.fetchrow(
-                "SELECT audience_user_id FROM threads WHERE id=$1 AND bot_id=$2 FOR UPDATE",
+                "SELECT audience_user_id FROM threads WHERE id=$1 AND bot_id=$2 FOR NO KEY UPDATE",
                 UUID(self._key.thread_id),
                 UUID(self._key.bot_id),
             )

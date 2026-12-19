@@ -107,7 +107,7 @@ class Steering:
         c = self.claim
         async with c.begin(self.pool) as work:
             db = work.connection
-            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR UPDATE", c.thread)
+            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread)
             run = await c.lock(work)
             if run["cancel_requested_at"] is not None:
                 return

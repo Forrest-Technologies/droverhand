@@ -616,3 +616,184 @@ async def test_a_call_left_unanswered_when_its_run_ended_is_answered_from_its_ro
             )
             == 1
         )
+
+
+async def test_a_call_left_running_or_without_a_row_by_an_ended_run_is_answered_as_interrupted(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """ToolCallLedger.SettledOutcome, from PostgresChatHistoryProvider.LoadAndRepair: a call of an
+    earlier run whose row is still running when that run has ended is completed as interrupted,
+    and a call with no row at all is answered as interrupted. Both results are stored once at
+    the end of the thread and the model reads each right after its call."""
+    async with _world(database, app_pool) as world:
+        await database.execute(
+            """UPDATE tool_grants SET effect='ask' WHERE bot_id=$1
+               AND tool_id IN (SELECT id FROM tools WHERE name='time.now')""",
+            UUID(world.bot),
+        )
+        world.reply[0] = _then_done(_asks("Checking."))
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What time is it?")
+        assert (await world.status(run))["status"] == "waiting"
+        assert (await world.client.post(f"{world.prefix}/runs/{run}/cancel")).status_code == 200
+        held, lost = _tool_call_id(run, "held"), _tool_call_id(run, "lost")
+        # A worker that died mid-call leaves the row running; a call can also have no row.
+        await database.execute(
+            "UPDATE tool_calls SET status='running',result=NULL,finished_at=NULL WHERE id=$1", held
+        )
+        await database.execute(
+            """UPDATE messages SET parts=parts||jsonb_build_array(jsonb_build_object(
+                 'type','tool_call','tool_call_id',$2::text,'call_id','lost',
+                 'tool_name','time_now','arguments','{}'::jsonb))
+               WHERE run_id=$1 AND role='assistant'""",
+            run,
+            str(lost),
+        )
+
+        world.reply[0] = lambda body: _chunks({"role": "assistant", "content": "Ok"}, "stop")
+        later = await world.run(thread, "Never mind")
+        assert (await world.status(later))["status"] == "completed"
+        spoken = [m for m in world.called[-1]["messages"] if m["role"] != "system"]
+        assert _answered(spoken)
+        assert [m["role"] for m in spoken] == ["user", "assistant", "tool", "tool", "user"]
+
+        row = await database.fetchrow(
+            "SELECT status,result,is_error,finished_at FROM tool_calls WHERE id=$1", held
+        )
+        assert row is not None
+        assert (row["status"], json.loads(row["result"]), row["is_error"]) == (
+            "interrupted",
+            "interrupted, outcome unknown",
+            True,
+        )
+        assert row["finished_at"] is not None
+        rows = await database.fetch(
+            "SELECT role,run_id,parts FROM messages WHERE thread_id=$1 ORDER BY position",
+            UUID(thread),
+        )
+        assert [r["role"] for r in rows] == ["user", "assistant", "user", "tool", "assistant"]
+        assert rows[3]["run_id"] == later
+        assert json.loads(rows[3]["parts"]) == [
+            {
+                "type": "tool_result",
+                "tool_call_id": str(call),
+                "call_id": name,
+                "is_error": True,
+                "result": "interrupted, outcome unknown",
+            }
+            for call, name in ((held, "held"), (lost, "lost"))
+        ]
+
+        world.reply[0] = lambda body: _chunks({"role": "assistant", "content": "Again"}, "stop")
+        await world.run(thread, "Once more")
+        assert (
+            await database.fetchval(
+                "SELECT count(*) FROM messages WHERE thread_id=$1 AND role='tool'", UUID(thread)
+            )
+            == 1
+        )
+
+
+def _said_and_calls(text: str | None, *calls: tuple[str, str]) -> web.Response:
+    delta: dict[str, object] = {
+        "role": "assistant",
+        "tool_calls": [
+            {
+                "index": i,
+                "id": call,
+                "type": "function",
+                "function": {"name": name, "arguments": "{}"},
+            }
+            for i, (call, name) in enumerate(calls)
+        ],
+    }
+    if text is not None:
+        delta["content"] = text
+    return _chunks(delta, "tool_calls")
+
+
+async def test_a_held_call_asked_without_words_begins_its_step_before_it_is_requested(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunSession.BeginStep writes step.started before the model is called, words or none, so
+    the reply that only asks for a held call is announced by the step that began it:
+    step.started, then the call's tool.requested, then message.completed with the step's
+    message id (RunExecutor.Finish: AnnounceStoredMessage), then run.waiting."""
+    async with _world(database, app_pool) as world:
+        await database.execute(
+            """UPDATE tool_grants SET effect='ask' WHERE bot_id=$1
+               AND tool_id IN (SELECT id FROM tools WHERE name='time.now')""",
+            UUID(world.bot),
+        )
+        world.reply[0] = _then_done(_said_and_calls(None, ("held", "time_now")))
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What time is it?")
+        assert (await world.status(run))["status"] == "waiting"
+
+        log = await _log(database, run)
+        kinds = [kind for kind, _ in log if kind not in {"usage.recorded", "message.delivered"}]
+        assert kinds == [
+            "run.queued",
+            "run.started",
+            "step.started",
+            "tool.requested",
+            "tool.approval_requested",
+            "message.completed",
+            "run.waiting",
+        ]
+        started = next(data for kind, data in log if kind == "step.started")
+        completed = next(data for kind, data in log if kind == "message.completed")
+        assert started["step"] == 1
+        assert completed["message"]["id"] == started["messageId"]
+        assert [part["kind"] for part in completed["message"]["parts"]] == ["tool_call"]
+        stored = await database.fetch(
+            "SELECT id FROM messages WHERE run_id=$1 AND role='assistant'", run
+        )
+        assert [str(row["id"]) for row in stored] == [started["messageId"]]
+
+
+async def test_a_run_stopped_between_model_calls_keeps_what_the_calls_said(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """StoreChatHistoryAsync stores each model call's reply when the call returns, so a run
+    asked to stop before its next call keeps what was said and announces it
+    (message.completed), where it once discarded the step (step.discarded)."""
+    async with _world(database, app_pool) as world:
+        answered: list[int] = []
+
+        async def answer(body: dict[str, Any]) -> web.Response:
+            answered.append(1)
+            if len(answered) == 1:
+                return _said_and_calls("Let me look.", ("c1", "time_now"))
+            # A person stops the run while the model answers its second call.
+            await database.execute(
+                "UPDATE runs SET cancel_requested_at=now() WHERE status='running'"
+            )
+            return _said_and_calls(" Still looking.", ("c2", "time_now"))
+
+        world.reply[0] = answer
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What time is it?")
+        assert (await world.status(run))["status"] == "cancelled"
+
+        log = await _log(database, run)
+        kinds = [kind for kind, _ in log]
+        assert "step.discarded" not in kinds
+        assert kinds[-2:] == ["message.completed", "run.cancelled"]
+        started = next(data for kind, data in log if kind == "step.started")
+        completed = next(data for kind, data in log if kind == "message.completed")
+        assert completed["message"]["id"] == started["messageId"]
+        said = [{"type": "text", "text": "Let me look. Still looking."}]
+        assert [(p["kind"], p["text"]) for p in completed["message"]["parts"]] == [
+            ("text", "Let me look. Still looking.")
+        ]
+        kept = await database.fetchval(
+            "SELECT parts FROM messages WHERE id=$1", UUID(completed["message"]["id"])
+        )
+        assert json.loads(kept) == said

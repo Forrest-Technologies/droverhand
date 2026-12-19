@@ -1,6 +1,7 @@
 """Durable run ownership. Every write is fenced by worker and attempt."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -54,6 +55,12 @@ class CallLog:
     # by model call id: the framework answers them as the run resumes, and the thread keeps
     # the row's result (PostgresChatHistoryProvider.StoreChatHistoryAsync, PreferRows).
     settled: dict[str, UUID] = field(default_factory=dict)
+    # The execution's step while its step.started is not in the log: answers that event once
+    # (RunSession.BeginStep writes it before the model call, so it comes before anything the
+    # call writes). None when there is no step to begin.
+    begin_step: Callable[[], dict[str, object] | None] | None = None
+    # Told each model call's estimate before the call, for that step.started.
+    estimated: Callable[[int, bool], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,9 +227,19 @@ async def carry(work: TenantWork, claim: Claim) -> None:
     if claim.stream is not None:
         await claim.stream.carry(work, claim)
     if claim.calls.asked:
+        await begin_step(work, claim)
         asked, claim.calls.asked = claim.calls.asked, []
         for requested in asked:
             await write_event(work, claim, "tool.requested", requested)
+
+
+async def begin_step(work: TenantWork, claim: Claim) -> None:
+    """step.started for the execution's step, once, before the first thing its model call
+    writes: a call it asked for, its usage, or a call held for a person."""
+    begin = claim.calls.begin_step
+    started = begin() if begin is not None else None
+    if started is not None:
+        await write_event(work, claim, "step.started", started)
 
 
 async def write_event(work: TenantWork, claim: Claim, kind: str, data: dict[str, object]) -> None:
