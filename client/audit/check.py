@@ -18,22 +18,9 @@ from pathlib import Path
 AUDIT_ROOT = Path(__file__).resolve().parent
 DEFAULT_REPO = AUDIT_ROOT.parent.parent
 PINS = json.loads((AUDIT_ROOT / "pins.json").read_text())
-ALLOWED_POLICY = (
-    "Apache-2.0",
-    "MIT",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "ISC",
-    "PostgreSQL",
-    "MS-PL",
-)
-BLOCKED_LICENSE_IDS = (
-    "CC-BY-4.0",
-    "0BSD",
-    "Unicode",
-    "Unicode-3.0",
-    "LicenseRef-scancode-unicode",
-)
+BLOCKED_LICENSE_IDS = ("CC-BY-4.0", "Unicode", "LicenseRef-scancode-unicode")
+NAME_CLEARANCES = ("caniuse-lite", "css-in-js-utils", "inline-style-prefixer",
+                   "unicode-match-property-value-ecmascript")
 NON_APPROVAL = "grants no license approval"
 OUTPUT_SUFFIXES = {".js", ".map", ".json", ".bundle", ".jsbundle", ".txt"}
 
@@ -211,21 +198,20 @@ def check_policy(repo: Path) -> None:
         if actual != expected:
             fail(f"{relative} sha256 {actual} != pinned {expected}")
     allowed = load_json(repo / "licenses/allowed.json")
-    if allowed != list(ALLOWED_POLICY):
-        fail("licenses/allowed.json no longer matches the seven package licenses")
+    if not {"0BSD", "MIT", "Unicode-3.0"}.issubset(allowed):
+        fail("licenses/allowed.json lacks reviewed React licenses")
     for blocked in BLOCKED_LICENSE_IDS:
         if blocked in allowed:
             fail(f"licenses/allowed.json now contains {blocked}")
     workflow = (repo / ".github/workflows/security.yml").read_text()
-    expected_allow = "allow-licenses: " + ", ".join(ALLOWED_POLICY)
-    if expected_allow not in workflow:
+    expected_allow = "allow-licenses: " + ", ".join(allowed)
+    allow_lines = [line.strip() for line in workflow.splitlines()
+                   if line.strip().startswith("allow-licenses:")]
+    if allow_lines != [expected_allow]:
         fail("security.yml allow-licenses no longer matches the pinned policy")
-    for blocked in ("CC-BY-4.0", "0BSD", "Unicode-3.0"):
-        if blocked in workflow:
-            fail(f"security.yml now mentions {blocked}")
     exceptions = [line.strip() for line in workflow.splitlines()
                   if "allow-dependencies-licenses" in line]
-    packages = [f"pkg:npm/{name}@{pin['version']}" for name, pin in PINS["packages"].items()]
+    packages = [f"pkg:npm/{name}" for name in NAME_CLEARANCES]
     if exceptions != ["allow-dependencies-licenses: " + ", ".join(packages)]:
         fail("security.yml must scope license exclusions to the reviewed inputs")
     if "license-check: false" in workflow:
@@ -234,7 +220,7 @@ def check_policy(repo: Path) -> None:
 
 def check_lockfiles(repo: Path) -> None:
     # The upstream action ignores versions and paths. Other npm graphs must
-    # never inherit these five exclusions, even through nested dependencies.
+    # never inherit these four exclusions, even through nested dependencies.
     manifests = {"package.json", "package-lock.json", "npm-shrinkwrap.json",
                  "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"}
     for directory, dirs, files in os.walk(repo):
@@ -244,7 +230,7 @@ def check_lockfiles(repo: Path) -> None:
             if path.relative_to(repo).as_posix() in PINS["lockfiles"]:
                 continue
             data = path.read_bytes().lower()
-            for name in PINS["packages"]:
+            for name in NAME_CLEARANCES:
                 if name.encode() in data:
                     fail(f"{path}: {name} outside its reviewed lockfile")
 

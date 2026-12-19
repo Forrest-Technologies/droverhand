@@ -152,14 +152,42 @@ def verify_all() -> dict[str, object]:
 
     # 1. Policy and fail-closed state must remain untouched.
     allowed = read_json(REPO_ROOT / "licenses" / "allowed.json")
+    # Match the permissive policy merged in #1860 without granting native release approval.
     expected_allowed = [
         "Apache-2.0",
         "MIT",
+        "MIT-0",
+        "MIT-CMU",
+        "MIT-Modern-Variant",
+        "MIT-open-group",
+        "X11",
+        "ISC",
+        "curl",
         "BSD-2-Clause",
         "BSD-3-Clause",
-        "ISC",
+        "0BSD",
         "PostgreSQL",
+        "NCSA",
+        "HPND",
+        "Zlib",
+        "libpng-2.0",
+        "IJG",
+        "libtiff",
+        "FTL",
+        "bzip2-1.0.6",
+        "PSF-2.0",
+        "Python-2.0",
+        "CNRI-Python",
+        "Unicode-3.0",
+        "Unicode-DFS-2016",
+        "ICU",
+        "dtoa",
+        "BSL-1.0",
         "MS-PL",
+        "UPL-1.0",
+        "BlueOak-1.0.0",
+        "Unlicense",
+        "CC0-1.0"
     ]
     if allowed != expected_allowed:
         fail(f"licenses/allowed.json drifted: {allowed}")
