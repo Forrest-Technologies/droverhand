@@ -117,6 +117,44 @@ class StreamingHttpClientTest {
     }
 
     @Test
+    fun postsExactBinaryBytesAndDoesNotFollowRedirects() {
+        val payload = byteArrayOf(0x00, 0xff.toByte(), 0x80.toByte(), 0xc3.toByte(), 0x28, 0x0a, 0x7f, 0xfe.toByte(), 0x01, 0x00)
+        val received = CopyOnWriteArrayList<ByteArray>()
+        val server = LocalHttpServer()
+        try {
+            server.handler = { request, output, input ->
+                if (request.startsWith("POST /api/upload")) {
+                    received.add(readRawBody(request, input))
+                    write(
+                        output,
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:${server.port}/api/landed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                } else {
+                    write(
+                        output,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                }
+            }
+            val exchange = StreamingHttpClient().open(
+                StreamingRequest(
+                    url = "http://127.0.0.1:${server.port}/api/upload",
+                    method = "POST",
+                    headers = listOf("Content-Type" to "application/octet-stream"),
+                    body = payload,
+                ),
+            )
+            val head = exchange.awaitHead()
+            assertEquals(head.status, 302)
+            assertEquals(server.requests.size, 1)
+            assertTrue(received[0].contentEquals(payload))
+            assertFalse(server.requests.any { it.contains("/api/landed") })
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun doesNotFollowRedirects() {
         val server = LocalHttpServer()
         try {
@@ -349,6 +387,24 @@ class StreamingHttpClientTest {
             out.write(chunk)
         }
         return out.toByteArray()
+    }
+
+    private fun readRawBody(request: String, input: InputStream): ByteArray {
+        val length = request.lineSequence()
+            .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            ?.toIntOrNull()
+            ?: 0
+        if (length <= 0) return ByteArray(0)
+        val bytes = ByteArray(length)
+        var read = 0
+        while (read < length) {
+            val next = input.read(bytes, read, length - read)
+            if (next == -1) break
+            read += next
+        }
+        return if (read == bytes.size) bytes else bytes.copyOf(read)
     }
 
     private fun write(output: OutputStream, text: String) {

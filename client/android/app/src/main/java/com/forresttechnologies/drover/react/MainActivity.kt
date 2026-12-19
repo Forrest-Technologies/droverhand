@@ -228,6 +228,10 @@ class MainActivity : ReactActivity() {
                         height = bounds.outHeight
                     }
                 }
+                if (staged.problem == null && staged.stagedPath != null) {
+                    val held = (application as DroverApplication).heldFiles
+                    held.hold(staged.id, File(staged.stagedPath))
+                }
                 request.promise.resolve(staged.toWritableMap(width = width, height = height))
             } catch (ex: Exception) {
                 request.promise.reject("FILE_STAGE_FAILED", "Couldn’t read the selected file.", ex)

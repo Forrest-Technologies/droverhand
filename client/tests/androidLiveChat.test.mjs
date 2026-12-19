@@ -319,6 +319,16 @@ test('live Android entry fails closed without the streaming adapter and never us
             }),
         /Live Android networking is unavailable/,
     )
+    assert.throws(
+        () =>
+            createAndroidEntryTransport({
+                live: true,
+                secureStorage: storage,
+                pickFile: async () => null,
+                fetch: createAndroidStreamingFetch(createAndroidHttpPort()),
+            }),
+        /Live Android attachment HTTP is unavailable/,
+    )
     assert.throws(() => createAndroidStreamingFetch({ open() {}, read() {} }), /Live Android networking is unavailable/)
     const request = liveAndroidTransport(storage, createAndroidHttpPort())
     await assert.rejects(request('login', { address: 'http://example.test', email: user.email, password }), /HTTPS/)

@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { createAndroidAttachmentFetch } from '../../src/androidAttachmentFetch.ts'
 import { createAndroidEntryTransport, createAndroidStreamingFetch } from '../../src/androidLiveEntry.ts'
 
 /** In-memory stand-in for the Android secure-storage port. */
@@ -34,6 +35,7 @@ export function liveAndroidTransport(storage, native) {
             throw new Error('Live Android chat must not open the sample file picker.')
         },
         fetch: createAndroidStreamingFetch(native),
+        attachmentFetch: createAndroidAttachmentFetch(native),
     })
 }
 
@@ -50,6 +52,7 @@ export function createAndroidHttpPort({ chunkBytes = 11 } = {}) {
                 url: request.url,
                 headers: { ...request.headers },
                 body: request.body,
+                bodyBase64: request.bodyBase64,
             })
             const url = new URL(request.url)
             const exchange = await send(url, request)
@@ -151,7 +154,8 @@ function send(url, request) {
             },
         )
         req.on('error', reject)
-        if (request.body) req.write(request.body)
+        if (request.bodyBase64) req.write(Buffer.from(request.bodyBase64, 'base64'))
+        else if (request.body) req.write(request.body)
         req.end()
     })
 }

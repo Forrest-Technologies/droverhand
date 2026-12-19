@@ -1,3 +1,5 @@
+import type { AttachmentFetch } from './attachmentHandlers.ts'
+import type { HostFileOperations } from './attachmentHost.ts'
 import { createApiTransport } from './actions.ts'
 import { createAndroidFixtureTransport, type AndroidFixtureHost } from './androidFixtureTransport.ts'
 import type { Request } from './client.ts'
@@ -7,6 +9,8 @@ import type { SecretStore } from './session.ts'
 export type AndroidEntryHost = AndroidFixtureHost & {
     live: boolean
     fetch?: FetchLike
+    attachmentFetch?: AttachmentFetch
+    files?: HostFileOperations
 }
 
 export type AndroidStreamingNative = {
@@ -16,6 +20,7 @@ export type AndroidStreamingNative = {
         method: string
         headers: Record<string, string>
         body?: string
+        bodyBase64?: string
     }): Promise<{
         id: string
         status: number
@@ -26,7 +31,18 @@ export type AndroidStreamingNative = {
     cancel(id: string): Promise<void>
 }
 
+export type AndroidHttpInit = {
+    method: string
+    headers: Headers
+    body?: string
+    bodyBase64?: string
+    redirect: 'manual'
+    credentials: 'include' | 'omit'
+    signal: AbortSignal
+}
+
 const unavailable = 'Live Android networking is unavailable on this host.'
+const attachmentsUnavailable = 'Live Android attachment HTTP is unavailable on this host.'
 
 /**
  * Sample builds stay on the labeled fixture. A live build uses the shared HTTP
@@ -42,10 +58,13 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         })
     }
     if (!host.fetch) throw new Error(unavailable)
+    if (!host.attachmentFetch) throw new Error(attachmentsUnavailable)
     return createApiTransport({
         mode: 'device',
         store: androidDeviceStore(host.secureStorage),
         fetch: host.fetch,
+        attachmentFetch: host.attachmentFetch,
+        files: host.files,
     })
 }
 
@@ -67,9 +86,21 @@ export function androidDeviceStore(storage: AndroidFixtureHost['secureStorage'])
 }
 
 export function createAndroidStreamingFetch(native: AndroidStreamingNative | undefined): FetchLike {
+    const send = createAndroidNativeFetch(native)
+    return (url, init) => send(url, init)
+}
+
+// JSON, SSE, and file transfers share the native module’s request table.
+let nextId = 0
+
+export function createAndroidNativeFetch(
+    native: AndroidStreamingNative | undefined,
+): (url: string, init: AndroidHttpInit) => Promise<FetchResponse> {
     if (!native?.open || !native.read || !native.cancel) throw new Error(unavailable)
-    let nextId = 0
     return async (url, init) => {
+        if (init.body != null && init.bodyBase64 != null) {
+            throw new Error('The request could not be sent.')
+        }
         nextId += 1
         const id = `drover-http-${nextId}`
         const headers: Record<string, string> = {}
@@ -96,6 +127,7 @@ export function createAndroidStreamingFetch(native: AndroidStreamingNative | und
                 method: init.method,
                 headers,
                 body: init.body,
+                bodyBase64: init.bodyBase64,
             })
         } catch (error) {
             init.signal.removeEventListener('abort', onAbort)
@@ -196,7 +228,23 @@ function decodeUtf8(bytes: Uint8Array): string {
     return new codec().decode(bytes)
 }
 
-function bytesFromBase64(value: string): Uint8Array {
+export function bytesToBase64(bytes: Uint8Array): string {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+    let out = ''
+    for (let index = 0; index < bytes.byteLength; index += 3) {
+        const a = bytes[index] ?? 0
+        const b = bytes[index + 1]
+        const c = bytes[index + 2]
+        const triple = (a << 16) | ((b ?? 0) << 8) | (c ?? 0)
+        out += alphabet[(triple >> 18) & 63]
+        out += alphabet[(triple >> 12) & 63]
+        out += b === undefined ? '=' : alphabet[(triple >> 6) & 63]
+        out += c === undefined ? '=' : alphabet[triple & 63]
+    }
+    return out
+}
+
+export function bytesFromBase64(value: string): Uint8Array {
     if (value.length === 0) return new Uint8Array()
     if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
         throw new Error('The response could not be read.')
