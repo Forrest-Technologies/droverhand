@@ -1,18 +1,22 @@
 #!/bin/bash
 # Upload a signed Mac DMG to Apple's notary service, staple the ticket, and check Gatekeeper.
-# Opt-in: no default build calls this. This is the only Apple release script that uploads.
+# Opt-in: no default build calls this. It uploads the disk image and nothing else.
 # The credential stays in the Keychain. Create it once with: xcrun notarytool store-credentials
 set -euo pipefail
 apple_root=$(cd "$(dirname "$0")/.." && pwd)
 
-if [[ $# -ne 4 ]]; then
-  echo "Usage: notarize-catalyst.sh <version> <signed-dmg> <notarytool-keychain-profile> <output-dir>" >&2
+if [[ $# -ne 4 && $# -ne 5 ]]; then
+  echo "Usage: notarize-catalyst.sh <version> <signed-dmg> <notarytool-keychain-profile> <output-dir> [credential-keychain]" >&2
   exit 1
 fi
 version=$1
 signed=$2
 notary=$3
 output=$4
+credential=(--keychain-profile "$notary")
+if [[ $# -eq 5 ]]; then
+  credential+=(--keychain "$5")
+fi
 
 tool="$apple_root/tools/catalyst_signing.py"
 python3 "$tool" gate
@@ -37,11 +41,11 @@ hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount" >/dev/null
 python3 "$tool" check "$mount/DroverHand.app" --version "$version"
 hdiutil detach "$mount" >/dev/null
 
-xcrun notarytool submit "$dmg" --keychain-profile "$notary" --wait --output-format json > "$scratch/result.json"
+xcrun notarytool submit "$dmg" "${credential[@]}" --wait --output-format json > "$scratch/result.json"
 result=$(python3 -c 'import json, sys; result = json.load(open(sys.argv[1])); print(result["status"], result["id"])' "$scratch/result.json")
 if [[ ${result%% *} != Accepted ]]; then
   echo "Apple did not accept the disk image: $result" >&2
-  xcrun notarytool log "${result##* }" --keychain-profile "$notary" >&2 || true
+  xcrun notarytool log "${result##* }" "${credential[@]}" >&2 || true
   exit 1
 fi
 xcrun stapler staple "$dmg"

@@ -15,5 +15,6 @@ DroverHand enforces style, typing, contract compatibility, tenancy isolation, an
 | Dockerfile lint | `hadolint` | `.github/workflows/python-backend.yml`, `.github/workflows/security.yml` |
 | Static analysis | CodeQL (`actions`, `javascript-typescript`, `python`) | `.github/workflows/security.yml` |
 | Secret scanning | `gitleaks` | `.github/workflows/security.yml` |
+| Apple packaging, simulated signing and release workflow rules | `client/apple/tools/test-*.py` with stand-ins for the Apple tools | `.github/workflows/ci.yml` |
 | Workflow hardening | `zizmor`, `actionlint` | `.github/workflows/security.yml` |
 | PR dependency review | `actions/dependency-review-action` | `.github/workflows/security.yml` |
