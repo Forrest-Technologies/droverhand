@@ -20,6 +20,9 @@ import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
+import { handleConversation } from './conversationHandlers.ts'
+import { exportConversation } from './conversationExport.ts'
+import { createChatTyping, handleTyping } from './chatTyping.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
@@ -84,6 +87,7 @@ export function createDroverClient(options: DroverClientOptions) {
         ? createExpoPush({ configured: false, readToken: async () => null, ...options.push, session, store: options.store })
         : undefined
     const local = createLocalStore(options.store)
+    const typing = createChatTyping(options.store)
     const filesGateway = createAttachmentGateway(session, {
         fetch: options.attachmentFetch ?? createBoundedAttachmentFetch(platformFetch(options.fetch)),
         timeoutMs: options.timeoutMs,
@@ -173,6 +177,15 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)
+        },
+        async conversation(action: string, args: Record<string, unknown>) {
+            return handleConversation(scopedHttp(), action, args)
+        },
+        exportConversation(args: Record<string, unknown>) {
+            return exportConversation(filesGateway, options.files, args)
+        },
+        typing(args: Record<string, unknown> = {}) {
+            return handleTyping(typing, session.person?.userId ?? null, args)
         },
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
