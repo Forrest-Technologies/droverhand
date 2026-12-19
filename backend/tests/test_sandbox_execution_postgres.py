@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 import secrets
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -16,6 +17,7 @@ from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.files.service import Files
 from drover.files.settings import FileSettings
 from drover.policy import DEFAULT, Policy
+from drover.redaction import Secrets
 from drover.sandboxes import (
     GovernedSandbox,
     SandboxAuthorizationError,
@@ -27,19 +29,28 @@ from drover.sandboxes import (
     sandbox_tools,
     stage_sandbox_output,
 )
-from drover.sandboxes.execution import SandboxInvocationResult
+from drover.sandboxes import runtime as runtime_module
+from drover.sandboxes.contracts import SandboxInput
+from drover.sandboxes.execution import PreparedSandboxInvocation, SandboxInvocationResult
+from drover.sandboxes.locks import CommandLimits, CommandLocks
 from drover.sandboxes.protocol import (
     Capabilities,
     Command,
+    Entry,
     Handle,
+    HeldButtonsError,
     Output,
     Picture,
+    SandboxInfo,
+    SandboxPathMissingError,
     SecretPayload,
     Spec,
 )
+from drover.sandboxes.runtime import SandboxRefusal
 from drover.vault import Vault
 from drover.worker.ledger import Claim
 from drover.worker.publication import PendingFile
+from drover.worker.tool_output import LiveToolOutput
 
 
 class ScriptedProvider:
@@ -50,9 +61,17 @@ class ScriptedProvider:
         self.commands: list[Command] = []
         self.inputs: list[Mapping[str, object]] = []
         self.stdout = b"worked"
+        self.stderr = b""
+        self.exit_code = 0
+        self.files: dict[str, bytes] = {}
+        self.entries: list[Entry] = []
 
     async def create(self, spec: Spec) -> Handle:
         return Handle("sandbox-one", spec.space_id, spec.group_id, "inert-token")
+
+    async def describe(self, handle: Handle) -> SandboxInfo:
+        del handle
+        return SandboxInfo("running")
 
     async def pause(self, handle: Handle) -> None:
         del handle
@@ -78,7 +97,9 @@ class ScriptedProvider:
         assert handle.provider_id == "sandbox-one"
         self.commands.append(command)
         yield Output("stdout", self.stdout)
-        yield Output("exit", exit_code=0)
+        if self.stderr:
+            yield Output("stderr", self.stderr)
+        yield Output("exit", exit_code=self.exit_code)
 
     async def screen(self, handle: Handle) -> Picture:
         assert handle.provider_id == "sandbox-one"
@@ -91,6 +112,27 @@ class ScriptedProvider:
 
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
         del handle, payload
+
+    async def keep_alive(self, handle: Handle, idle_seconds: int) -> None:
+        del handle, idle_seconds
+
+    async def read_file(self, handle: Handle, path: str) -> AsyncIterator[bytes]:
+        assert handle.provider_id == "sandbox-one"
+        if path not in self.files:
+            raise SandboxPathMissingError
+        content = self.files[path]
+        for start in range(0, len(content), 1000):
+            yield content[start : start + 1000]
+
+    async def write_file(self, handle: Handle, path: str, content: bytes) -> None:
+        assert handle.provider_id == "sandbox-one"
+        self.files[path] = content
+
+    async def list_files(self, handle: Handle, path: str) -> list[Entry]:
+        assert handle.provider_id == "sandbox-one"
+        if path not in {"", ".", "/home/user"} and not path.startswith("/"):
+            raise SandboxPathMissingError
+        return list(self.entries)
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,15 +330,49 @@ async def test_sandbox_file_commands_use_deployment_byte_limit(
     async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
         prepared = await bridge.prepare(work, context, stamp)
         await work.commit()
+    # The file is read through the provider's own file call, never a command, and only as
+    # far as the deployment's limit and one byte more.
+    provider.files["report.txt"] = b"x" * 1234
     answer = await bridge.invoke(prepared)
-    assert answer.is_error is False
-    command = provider.commands[-1]
-    assert command.arguments[-2:] == ("report.txt", "1234")
-    assert '"$size" -le "$2"' in command.arguments[1]
-    provider.stdout = b"x" * 1235
+    assert answer.is_error is False and answer.result["size"] == 1234
+    assert provider.commands == [] or all(
+        "report.txt" not in c.arguments for c in provider.commands
+    )
+    provider.files["report.txt"] = b"x" * 1235
     too_large = await bridge.invoke(prepared)
     assert too_large.is_error is True
-    assert too_large.result == {"error": "The sandbox file exceeds the file limit."}
+    assert too_large.result == {
+        "error": "report.txt is larger than 1234 bytes, the most this server reads from a "
+        "sandbox file."
+    }
+    # Bytes that are not text are reported by size, as the reference server does.
+    provider.files["report.txt"] = b"a\0b"
+    binary = await bridge.invoke(prepared)
+    assert binary.result == {"path": "report.txt", "size": 3, "binary": True}
+
+    # A missing file is said in this server's own words: it taints nothing, even in a
+    # sandbox that reaches the network.
+    networked = replace(prepared, taints_reads=True)
+    del provider.files["report.txt"]
+    missing = await bridge.invoke(networked)
+    assert missing.is_error and missing.taints_run is False
+    assert missing.result == {"error": "There is no file or folder at report.txt in the sandbox."}
+
+    # A read takes no command lock, as on the reference server: one another process holds
+    # does not hold it up.
+    provider.files["report.txt"] = b"worked"
+    sandbox = await database.fetchval("SELECT id FROM sandboxes WHERE space_id=$1", seed.space)
+    lock = "SELECT pg_advisory{}(hashtextextended($1::text,$2))"
+    await database.execute(lock.format("_lock"), str(sandbox), 0x44524F564552000B)
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(
+                runtime_module, "COMMANDS", CommandLocks(CommandLimits(wait_for_turn=0.2))
+            )
+            read_while_busy = await bridge.invoke(networked)
+    finally:
+        await database.execute(lock.format("_unlock"), str(sandbox), 0x44524F564552000B)
+    assert read_while_busy.result == {"path": "report.txt", "content": "worked", "size": 6}
 
     write = {item.name: item for item in sandbox_tools(provider, policy)}["sandbox.write_file"]
     write_tool = await database.fetchval(
@@ -392,12 +468,19 @@ async def test_secret_hold_binds_live_sandbox_and_blocks_other_screen_calls(
     assert saved["secret_origin"] == "sandbox"  # noqa: S105
 
 
+# The reference writes the model's name into the row and reads either (RunContext.NewToolCallRow).
+@pytest.mark.parametrize("model", [False, True])
+@pytest.mark.parametrize("cleared", [False, True])
 async def test_sandbox_publication_stays_private_until_governed_attachment(
     database: asyncpg.Connection[Any],
     app_pool: DatabasePool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    cleared: bool,
+    model: bool,
 ) -> None:
+    """A running call publishes its file whether a person approved it or a rule check cleared it
+    (ToolCall.ClearedAt): the publication reads that the call is running, nothing more."""
     monkeypatch.setenv("Files__Root", str(tmp_path))
     monkeypatch.setenv("Sandbox__Available", "true")
     provider = ScriptedProvider()
@@ -416,11 +499,13 @@ async def test_sandbox_publication_stays_private_until_governed_attachment(
     )
     await database.execute(
         """UPDATE tool_calls SET tool_id=$2,tool_name=$3,tool_definition_hash=$4,
-           arguments='{"path":"report.txt"}'::jsonb WHERE id=$1""",
+           arguments='{"path":"report.txt"}'::jsonb,cleared_at=CASE WHEN $5 THEN now() END
+           WHERE id=$1""",
         seed.call,
         tool,
-        share.name,
+        share.name.replace(".", "_") if model else share.name,
         share.definitionHash,
+        cleared,
     )
     source = uuid4()
     await database.execute(
@@ -476,3 +561,370 @@ def json_dumps(value: object) -> str:
     import json
 
     return json.dumps(value, separators=(",", ":"))
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("sandbox.run", {"command": "printf worked"}),
+        ("computer.screenshot", {}),
+        ("computer.click", {"x": 3, "y": 4}),
+    ],
+)
+async def test_a_runs_sandbox_calls_are_the_bots_and_say_when_a_button_stays_down(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    tool: str,
+    arguments: dict[str, object],
+) -> None:
+    class HeldProvider(ScriptedProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.for_bot: list[bool] = []
+            self.stuck = False
+
+        def _enter(self, handle: Handle) -> None:
+            self.for_bot.append(handle.for_bot)
+            if self.stuck and handle.for_bot:
+                raise HeldButtonsError
+
+        async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+            self._enter(handle)
+            async for output in super().run(handle, command):
+                yield output
+
+        async def screen(self, handle: Handle) -> Picture:
+            self._enter(handle)
+            return await super().screen(handle)
+
+        async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+            self._enter(handle)
+            await super().input(handle, action)
+
+    provider = HeldProvider()
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), provider, DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    bridge = GovernedSandbox(broker)
+    prepared = PreparedSandboxInvocation(
+        seed.call,
+        next(item for item in sandbox_tools(provider, DEFAULT) if item.name == tool),
+        SandboxRunContext(seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1),
+        arguments,
+    )
+    # A person's own command starts the sandbox, and is not marked.
+    await broker.for_user(seed.space, seed.user).run(seed.bot, "true")
+    assert provider.for_bot == [False]
+    provider.for_bot.clear()
+    # Every call a run makes is marked as the bot's own, so the sandbox lets go first.
+    done = await bridge.invoke(prepared)
+    assert done.is_error is False and provider.for_bot == [True]
+    provider.stuck = True
+    refused = await bridge.invoke(prepared)
+    assert refused.is_error is True
+    assert refused.result == {
+        "error": "A mouse button a person pressed on this sandbox's screen could not be let "
+        "go of, so nothing was done. Try again in a moment; an owner or admin can let go of "
+        "it or rebuild the sandbox from the bot's sandbox page."
+    }
+
+
+async def test_file_calls_go_through_the_providers_own_file_calls(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    from datetime import UTC, datetime
+
+    provider = ScriptedProvider()
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), provider, DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    runtime = broker.for_run(seed.space, seed.user)
+    new = await runtime.write_file(seed.bot, "notes/a.txt", b"hello", 10)
+    assert new is True and provider.files["notes/a.txt"] == b"hello"
+    # A write runs no command, and nothing a run writes is let go of first: it is no screen call.
+    assert provider.commands == [] and provider.inputs == []
+    with pytest.raises(SandboxRefusal) as large:
+        await runtime.write_file(seed.bot, "notes/b.txt", b"x" * 11, 10)
+    assert str(large.value) == (
+        "The content is 11 bytes; this server writes at most 10 bytes to a sandbox file."
+    )
+    provider.files["key.txt"] = b"inert-token"
+    text, size, _ = await runtime.read_text(seed.bot, "key.txt", 100)
+    assert (text, size) == ("[redacted]", 11)
+    with pytest.raises(SandboxRefusal) as kept:
+        await runtime.copy_out(seed.bot, "key.txt", 100)
+    assert str(kept.value) == "The file holds this sandbox's access key, so it was not shared."
+    when = datetime(2026, 12, 1, tzinfo=UTC)
+    provider.entries = [
+        Entry(f"f{index}", f"/home/user/f{index}", "symlink" if index == 0 else "file", 1, when)
+        for index in range(1001)
+    ]
+    found, _ = await runtime.list_files(seed.bot, "/home/user")
+    assert len(found) == 1001 and found[0].kind == "symlink"
+
+
+@pytest.mark.parametrize("pauses_on_own", [False, True])
+async def test_every_use_keeps_the_sandbox_for_its_idle_time(
+    database: asyncpg.Connection[Any],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    pauses_on_own: bool,
+) -> None:
+    class Kept(ScriptedProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.kept: list[int] = []
+            self.capabilities = Capabilities(
+                desktop=True, networks=frozenset({"off"}), pauses_on_own=pauses_on_own
+            )
+
+        async def keep_alive(self, handle: Handle, idle_seconds: int) -> None:
+            assert handle.provider_id == "sandbox-one"
+            self.kept.append(idle_seconds)
+
+    provider = Kept()
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), provider, DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    runtime = broker.for_run(seed.space, seed.user)
+    await runtime.execute(seed.bot, Command("/bin/true", (), 5))
+    # Made a moment ago, the sandbox already has its deadline: nothing more is asked.
+    await runtime.screen(seed.bot, wake=True)
+    assert provider.kept == []
+    sandbox = await database.fetchval("SELECT id FROM sandboxes WHERE space_id=$1", seed.space)
+    await database.execute(
+        "UPDATE sandboxes SET expires_at=now()+interval '1 second' WHERE id=$1", sandbox
+    )
+    monkeypatch.setattr(runtime_module, "_EXTENSION_WINDOW", 0.0)
+    await runtime.input(seed.bot, SandboxInput(kind="click", x=1, y=2))
+    left = await database.fetchval("SELECT expires_at-now() FROM sandboxes WHERE id=$1", sandbox)
+    # The row is kept for the idle time from this use (5 minutes), so the sweep leaves it be.
+    assert 290 < left.total_seconds() <= 300
+    # A long command asks for its whole time and a minute more, then gives the rest back.
+    await runtime.execute(seed.bot, Command("/bin/sleep", ("1",), 300))
+    left = await database.fetchval("SELECT expires_at-now() FROM sandboxes WHERE id=$1", sandbox)
+    if pauses_on_own:
+        assert provider.kept == [300, 360, 300]
+        assert 290 < left.total_seconds() <= 300
+    else:
+        assert provider.kept == []
+
+
+async def test_a_commands_output_reaches_the_run_log_as_it_comes_scrubbed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    class Chunked(ScriptedProvider):
+        async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+            self.commands.append(command)
+            for data in (b"one inert-", b"token \xe2\x98", b"\x83 two\n"):
+                yield Output("stdout", data)
+            yield Output("stderr", b"warned\n")
+            yield Output("exit", exit_code=0)
+
+    provider = Chunked()
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), provider, DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    bridge = GovernedSandbox(broker)
+    context = SandboxRunContext(
+        seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1
+    )
+    stamp = SandboxCallStamp(
+        seed.call, seed.tool, "sandbox.run", seed.definition, {"command": "printf worked"}
+    )
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        prepared = await bridge.prepare(work, context, stamp)
+        await work.commit()
+    claim = Claim(seed.run, seed.space, seed.user, seed.owner, 1, seed.thread, seed.bot, seed.user)
+    live = LiveToolOutput(app_pool, claim, seed.call)
+    result = await bridge.invoke(prepared, live.take)
+    await live.close()
+    assert result.result["stdout"] == "one [secret] ☃ two\n"
+    events = await database.fetch(
+        "SELECT data FROM run_events WHERE run_id=$1 AND type='tool.output' ORDER BY seq",
+        seed.run,
+    )
+    shown = [json.loads(row["data"]) for row in events]
+    assert all(item["toolCallId"] == str(seed.call) for item in shown)
+    assert (
+        "".join(item["text"] for item in shown if item["stream"] == "stdout")
+        == (result.result["stdout"])
+    )
+    assert "".join(item["text"] for item in shown if item["stream"] == "stderr") == "warned\n"
+    assert all("inert-token" not in item["text"] for item in shown)
+
+
+async def test_a_streamed_command_is_not_written_to_the_run_log_again_when_it_completes(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # RunSession.ToolOutput writes a command's output as it comes and nothing at the end: the
+    # completion of a streamed sandbox.run adds no tool.output, one not streamed adds its own.
+    from drover.agents.governance import ToolCallRequest, ToolOutcome
+    from drover.worker.tools import Governor
+
+    provider = ScriptedProvider()
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), provider, DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    claim = Claim(seed.run, seed.space, seed.user, seed.owner, 1, seed.thread, seed.bot, seed.user)
+    live = LiveToolOutput(app_pool, claim, seed.call)
+    await live.take("stdout", "streamed once\n")
+    await live.close()
+    governor = Governor(app_pool, claim, sandbox=broker)
+    governor.streamed.add(seed.call)
+    request = ToolCallRequest(
+        str(seed.run), "model-call", str(seed.tool), "sandbox_run", {"command": "x"}, False
+    )
+    result = ToolOutcome({"exit_code": 0, "stdout": "streamed once\n", "stderr": ""})
+    scope = TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user))
+    async with scope.begin() as work:
+        await governor._complete(work, seed.call, request, result)
+    unstreamed = uuid4()
+    await database.execute(
+        """INSERT INTO tool_calls
+           (id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,arguments,status,
+            is_error,model_call_id)
+           SELECT $1,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,arguments,
+            'running',false,'model-call-2' FROM tool_calls WHERE id=$2""",
+        unstreamed,
+        seed.call,
+    )
+    async with scope.begin() as work:
+        await governor._complete(work, unstreamed, request, result)
+
+    events = await database.fetch(
+        "SELECT type,data FROM run_events WHERE run_id=$1 ORDER BY seq", seed.run
+    )
+    shown = [
+        (json.loads(row["data"])["toolCallId"], json.loads(row["data"])["text"])
+        for row in events
+        if row["type"] == "tool.output"
+    ]
+    assert shown == [(str(seed.call), "streamed once\n"), (str(unstreamed), "streamed once\n")]
+    completed = [
+        json.loads(row["data"])["toolCallId"] for row in events if row["type"] == "tool.completed"
+    ]
+    assert completed == [str(seed.call), str(unstreamed)]
+
+
+def _model_key() -> str:
+    # A key of no known shape, made up here: only its exact value can find it.
+    return "AIza" + secrets.token_urlsafe(26)
+
+
+async def test_the_runs_model_key_split_across_pieces_never_reaches_the_run_log(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # RunExecutor builds the session's Redactor with the run's own key, and RunSession.ToolOutput
+    # applies it to every piece of a command's output.
+    key = _model_key()
+    data = f"MODEL_KEY={key}\n".encode()
+
+    class Split(ScriptedProvider):
+        async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+            self.commands.append(command)
+            # Every break falls inside the key.
+            for start, end in ((0, 14), (14, 20), (20, 31), (31, len(data))):
+                yield Output("stdout", data[start:end])
+            yield Output("exit", exit_code=0)
+
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), Split(), DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    bridge = GovernedSandbox(broker)
+    context = SandboxRunContext(
+        seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1
+    )
+    stamp = SandboxCallStamp(
+        seed.call, seed.tool, "sandbox.run", seed.definition, {"command": "printf worked"}
+    )
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        prepared = await bridge.prepare(work, context, stamp)
+        await work.commit()
+    claim = Claim(seed.run, seed.space, seed.user, seed.owner, 1, seed.thread, seed.bot, seed.user)
+    live = LiveToolOutput(app_pool, claim, seed.call)
+    await bridge.invoke(prepared, live.take, (key,))
+    await live.close()
+    events = await database.fetch(
+        "SELECT data FROM run_events WHERE run_id=$1 AND type='tool.output' ORDER BY seq",
+        seed.run,
+    )
+    shown = "".join(json.loads(row["data"])["text"] for row in events)
+    assert shown == "MODEL_KEY=[redacted]\n"
+
+
+async def test_a_token_renewed_while_a_command_runs_is_removed_from_its_live_output(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # Redactor.Remember: RunSession.ToolOutput redacts each piece with the session's one Redactor,
+    # so a sign-in token renewed mid-command is removed from the pieces that come after it.
+    key, renewed = _model_key(), _model_key()
+    run_secrets = Secrets([key])
+
+    class Renewing(ScriptedProvider):
+        async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+            self.commands.append(command)
+            yield Output("stdout", f"first {key}\n".encode())
+            run_secrets.remember(renewed)
+            yield Output("stdout", f"then {renewed}\n".encode())
+            yield Output("exit", exit_code=0)
+
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), Renewing(), DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    bridge = GovernedSandbox(broker)
+    context = SandboxRunContext(
+        seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1
+    )
+    stamp = SandboxCallStamp(
+        seed.call, seed.tool, "sandbox.run", seed.definition, {"command": "printf worked"}
+    )
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        prepared = await bridge.prepare(work, context, stamp)
+        await work.commit()
+    claim = Claim(seed.run, seed.space, seed.user, seed.owner, 1, seed.thread, seed.bot, seed.user)
+    live = LiveToolOutput(app_pool, claim, seed.call)
+    await bridge.invoke(prepared, live.take, run_secrets)
+    await live.close()
+    events = await database.fetch(
+        "SELECT data FROM run_events WHERE run_id=$1 AND type='tool.output' ORDER BY seq",
+        seed.run,
+    )
+    shown = "".join(json.loads(row["data"])["text"] for row in events)
+    assert shown == "first [redacted]\nthen [redacted]\n"
+
+
+async def test_a_result_is_redacted_of_shapes_and_the_runs_key_before_it_is_stored(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # RunGovernor.Run and CallServer redact a result (session.Redactor) before it is stored,
+    # shown in the run's log or handed to the model.
+    from drover.agents.governance import ToolCallRequest, ToolOutcome
+    from drover.worker.tools import Governor
+
+    key = _model_key()
+    token = "ghp_" + secrets.token_hex(18)
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), ScriptedProvider(), DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    claim = Claim(seed.run, seed.space, seed.user, seed.owner, 1, seed.thread, seed.bot, seed.user)
+    governor = Governor(app_pool, claim, sandbox=broker)
+    governor.secrets = (key,)
+    request = ToolCallRequest(
+        str(seed.run), "model-call", str(seed.tool), "sandbox_run", {"command": "x"}, False
+    )
+    printed = f"key {key}\ntoken {token}\n"
+    scope = TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user))
+    async with scope.begin() as work:
+        returned = await governor._complete(
+            work, seed.call, request, ToolOutcome({"exit_code": 0, "stdout": printed, "stderr": ""})
+        )
+    assert returned.result == {
+        "exit_code": 0,
+        "stdout": "key [redacted]\ntoken [redacted]\n",
+        "stderr": "",
+    }
+    stored = [
+        # The thread keeps the row's result, stored with the next reply (ToolCallLedger.PreferRows).
+        await database.fetchval("SELECT result::text FROM tool_calls WHERE id=$1", seed.call),
+        *[
+            row["data"]
+            for row in await database.fetch(
+                "SELECT data::text FROM run_events WHERE run_id=$1", seed.run
+            )
+        ],
+    ]
+    assert all(key not in text and token not in text for text in stored)
+    assert any("token [redacted]" in text for text in stored)

@@ -99,10 +99,10 @@ async def _can_stage(
             """SELECT m.parts::text parts FROM tool_calls c
                JOIN messages m ON m.id=$3 AND m.thread_id=c.thread_id AND m.run_id=c.run_id
                JOIN tools t ON t.id=c.tool_id AND t.space_id=c.space_id
-               WHERE c.id=$1 AND c.run_id=$2 AND c.status='running' AND c.cleared_at IS NULL
+               WHERE c.id=$1 AND c.run_id=$2 AND c.status='running'
                  AND c.tool_definition_hash=t.definition_hash
-                 AND c.tool_name IN ('sandbox.share_file','computer.screenshot')
-                 AND t.name=c.tool_name AND t.state='available'
+                 AND t.name IN ('sandbox.share_file','computer.screenshot')
+                 AND c.tool_name IN (t.name,replace(t.name,'.','_')) AND t.state='available'
                  AND EXISTS(SELECT 1 FROM effective_grants($4) g
                             WHERE g.tool_id=c.tool_id AND g.effect IN ('ask','allow'))
                  AND NOT EXISTS(SELECT 1 FROM tool_grants review
@@ -136,9 +136,10 @@ async def _attach(
         """SELECT m.parts::text parts FROM tool_calls c
            JOIN messages m ON m.id=$3 AND m.thread_id=c.thread_id AND m.run_id=c.run_id
            JOIN tools t ON t.id=c.tool_id AND t.space_id=c.space_id
-           WHERE c.id=$1 AND c.run_id=$2 AND c.status='running' AND c.cleared_at IS NULL
-             AND c.tool_definition_hash=t.definition_hash AND c.tool_name=t.name
-             AND c.tool_name IN ('sandbox.share_file','computer.screenshot')
+           WHERE c.id=$1 AND c.run_id=$2 AND c.status='running'
+             AND c.tool_definition_hash=t.definition_hash
+             AND c.tool_name IN (t.name,replace(t.name,'.','_'))
+             AND t.name IN ('sandbox.share_file','computer.screenshot')
            FOR UPDATE OF c,m,t""",
         call,
         claim.run,

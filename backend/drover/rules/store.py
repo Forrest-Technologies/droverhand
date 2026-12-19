@@ -7,6 +7,9 @@ import re
 from typing import cast
 from uuid import UUID, uuid4
 
+import asyncpg
+
+from drover import audit
 from drover.data import TenantWork
 from drover.policy import Policy
 from drover.rules.runtime import RuleRuntime, RuleSet
@@ -34,6 +37,7 @@ class RuleStore:
         actor_user_id: UUID,
         rule_id: UUID | None = None,
         managing_bot_id: UUID | None = None,
+        suggestion_id: UUID | None = None,
     ) -> UUID:
         normalized = validate(body, self._policy)
         if managing_bot_id is not None:
@@ -42,9 +46,14 @@ class RuleStore:
             "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1 AND status<>'removed')", bot_id
         ):
             raise LookupError("Bot not found.")
-        await work.connection.fetchval(
-            "SELECT id FROM spaces WHERE id=current_setting('drover.space_id')::uuid FOR UPDATE"
+        space_id = cast(
+            UUID,
+            await work.connection.fetchval(
+                "SELECT id FROM spaces WHERE id=current_setting('drover.space_id')::uuid FOR UPDATE"
+            ),
         )
+        before: dict[str, object] | None = None
+        off_for: list[UUID] = []
         rows = await work.connection.fetch(
             """SELECT id,position FROM bot_rules
                 WHERE bot_id IS NOT DISTINCT FROM $1 ORDER BY position,id FOR UPDATE""",
@@ -75,7 +84,7 @@ class RuleStore:
             )
         else:
             existing = await work.connection.fetchrow(
-                """SELECT id,position,locked,off_for_bot_ids,managing_bot_id FROM bot_rules
+                """SELECT *,conditions::text conditions_text FROM bot_rules
                     WHERE id=$1 AND bot_id IS NOT DISTINCT FROM $2 FOR UPDATE""",
                 rule_id,
                 bot_id,
@@ -86,6 +95,8 @@ class RuleStore:
                 work, cast(UUID | None, existing["managing_bot_id"]), managing_bot_id
             ):
                 raise LookupError("Rule not found.")
+            before = _row_snapshot(existing)
+            off_for = cast("list[UUID]", existing["off_for_bot_ids"])
             await work.connection.execute(
                 """UPDATE bot_rules SET name=$3,enabled=$4,checkpoint=$5,effect=$6,
                        conditions=$7::jsonb,locked=$8,managing_bot_id=$9,
@@ -101,7 +112,48 @@ class RuleStore:
                 normalized.locked if bot_id is None else False,
                 managing_bot_id,
             )
-        await self._place(work, bot_id, rule_id, normalized.position)
+        position = await self._place(work, bot_id, rule_id, normalized.position)
+        locked = normalized.locked if bot_id is None else False
+        # A locked rule is back on for every bot it was off for, and each bot's log says so.
+        back_on = off_for if locked else []
+        after = _snapshot(
+            name=normalized.name,
+            enabled=normalized.enabled,
+            position=position,
+            checkpoint=normalized.checkpoint,
+            effect=normalized.effect,
+            conditions=normalized.conditions or [],
+            managing_bot_id=managing_bot_id,
+            locked=locked,
+            off_for=[] if locked else off_for,
+            all_bots=bot_id is None,
+        )
+        about: dict[str, object] = {"rule_id": str(rule_id)}
+        if suggestion_id is not None:
+            about["suggestion_id"] = str(suggestion_id)
+        await audit.record(
+            work.connection,
+            space_id,
+            actor_user_id,
+            ("rule." if bot_id is not None else "space_rule.")
+            + ("added" if before is None else "changed"),
+            "space" if bot_id is None else "bot",
+            space_id if bot_id is None else bot_id,
+            before,
+            after,
+            about,
+            bot=managing_bot_id,
+        )
+        for bot in back_on:
+            await audit.record(
+                work.connection,
+                space_id,
+                actor_user_id,
+                "space_rule.on_for_bot",
+                "bot",
+                bot,
+                about={"rule_id": str(rule_id)},
+            )
         return rule_id
 
     async def remove(
@@ -110,6 +162,7 @@ class RuleStore:
         *,
         bot_id: UUID | None,
         rule_id: UUID,
+        actor_user_id: UUID,
         managing_bot_id: UUID | None = None,
     ) -> bool:
         if managing_bot_id is not None:
@@ -123,22 +176,37 @@ class RuleStore:
                 work, cast(UUID | None, row["managing_bot_id"]), managing_bot_id
             ):
                 return False
-        deleted = await work.connection.fetchval(
-            "DELETE FROM bot_rules WHERE id=$1 AND bot_id IS NOT DISTINCT FROM $2 RETURNING id",
+        deleted = await work.connection.fetchrow(
+            """DELETE FROM bot_rules WHERE id=$1 AND bot_id IS NOT DISTINCT FROM $2
+               RETURNING *,conditions::text conditions_text""",
             rule_id,
             bot_id,
         )
         if deleted is None:
             return False
         await self._renumber(work, bot_id)
+        space_id = cast(UUID, deleted["space_id"])
+        await audit.record(
+            work.connection,
+            space_id,
+            actor_user_id,
+            "space_rule.removed" if bot_id is None else "rule.removed",
+            "space" if bot_id is None else "bot",
+            space_id if bot_id is None else bot_id,
+            _row_snapshot(deleted),
+            None,
+            {"rule_id": str(rule_id)},
+            bot=managing_bot_id,
+        )
         return True
 
     async def set_space_rule(
-        self, work: TenantWork, bot_id: UUID, rule_id: UUID, *, on: bool
+        self, work: TenantWork, bot_id: UUID, rule_id: UUID, *, on: bool, actor_user_id: UUID
     ) -> None:
         await work.connection.fetchval("SELECT id FROM bots WHERE id=$1 FOR UPDATE", bot_id)
         row = await work.connection.fetchrow(
-            "SELECT locked,off_for_bot_ids FROM bot_rules WHERE id=$1 AND bot_id IS NULL FOR UPDATE",
+            """SELECT space_id,locked,off_for_bot_ids FROM bot_rules
+               WHERE id=$1 AND bot_id IS NULL FOR UPDATE""",
             rule_id,
         )
         if row is None:
@@ -146,12 +214,23 @@ class RuleStore:
         if not on and row["locked"]:
             raise RuleProblem("A locked rule is on for every bot.")
         ids = set(cast("list[UUID]", row["off_for_bot_ids"]))
+        if (bot_id in ids) != on:
+            return
         if on:
             ids.discard(bot_id)
         else:
             ids.add(bot_id)
         await work.connection.execute(
             "UPDATE bot_rules SET off_for_bot_ids=$2 WHERE id=$1", rule_id, list(ids)
+        )
+        await audit.record(
+            work.connection,
+            cast(UUID, row["space_id"]),
+            actor_user_id,
+            "space_rule.on_for_bot" if on else "space_rule.off_for_bot",
+            "bot",
+            bot_id,
+            about={"rule_id": str(rule_id)},
         )
 
     async def is_descendant(self, work: TenantWork, ancestor: UUID, candidate: UUID) -> bool:
@@ -182,7 +261,7 @@ class RuleStore:
 
     async def _place(
         self, work: TenantWork, bot_id: UUID | None, rule_id: UUID, wanted: int | None
-    ) -> None:
+    ) -> int:
         ids = list(
             await work.connection.fetch(
                 """SELECT id FROM bot_rules WHERE bot_id IS NOT DISTINCT FROM $1 AND id<>$2
@@ -195,6 +274,7 @@ class RuleStore:
         ordered = [cast("UUID", row["id"]) for row in ids]
         ordered.insert(position, rule_id)
         await _write_positions(work, ordered)
+        return position
 
     async def _renumber(self, work: TenantWork, bot_id: UUID | None) -> None:
         rows = await work.connection.fetch(
@@ -333,6 +413,81 @@ def _conditions_json(conditions: list[RuleCondition]) -> str:
     return json.dumps(
         [condition.model_dump(by_alias=True, exclude_none=True) for condition in conditions],
         separators=(",", ":"),
+    )
+
+
+_TEXT_KINDS = frozenset({"text_contains", "text_matches", "text_holds"})
+_DEFAULT_CONFIDENCE = 0.8
+
+
+def _condition_snapshot(condition: RuleCondition) -> dict[str, object]:
+    """A condition as the audit log has always kept it: every field, with what is derived."""
+    return {
+        "kind": condition.kind,
+        "tools": condition.tools or [],
+        "tool_kinds": condition.toolKinds or [],
+        "argument": condition.argument,
+        "entries": condition.entries or [],
+        "pattern": condition.pattern,
+        "builtin": condition.builtin,
+        "from": condition.from_,
+        "to": condition.to,
+        "weekdays": condition.weekdays or [],
+        "time_zone": condition.timeZone,
+        "counter": condition.counter,
+        "limit": condition.limit,
+        "statement": condition.statement,
+        "min_confidence": condition.minConfidence,
+        "confidence": _DEFAULT_CONFIDENCE
+        if condition.minConfidence is None
+        else condition.minConfidence,
+        "is_judged": condition.kind == "judged",
+        "is_pattern": condition.kind in _TEXT_KINDS
+        or (condition.kind == "not_in_list" and condition.argument is None),
+    }
+
+
+def _snapshot(
+    *,
+    name: object,
+    enabled: object,
+    position: object,
+    checkpoint: object,
+    effect: object,
+    conditions: list[RuleCondition],
+    managing_bot_id: UUID | None,
+    locked: object,
+    off_for: list[UUID],
+    all_bots: bool,
+) -> dict[str, object]:
+    kept: dict[str, object] = {
+        "name": name,
+        "enabled": enabled,
+        "position": position,
+        "checkpoint": checkpoint,
+        "effect": effect,
+        "conditions": [_condition_snapshot(condition) for condition in conditions],
+    }
+    if all_bots:
+        return kept | {"locked": locked, "off_for_bot_ids": [str(bot) for bot in off_for]}
+    return kept | {"managing_bot_id": str(managing_bot_id) if managing_bot_id else None}
+
+
+def _row_snapshot(row: asyncpg.Record) -> dict[str, object]:
+    return _snapshot(
+        name=row["name"],
+        enabled=row["enabled"],
+        position=row["position"],
+        checkpoint=row["checkpoint"],
+        effect=row["effect"],
+        conditions=[
+            RuleCondition.model_validate(condition, strict=False)
+            for condition in json.loads(row["conditions_text"])
+        ],
+        managing_bot_id=row["managing_bot_id"],
+        locked=row["locked"],
+        off_for=cast("list[UUID]", row["off_for_bot_ids"]),
+        all_bots=row["bot_id"] is None,
     )
 
 

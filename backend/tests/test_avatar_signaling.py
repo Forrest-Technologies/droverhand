@@ -78,20 +78,23 @@ class SyntheticPeer:
             )
         )
 
-    def create_offer(self) -> str:
+    async def create_offer(self) -> str:
         return "v=0\r\ns=local-offer"
 
     async def accept_answer(self, sdp: str) -> None:
         self.accepted.append(sdp)
 
-    def create_answer(self, sdp: str) -> str:
+    async def create_answer(self, sdp: str) -> str:
         self.answered.append(sdp)
         return "v=0\r\ns=local-answer"
 
     async def connect(self) -> None:
         self.connected = True
 
-    async def video(self) -> AsyncGenerator[AvatarFrame]:
+    async def video(
+        self, speaking: Callable[[], bool | None] | None = None
+    ) -> AsyncGenerator[AvatarFrame]:
+        del speaking
         while (frame := await self.frames.get()) is not None:
             yield frame
 

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -48,8 +50,103 @@ _FILE_NAMES = (
 _FILE_COLUMNS = ",".join(_FILE_NAMES)
 
 
+# A project upload holds its bytes against the space while they arrive. One with no declared
+# length holds a step at a time. A hold that is not renewed for its lifetime is given back by
+# the next project upload, which also removes what the abandoned upload left in the store.
+_HOLD_STEP_BYTES = 1024 * 1024
+_HOLD_RENEW_SECONDS = 5 * 60.0
+_HOLD_LIFETIME = "15 minutes"
+_CLEANUP_SECONDS = 15.0
+
+_RELEASE_EXPIRED_HOLDS = f"""
+WITH expired AS (
+    SELECT id FROM file_byte_reservations
+    WHERE space_id=$1 AND created_at <= now() - interval '{_HOLD_LIFETIME}'
+    FOR UPDATE SKIP LOCKED),
+gone AS (
+    DELETE FROM file_byte_reservations r USING expired e WHERE r.id=e.id
+    RETURNING r.id, r.bytes),
+loose AS (
+    SELECT g.id, g.bytes FROM gone g
+    WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id=g.id)
+      AND NOT EXISTS (SELECT 1 FROM pending_file_deletions d WHERE d.id=g.id)),
+freed AS (
+    UPDATE spaces s SET stored_file_bytes=greatest(0, s.stored_file_bytes - t.bytes)
+    FROM (SELECT coalesce(sum(bytes), 0)::bigint bytes FROM loose) t
+    WHERE s.id=$1 AND t.bytes > 0
+    RETURNING s.stored_file_bytes)
+SELECT (SELECT coalesce(array_agg(id), '{{}}'::uuid[]) FROM loose) loose,
+       coalesce((SELECT stored_file_bytes FROM freed),
+                (SELECT stored_file_bytes FROM spaces WHERE id=$1)) stored
+"""  # noqa: S608 - the lifetime is a constant of this module.
+
+# The bytes are added to the space's total only when the total stays within the limit, in one
+# statement, so two uploads at once cannot both pass.
+_HOLD = """
+WITH room AS (
+    UPDATE spaces SET stored_file_bytes=stored_file_bytes+$3
+    WHERE id=$1 AND stored_file_bytes+$3 <= $4 RETURNING id)
+INSERT INTO file_byte_reservations(id, space_id, bytes, created_at)
+SELECT $2::uuid, id, $3::bigint, now() FROM room RETURNING true
+"""
+
+_EXTEND_HOLD = """
+WITH held AS (
+    SELECT id FROM file_byte_reservations WHERE id=$2 AND space_id=$1 FOR UPDATE),
+room AS (
+    UPDATE spaces SET stored_file_bytes=stored_file_bytes+$3
+    WHERE id=$1 AND stored_file_bytes+$3 <= $4 AND EXISTS (SELECT 1 FROM held) RETURNING id),
+grown AS (
+    UPDATE file_byte_reservations r SET bytes=r.bytes+$3, created_at=now()
+    FROM room WHERE r.id=$2 AND r.space_id=$1 RETURNING r.bytes)
+SELECT EXISTS (SELECT 1 FROM projects WHERE id=$5) project,
+       EXISTS (SELECT 1 FROM held) held,
+       (SELECT bytes FROM grown) bytes
+"""
+
+_RENEW_HOLD = """
+WITH renewed AS (
+    UPDATE file_byte_reservations SET created_at=now() WHERE id=$2 AND space_id=$1 RETURNING id)
+SELECT EXISTS (SELECT 1 FROM projects WHERE id=$3) project, EXISTS (SELECT 1 FROM renewed) held
+"""
+
+_RELEASE_HOLD = """
+WITH gone AS (
+    DELETE FROM file_byte_reservations WHERE id=$2 AND space_id=$1 RETURNING bytes)
+UPDATE spaces s SET stored_file_bytes=greatest(0, s.stored_file_bytes - g.bytes)
+FROM gone g WHERE s.id=$1
+"""
+
+# Drops the hold and gives back what the stored file did not use, or all of it when the file
+# outgrew the hold. No row when the hold is already gone.
+_COMPLETE_HOLD = """
+WITH gone AS (
+    DELETE FROM file_byte_reservations WHERE id=$2 AND space_id=$1 RETURNING bytes),
+back AS (
+    UPDATE spaces s SET stored_file_bytes=greatest(
+        0, s.stored_file_bytes - CASE WHEN $3 > g.bytes THEN g.bytes ELSE g.bytes - $3 END)
+    FROM gone g WHERE s.id=$1 AND g.bytes <> $3 RETURNING 1)
+SELECT bytes FROM gone
+"""
+
+
 class SpaceFullError(Exception):
     pass
+
+
+class _UploadStopped(Exception):
+    """A project upload ended while its bytes were arriving, for the reason it carries."""
+
+    def __init__(self, problem: str) -> None:
+        super().__init__(problem)
+        self.problem = problem
+
+
+@dataclass(slots=True)
+class _Hold:
+    id: UUID
+    bytes: int
+    touched: float
 
 
 class FileCleanupError(OSError):
@@ -162,11 +259,27 @@ class Files:
         chunks: AsyncIterator[bytes],
         declared_length: int | None,
     ) -> UploadResult:
+        if declared_length is not None and declared_length > self.settings.max_file_bytes:
+            return UploadResult(problem="too_large")
+        # What the conversation's bot can take and the room the space has left are read before
+        # any byte is, so a conversation the person cannot see takes nothing.
         async with self.scope.begin() as work:
-            exists = await work.connection.fetchval("SELECT true FROM threads WHERE id=$1", thread)
-        if not exists:
+            abilities = await _abilities(work.connection, thread, self.settings)
+            stored = (
+                await work.connection.fetchval(
+                    "SELECT stored_file_bytes FROM spaces WHERE id=$1", self.space
+                )
+                if abilities
+                else None
+            )
+        if abilities is None:
             return UploadResult(problem="not_found")
-        return await self._upload("thread", thread, name, chunks, declared_length)
+        room = max(0, self.settings.max_space_bytes - (stored or 0))
+        if (declared_length or 0) > room:
+            return UploadResult(problem="space_full")
+        return await self._upload(
+            "thread", thread, name, chunks, declared_length, abilities=abilities, room=room
+        )
 
     async def upload_project(
         self,
@@ -175,13 +288,204 @@ class Files:
         chunks: AsyncIterator[bytes],
         declared_length: int | None,
     ) -> UploadResult:
+        """Stores a shared project file, holding its bytes against the space while they arrive.
+
+        Opens short scopes of its own so no transaction stays open while bytes stream.
+        """
+        limit = self.settings.max_file_bytes
+        if declared_length is not None and declared_length > limit:
+            return UploadResult(problem="too_large")
+        measured = declared_length is not None and declared_length > 0
+        file_id = uuid4()
         async with self.scope.begin() as work:
-            exists = await work.connection.fetchval(
-                "SELECT true FROM projects WHERE id=$1", project
+            db = work.connection
+            if not await db.fetchval("SELECT true FROM projects WHERE id=$1", project):
+                return UploadResult(problem="not_found")
+            expired = await db.fetchrow(_RELEASE_EXPIRED_HOLDS, self.space)
+            if expired is None:
+                raise RuntimeError("The space's stored bytes were not returned.")
+            room = max(0, self.settings.max_space_bytes - (expired["stored"] or 0))
+            allowance = declared_length if measured else min(_HOLD_STEP_BYTES, limit, room)
+            held = bool(
+                allowance
+                and allowance <= room
+                and await db.fetchval(
+                    _HOLD, self.space, file_id, allowance, self.settings.max_space_bytes
+                )
             )
-        if not exists:
-            return UploadResult(problem="not_found")
-        return await self._upload("project", project, name, chunks, declared_length)
+            await work.commit()
+        for abandoned in expired["loose"]:
+            await self._delete_staged(storage_key(self.space, abandoned))
+        if not held or not allowance:
+            return UploadResult(problem="space_full")
+        hold = _Hold(file_id, allowance, monotonic())
+        key = storage_key(self.space, file_id)
+        stream_limit = hold.bytes if measured else limit
+        try:
+            try:
+                saved = await self.store.save(
+                    self.space,
+                    key,
+                    self._held(project, hold, chunks, measured, stream_limit),
+                    stream_limit,
+                )
+            except FileTooLargeError:
+                await self._abandon(key, hold)
+                return UploadResult(problem="space_full" if stream_limit < limit else "too_large")
+            except _UploadStopped as stopped:
+                await self._abandon(key, hold)
+                return UploadResult(problem=stopped.problem)
+            clean = clean_name(name)
+            facts = inspect(saved.head, clean)
+            note = await self._reading_note(key, facts, False)
+            stored = await self._keep_project(project, hold, key, clean, saved, facts, note)
+        except BaseException:
+            # A request that went away mid-upload still gives its hold back.
+            await asyncio.shield(self._abandon(key, hold))
+            raise
+        if not isinstance(stored, StoredFile):
+            await self._delete_staged(key)
+            return UploadResult(problem=stored)
+        return UploadResult(file=stored)
+
+    async def _held(
+        self,
+        project: UUID,
+        hold: _Hold,
+        chunks: AsyncIterator[bytes],
+        measured: bool,
+        limit: int,
+    ) -> AsyncIterator[bytes]:
+        """Passes the body on while keeping its hold ahead of it: an unmeasured body grows the
+        hold before each piece past it is written, and a slow one renews it."""
+        total = 0
+        async for chunk in chunks:
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > limit:
+                raise FileTooLargeError
+            if not measured and total > hold.bytes:
+                await self._extend_hold(project, hold, total)
+            elif monotonic() - hold.touched >= _HOLD_RENEW_SECONDS:
+                await self._renew_hold(project, hold)
+            yield chunk
+
+    async def _extend_hold(self, project: UUID, hold: _Hold, needed: int) -> None:
+        exact = needed - hold.bytes
+        target = min(self.settings.max_file_bytes, max(needed, hold.bytes + _HOLD_STEP_BYTES))
+        # A whole step is asked for first. Where the space has less than that left, exactly
+        # what this piece needs.
+        for more in dict.fromkeys((target - hold.bytes, exact)):
+            async with self.scope.begin() as work:
+                row = await work.connection.fetchrow(
+                    _EXTEND_HOLD,
+                    self.space,
+                    hold.id,
+                    more,
+                    self.settings.max_space_bytes,
+                    project,
+                )
+                await work.commit()
+            if row is None or not row["project"]:
+                raise _UploadStopped("not_found")
+            if not row["held"]:
+                raise _UploadStopped("upload_expired")
+            if row["bytes"] is not None:
+                hold.bytes = row["bytes"]
+                hold.touched = monotonic()
+                return
+        raise _UploadStopped("space_full")
+
+    async def _renew_hold(self, project: UUID, hold: _Hold) -> None:
+        async with self.scope.begin() as work:
+            row = await work.connection.fetchrow(_RENEW_HOLD, self.space, hold.id, project)
+            await work.commit()
+        if row is None or not row["project"]:
+            raise _UploadStopped("not_found")
+        if not row["held"]:
+            raise _UploadStopped("upload_expired")
+        hold.touched = monotonic()
+
+    async def _abandon(self, key: str, hold: _Hold) -> None:
+        """Removes what an upload that will not be kept left in the store and gives back its hold.
+        A failure to remove the bytes never keeps the hold."""
+        try:
+            async with asyncio.timeout(_CLEANUP_SECONDS):
+                await self._delete_staged(key)
+                async with self.scope.begin() as work:
+                    await work.connection.execute(_RELEASE_HOLD, self.space, hold.id)
+                    await work.commit()
+        except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError, TimeoutError):
+            # The hold expires on its own, and the next project upload gives it back.
+            return
+
+    async def _delete_staged(self, key: str) -> None:
+        with suppress(OSError, UnsafeStorageError):
+            await asyncio.to_thread(self.store.delete, self.space, key)
+
+    async def _reading_note(self, key: str, facts: FileFacts, vision: bool) -> str | None:
+        if facts.kind != "document":
+            return None
+        path = self.store.path(self.space, key)
+        if path is None:
+            raise FileNotFoundError
+        reading = await extract(
+            path,
+            facts.content_type,
+            self.settings.max_file_bytes,
+            self.settings.max_document_pages,
+        )
+        return reading.note(vision)
+
+    async def _keep_project(
+        self,
+        project: UUID,
+        hold: _Hold,
+        key: str,
+        name: str,
+        saved: SavedFile,
+        facts: FileFacts,
+        note: str | None,
+    ) -> StoredFile | str:
+        """Trades the hold for the file's row in one transaction. The hold's unused bytes go
+        back to the space, and a hold that is gone keeps nothing."""
+        async with self.scope.begin() as work:
+            db = work.connection
+            if not await db.fetchval("SELECT true FROM projects WHERE id=$1 FOR SHARE", project):
+                await db.execute(_RELEASE_HOLD, self.space, hold.id)
+                await work.commit()
+                return "not_found"
+            held = await db.fetchval(_COMPLETE_HOLD, self.space, hold.id, saved.size)
+            if held is None:
+                await work.commit()
+                return "upload_expired"
+            if saved.size > held:
+                await work.commit()
+                return "space_full"
+            row = await db.fetchrow(
+                f"""INSERT INTO files({_FILE_COLUMNS}) VALUES (
+                   $1,$2,$3,$4,NULL,$5,NULL,NULL,$6,$7,$8,$9,$10,NULL,$11,$12,$13,$14,now())
+                   RETURNING {_FILE_COLUMNS}""",  # noqa: S608 - fixed column declarations.
+                hold.id,
+                self.space,
+                EVERYONE,
+                key,
+                project,
+                name,
+                facts.content_type,
+                saved.size,
+                saved.sha256,
+                self.user,
+                facts.width,
+                facts.height,
+                facts.preview,
+                note,
+            )
+            if row is None:
+                raise RuntimeError("The stored file row was not returned.")
+            await work.commit()
+            return StoredFile.read(row)
 
     async def upload_picture(self, bot: UUID, clean_png: bytes) -> UploadResult:
         async def chunks() -> AsyncIterator[bytes]:
@@ -235,40 +539,33 @@ class Files:
         declared_length: int | None,
         *,
         created_by_bot: UUID | None = None,
+        abilities: FileAbilities | None = None,
+        room: int | None = None,
     ) -> UploadResult:
-        if declared_length is not None and declared_length > self.settings.max_file_bytes:
+        """`abilities` and `room` are what a conversation upload read before its bytes moved:
+        what the bot can take, and how many more bytes the space may hold."""
+        most = self.settings.max_file_bytes
+        if declared_length is not None and declared_length > most:
             return UploadResult(problem="too_large")
         file_id = uuid4()
         key = storage_key(self.space, file_id)
+        # A body with no declared length is cut off at the space's room as well as at the file
+        # limit, so it never fills the disk past what the space may hold. Keeping the file
+        # counts its bytes for good once the size is known.
+        limit = most if room is None else min(most, room)
         try:
-            saved = await self.store.save(self.space, key, chunks, self.settings.max_file_bytes)
+            saved = await self.store.save(self.space, key, chunks, limit)
         except FileTooLargeError:
-            return UploadResult(problem="too_large")
+            return UploadResult(problem="space_full" if limit < most else "too_large")
         try:
             facts = inspect(saved.head, clean_name(name))
             vision = False
-            if owner_kind == "thread":
-                async with self.scope.begin() as work:
-                    abilities = await _abilities(work.connection, owner, self.settings)
-                if abilities is None:
-                    await asyncio.to_thread(self.store.delete, self.space, key)
-                    return UploadResult(problem="not_found")
+            if abilities is not None:
                 if refusal := _refusal(facts.kind, abilities):
                     await asyncio.to_thread(self.store.delete, self.space, key)
                     return UploadResult(problem=refusal)
                 vision = abilities.model_reads_images
-            note = None
-            if facts.kind == "document" and owner_kind in {"thread", "project"}:
-                path = self.store.path(self.space, key)
-                if path is None:
-                    raise FileNotFoundError
-                reading = await extract(
-                    path,
-                    facts.content_type,
-                    self.settings.max_file_bytes,
-                    self.settings.max_document_pages,
-                )
-                note = reading.note(vision)
+            note = await self._reading_note(key, facts, vision) if owner_kind == "thread" else None
             stored = await self._keep(
                 file_id,
                 key,
@@ -336,11 +633,8 @@ class Files:
                         return None
                     if refusal := _refusal(facts.kind, abilities):
                         return refusal
-            elif owner_kind == "bot":
-                parent = await db.fetchrow("SELECT id FROM bots WHERE id=$1 FOR UPDATE", owner)
-                audience = EVERYONE if parent else None
             else:
-                parent = await db.fetchrow("SELECT id FROM projects WHERE id=$1 FOR UPDATE", owner)
+                parent = await db.fetchrow("SELECT id FROM bots WHERE id=$1 FOR UPDATE", owner)
                 audience = EVERYONE if parent else None
             if parent is None or audience is None:
                 return None
@@ -365,7 +659,7 @@ class Files:
                 owner
                 if owner_kind in {"thread", "generated", "sandbox", "sandbox_image"}
                 else None,
-                owner if owner_kind == "project" else None,
+                None,
                 name,
                 facts.content_type,
                 saved.size,

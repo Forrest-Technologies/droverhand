@@ -1,6 +1,7 @@
 """Child runs share a fenced event stream and persist across process loss."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI
+from stored_replies import stores_replies
 from test_bots_postgres import FixedAuthentication
 from test_mcp_postgres import _seed_execution
 
@@ -81,7 +83,7 @@ async def test_child_run(
     async def run_child(c: Claim) -> None:
         if interrupt:
             raise LeaseLost()
-        await Runner(app_pool, scripted).run(c)
+        await Runner(app_pool, stores_replies(scripted)).run(c)
 
     governor = Governor(app_pool, parent, run_child=run_child)
     offered = {t.name: t for t in (await governor.prepare())[0]}
@@ -96,7 +98,9 @@ async def test_child_run(
     if approval:
         with pytest.raises(ChildWaiting):
             await governor.invoke(request)
-        await Runner(app_pool, scripted)._finish(parent, None, "waiting", "awaiting_approval")
+        await Runner(app_pool, stores_replies(scripted))._finish(
+            parent, None, "waiting", "awaiting_approval"
+        )
         assert await claim_next(app_pool) is None
         call = await database.fetchval(
             "SELECT id FROM tool_calls WHERE approval_request_id='request-one'"
@@ -153,6 +157,88 @@ async def test_child_run(
         )
         == "Forty-two"
     )
+
+
+async def test_a_delegation_redacts_the_parents_key_from_the_task_title_and_summary(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunExecutor.Delegation: the child's task and title pass parent.Redactor, and
+    RunGovernor.CompleteChildRun shows session.Preview of the result: redacted, then cut."""
+    seed = await _seed_execution(database, Vault([b"x" * 32]))
+    parent = Claim(
+        seed.run, seed.space, seed.user, "worker-one", 1, seed.thread, seed.bot, seed.user
+    )
+    child = uuid4()
+    async with parent.begin(app_pool) as work:
+        await seed_tools(work, seed.space)
+        await work.connection.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+            SELECT space_id,$1,id,'allow','current' FROM tools WHERE name='delegate'""",
+            seed.bot,
+        )
+        await work.connection.execute(
+            """INSERT INTO bots(id,parent_bot_id,space_id,name,handle,description_for_bots,instructions,
+            model_connection_id,model,sandbox_policy,status,depth,created_by_user_id,accepts_bot_requests)
+            SELECT $1,id,space_id,'Child','child','','',model_connection_id,model,'none','active',1,created_by_user_id,true FROM bots WHERE id=$2""",
+            child,
+            seed.bot,
+        )
+        await work.connection.execute(
+            "INSERT INTO bot_ancestors VALUES ($1,$2,$2,0),($1,$3,$2,1)",
+            seed.space,
+            child,
+            seed.bot,
+        )
+        await work.commit()
+    key = "parent-key-" + uuid4().hex
+
+    async def scripted(c: Claim) -> AsyncIterator[AgentEvent]:
+        yield TextDelta(f"It was {key}. " + "y" * 600, None)
+        yield RunFinished("completed")
+
+    async def run_child(c: Claim) -> None:
+        await Runner(app_pool, stores_replies(scripted)).run(c)
+
+    governor = Governor(app_pool, parent, run_child=run_child)
+    governor.secrets = (key,)
+    offered = {t.name: t for t in (await governor.prepare())[0]}
+    task = f"  Look up {key} " + "x" * 100
+    outcome = await governor.invoke(
+        ToolCallRequest(
+            str(seed.run),
+            "delegate-1",
+            offered["delegate"].tool_id,
+            "delegate",
+            {"bot_id": str(child), "task": task},
+            False,
+        )
+    )
+
+    redacted = f"  Look up [redacted] {'x' * 100}"
+    row = await database.fetchrow(
+        """SELECT t.title,m.parts->0->>'text' AS text FROM runs r JOIN threads t ON t.id=r.thread_id
+           JOIN messages m ON m.thread_id=t.id AND m.role='user' WHERE r.parent_run_id=$1""",
+        seed.run,
+    )
+    assert row is not None
+    # ThreadService.Shorten: trimmed and up to 500 characters, not cut at 80.
+    assert row["title"] == redacted.strip()
+    assert row["text"] == redacted
+    summary = json.loads(
+        await database.fetchval(
+            "SELECT data FROM run_events WHERE run_id=$1 AND type='delegation.completed'",
+            seed.run,
+        )
+    )["summary"]
+    assert summary == f"It was [redacted]. {'y' * 600}"[:500]
+    assert outcome.result == f"It was [redacted]. {'y' * 600}"
+    # RunSession.Preview for tool.completed too: a string as it is, not JSON-quoted.
+    shown = json.loads(
+        await database.fetchval(
+            "SELECT data FROM run_events WHERE run_id=$1 AND type='tool.completed'", seed.run
+        )
+    )["preview"]
+    assert shown == summary
 
 
 @pytest.mark.parametrize("running", [False, True])

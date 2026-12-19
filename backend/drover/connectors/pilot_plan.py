@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import cast
 
+from drover.connectors.clipboard_text import looks_secret
+
 MAX_STEPS = 20
 MAX_ACTIONS = 100
 MAX_SECONDS = 300
@@ -72,9 +74,10 @@ _KEYS = frozenset(
         *(str(number) for number in range(10)),
     }
 )
-_SECRET = re.compile(
-    r"(?:password|passwd|secret|api[_ -]?key|private[_ -]?key|bearer\s+[A-Za-z0-9])",
-    re.IGNORECASE,
+# PilotPlan.SecretInputSentence: LocalScreenTools.NeverAPassword after the refusal.
+REFUSED_INPUT_SENTENCE = (
+    "An input looks like a password or a key. Never type a password. Ask the person in the "
+    "conversation to type it on their own screen, then continue."
 )
 
 
@@ -161,6 +164,13 @@ class PilotPlan:
         )
 
 
+def read_steps(listed: object) -> tuple[PilotStep, ...]:
+    """Steps given outside a plan, as the watcher's correction gives them. Same bounds as a plan."""
+    if not isinstance(listed, list) or len(listed) > MAX_STEPS:
+        raise PilotPlanError(f"Give 1 to {MAX_STEPS} steps.")
+    return tuple(_step(value, index + 1) for index, value in enumerate(listed))
+
+
 def _step(value: object, number: int) -> PilotStep:
     if not isinstance(value, dict):
         raise PilotPlanError(f"Step {number} must be an object.")
@@ -215,8 +225,8 @@ def _inputs(value: object, number: int) -> dict[str, str]:
             or any(ord(character) < 32 and character not in {"\n", "\t"} for character in raw)
         ):
             raise PilotPlanError(f"Step {number} input {name} is invalid.")
-        if _SECRET.search(raw):
-            raise PilotPlanError("An input looks like a password or key; type it personally.")
+        if looks_secret(raw):
+            raise PilotPlanError(REFUSED_INPUT_SENTENCE)
         result[name] = raw
     return result
 

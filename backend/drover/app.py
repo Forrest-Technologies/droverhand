@@ -10,6 +10,7 @@ from pathlib import Path
 import asyncpg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse, Response
 
 from drover.accounts.credentials import Tickets
@@ -43,7 +44,9 @@ from drover.models.discovery import discovery_routes
 from drover.models.fallbacks import fallback_routes
 from drover.models.picker import picker_routes
 from drover.policy import DEFAULT, Policy
+from drover.precedence import refused_first
 from drover.projects import project_routes
+from drover.proxies import TrustedProxies
 from drover.push.channel import Channel
 from drover.push.routes import push_routes
 from drover.rules.routes import rule_routes
@@ -51,8 +54,9 @@ from drover.runs.routes import run_routes
 from drover.runs.usage import usage_routes
 from drover.sandbox_secrets import sandbox_secret_routes
 from drover.sandboxes import SandboxBroker, SandboxProvider, sandbox_routes
+from drover.sandboxes.protocol import SandboxReadiness
 from drover.schedules import schedule_routes
-from drover.schema import MIGRATION_IDS
+from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 from drover.signins import signin_routes
 from drover.spaces import space_routes
 from drover.status import CHANNEL, SchedulerStatus, status_routes
@@ -60,6 +64,7 @@ from drover.threads.activity import activity_routes
 from drover.threads.exports import export_routes
 from drover.threads.routes import thread_routes
 from drover.threads.versions import version_routes
+from drover.throttle import RateLimits
 from drover.vault import Vault
 from drover.voice.cellular import CellularQueue, cellular_routes
 from drover.voice.phone import phone_routes
@@ -67,6 +72,7 @@ from drover.voice.providers import voice_providers_from_environment
 from drover.voice.realtime import realtime_providers
 from drover.voice.relay import CellularRelayServer
 from drover.voice.routes import voice_routes
+from drover.web import ClientFiles
 from drover.worker.commands import command_routes
 
 
@@ -80,7 +86,12 @@ def create_app(
     setup_code: str | None = None,
     push: Channel | None = None,
     sandbox_provider: SandboxProvider | None = None,
+    proxies: TrustedProxies | None = None,
+    limits: RateLimits | None = None,
+    client_files: ClientFiles | None = None,
 ) -> FastAPI:
+    limits = limits or RateLimits()
+    client = client_files or ClientFiles.from_environment()
     scheduler = SchedulerStatus()
     previews = ScreenPreviews()
     cellular = CellularQueue(policy)
@@ -137,12 +148,51 @@ def create_app(
         if policy.enabled("AllowCallRoutines")
         else 0,
         preview_origin=files.preview_origin,
+        proxies=proxies,
+        limits=limits,
     )
     app.add_exception_handler(Problem, problem_reply)
+    auth = Authentication(Accounts(pool), tickets)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_body(request: Request, error: RequestValidationError) -> Response:
-        return problem_reply(request, Problem(400))
+        # A path value of the wrong kind never matched a route of the previous server's: each of
+        # them is constrained there (reference/contracts.json), so the fallback answered.
+        if any(found["loc"][:1] == ("path",) for found in error.errors()):
+            return await unmapped(request, StarletteHTTPException(404))
+        first = await refused_first(request, auth.require_member)
+        return (
+            first if isinstance(first, Response) else problem_reply(request, first or Problem(400))
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def unmapped(request: Request, error: StarletteHTTPException) -> Response:
+        """Answers an address nothing is mapped at, and a method a mapped address does not take.
+
+        The previous server mapped a fallback for every method: under /api, behind its antiforgery
+        filter, one that answered an empty 404; everywhere else the client's page, which this
+        server does not hold. Neither fallback matched an address whose last part looks like a
+        file name, so only there is a wrong method answered 405.
+        """
+        if error.status_code not in {404, 405}:
+            return Response(status_code=error.status_code, headers=error.headers)
+        if error.status_code == 404 and (page := client.response(request)) is not None:
+            return page
+        path = request.scope["path"]
+        if "." in path.rsplit("/", 1)[-1]:
+            return Response(status_code=error.status_code, headers=error.headers)
+        if path.lstrip("/").lower().split("/", 1)[0] == "api" and request.method not in {
+            "GET",
+            "HEAD",
+            "OPTIONS",
+        }:
+            try:
+                await auth.identify(request)
+            except Problem:
+                return problem_reply(
+                    request, Problem(400, "The antiforgery token is missing or invalid.")
+                )
+        return Response(status_code=404)
 
     @app.get("/health/live")
     async def live() -> Response:
@@ -152,14 +202,15 @@ def create_app(
     async def ready() -> Response:
         try:
             async with asyncio.timeout(5), pool.acquire() as connection:
-                state = await read_migration_state(connection, MIGRATION_IDS[-1])
+                state = await read_migration_state(
+                    connection, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS
+                )
                 if state.verdict is MigrationVerdict.UP_TO_DATE:
                     return PlainTextResponse("Healthy")
         except (asyncpg.PostgresError, OSError, TimeoutError):
             pass
         return PlainTextResponse("Unhealthy", status_code=503)
 
-    auth = Authentication(Accounts(pool), tickets)
     app.include_router(account_routes(auth, setup_code, policy))
     app.include_router(
         status_routes(
@@ -170,6 +221,9 @@ def create_app(
             sandbox=sandbox_provider is not None,
             keys=vault is not None,
             push=push is not None,
+            sandbox_problem=(
+                sandbox_provider.problem if isinstance(sandbox_provider, SandboxReadiness) else None
+            ),
         )
     )
     app.include_router(push_routes(auth, pool, policy, push))
@@ -177,7 +231,15 @@ def create_app(
         SandboxBroker(pool, vault, sandbox_provider, policy) if vault and sandbox_provider else None
     )
     app.include_router(
-        connector_routes(auth, pool, tickets, policy, previews=previews, screens=screens)
+        connector_routes(
+            auth,
+            pool,
+            tickets,
+            policy,
+            previews=previews,
+            screens=screens,
+            output_limit=limits.connector_output,
+        )
     )
     app.include_router(space_routes(auth, pool))
     app.include_router(thread_routes(auth, pool, files, policy))
@@ -226,4 +288,5 @@ def create_app(
     app.include_router(signin_routes(auth, pool, vault, policy))
     app.include_router(picker_routes(auth, pool, policy))
     app.include_router(fallback_routes(auth, pool))
+    client.reserve(getattr(route, "path", "") for route in app.routes)
     return app

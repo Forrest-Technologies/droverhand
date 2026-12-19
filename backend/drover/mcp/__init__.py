@@ -1,6 +1,6 @@
 """MCP server connection, discovery, catalog, and invocation APIs."""
 
-from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError
+from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError, McpFailure
 from drover.mcp.execution import (
     GovernedMcp,
     McpAuthorizationError,
@@ -31,6 +31,7 @@ __all__ = [
     "McpConnections",
     "McpEndpoint",
     "McpError",
+    "McpFailure",
     "McpInvocationResult",
     "McpRefresh",
     "McpRunContext",

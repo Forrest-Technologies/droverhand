@@ -70,6 +70,8 @@ class ConnectorExecution:
     def __init__(self, pool: DatabasePool, broker: ConnectorBroker) -> None:
         self._pool = pool
         self._broker = broker
+        # True once a computer has answered: from then on the outcome holds that computer's text.
+        self.answered = False
 
     async def execute(self, call: ConnectorCall) -> ToolOutcome:
         kind = _KINDS.get(call.tool_name)
@@ -98,6 +100,7 @@ class ConnectorExecution:
         )
         if result is None:
             return self._error("The computer did not finish this call in time.", computer.name)
+        self.answered = True
         return self._outcome(call.tool_name, computer, result)
 
     async def _choose(self, call: ConnectorCall) -> _Computer | str:
@@ -112,7 +115,7 @@ class ConnectorExecution:
                      JOIN bots b ON b.id=r.bot_id
                      JOIN connectors c ON c.space_id=r.space_id
                        AND c.audience_user_id=r.principal_user_id
-                    WHERE tc.id=$1 AND tc.run_id=$2 AND r.bot_id=$3 AND tc.tool_name=$5
+                    WHERE tc.id=$1 AND tc.run_id=$2 AND r.bot_id=$3 AND tc.tool_name IN ($5::text,replace($5::text,'.','_'))
                       AND r.principal_user_id=$4 AND tc.status='running'
                       AND r.cancel_requested_at IS NULL AND root.cancel_requested_at IS NULL
                       AND r.status IN ('queued','running','waiting')

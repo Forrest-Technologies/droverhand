@@ -2,13 +2,12 @@ name: Python backend
 
 on:
   pull_request:
-    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**"]
+    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]
   push:
     branches: [feature/python-backend-implementation, feature/python-backend, develop, main]
-    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**"]
+    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose*.yaml", "proxy.conf", "Dockerfile", ".dockerignore", "captain-definition*"]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: python-backend-${{ github.ref }}
@@ -16,13 +15,16 @@ concurrency:
 
 jobs:
   checks:
+    name: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install pinned uv and the locked test environment
@@ -32,6 +34,12 @@ jobs:
           docker rm "$image"
           "$RUNNER_TEMP/uv" sync --locked --no-build --python 3.13.11
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Build the pinned avatar video decoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm
+          sh build-openh264.sh "$RUNNER_TEMP/openh264"
+          echo "DROVER_OPENH264_LIBRARY=$RUNNER_TEMP/openh264/lib/libopenh264.so.8" >> "$GITHUB_ENV"
       - name: Lint and type check
         run: |
           ruff format --check
@@ -49,39 +57,191 @@ jobs:
           docker exec -i python-pg psql -v ON_ERROR_STOP=1 -U postgres < drover/schema/roles.sql
           export DROVER_TEST_POSTGRES="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:15432/postgres"
           export DROVER_WIRE_REPORT="$RUNNER_TEMP/wire.json"
-          python -m pytest -q --tb=short
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          # The sandbox conformance suite runs in the next step, as root.
+          python -m pytest -q --tb=short --ignore=tests/conformance/test_sandbox_conformance.py
+      - name: Sandbox conformance
+        # The Docker engine stand-in makes namespaces and mounts, which needs root.
+        run: sudo --preserve-env=PATH "$PWD/.venv/bin/python" -m pytest -q --tb=short -p no:cacheprovider tests/conformance/test_sandbox_conformance.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-http-coverage
           path: ${{ runner.temp }}/wire.json
           if-no-files-found: error
       - name: Check licenses and build runtime inventory
         run: |
-          "$RUNNER_TEMP/uv" export --locked --no-dev --format cyclonedx1.5 -o "$RUNNER_TEMP/runtime.cdx.json" >/dev/null
+          # The API image adds the media extra to what every image runs, so the inventory names both.
+          "$RUNNER_TEMP/uv" export --locked --no-dev --extra media --format cyclonedx1.5 -o "$RUNNER_TEMP/runtime.cdx.json" >/dev/null
           python checks/licenses.py "$RUNNER_TEMP/runtime.cdx.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: backend-runtime-sbom
           path: ${{ runner.temp }}/runtime.cdx.json
           if-no-files-found: ignore
   images:
+    name: images
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build isolated backend images and verify entry points without network access
         run: |
-          for target in api worker engine-gate claude-runner; do
+          # The same files compose.yaml and the captain-definition files build, from the repository root.
+          for target in api worker platform engine-gate claude-runner; do
             image="drover-python:$target"
-            docker build --target "$target" -t "$image" backend
+            case "$target" in
+              engine-gate | claude-runner) docker build -f "backend/$target.Dockerfile" -t "$image" . ;;
+              *) docker build -f Dockerfile --target "$target" -t "$image" . ;;
+            esac
             case "$target" in
               api|worker) module=drover ;;
+              platform) module=drover.standalone ;;
               engine-gate) module=drover.engine_gate ;;
               claude-runner) module=drover.claude_runner ;;
             esac
             docker run --rm --network none --read-only --entrypoint python "$image" -c \
               "import os, importlib.util, $module.__main__; assert os.getuid() != 0; assert importlib.util.find_spec('cutover') is None; assert importlib.util.find_spec('pytest') is None"
           done
+      - name: Verify a target-less build is the platform image, with PostgreSQL 17 backup tools
+        run: |
+          docker build -t drover-python:default .
+          # Image ids differ by their provenance, which names the target; the layers and config must not.
+          same='{{json .RootFS.Layers}} {{json .Config}}'
+          test "$(docker image inspect --format "$same" drover-python:default)" = \
+            "$(docker image inspect --format "$same" drover-python:platform)"
+          docker run --rm --network none --read-only --entrypoint sh drover-python:platform -euc '
+            for tool in pg_dump pg_dumpall pg_restore psql; do "$tool" --version | grep -q " 17\."; done
+            test -d /var/lib/drover/upgrade-backup && test "$(stat -c %u:%a /var/lib/drover/upgrade-backup)" = 1654:700'
+      - name: Verify only the API image carries the avatar media stack and that it decodes
+        run: |
+          docker run --rm --network none --read-only --entrypoint python drover-python:api -c \
+            "import base64; from drover.voice import media_worker; from drover.voice.media_peer import MediaPeer; from drover.voice.providers import voice_providers_from_environment as providers; assert providers(lambda name: None).avatar_peer is MediaPeer; video = media_worker.AvatarVideo(); jpeg, damaged = video.decode(base64.b64decode('AAAAAWdCwArZCWwEQAAAAwBAAAAHo8SJkgAAAAFoy4PLIAAAAWWIhAS8RigACovHAAEo2OAAL60nXXg='), 0); assert jpeg and not damaged"
+          docker run --rm --network none --read-only --entrypoint python drover-python:worker -c \
+            "import importlib.util, os; from drover.voice.providers import voice_providers_from_environment as providers; assert providers(lambda name: None).avatar_peer is None; assert not any(importlib.util.find_spec(name) for name in ('aioice', 'pylibsrtp', 'OpenSSL')); assert not os.path.exists('/usr/local/lib/libopenh264.so.8')"
+      - name: Scan every backend image with Grype
+        # Grype is Apache-2.0. Pinned by version and checksum, as in ci.yml. Fails on a high or critical finding that
+        # has a fix.
+        env:
+          GRYPE_VERSION: "0.121.3"
+          GRYPE_SHA256: "e9da18cc1429e786722e32161288103600efffd8e483c90761f90485bd1bec85"
+        run: |
+          archive="$RUNNER_TEMP/grype.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+            "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz"
+          echo "$GRYPE_SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" grype
+          for target in api worker platform engine-gate claude-runner; do
+            echo "::group::drover-python:$target"
+            "$RUNNER_TEMP/grype" "docker:drover-python:$target" --only-fixed --fail-on high
+            echo "::endgroup::"
+          done
+  dockerfile:
+    name: Dockerfile (hadolint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: backend/claude-runner.Dockerfile
+          failure-threshold: warning
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: backend/engine-gate.Dockerfile
+          failure-threshold: warning
+  compose:
+    name: Compose starts the Python server and it reports healthy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the compose file, alone and with every overlay
+        env:
+          DROVER_DOMAIN: drover.example.org
+          DROVER_PREVIEW_DOMAIN: preview.example.org
+        run: |
+          docker compose config --quiet
+          docker compose --profile push config --quiet
+          docker compose -f compose.yaml -f compose.proxy.yaml config --quiet
+          docker compose -f compose.yaml -f compose.proxy.yaml -f compose.preview.yaml config --quiet
+          docker compose -f compose.yaml -f compose.voice.yaml config --quiet
+          docker compose -f compose.yaml -f compose.proxy.yaml -f compose.preview.yaml -f compose.voice.yaml config --quiet
+      - name: Build and start, and wait for health
+        run: |
+          docker compose build
+          docker compose up -d --wait --wait-timeout 300 --no-build
+          curl --fail --silent --show-error http://localhost:8080/health/live
+          curl --fail --silent --show-error http://localhost:8080/health/ready
+      - name: A new install backs nothing up and converts nothing
+        run: |
+          for service in upgrade-backup upgrade; do
+            test "$(docker compose ps --all --format '{{.ExitCode}}' "$service")" = 0
+          done
+          docker compose logs --no-color upgrade-backup upgrade | grep --quiet 'there is no earlier data to back up'
+          test "$(docker compose exec -T db psql -U postgres -tAc 'select state from sys.dotnet_upgrade')" = fresh
+      - name: The worker stays up beside the API and shares the socket volume
+        run: |
+          # Longer than the engine gate remembers its callers' addresses, so a worker that cannot reach it has failed.
+          sleep 40
+          for service in drover worker; do
+            state=$(docker compose ps --format '{{.State}} {{.RunningFor}}' "$service")
+            restarts=$(docker inspect --format '{{.RestartCount}}' "$(docker compose ps --quiet "$service")")
+            echo "$service: $state, $restarts restarts"
+            test "${state%% *}" = running
+            test "$restarts" = 0
+          done
+          docker compose exec -T worker python -c \
+            "import os, stat; assert stat.S_ISSOCK(os.stat('/run/drover/pictures.sock').st_mode); assert stat.S_IMODE(os.stat('/run/drover').st_mode) == 0o700"
+      - name: The serving processes run as a non-root user on a read-only root and hold only the app password
+        run: |
+          for service in drover worker; do
+            test "$(docker compose exec -T "$service" id -u)" != 0
+            if docker compose exec -T "$service" sh -c 'touch /app/probe' 2>/dev/null; then
+              echo "the root filesystem of $service is writable"
+              exit 1
+            fi
+            docker compose exec -T "$service" sh -c 'test -r /run/secrets/app_password && test ! -e /run/secrets/postgres_password && test ! -e /run/secrets/owner_password && test ! -e /var/run/docker.sock'
+          done
+      - name: The engine gate answers the sandbox calls and refuses the rest
+        run: |
+          docker compose exec -T drover python - <<'PY'
+          import http.client
+
+          expected = {"/_ping": 200, "/containers/json": 200, "/images/json": 403, "/volumes": 403, "/info": 403}
+          for path, status in expected.items():
+              connection = http.client.HTTPConnection("docker-gate", 2375, timeout=10)
+              connection.request("GET", path)
+              answer = connection.getresponse().status
+              print(path, answer)
+              assert answer == status, path
+          PY
+      - name: PostgreSQL allows the connections every process can hold
+        run: |
+          test "$(docker compose exec -T db psql -U postgres -tAc 'show max_connections')" -ge 85
+      - name: Keys and passwords survive container replacement
+        run: |
+          read_hashes() { docker compose exec -T drover sh -c 'cat /var/lib/drover/keys/tickets /var/lib/drover/keys/vault /var/lib/drover/keys/egress | sha256sum'; }
+          before=$(read_hashes)
+          docker compose up -d --wait --wait-timeout 180 --no-build --force-recreate
+          after=$(read_hashes)
+          test "$before" = "$after"
+          curl --fail --silent --show-error http://localhost:8080/health/ready
+      - name: Show the logs
+        if: failure()
+        run: docker compose logs --no-color

@@ -28,7 +28,11 @@ def create_app(
     launcher: ProcessLauncher | None = None,
 ) -> FastAPI:
     if options.secret is None or len(options.secret) < 32:
-        raise ValueError("The runner needs a shared secret of at least 32 characters.")
+        raise ValueError(
+            "The runner needs a shared secret of at least 32 characters in CLAUDE_RUNNER_SECRET "
+            "or CLAUDE_RUNNER_SECRET_FILE (or the .NET runner's ClaudeRunner__Secret or "
+            "ClaudeRunner__SecretFile)."
+        )
     profiles = Profiles(options.profiles_path)
     cli = ClaudeCli(options, profiles, launcher or SubprocessLauncher())
     installer = Installer(cli, options.install_retry_after)

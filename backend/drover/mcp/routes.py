@@ -163,6 +163,7 @@ def mcp_routes(
     async def update_connection(
         request: Request, space_id: UUID, connection_id: UUID, body: UpdateConnection
     ) -> dict[str, object]:
+        user = await access(request, space_id, admin=True)
         try:
             trust = _choice(body.trust, {"trusted", "untrusted"})
             protocol_mode = _choice(
@@ -170,7 +171,7 @@ def mcp_routes(
             )
             return await service.update(
                 space_id,
-                await access(request, space_id, admin=True),
+                user,
                 connection_id,
                 trust=cast("Literal['trusted', 'untrusted'] | None", trust),
                 protocol_mode=cast(

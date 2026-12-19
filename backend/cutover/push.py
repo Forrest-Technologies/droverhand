@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cutover.vault import Legacy, keyring
 from drover.push.channel import Channel, decode
 from drover.vault import Vault
+from drover.vault_protection import CERTIFICATE, CERTIFICATE_KEY, setting_path
 
 _ZERO = UUID(int=0)
 
@@ -43,8 +44,9 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--framework", required=True, type=Path)
     parser.add_argument("--ring", required=True, type=Path)
-    parser.add_argument("--certificate", type=Path)
-    parser.add_argument("--private-key", type=Path)
+    # The reference server's own settings name the ring's certificate unless given here.
+    parser.add_argument("--certificate", type=Path, default=setting_path(CERTIFICATE))
+    parser.add_argument("--private-key", type=Path, default=setting_path(CERTIFICATE_KEY))
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     async with keyring(

@@ -12,6 +12,9 @@ from uuid import UUID
 
 _KEY = re.compile(r"^[0-9a-f]{32}/[0-9a-f]{32}$", re.ASCII)
 _HEAD_BYTES = 256 * 1024
+# Request bodies arrive in pieces of about 64 KiB. One worker-thread hop per piece cost as
+# much as the hashing and writing together, so pieces are written a batch at a time.
+_WRITE_BYTES = 1024 * 1024
 
 
 class FileTooLargeError(Exception):
@@ -74,6 +77,8 @@ class LocalFiles:
         total = 0
         digest = hashlib.sha256()
         head = bytearray()
+        waiting: list[bytes] = []
+        waiting_bytes = 0
         try:
             async for chunk in chunks:
                 if not chunk:
@@ -84,8 +89,12 @@ class LocalFiles:
                 digest.update(chunk)
                 if len(head) < _HEAD_BYTES:
                     head.extend(chunk[: _HEAD_BYTES - len(head)])
-                await asyncio.to_thread(_write_all, descriptor, chunk)
-            await asyncio.to_thread(os.fsync, descriptor)
+                waiting.append(chunk)
+                waiting_bytes += len(chunk)
+                if waiting_bytes >= _WRITE_BYTES:
+                    await asyncio.to_thread(_write_all, descriptor, waiting)
+                    waiting, waiting_bytes = [], 0
+            await asyncio.to_thread(_write_and_sync, descriptor, waiting)
             os.close(descriptor)
             descriptor = -1
             os.replace(temporary, target)
@@ -109,10 +118,16 @@ class LocalFiles:
         path.unlink(missing_ok=True)
 
 
-def _write_all(descriptor: int, content: bytes) -> None:
-    view = memoryview(content)
-    while view:
-        written = os.write(descriptor, view)
-        if written <= 0:
-            raise OSError("The file store stopped accepting bytes.")
-        view = view[written:]
+def _write_all(descriptor: int, pieces: list[bytes]) -> None:
+    for content in pieces:
+        view = memoryview(content)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise OSError("The file store stopped accepting bytes.")
+            view = view[written:]
+
+
+def _write_and_sync(descriptor: int, pieces: list[bytes]) -> None:
+    _write_all(descriptor, pieces)
+    os.fsync(descriptor)

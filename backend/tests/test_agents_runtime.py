@@ -1,7 +1,9 @@
 """Offline proofs for the real Microsoft Agent Framework runtime."""
 
 import json
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -37,6 +39,7 @@ from drover.agents import (
     ToolOutcome,
     UsageRecorded,
 )
+from drover.redaction import Secrets
 
 
 class _ScriptedChatClient(
@@ -487,3 +490,90 @@ async def test_reused_consent_keeps_other_calls_waiting_for_a_person() -> None:
         history,
     )
     assert sorted(call.call_id for call in governor.invoked) == ["private", "reusable"]
+
+
+async def test_the_runs_model_key_is_removed_from_tool_arguments_and_results() -> None:
+    # RunExecutor's session Redactor holds the run's own key; a key of no known shape is found
+    # only by its exact value (RunGovernor redacts results, RunSession redacts arguments).
+    key = "AIza" + secrets.token_urlsafe(26)
+    client = _ScriptedChatClient(
+        [
+            [Content.from_function_call("call-1", "lookup", arguments={"query": key})],
+            [Content.from_text("Done.")],
+        ]
+    )
+    governor = _Governor(outcomes={"lookup": ToolOutcome({"echo": f"key={key}"})})
+    request = replace(_request(tools=[_tool()]), secrets=(key,))
+
+    events = await _collect(AgentRuntime(), request, client, governor, MemorySessionStore())
+
+    assert governor.invoked[0].arguments == {"query": "[redacted]"}
+    finished = next(event for event in events if isinstance(event, ToolCallFinished))
+    assert key not in finished.result
+    assert "key=[redacted]" in finished.result
+    assert all(key not in str(message) for request in client.requests for message in request)
+    assert key not in repr(request)
+
+
+async def test_a_token_renewed_during_the_run_is_removed_from_the_calls_after_it() -> None:
+    # RenewingChatClient hands a renewed token to redactor.Remember: the run's ToolGate holds the
+    # run's Secrets, not a copy, so a token told during the model call is removed from the call.
+    renewed = "renewed-" + secrets.token_urlsafe(24)
+    held = Secrets()
+
+    class _Renewing(_ScriptedChatClient):
+        def _inner_get_response(self, **kwargs: Any) -> Any:
+            held.remember(renewed)
+            return super()._inner_get_response(**kwargs)
+
+    client = _Renewing(
+        [
+            [Content.from_function_call("call-1", "lookup", arguments={"query": renewed})],
+            [Content.from_text("Done.")],
+        ]
+    )
+    governor = _Governor(outcomes={"lookup": ToolOutcome({"echo": f"token={renewed}"})})
+    request = replace(_request(tools=[_tool()]), secrets=held)
+
+    events = await _collect(AgentRuntime(), request, client, governor, MemorySessionStore())
+
+    assert governor.invoked[0].arguments == {"query": "[redacted]"}
+    finished = next(event for event in events if isinstance(event, ToolCallFinished))
+    assert renewed not in finished.result
+
+
+async def test_a_settled_call_is_given_as_its_row_says_and_answered_when_nothing_answered_it() -> (
+    None
+):
+    """ToolCallLedger.PreferRows: a settled call's result is its row's, whatever was made for it,
+    and a call of the round left with no result is answered from its row, after its call."""
+    from agent_framework import ChatContext, Content, Message
+
+    from drover.agents.governance import ERROR_PROPERTY
+    from drover.agents.runtime import SettledResults
+
+    settled = SettledResults({"a": ({"error": "Stopped."}, True), "b": ({"ok": 1}, False)})
+    asked = Message(
+        role="assistant",
+        contents=[
+            Content.from_function_call("a", "x", arguments={}),
+            Content.from_function_call("b", "x", arguments={}),
+        ],
+    )
+    made = Message(role="tool", contents=[Content.from_function_result("a", result="rejected")])
+    original = [Message(role="user", contents=[Content.from_text("Hi")]), asked, made]
+    context = ChatContext(client=None, messages=original, options={})  # type: ignore[arg-type]
+    seen: list[Message] = []
+
+    async def call() -> None:
+        seen.extend(context.messages)
+
+    await settled.process(context, call)
+
+    assert context.messages is original
+    assert [m.role for m in seen] == ["user", "assistant", "tool", "tool"]
+    assert [(c.call_id, c.result) for c in seen[2].contents + seen[3].contents] == [
+        ("b", '{"ok":1}'),
+        ("a", '{"error":"Stopped."}'),
+    ]
+    assert seen[3].contents[0].additional_properties == {ERROR_PROPERTY: True}

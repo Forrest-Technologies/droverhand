@@ -1,6 +1,7 @@
+import hashlib
 import json
 import secrets
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
@@ -94,3 +95,46 @@ async def test_extensions(database: asyncpg.Connection, app_pool: DatabasePool) 
         assert (await client.get(f"/api/spaces/{space}/themes")).json() == []
         assert not (await client.get(path)).json()
         assert await database.fetchval("SELECT count(*) FROM secrets WHERE kind='tool_header'") == 0
+        installed = uri.rsplit("/", 1)[-1]
+        kept = {
+            "package_id": "demo.package",
+            "name": "Demo",
+            "content_hash": hashlib.sha256(body["package"].encode()).hexdigest(),
+        }
+        log = [
+            (row["action"], row["actor_id"], str(row["target_id"]), json.loads(row["data"]))
+            for row in await database.fetch(
+                """SELECT action,actor_id,target_id,data::text data FROM audit_log
+                   WHERE target_kind='extension' ORDER BY ctid"""
+            )
+        ]
+        connection = log[1][3]["changes"]["tool_connection_id"]["after"]
+        assert log == [
+            (
+                "extension.imported",
+                user.user_id,
+                installed,
+                {"changes": {name: {"before": None, "after": kept[name]} for name in kept}},
+            ),
+            (
+                "extension.connected",
+                user.user_id,
+                installed,
+                {"changes": {"tool_connection_id": {"before": None, "after": connection}}},
+            ),
+            (
+                "extension.removed",
+                user.user_id,
+                installed,
+                {"changes": {name: {"before": kept[name], "after": None} for name in kept}},
+            ),
+        ]
+        assert UUID(connection) and key not in json.dumps(log, default=str)
+        unlinked = await client.post(path, json=body)
+        assert (await client.delete(unlinked.headers["location"])).status_code == 204
+        assert (
+            await database.fetchval(
+                "SELECT count(*) FROM audit_log WHERE action='extension.removed'"
+            )
+            == 2
+        )

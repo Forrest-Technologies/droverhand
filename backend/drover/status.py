@@ -1,8 +1,12 @@
-"""Admin-only status from local state and stored observations, without provider requests."""
+"""Admin-only status from local state and stored observations.
+
+The one live question is the sandbox provider's readiness, answered from its 30-second memory.
+"""
 
 from __future__ import annotations
 
 import os
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -20,7 +24,7 @@ from drover.data import (
 )
 from drover.http import Problem
 from drover.policy import Policy
-from drover.schema import MIGRATION_IDS
+from drover.schema import MIGRATION_IDS, PYTHON_MIGRATIONS
 from drover.spaces import require_space
 
 CHANNEL = "drover_scheduler_pass"
@@ -66,6 +70,19 @@ def _connection(row: asyncpg.Record, *, tool: bool) -> dict[str, object]:
     return _row(row["name"], state, summary, row["checked"], area="space")
 
 
+def _sandboxes(configured: bool, problem: str | None) -> dict[str, object]:
+    # StatusEndpoints.Sandboxes: a provider that cannot make a sandbox right now is a problem.
+    if configured and problem is not None:
+        return _row(
+            "Sandboxes",
+            "problem",
+            f"Configured, but a sandbox cannot be made right now. {problem}",
+        )
+    return _row(
+        "Sandboxes", "ok" if configured else "off", "Configured." if configured else "Turned off."
+    )
+
+
 def status_routes(
     auth: Authentication,
     pool: DatabasePool,
@@ -75,6 +92,7 @@ def status_routes(
     sandbox: bool,
     keys: bool,
     push: bool,
+    sandbox_problem: Callable[[], Awaitable[str | None]] | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -85,12 +103,14 @@ def status_routes(
             raise Problem(403)
         server = policy.enabled("SpaceAdminsSeeServerStatus")
         rows = []
+        # Asked before the tenant scope opens: no transaction is held across the engine's answer.
+        problem = await sandbox_problem() if server and sandbox and sandbox_problem else None
         scope = TenantScope(pool.raw_pool, TenantContext(space_id, identity.user_id))
         async with scope.begin() as work:
             db = work.connection
             if server:
                 role = await inspect_database_role(db)
-                state = await read_migration_state(db, MIGRATION_IDS[-1])
+                state = await read_migration_state(db, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS)
                 health = await db.fetchrow("SELECT * FROM sys.health()")
                 if not health:
                     raise Problem(503)
@@ -142,11 +162,7 @@ def status_routes(
                             else "No recent scheduler pass observed. Check the worker.",
                             last,
                         ),
-                        _row(
-                            "Sandboxes",
-                            "ok" if sandbox else "off",
-                            "Configured." if sandbox else "Turned off.",
-                        ),
+                        _sandboxes(sandbox, problem),
                         _row(
                             "Notifications",
                             "ok" if push else "off",

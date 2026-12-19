@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import unicodedata
 from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass
-from typing import TypeGuard
+from typing import Literal, TypeGuard
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import aiohttp
 
 from drover.providers import ProviderConfig
-from drover.providers.transport import ValidatedResolver
-from drover.voice.avatar_signaling import Peer
+from drover.providers.failures import Kind, from_status
+from drover.providers.transport import OutboundBlockedError, guarded_connector, outbound_host
+from drover.voice.call_faces import PeerFactory
 from drover.voice.protocols import (
     LiveCallProvider,
     PhoneCallDetails,
@@ -80,9 +80,13 @@ _GROK = ("eve", "ara", "leo", "rex", "sal")
 
 
 class VoiceProviderError(RuntimeError):
-    def __init__(self, message: str, *, status: int = 502) -> None:
+    """A speech or voice provider call failed. ``failure`` is ModelProviderException.Failure: why,
+    in Drover's own terms; the message never repeats the provider's text."""
+
+    def __init__(self, message: str, *, status: int = 502, failure: Kind = "rejected") -> None:
         super().__init__(message)
         self.status = status
+        self.failure: Kind = failure
 
 
 class _Http:
@@ -128,7 +132,9 @@ class _Http:
                 body = await _bounded(response, _MAX_JSON)
                 status = response.status
         except (aiohttp.ClientError, OSError, TimeoutError) as error:
-            raise VoiceProviderError("The voice provider could not be reached.") from error
+            raise VoiceProviderError(
+                "The voice provider could not be reached.", failure="unreachable"
+            ) from error
         try:
             return status, json.loads(body)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -142,11 +148,7 @@ class _Http:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
                 base_url=self._base,
-                connector=aiohttp.TCPConnector(
-                    resolver=ValidatedResolver(self._allow_private),
-                    limit=32,
-                    limit_per_host=16,
-                ),
+                connector=guarded_connector(self._allow_private, limit=32, limit_per_host=16),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 timeout=aiohttp.ClientTimeout(total=self._timeout),
                 trust_env=False,
@@ -186,9 +188,11 @@ class OperatorSpeechProvider:
         return self._transcription is not None
 
     async def voices(self, model: str) -> tuple[VoiceOption, ...]:
-        if model != self.speech_model:
+        # OperatorSpeech.ListVoices: the server's own speech service lists its voices, or the
+        # voices known for the model where it has no list.
+        if self._speech is None or self.speech_address is None or model != self.speech_model:
             return ()
-        return (VoiceOption(self.speech_voice, self.speech_voice),)
+        return await _list_voices(self._speech, None, self.speech_address, model)
 
     async def transcribe(self, audio: bytes, media_type: str, model: str) -> str:
         if self._transcription is None or model != self.transcription_model:
@@ -198,7 +202,7 @@ class OperatorSpeechProvider:
         form.add_field("file", audio, filename="recording", content_type=media_type)
         status, value = await self._transcription.json("POST", "audio/transcriptions", data=form)
         if status >= 400:
-            raise VoiceProviderError("The transcription provider refused the recording.")
+            raise _provider_status(status)
         text = value.get("text") if isinstance(value, dict) else None
         if not isinstance(text, str) or len(text) > 1_000_000:
             raise VoiceProviderError("The transcription provider returned an invalid answer.")
@@ -218,14 +222,18 @@ class OperatorSpeechProvider:
             async with self._speech.open("POST", "audio/speech", json_body=body) as response:
                 if response.status >= 400:
                     await _bounded(response, _MAX_JSON)
-                    raise VoiceProviderError("The speech provider refused the request.")
+                    raise _provider_status(response.status)
                 async for chunk in response.content.iter_chunked(64 * 1024):
                     total += len(chunk)
                     if total > _MAX_AUDIO:
                         raise VoiceProviderError("The speech provider returned too much audio.")
                     yield chunk
+        except VoiceProviderError:
+            raise
         except (aiohttp.ClientError, OSError, TimeoutError) as error:
-            raise VoiceProviderError("The speech provider could not be reached.") from error
+            raise VoiceProviderError(
+                "The speech provider could not be reached.", failure="unreachable"
+            ) from error
 
     async def live_sample(self, model: str, voice: str | None) -> bytes:
         del model, voice
@@ -251,25 +259,7 @@ class ConnectionSpeechProvider:
         self._address = address
 
     async def voices(self, model: str) -> tuple[VoiceOption, ...]:
-        headers = _provider_headers(self._key)
-        try:
-            async with self._http.open("GET", "audio/voices", headers=headers) as response:
-                if response.status in {404, 405, 501}:
-                    await _bounded(response, _MAX_JSON)
-                    return _known_speech_voices(self._address, model)
-                body = await _bounded(response, 1024 * 1024)
-                if response.status >= 400:
-                    raise _provider_status(response.status)
-        except VoiceProviderError:
-            raise
-        except (aiohttp.ClientError, OSError, TimeoutError) as error:
-            raise VoiceProviderError("The voice provider could not be reached.") from error
-        try:
-            value = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise VoiceProviderError("The voice provider returned an invalid answer.") from error
-        listed = _read_voices(value)
-        return listed or _known_speech_voices(self._address, model)
+        return await _list_voices(self._http, self._key, self._address, model)
 
     async def transcribe(self, audio: bytes, media_type: str, model: str) -> str:
         form = aiohttp.FormData()
@@ -314,7 +304,9 @@ class ConnectionSpeechProvider:
         except VoiceProviderError:
             raise
         except (aiohttp.ClientError, OSError, TimeoutError) as error:
-            raise VoiceProviderError("The speech provider could not be reached.") from error
+            raise VoiceProviderError(
+                "The speech provider could not be reached.", failure="unreachable"
+            ) from error
 
     async def live_sample(self, model: str, voice: str | None) -> bytes:
         del model, voice
@@ -388,6 +380,94 @@ class TalkingAvatarHttpProvider:
         await self._http.close()
 
 
+type PhoneFailure = Literal[
+    "invalid_key",
+    "invalid_number",
+    "not_found",
+    "rate_limited",
+    "provider_error",
+    "network_error",
+    "refused",
+]
+
+
+class PhoneCallerError(VoiceProviderError):
+    """PhoneCallerException: ``reason`` is PhoneCallerFailure, why a phone call failed."""
+
+    def __init__(self, message: str, reason: PhoneFailure, *, status: int = 502) -> None:
+        super().__init__(message, status=status)
+        self.reason: PhoneFailure = reason
+
+
+_EMERGENCY_NUMBERS = frozenset({"000", "110", "112", "911", "999"})
+_PREMIUM_RATE = (
+    ("1", ("900", "976")),
+    ("31", ("900",)),
+    ("33", ("89",)),
+    ("34", ("806", "807", "905")),
+    ("39", ("899",)),
+    ("41", ("900", "901", "906")),
+    ("43", ("900", "901", "930", "939")),
+    ("44", ("9",)),
+    ("45", ("900",)),
+    ("46", ("900", "939", "944")),
+    ("49", ("900",)),
+    ("61", ("190",)),
+    ("64", ("900",)),
+    ("81", ("990",)),
+    ("82", ("60",)),
+    ("353", ("1550", "1553", "1590")),
+)
+_NATIONAL_PREMIUM = tuple(
+    dict.fromkeys(p for _, prefixes in _PREMIUM_RATE for p in prefixes if len(p) >= 3)
+)
+
+
+def phone_number_refusal(number: str | None) -> PhoneFailure | None:
+    """PhoneNumberRules.Refusal: ``refused`` for an emergency or premium-rate number (with or
+    without a country code, formatting ignored), ``invalid_number`` for one that is not E.164,
+    None when it may be dialed."""
+    text = "".join(c for c in number or "" if c not in " -().")
+    international = text.startswith("+")
+    digits = text[1:] if international else text
+    if international and digits.startswith("00"):
+        digits = digits[2:]
+    if (
+        number
+        and number.strip()
+        and digits.isascii()
+        and digits.isdigit()
+        and (
+            digits in _EMERGENCY_NUMBERS
+            or any(digits[n:] in _EMERGENCY_NUMBERS for n in range(1, min(4, len(digits))))
+            # In North America, 976 can be the exchange right after the area code.
+            or (len(digits) == 11 and digits[0] == "1" and digits[4:7] == "976")
+            or any(
+                digits.startswith(country) and digits[len(country) :].startswith(prefixes)
+                for country, prefixes in _PREMIUM_RATE
+            )
+            or (
+                not international
+                and (
+                    (national := digits[1:] if digits[0] == "0" and len(digits) > 1 else digits)
+                    in _EMERGENCY_NUMBERS
+                    or national.startswith(_NATIONAL_PREMIUM)
+                )
+            )
+        )
+    ):
+        return "refused"
+    valid = (
+        number is not None
+        and 8 <= len(number) <= 16
+        and number[0] == "+"
+        and number[1:].isascii()
+        and number[1:].isdigit()
+        and number[1] != "0"
+    )
+    return None if valid else "invalid_number"
+
+
 class BlandPhoneProvider:
     kind = "bland"
     display_name = "Bland"
@@ -418,6 +498,15 @@ class BlandPhoneProvider:
         return PhoneTest(False, "unreachable", f"Bland answered with status {status}.")
 
     async def place_call(self, key: str, request: PhoneCallRequest) -> PlacedPhoneCall:
+        # PhoneNumberRules.EnsureCallable: the adapter itself never dials such a number.
+        if refusal := phone_number_refusal(request.phone_number):
+            raise PhoneCallerError(
+                "That number is an emergency or premium-rate number, and DroverHand does not dial it."
+                if refusal == "refused"
+                else "That is not a phone number DroverHand can dial. Numbers are E.164.",
+                refusal,
+                status=400,
+            )
         body: dict[str, object] = {
             "phone_number": request.phone_number,
             "task": request.task,
@@ -432,24 +521,26 @@ class BlandPhoneProvider:
         )
         _bland_status(status)
         if not isinstance(value, dict) or value.get("status") == "error":
-            raise VoiceProviderError("Bland refused to place the call.")
+            raise PhoneCallerError("Bland refused to place the call.", "provider_error")
         call_id = _call_id(value.get("call_id"))
         if call_id is None:
-            raise VoiceProviderError("Bland's answer did not name the call it placed.")
+            raise PhoneCallerError(
+                "Bland's answer did not name the call it placed.", "provider_error"
+            )
         return PlacedPhoneCall(call_id, "queued")
 
     async def get_call(self, key: str, call_id: str) -> PhoneCallDetails:
         if not call_id or len(call_id) > 200:
-            raise VoiceProviderError("No call with that id exists.", status=404)
+            raise PhoneCallerError("No call with that id exists.", "not_found", status=404)
         status, value = await self._http.json(
             "GET", f"calls/{_path(call_id)}", headers={"authorization": key}
         )
         _bland_status(status)
         if not isinstance(value, dict):
-            raise VoiceProviderError("Bland's answer could not be read.")
+            raise PhoneCallerError("Bland's answer could not be read.", "provider_error")
         found = _call_id(value.get("call_id"))
         if found is None:
-            raise VoiceProviderError("Bland's answer did not name the call.")
+            raise PhoneCallerError("Bland's answer did not name the call.", "provider_error")
         turns: list[PhoneCallTurn] = []
         raw_turns = value.get("transcripts")
         if isinstance(raw_turns, list):
@@ -489,7 +580,7 @@ class VoiceProviders:
     talking_avatar: TalkingAvatarHttpProvider | None
     phone: tuple[BlandPhoneProvider, ...]
     realtime: LiveCallProvider | None = None
-    avatar_peer: Callable[[], Peer] | None = None
+    avatar_peer: PeerFactory | None = None
 
     async def close(self) -> None:
         items = (self.speech, self.simli, self.talking_avatar, *self.phone)
@@ -519,7 +610,21 @@ def voice_providers_from_environment(
         SimliHttpProvider(),
         TalkingAvatarHttpProvider(),
         (BlandPhoneProvider(),),
+        avatar_peer=_media_peer(),
     )
+
+
+def _media_peer() -> PeerFactory | None:
+    """The receiving end of a live face's media, where this image carries the media stack.
+
+    Only the image that serves calls installs the ``media`` extra. Without it a call that asks
+    for a face is told ``avatar_unavailable`` and goes on with its voice.
+    """
+    try:
+        from drover.voice.media_peer import MediaPeer
+    except ImportError:
+        return None
+    return MediaPeer
 
 
 async def _bounded(response: aiohttp.ClientResponse, limit: int) -> bytes:
@@ -543,26 +648,13 @@ def _address(value: str, *, allow_private: bool = False) -> str:
     ):
         raise ValueError("Voice provider addresses must be HTTP origins without credentials.")
     try:
-        literal = ipaddress.ip_address(parsed.hostname)
-    except ValueError:
-        literal = None
-    if literal is not None and not allow_private and _refused_literal(literal):
-        raise ValueError("This server does not allow voice requests to private addresses.")
+        outbound_host(value.strip(), allow_private_network=allow_private)
+    except OutboundBlockedError:
+        raise ValueError(
+            "This server does not allow voice requests to private addresses."
+        ) from None
     path = parsed.path.rstrip("/") + "/"
     return parsed._replace(path=path).geturl()
-
-
-def _refused_literal(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(address, ipaddress.IPv6Address):
-        if address.ipv4_mapped is not None:
-            return True
-        if address.sixtofour is not None:
-            return not address.sixtofour.is_global
-        if address in ipaddress.IPv6Network("64:ff9b:1::/48"):
-            return True
-        if address in ipaddress.IPv6Network("64:ff9b::/96"):
-            return not ipaddress.IPv4Address(address.packed[-4:]).is_global
-    return not address.is_global
 
 
 def _name(value: str | None, label: str) -> str:
@@ -581,12 +673,37 @@ def _provider_headers(key: str | None) -> dict[str, str] | None:
     return {"Authorization": f"Bearer {key}"} if key else None
 
 
+async def _list_voices(
+    http: _Http, key: str | None, address: str, model: str
+) -> tuple[VoiceOption, ...]:
+    """ProtocolSpeech.ListVoices: the voices the server lists at ``audio/voices``; a server
+    without the list (404, 405, 501) or with an empty one gives the voices known for the model."""
+    try:
+        async with http.open("GET", "audio/voices", headers=_provider_headers(key)) as response:
+            if response.status in {404, 405, 501}:
+                await _bounded(response, _MAX_JSON)
+                return _known_speech_voices(address, model)
+            body = await _bounded(response, 1024 * 1024)
+            if response.status >= 400:
+                raise _provider_status(response.status)
+    except VoiceProviderError:
+        raise
+    except (aiohttp.ClientError, OSError, TimeoutError) as error:
+        raise VoiceProviderError(
+            "The voice provider could not be reached.", failure="unreachable"
+        ) from error
+    try:
+        value = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise VoiceProviderError("The voice provider returned an invalid answer.") from error
+    return _read_voices(value) or _known_speech_voices(address, model)
+
+
 def _provider_status(status: int) -> VoiceProviderError:
-    if status in {401, 403}:
-        return VoiceProviderError("The voice provider rejected the connection key.")
-    if status == 429:
-        return VoiceProviderError("The voice provider is limiting requests. Try again later.")
-    return VoiceProviderError("The voice provider refused the request.")
+    """ModelProviderException.FromStatus, in its words and kinds. The provider's own text is
+    never read into it."""
+    failure = from_status(status)
+    return VoiceProviderError(failure.message, failure=failure.kind)
 
 
 def _read_voices(value: object) -> tuple[VoiceOption, ...]:
@@ -665,15 +782,18 @@ def _bland_status(status: int) -> None:
     if status < 400:
         return
     if status in {401, 403}:
-        raise VoiceProviderError(
+        raise PhoneCallerError(
             "Bland refused the key. Check it in your Bland account, then paste it again.",
+            "invalid_key",
             status=400,
         )
     if status == 404:
-        raise VoiceProviderError("No call with that id exists.", status=404)
+        raise PhoneCallerError("No call with that id exists.", "not_found", status=404)
     if status == 429:
-        raise VoiceProviderError("Bland is limiting requests. Try again in a minute.", status=429)
-    raise VoiceProviderError(f"Bland answered with status {status}.")
+        raise PhoneCallerError(
+            "Bland is limiting requests. Try again in a minute.", "rate_limited", status=429
+        )
+    raise PhoneCallerError(f"Bland answered with status {status}.", "provider_error")
 
 
 def _call_id(value: object) -> str | None:

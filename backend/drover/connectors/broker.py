@@ -570,7 +570,7 @@ class ConnectorBroker:
                       r.lease_owner,r.lease_expires_at,
                       EXISTS(SELECT 1 FROM effective_grants(r.bot_id) g
                                JOIN tools t ON t.id=g.tool_id AND t.space_id=r.space_id
-                              WHERE CASE WHEN c.tool_name='local.pilot' THEN
+                              WHERE CASE WHEN c.tool_name IN ('local.pilot','local_pilot') THEN
                                   $4::boolean AND t.name='local.look' AND t.source_kind='builtin' AND t.state='available'
                                   AND g.effect='allow' AND EXISTS(
                                     SELECT 1 FROM spaces s JOIN decision_connections d ON d.space_id=s.id

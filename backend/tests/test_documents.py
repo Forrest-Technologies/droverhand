@@ -1,5 +1,7 @@
 import asyncio
 import io
+import time
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -69,3 +71,42 @@ async def test_pdf_deadline_releases_slots(monkeypatch: pytest.MonkeyPatch) -> N
     service = Documents()
     assert (await service.read(b"%PDF-", uuid4()))["refusal"] == "tooComplex"
     assert not service._gate.locked()
+
+
+async def test_a_parser_that_writes_without_end_is_stopped_at_the_cap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    worker = tmp_path / "pdf_worker.py"
+    marker = tmp_path / "written"
+    worker.write_text(
+        "import sys\n"
+        "block = b'x' * 65536\n"
+        "written = 0\n"
+        "try:\n"
+        "    while written < 64 << 20:\n"
+        "        sys.stdout.buffer.write(block)\n"
+        "        sys.stdout.buffer.flush()\n"
+        "        written += len(block)\n"
+        "finally:\n"
+        f"    open({str(marker)!r}, 'w').write(str(written))\n"
+    )
+    monkeypatch.setattr(documents, "__file__", str(tmp_path / "documents.py"))
+    monkeypatch.setattr(documents, "_MAX_REPLY_BYTES", 1 << 20)
+
+    with pytest.raises(ValueError):
+        await documents.isolated(b"%PDF-")
+
+    assert not marker.exists() or int(marker.read_text()) < 8 << 20
+
+
+async def test_a_parser_that_never_answers_meets_its_own_deadline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "pdf_worker.py").write_text("import time\ntime.sleep(60)\n")
+    monkeypatch.setattr(documents, "__file__", str(tmp_path / "documents.py"))
+    started = time.monotonic()
+
+    with pytest.raises(TimeoutError):
+        await documents.isolated(b"%PDF-", deadline=0.5)
+
+    assert time.monotonic() - started < 5

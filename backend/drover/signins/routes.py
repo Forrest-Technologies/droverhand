@@ -114,9 +114,9 @@ def signin_routes(
         attempt_id: UUID,
         body: FinishSignIn,
     ) -> dict[str, object]:
+        user = await access(request, space_id)
         if len(body.query) > 16 * 1024:
             raise Problem(400, "That return is too long to be a sign-in's.")
-        user = await access(request, space_id)
         result = await available().finish(
             space_id,
             user,

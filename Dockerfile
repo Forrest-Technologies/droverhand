@@ -1,100 +1,98 @@
-# Builds Drover from source. Nothing here is published as an image (docs/adr/0009).
-# Base images are pinned by digest; dependabot proposes new digests.
-
-FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS dependencies
-WORKDIR /src
-
-# Keep peak memory low on a small machine, at the cost of some build time (docs/architecture/13-deployment-and-push.md).
-ENV DOTNET_NOLOGO=1 \
-    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
-    DOTNET_gcServer=0 \
-    DOTNET_gcConcurrent=0 \
-    MSBUILDDISABLENODEREUSE=1
-
-# Restore is its own layer. It changes only when package versions or project files change.
-COPY global.json nuget.config Directory.Build.props Directory.Packages.props ./
-COPY tools/Drover.Analyzers/Drover.Analyzers.csproj tools/Drover.Analyzers/
-COPY tools/Drover.Analyzers.CodeFixes/Drover.Analyzers.CodeFixes.csproj tools/Drover.Analyzers.CodeFixes/
-COPY src/Drover.Contracts/Drover.Contracts.csproj src/Drover.Contracts/
-COPY src/Drover.Domain/Drover.Domain.csproj src/Drover.Domain/
-COPY src/Drover.Data/Drover.Data.csproj src/Drover.Data/
-COPY src/Drover.Engine/Drover.Engine.csproj src/Drover.Engine/
-COPY src/Drover.Agents/Drover.Agents.csproj src/Drover.Agents/
-COPY src/Drover.Adapters.Anthropic/Drover.Adapters.Anthropic.csproj src/Drover.Adapters.Anthropic/
-COPY src/Drover.Adapters.Bland/Drover.Adapters.Bland.csproj src/Drover.Adapters.Bland/
-COPY src/Drover.Adapters.LiveAvatars/Drover.Adapters.LiveAvatars.csproj src/Drover.Adapters.LiveAvatars/
-COPY src/Drover.Adapters.E2B/Drover.Adapters.E2B.csproj src/Drover.Adapters.E2B/
-COPY src/Drover.Adapters.Docker/Drover.Adapters.Docker.csproj src/Drover.Adapters.Docker/
-COPY src/Drover.Adapters.Gemini/Drover.Adapters.Gemini.csproj src/Drover.Adapters.Gemini/
-COPY src/Drover.Adapters.DataProtection/Drover.Adapters.DataProtection.csproj src/Drover.Adapters.DataProtection/
-COPY src/Drover.Adapters.LocalFiles/Drover.Adapters.LocalFiles.csproj src/Drover.Adapters.LocalFiles/
-COPY src/Drover.Adapters.Mcp/Drover.Adapters.Mcp.csproj src/Drover.Adapters.Mcp/
-COPY src/Drover.Adapters.OpenAICompatible/Drover.Adapters.OpenAICompatible.csproj src/Drover.Adapters.OpenAICompatible/
-COPY src/Drover.Adapters.Honcho/Drover.Adapters.Honcho.csproj src/Drover.Adapters.Honcho/
-COPY src/Drover.Adapters.GitHub/Drover.Adapters.GitHub.csproj src/Drover.Adapters.GitHub/
-COPY src/Drover.Adapters.SearXng/Drover.Adapters.SearXng.csproj src/Drover.Adapters.SearXng/
-COPY src/Drover.Adapters.SystemOne/Drover.Adapters.SystemOne.csproj src/Drover.Adapters.SystemOne/
-COPY src/Drover.Adapters.Venice/Drover.Adapters.Venice.csproj src/Drover.Adapters.Venice/
-COPY src/Drover.Adapters.WebPush/Drover.Adapters.WebPush.csproj src/Drover.Adapters.WebPush/
-COPY src/Drover.Client/Drover.Client.csproj src/Drover.Client/
-COPY src/Drover.Presentation/Drover.Presentation.csproj src/Drover.Presentation/
-COPY src/Drover.Server/Drover.Server.csproj src/Drover.Server/
-RUN dotnet restore src/Drover.Server/Drover.Server.csproj
-
-# Only the browser target of the native client is restored and built here: the image needs no phone or desktop app.
-COPY src/Drover.Native/Drover.Native.csproj src/Drover.Native/
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-# The WebAssembly linker (emcc) needs python3.
-# hadolint ignore=DL3008
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && dotnet workload install wasm-tools \
-    && dotnet restore src/Drover.Native/Drover.Native.csproj \
-        -p:Configuration=Release -p:DroverNativeTargetFrameworks=net11.0-browserwasm
-
-# CI exports only the dependency stage. Source compilation always runs under the memory limit.
-FROM dependencies AS build
-# Only the server's project graph is built: no tests, no app host.
-COPY BannedSymbols.txt .editorconfig ./
-COPY tools tools
-COPY assets/brandkit/03-platforms/web assets/brandkit/03-platforms/web
-COPY assets/brandkit/03-platforms/macos/DroverHand.iconset/icon_256x256.png assets/brandkit/03-platforms/macos/DroverHand.iconset/
-COPY src src
-RUN dotnet publish src/Drover.Server/Drover.Server.csproj \
-    --no-restore -c Release -o /app/publish \
-    -maxcpucount:1 -p:UseSharedCompilation=false -p:BuildInParallel=false
-
-# The browser client goes in the server's web root, which the server serves at / (NativeClient:Path names another
-# folder). Keep the managed linker and the WebAssembly optimizer within the container build's memory budget.
-RUN DOTNET_GCHeapHardLimit=0x56000000 DOTNET_GCConserveMemory=7 EMCC_CORES=1 BINARYEN_CORES=1 \
-    dotnet publish src/Drover.Native/Drover.Native.csproj \
-        --no-restore -c Release -f net11.0-browserwasm -o /src/native-publish -warnaserror \
-        -p:DroverNativeTargetFrameworks=net11.0-browserwasm -p:EmccLinkOptimizationFlag=-O1 \
-        -p:UnoXamlResourcesTrimming=false \
-        -maxcpucount:1 -p:UseSharedCompilation=false -p:BuildInParallel=false \
-    && mkdir -p /app/publish/wwwroot \
-    && cp -a /src/native-publish/wwwroot/. /app/publish/wwwroot/
-
-FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ec42ae2b180bd5ac1bb71d9aa746edacde13428a75ebc4d859917742a63edc30 AS runtime
+# Builds the Python server from source. Run from the repository root. Nothing here is published as an image
+# (docs/adr/0009). Base images are pinned by digest; dependabot proposes new digests.
+#
+# compose.yaml builds the targets it needs (api, worker). A platform that builds this file with no target, such as
+# CapRover through captain-definition, gets the last stage, platform: the API and the worker in one container, after
+# the one-time upgrade from the .NET server (docs/platform-deploy.md). The Claude runner and the engine gate have their
+# own files beside the backend: backend/claude-runner.Dockerfile and backend/engine-gate.Dockerfile.
+FROM astral/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb AS uv
+# The PostgreSQL image compose.yaml runs. Only its package source and signing key are used, so the platform image's
+# backup tools are the same major version as the database (17).
+FROM pgvector/pgvector:0.8.2-pg17-bookworm@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966 AS postgres
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS python
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# The digest fixes the base; Debian's security fixes since it was built are applied on top, so
+# every image ships them (the image scan fails on a fixed High otherwise).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
-# Take Ubuntu's security updates the published image does not carry yet, such as libc6 2.43-2ubuntu2.8 for
-# CVE-2026-136270. Versions are not pinned so a later fix is taken too.
-# Remove Ubuntu's unused Pebble supervisor, which is embedded in the base image outside apt.
-# hadolint ignore=DL3005
-RUN apt-get update \
-    && apt-get upgrade -y --no-install-recommends \
-    && rm -f /usr/bin/pebble \
+# The browser client, when the repository holds it (client/, the shared React Native app). Its package.json names
+# the build as a "build:browser" script that writes client/dist/browser. Without client/ or that script nothing is
+# built, and the server answers 404 at / (drover/web.py). A failing build fails the image.
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS web
+WORKDIR /src
+# The pattern matches nothing when client/ is absent; pyproject.toml is always there, so the copy still succeeds.
+COPY backend/pyproject.toml clien[t] client/
+RUN install -d /web \
+    && if [ -f client/package.json ] \
+        && node -e 'process.exit(require("./client/package.json").scripts?.["build:browser"] ? 0 : 1)'; then \
+        npm ci --prefix client --ignore-scripts --no-audit --no-fund \
+        && npm run --prefix client build:browser \
+        && cp -R client/dist/browser/. /web/; \
+    fi
+
+FROM python AS dependencies
+COPY --from=uv /uv /usr/local/bin/uv
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project --no-build --no-cache --python /usr/local/bin/python
+
+# The live avatar media stack, for the image that serves calls only.
+FROM python AS media-dependencies
+COPY --from=uv /uv /usr/local/bin/uv
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --locked --no-dev --extra media --no-install-project --no-build --no-cache --python /usr/local/bin/python
+
+# OpenH264 (BSD-2-Clause) decodes avatar video. It is built from its pinned source and kept a
+# separate library: docs/architecture/05-dependencies.md says why, and what that means for patents.
+FROM python AS openh264
+# Debian serves only the current build of each package, so an exact pin breaks the build when it moves. The base
+# image is pinned by digest, and these build tools stay out of every runtime image.
+# hadolint ignore=DL3008
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git g++ make nasm \
     && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0755 backend/build-openh264.sh /usr/local/bin/build-openh264
+RUN build-openh264 /opt/openh264
 
-# The volumes for the key ring and files are created here so they start out writable by the non-root user.
-RUN mkdir -p /var/lib/drover/keys /var/lib/drover/files \
-    && chown -R "$APP_UID" /var/lib/drover
+FROM python AS runtime
+COPY --from=dependencies /app/.venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH"
 
-COPY --from=build /app/publish .
+FROM runtime AS server
+RUN install -d -o 1654 -g 1654 -m 0700 /var/lib/drover/files /run/drover
+COPY backend/drover/ drover/
+ENV DROVER_BIND=0.0.0.0 Files__Root=/var/lib/drover/files
+USER 1654:1654
+ENTRYPOINT ["python", "-m", "drover"]
 
-ENV Files__Path=/var/lib/drover/files
-USER $APP_UID
+FROM server AS worker
+CMD ["--worker"]
+
+# The API serves calls, so it alone carries the media stack.
+FROM python AS api
+COPY --from=media-dependencies /app/.venv /app/.venv
+COPY --from=openh264 /opt/openh264/lib/libopenh264.so.8 /usr/local/lib/libopenh264.so.8
+COPY --from=openh264 /opt/openh264/share/licenses/openh264/LICENSE /usr/share/licenses/openh264/LICENSE
+RUN install -d -o 1654 -g 1654 -m 0700 /var/lib/drover/files /run/drover
+COPY backend/drover/ drover/
+COPY --from=web /web /app/web
+ENV PATH="/app/.venv/bin:$PATH" DROVER_BIND=0.0.0.0 Files__Root=/var/lib/drover/files \
+    DROVER_OPENH264_LIBRARY=/usr/local/lib/libopenh264.so.8 NativeClient__Path=/app/web
+USER 1654:1654
 EXPOSE 8080
-ENTRYPOINT ["dotnet", "Drover.Server.dll"]
+ENTRYPOINT ["python", "-m", "drover"]
+
+# One container for a platform with no compose file: drover.standalone backs up and converts a .NET database once
+# (drover/upgrade/backup.sh with the PostgreSQL 17 tools below), then runs the API and the worker. The key, file and
+# backup folders are made here, owned by the server's account, so a new volume mounted on each starts out writable.
+FROM api AS platform
+USER 0:0
+COPY --from=postgres /etc/apt/sources.list.d/pgdg.list /etc/apt/sources.list.d/pgdg.list
+COPY --from=postgres /usr/local/share/keyrings/postgres.gpg.asc /usr/local/share/keyrings/postgres.gpg.asc
+# Unpinned for the reason the openh264 stage gives; the source list limits it to PostgreSQL 17.
+# hadolint ignore=DL3008
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client-17 \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 1654 -g 1654 -m 0700 /var/lib/drover/keys /var/lib/drover/upgrade-backup
+ENV PATH="/usr/lib/postgresql/17/bin:$PATH"
+USER 1654:1654
+ENTRYPOINT ["python", "-m", "drover.standalone"]

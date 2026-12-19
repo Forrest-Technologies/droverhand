@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
+import pytest
 from cryptography.fernet import Fernet
 
 from drover.accounts.credentials import Tickets
@@ -133,6 +134,7 @@ async def test_durable_send(
         )
         from drover.worker.execute import Runner
         from drover.worker.ledger import Claim
+        from drover.worker.runtime import Replies
 
         model = _ScriptedChatClient([[Content.from_text("Reply")]])
 
@@ -144,6 +146,7 @@ async def test_durable_send(
                 model,
                 _Governor(),
                 PostgresSessionStore(app_pool),
+                Replies(app_pool, claim, (), None, None),
             ):
                 yield event
 
@@ -192,6 +195,7 @@ async def test_durable_send(
                 model,
                 governor,
                 PostgresSessionStore(app_pool),
+                Replies(app_pool, claim, (), None, None),
             ):
                 yield event
 
@@ -465,7 +469,9 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
         assert (
             await client.put(approvals, json={"level": "writes", "locked": True})
         ).status_code == 200
-        assert (await guard.invoke(request)).is_error
+        # A refused call ends its row failed (ToolGate.Finish), and a call id whose row ended is
+        # never run again (ToolCallLedger.Claim), so each refused attempt is a call of its own.
+        assert (await guard.invoke(replace(request, call_id="held-back"))).is_error
         assert await database.fetchval("SELECT count(*) FROM memories") == 0
         assert (
             await client.put(approvals, json={"level": "risky", "locked": True})
@@ -479,7 +485,7 @@ async def test_live_memory_grants(database: asyncpg.Connection, app_pool: Databa
             space,
             bot,
         )
-        assert (await guard.invoke(request)).is_error
+        assert (await guard.invoke(replace(request, call_id="blocked"))).is_error
         assert await database.fetchval("SELECT count(*) FROM memories") == 0
         await database.execute("DELETE FROM bot_rules WHERE id=$1", rule_id)
         assert not (await guard.invoke(request)).is_error
@@ -680,3 +686,186 @@ async def test_first_turn_respects_initiative_policy_bot_and_existing_choice(
     assert await database.fetchval(
         "SELECT level='off' AND next_check_at IS NULL FROM bot_initiative"
     )
+
+
+# The thread summary query as it was before it picked its threads first (kept to prove the
+# responses did not change by one byte).
+_FIELDS_BEFORE = """
+SELECT t.*, active.id active_id, recent.id finished_id, recent.status finished_status,
+       recent.started_at, recent.finished_at, mine.status mine_status, mine.finished_at mine_finished,
+       mine.id mine_id, mine.error mine_error, seen.seen_at,
+       mine.status='waiting' AND (mine.status_reason IS DISTINCT FROM 'awaiting_approval'
+         OR EXISTS(SELECT 1 FROM runs child JOIN tool_calls c ON c.run_id=child.id
+            WHERE child.root_run_id=mine.id AND c.status='pending_approval')) awaiting,
+       EXISTS(SELECT 1 FROM messages m LEFT JOIN runs r ON m.run_id=r.id
+              WHERE m.thread_id=t.id AND m.shelved_at IS NULL AND m.role='assistant'
+              AND m.position>coalesce(seen.seen_through_position,0)
+              AND ((r.principal_user_id=sys.current_user_id() AND r.parent_run_id IS NULL)
+                   OR (m.run_id IS NULL AND m.author_bot_id<>t.bot_id)
+                   OR m.mark='initiative')) has_new
+FROM threads t
+LEFT JOIN thread_reads seen ON seen.thread_id=t.id AND seen.audience_user_id=sys.current_user_id()
+LEFT JOIN LATERAL (SELECT id FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL AND status IN
+                    ('queued','running','waiting') ORDER BY id LIMIT 1) active ON true
+LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
+                    AND bot_id=t.bot_id AND active.id IS NULL AND $1::uuid IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 1) recent ON true
+LEFT JOIN LATERAL (SELECT * FROM runs WHERE thread_id=t.id AND parent_run_id IS NULL
+                    AND principal_user_id=sys.current_user_id() ORDER BY id DESC LIMIT 1) mine ON true
+WHERE ($1::uuid IS NULL OR t.id=$1) AND ($2::uuid IS NULL OR t.bot_id=$2)
+  AND ($1 IS NOT NULL OR t.archived_at IS NULL)
+  AND ($3::uuid IS NULL OR t.project_id=$3)
+  AND ($1 IS NOT NULL OR $2 IS NOT NULL OR $3 IS NOT NULL OR t.owner_user_id=sys.current_user_id())
+ORDER BY t.last_activity_at DESC,t.id DESC LIMIT 200
+
+"""
+_SIDE_CHATS_BEFORE = (
+    _FIELDS_BEFORE.partition("ORDER BY t.last_activity_at")[0]
+    + """
+              AND NOT t.is_main AND t.project_id IS NULL AND t.origin<>'delegation'
+              AND ($4::timestamptz IS NULL OR (t.last_activity_at,t.id)<($4,$5::uuid))
+              ORDER BY t.last_activity_at DESC,t.id DESC LIMIT 31"""
+)
+
+
+async def test_the_thread_lists_answer_byte_for_byte_as_before_the_query_picked_its_threads_first(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from drover.threads import service as threads
+
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets, file_settings=FileSettings(tmp_path))
+    account = await Accounts(app_pool).create_first(
+        f"{uuid4()}@example.test", "Sample", secrets.token_urlsafe(24)
+    )
+    user = account.user_id
+    space = await database.fetchval("SELECT id FROM spaces")
+    connection = uuid4()
+    await database.execute(
+        """INSERT INTO model_connections(id,space_id,name,kind,auth_kind,credential_scope,status)
+           VALUES ($1,$2,'Sample','openai_compatible','none','space','ready')""",
+        connection,
+        space,
+    )
+    bots = [uuid4(), uuid4()]
+    for number, bot in enumerate(bots):
+        await database.execute(
+            """INSERT INTO bots(id,space_id,name,handle,description_for_bots,instructions,
+                 model_connection_id,model,sandbox_policy,status,depth,created_by_user_id)
+               VALUES ($1,$2,$3,$4,'','',$5,'sample','none','active',0,$6)""",
+            bot,
+            space,
+            f"Sample {number}",
+            f"sample{number}",
+            connection,
+            user,
+        )
+    tie = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    created: list[UUID] = []
+    # 75 side chats on the first bot (three pages), with groups of five that share one time.
+    for index in range(75):
+        thread = uuid4()
+        created.append(thread)
+        await database.execute(
+            """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,
+                 last_activity_at,title,archived_at)
+               VALUES ($1,$2,$3,$4,$3,'chat',$5,$6,$7)""",
+            thread,
+            space,
+            user,
+            bots[index % 3 == 0],
+            tie - timedelta(minutes=index // 5),
+            None if index % 4 else f"Sample chat {index}",
+            tie if index == 7 else None,
+        )
+    states = ["completed", "failed", "running", "waiting", "queued", "cancelled"]
+    for index, thread in enumerate(created[:60]):
+        if index % 6 == 5:
+            continue  # an empty thread: no run and no message
+        bot = await database.fetchval("SELECT bot_id FROM threads WHERE id=$1", thread)
+        for step in range(index % 3 + 1):
+            run = uuid4()
+            state = states[(index + step) % len(states)]
+            started = tie - timedelta(hours=index, minutes=step)
+            await database.execute(
+                """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,
+                     root_run_id,depth,status,status_reason,tainted,attempt,last_event_seq,
+                     started_at,finished_at,error)
+                   VALUES ($1,$2,$3,$4,$5,'message',$1,0,$6,$7,false,1,3,$8,$9,$10)""",
+                run,
+                space,
+                thread,
+                bot,
+                user,
+                state,
+                "awaiting_approval" if state == "waiting" and index % 2 else None,
+                started,
+                started + timedelta(seconds=30)
+                if state in ("completed", "failed", "cancelled")
+                else None,
+                '{"code":"unreachable","message":"Sample failure."}' if state == "failed" else None,
+            )
+            await database.execute(
+                """INSERT INTO messages(id,space_id,audience_user_id,thread_id,role,run_id,position)
+                   VALUES ($1,$2,$3,$4,'assistant',$5,$6)""",
+                uuid4(),
+                space,
+                user,
+                thread,
+                run,
+                step + 1,
+            )
+        if index % 4 == 1:
+            await database.execute(
+                """INSERT INTO thread_reads(space_id,audience_user_id,thread_id,
+                     seen_through_position,seen_at) VALUES ($1,$2,$3,$4,$5)""",
+                space,
+                user,
+                thread,
+                index % 3,
+                tie,
+            )
+
+    async def answers() -> list[bytes]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://localhost",
+            headers={"authorization": "Bearer " + tickets.issue("access", account)},
+        ) as client:
+            prefix = f"/api/spaces/{space}"
+            paths = [f"{prefix}/threads", *(f"{prefix}/bots/{bot}/threads" for bot in bots)]
+            paths += [f"{prefix}/threads/{thread}" for thread in created[::4]]
+            bodies = []
+            for path in paths:
+                response = await client.get(path)
+                assert response.status_code == 200, path
+                bodies.append(response.content)
+            for bot in bots:
+                page = f"{prefix}/bots/{bot}/side-chats"
+                while page:
+                    response = await client.get(page)
+                    assert response.status_code == 200
+                    bodies.append(response.content)
+                    older = response.json()["older"]
+                    page = (
+                        f"{prefix}/bots/{bot}/side-chats?"
+                        + httpx.QueryParams(
+                            beforeActivityAt=older["lastActivityAt"], beforeId=older["id"]
+                        ).__str__()
+                        if older
+                        else ""
+                    )
+            return bodies
+
+    after = await answers()
+    monkeypatch.setattr(threads, "_LIST", _FIELDS_BEFORE)
+    monkeypatch.setattr(threads, "_FIELDS", _FIELDS_BEFORE)
+    monkeypatch.setattr(threads, "_SIDE_CHATS", _SIDE_CHATS_BEFORE)
+    before = await answers()
+
+    assert len(after) > 20
+    assert after == before

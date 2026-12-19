@@ -1,6 +1,5 @@
 """Closed extension format. Import never opens a connection or installs a grant."""
 
-import ipaddress
 import json
 import re
 from typing import Annotated, Literal
@@ -11,6 +10,7 @@ from pydantic import Field, ValidationError
 from drover.bots.contracts import WireModel
 from drover.http import Problem
 from drover.policy import Policy
+from drover.providers.transport import address_literal, is_refused_address, outbound_host
 from drover.rules.store import validate
 from drover.rules.types import RuleBody, RuleCondition
 
@@ -90,16 +90,16 @@ def local(url: str) -> bool:
         or any(c.isspace() for c in url)
     ):
         raise ValueError
+    # Judge the host as the connector will read it, not as it was typed.
+    host = outbound_host(url, allow_private_network=True)
+    literal = address_literal(host)
     if (
         parsed.scheme != "https"
         or "." not in host
         or host.rstrip(".").endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa"))
     ):
         return True
-    try:
-        return not ipaddress.ip_address(host).is_global
-    except ValueError:
-        return False
+    return literal is not None and is_refused_address(literal)
 
 
 class Recipe(WireModel):

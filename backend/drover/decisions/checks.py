@@ -79,7 +79,7 @@ async def reserve(
                         WHEN length(c.result::text)>1000 THEN left(c.result::text,1000)||'[cut]'
                         ELSE c.result::text END AS result
                  FROM tool_calls c LEFT JOIN tools t ON t.id=c.tool_id
-                 WHERE c.run_id=$3 AND c.finished_at IS NOT NULL AND c.cleared_at IS NULL
+                 WHERE c.run_id=$3 AND c.finished_at IS NOT NULL
                  ORDER BY c.finished_at DESC,c.id DESC LIMIT 20
                )
                SELECT (SELECT string_agg(body,chr(10) ORDER BY position) FROM (

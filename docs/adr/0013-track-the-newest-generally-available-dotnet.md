@@ -1,6 +1,6 @@
 # 0013. Track the newest generally available .NET once MAUI supports it
 
-- Status: Accepted
+- Status: Accepted; superseded for the server by [0053](0053-the-server-is-written-in-python.md), which runs on CPython 3.13. It still holds for the clients and the .NET reference server
 - Date: 2026-11-12
 - Source: pull request "build: move to .NET 11"
 

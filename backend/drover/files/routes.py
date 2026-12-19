@@ -1,5 +1,6 @@
 """Authenticated file routes and isolated HTML preview delivery."""
 
+import asyncio
 import hashlib
 import hmac
 from urllib.parse import quote, urlsplit
@@ -24,6 +25,11 @@ _PREVIEW_POLICY = (
     "object-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; font-src data:; "
     "style-src 'unsafe-inline'; media-src 'none'; sandbox"
 )
+
+
+# Sanitizing is pure-Python parsing: about 0.4 s of CPU for the 2 MiB limit. It runs on
+# worker threads so other requests keep being served, two at a time so it cannot take every core.
+_SANITIZERS = asyncio.Semaphore(2)
 
 
 class RevokePreview(BaseModel):
@@ -82,7 +88,7 @@ def file_routes(
         result = await files.upload_thread(
             thread_id, name, request.stream(), _content_length(request)
         )
-        return _upload_result(result.file, result.problem, response, space_id)
+        return _upload_result(result.file, result.problem, response, space_id, settings)
 
     @router.post("/projects/{project_id:uuid}/files", status_code=201, response_model=None)
     async def upload_project(
@@ -97,7 +103,7 @@ def file_routes(
             project_id, name, request.stream(), _content_length(request)
         )
         if result.file is None:
-            return _upload_problem(result.problem)
+            return _upload_problem(result.problem, settings)
         response.headers["Location"] = (
             f"/api/spaces/{space_id}/projects/{project_id}/files/{result.file.id}"
         )
@@ -224,9 +230,11 @@ def preview_routes(
         ):
             raise Problem(404)
         try:
-            rendered = sanitize_html(content.decode("utf-8-sig", "strict"))
+            source = content.decode("utf-8-sig", "strict")
         except UnicodeDecodeError as failure:
             raise Problem(404) from failure
+        async with _SANITIZERS:
+            rendered = await asyncio.to_thread(sanitize_html, source)
         ancestor = settings.app_origin or "'none'"
         headers = {
             "Content-Security-Policy": f"{_PREVIEW_POLICY}; frame-ancestors {ancestor}",
@@ -258,18 +266,20 @@ def _upload_result(
     problem: str | None,
     response: Response,
     space: UUID,
+    settings: FileSettings,
 ) -> dict[str, object | None] | Response:
     if file is None:
-        return _upload_problem(problem)
+        return _upload_problem(problem, settings)
     response.headers["Location"] = f"/api/spaces/{space}/files/{file.id}"
     return file.response()
 
 
-def _upload_problem(problem: str | None) -> Response:
+def _upload_problem(problem: str | None, settings: FileSettings) -> Response:
     if problem == "not_found":
         return Response(status_code=404)
     refused = {
         "space_full",
+        "upload_expired",
         "private_conversation",
         "model_cannot_read_images",
         "nothing_can_open_it",
@@ -277,15 +287,26 @@ def _upload_problem(problem: str | None) -> Response:
     status = 413 if problem == "too_large" else 422 if problem in refused else 503
     titles = {
         "too_large": "The file is larger than the server allows.",
-        "space_full": "The space has reached its file storage limit.",
+        "space_full": (
+            f"This space keeps at most {settings.max_space_bytes // (1024 * 1024)} MB of files, "
+            "and this one would take it past that."
+        ),
+        "upload_expired": (
+            "This upload took longer than 15 minutes and expired before it finished."
+        ),
         "private_conversation": "This private conversation cannot share files with the sandbox.",
         "model_cannot_read_images": "This bot cannot read images.",
         "nothing_can_open_it": "This bot has no way to open this file.",
     }
     return JSONResponse(
         {
-            "status": status,
+            **(
+                {"type": "https://tools.ietf.org/html/rfc4918#section-11.2"}
+                if status == 422
+                else {}
+            ),
             "title": titles.get(problem or "", "The file could not be stored."),
+            "status": status,
             "refusal": problem,
         },
         status_code=status,

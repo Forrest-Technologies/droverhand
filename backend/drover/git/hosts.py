@@ -2,13 +2,40 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import StrEnum
 from typing import Literal, Protocol
 
 
+class GitHostFailure(StrEnum):
+    """Why a git host call failed (src/Drover.Domain/Git/GitHostFailure.cs)."""
+
+    NOT_SET_UP = "not_set_up"
+    """The operator has not set this host up on the server."""
+    UNAVAILABLE = "unavailable"
+    """The host is down, busy, slow, or could not be reached. Trying later may work."""
+    REFUSED = "refused"
+    """The host refused: the account is gone, the server's access to it was removed, or a
+    repository is not reachable."""
+    MALFORMED = "malformed"
+    """The answer was not the shape the adapter reads."""
+
+
 class GitHostError(RuntimeError):
-    def __init__(self, message: str, *, unavailable: bool = False) -> None:
+    """A git host call that failed. The message is shown to people: it never repeats a code, a
+    token or the host's answer."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        unavailable: bool = False,
+        failure: GitHostFailure | None = None,
+    ) -> None:
         super().__init__(message)
-        self.unavailable = unavailable
+        self.failure = failure or (
+            GitHostFailure.UNAVAILABLE if unavailable else GitHostFailure.REFUSED
+        )
+        self.unavailable = self.failure is GitHostFailure.UNAVAILABLE
 
 
 @dataclass(frozen=True, slots=True)

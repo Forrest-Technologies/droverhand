@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import unicodedata
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
@@ -15,6 +14,7 @@ from drover.http import Problem
 from drover.models.discovery import provider_config
 from drover.policy import Policy
 from drover.providers import ProviderError
+from drover.providers.transport import address_literal, is_refused_address, outbound_host
 from drover.vault import Vault
 from drover.voice.contracts import LiveSampleRequest, VoiceChoice, VoiceSettingsRequest
 from drover.voice.protocols import LiveCallProvider, SpeechProvider, SpeechRequest
@@ -633,15 +633,17 @@ def _private(address: str | None) -> bool:
     if not address:
         return False
     try:
-        host = urlsplit(address).hostname
-        parsed = ipaddress.ip_address(host or "")
+        host = outbound_host(address, allow_private_network=True)
+        literal = address_literal(host)
     except ValueError:
-        normalized = (host or "").casefold().rstrip(".")
-        return bool(normalized) and (
-            "." not in normalized
-            or normalized.endswith((".local", ".internal", ".lan", ".home.arpa", ".localhost"))
-        )
-    return not parsed.is_global
+        # A host that only reads as an address after normalization is never a public name.
+        return True
+    if literal is not None:
+        return is_refused_address(literal)
+    normalized = host.casefold().rstrip(".")
+    return "." not in normalized or normalized.endswith(
+        (".local", ".internal", ".lan", ".home.arpa", ".localhost")
+    )
 
 
 def _utf16(value: str) -> int:

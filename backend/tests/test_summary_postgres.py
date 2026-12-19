@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from typing import Self, cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -9,8 +11,11 @@ from test_image_tool import _seed
 
 from drover.agents.summary import SummaryAnswer
 from drover.data import DatabasePool
+from drover.limits import Selection
+from drover.providers import ProviderClientFactory, ProviderConfig
 from drover.vault import Vault
-from drover.worker.summaries import ConversationSummarizer
+from drover.worker import summaries
+from drover.worker.summaries import ConversationSummarizer, SummaryPlan
 
 
 @pytest.mark.parametrize("withdraw", [False, True])
@@ -68,3 +73,53 @@ async def test_summary_revalidates_messages_and_bills_even_discarded_answers(
         and usage["output_tokens"] == 15
         and usage["cached_tokens"] == 3
     )
+
+
+@pytest.mark.parametrize("sign_in", [True, False])
+async def test_a_summary_is_asked_and_kept_without_the_connections_key_or_tokens(
+    monkeypatch: pytest.MonkeyPatch, sign_in: bool
+) -> None:
+    # ConversationSummarizer: Request(pass, new Redactor([pending.Key])) and Read redact with
+    # the connection's key; for a sign-in that is its access token, and a renewal joins it.
+    key, renewed = "conn-key-" + "c3" * 12, "renewed-" + "d4" * 12
+    told: list[Callable[[str], None]] = []
+    sent: list[str] = []
+
+    class _Client:
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    async def signed_in(*_: object, revealed: Callable[[str], None] | None = None) -> _Client:
+        if revealed is not None:
+            revealed(key)
+            told.append(revealed)
+        return _Client()
+
+    async def asked(_: object, __: str, prompt: str, ___: int) -> SummaryAnswer:
+        sent.append(prompt)
+        for remember in told:
+            remember(renewed)
+        return SummaryAnswer(f"  It used {key} and {renewed}.  ", 1, 1, 0)
+
+    monkeypatch.setattr(summaries, "load_signed_in_provider", signed_in)
+    monkeypatch.setattr(summaries, "summarize", asked)
+    monkeypatch.setattr(ProviderClientFactory, "create", lambda _: _Client())
+    pending = summaries._Pending(
+        cast("SummaryPlan", None),
+        None if sign_in else ProviderConfig("openai", "m", "https://example.invalid", key),
+        sign_in,
+        uuid4(),
+        "m",
+        cast("Selection", None),
+        None,
+        uuid4(),
+        uuid4(),
+    )
+    summarizer = ConversationSummarizer(cast("DatabasePool", None), Vault([b"x" * 32]))
+    answer = await summarizer._ask(pending, f"<conversation>\nPerson: my key {key}", uuid4())
+    assert sent == ["<conversation>\nPerson: my key [redacted]"]
+    expected = "[redacted]" if sign_in else renewed
+    assert answer.text == f"  It used [redacted] and {expected}.  "

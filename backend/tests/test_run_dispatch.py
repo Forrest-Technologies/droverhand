@@ -1,0 +1,676 @@
+"""The run dispatcher: concurrent slots, wakes, claim fencing, lease watching and stopping.
+
+Ported from the reference run engine's tests. Waits are released by the test or bounded by
+a deadline that only a failure reaches; nothing passes by sleeping.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
+from datetime import datetime
+from uuid import UUID
+
+import asyncpg
+import pytest
+from conftest import connect_test_database
+from stored_replies import stores_replies
+from test_run_stream import Timers, deltas, events, queue_run, seed_runs, until
+
+from drover.agents.events import AgentEvent, RunFinished, TextDelta
+from drover.data import DatabasePool
+from drover.data.pool import API_POOL_SIZE, pool_size, worker_pool_size
+from drover.worker import dispatch
+from drover.worker.dispatch import Dispatcher, RunSignal
+from drover.worker.execute import LeaseWatch, Runner
+from drover.worker.host import periodic, supervised
+from drover.worker.ledger import Claim, Claimed, LeaseState, claim_next, claim_runs
+from drover.worker.options import RunOptions
+
+DEADLINE = 30
+
+
+async def settled(condition: Callable[[], Awaitable[bool]]) -> None:
+    """Wait for real workers under load: bounded by the caller's DEADLINE, not a count of checks.
+
+    ``until`` allows a fixed number of checks, which a slow runner can use up while several
+    runs are still writing well inside the deadline.
+    """
+    for _ in iter(int, 1):  # until the caller's timeout
+        if await condition():
+            return
+        await asyncio.sleep(0.01)
+
+
+async def second_pool(database: asyncpg.Connection) -> asyncpg.Pool:
+    """Another process's pool on the same database."""
+    name = str(await database.fetchval("SELECT current_database()"))
+
+    async def connect(*args: object, **kwargs: object) -> asyncpg.Connection:
+        return await connect_test_database(name)
+
+    async def setup(connection: asyncpg.pool.PoolConnectionProxy) -> None:
+        await connection.execute("SET ROLE drover_app")
+
+    return await asyncpg.create_pool(connect=connect, setup=setup, min_size=1, max_size=8)
+
+
+async def stop(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def statuses(database: asyncpg.Connection) -> list[str]:
+    return [row["status"] for row in await database.fetch("SELECT status FROM runs ORDER BY id")]
+
+
+def test_run_options_mirror_the_reference_defaults_and_settings() -> None:
+    assert RunOptions() == RunOptions(
+        workers=8,
+        poll_interval=5.0,
+        claim_retry_delay=2.0,
+        watch_interval=1.0,
+        lease_renew_interval=15.0,
+        delta_flush_interval=0.1,
+        delta_flush_characters=512,
+    )
+    assert RunOptions.load({}) == RunOptions()
+    loaded = RunOptions.load({"Runs__Workers": "3", "Runs__PollSeconds": "0.5"})
+    assert (loaded.workers, loaded.poll_interval) == (3, 0.5)
+    assert RunOptions.load({"Runs__Workers": "0"}).workers == 0
+    for bad in ({"Runs__Workers": "-1"}, {"Runs__Workers": "many"}, {"Runs__PollSeconds": "0"}):
+        with pytest.raises(ValueError, match="Runs__|run engine"):
+            RunOptions.load(bad)
+
+
+def test_pool_sizes_cover_the_configured_workers() -> None:
+    assert worker_pool_size(8) == 24
+    assert pool_size({}, API_POOL_SIZE) == 10
+    assert pool_size({}, worker_pool_size(RunOptions().workers)) == 24
+    assert pool_size({"Database__MaxPoolSize": "40"}, 10) == 40
+    for bad in ("1", "0", "many", "5000"):
+        with pytest.raises(ValueError, match="Database__MaxPoolSize"):
+            pool_size({"Database__MaxPoolSize": bad}, 10)
+
+
+async def test_run_signal_collapses_wakes_and_times_out() -> None:
+    signal = RunSignal()
+    signal.wake()
+    signal.wake()
+    async with asyncio.timeout(DEADLINE):
+        await signal.wait(3600)
+    waiting = asyncio.create_task(signal.wait(3600))
+    await asyncio.sleep(0)
+    assert not waiting.done(), "one wait consumed both wakes"
+    signal.wake()
+    async with asyncio.timeout(DEADLINE):
+        await waiting
+    await signal.wait(0.001)
+
+
+async def test_the_dispatcher_runs_at_most_its_workers_at_once_and_refills_free_slots(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database, 5)
+    active: set[UUID] = set()
+    peak = 0
+    three_running, release = asyncio.Event(), asyncio.Event()
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        nonlocal peak
+        active.add(claim.run)
+        peak = max(peak, len(active))
+        if len(active) == 3:
+            three_running.set()
+        await release.wait()
+        active.discard(claim.run)
+        yield TextDelta("Done", None)
+        yield RunFinished("completed")
+
+    options = RunOptions(workers=3, poll_interval=3600)
+    dispatcher = Dispatcher(app_pool, Runner(app_pool, stores_replies(execute), options=options))
+    task = asyncio.create_task(dispatcher.run())
+    async with asyncio.timeout(DEADLINE):
+        await three_running.wait()
+        # Free slots are filled without waiting for the poll: the others stay queued until then.
+        assert sorted(await statuses(database)) == ["queued", "queued", *["running"] * 3]
+        assert dispatcher.running == 3
+        assert await database.fetchval("SELECT count(DISTINCT lease_owner) FROM runs") == 1
+        release.set()
+
+        async def all_done() -> bool:
+            return await statuses(database) == ["completed"] * 5
+
+        await until(all_done)
+    await stop(task)
+    assert peak == 3
+    assert dispatcher.running == 0
+
+
+async def test_a_queued_run_wakes_an_idle_dispatcher_through_the_notification(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database, 0)
+    ran = asyncio.Event()
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        ran.set()
+        yield RunFinished("completed")
+
+    # The poll would find it in an hour, so only the notification can.
+    options = RunOptions(poll_interval=3600)
+    dispatcher = Dispatcher(app_pool, Runner(app_pool, stores_replies(execute), options=options))
+    task = asyncio.create_task(dispatcher.run())
+    try:
+
+        async def listening() -> bool:
+            return bool(
+                await database.fetchval(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                    "AND pid<>pg_backend_pid() AND wait_event='ClientRead' AND query LIKE 'LISTEN%'"
+                )
+            )
+
+        async with asyncio.timeout(DEADLINE):
+            await until(listening)
+            await queue_run(database, seed, notify=True)
+            await ran.wait()
+    finally:
+        await stop(task)
+
+
+async def test_the_poll_finds_a_run_whose_notification_was_lost(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database, 0)
+    ran = asyncio.Event()
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        ran.set()
+        yield RunFinished("completed")
+
+    options = RunOptions(poll_interval=0.02)
+    task = asyncio.create_task(
+        Dispatcher(app_pool, Runner(app_pool, stores_replies(execute), options=options)).run()
+    )
+    try:
+        await queue_run(database, seed, notify=False)
+        async with asyncio.timeout(DEADLINE):
+            await ran.wait()
+    finally:
+        await stop(task)
+
+
+async def test_two_workers_on_one_database_never_run_the_same_run(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database, 0)
+    other = DatabasePool(await second_pool(database))
+    executions: list[tuple[UUID, str]] = []
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        executions.append((claim.run, claim.owner))
+        await asyncio.sleep(0)
+        yield TextDelta("Mine", None)
+        yield RunFinished("completed")
+
+    options = RunOptions(workers=3, poll_interval=0.02)
+    first = Dispatcher(app_pool, Runner(app_pool, stores_replies(execute), options=options))
+    second = Dispatcher(other, Runner(other, stores_replies(execute), options=options))
+    assert first.worker_id != second.worker_id
+    tasks = [asyncio.create_task(first.run()), asyncio.create_task(second.run())]
+    try:
+        runs = [await queue_run(database, seed, notify=True) for _ in range(24)]
+
+        async def all_done() -> bool:
+            return await statuses(database) == ["completed"] * 24
+
+        async with asyncio.timeout(DEADLINE):
+            await settled(all_done)
+    finally:
+        for task in tasks:
+            await stop(task)
+        await other.close()
+
+    assert sorted(run for run, _ in executions) == sorted(runs), "each run executed exactly once"
+    assert {owner for _, owner in executions} <= {first.worker_id, second.worker_id}
+    assert await database.fetchval("SELECT max(attempt) FROM runs") == 0
+    for run in runs:
+        found = await events(database, run)
+        assert [kind for kind, _ in found] == [
+            "run.started",
+            "step.started",
+            "message.delta",
+            "message.completed",
+            "run.completed",
+        ]
+    # sys.claim_runs hands a run to one caller: two claims at once never return the same id.
+    more = [await queue_run(database, seed) for _ in range(10)]
+    batches = await asyncio.gather(
+        *(claim_runs(app_pool, f"worker-{index}", 4) for index in range(4))
+    )
+    claimed = [item.run for batch in batches for item in batch]
+    assert len(claimed) == len(set(claimed)) == 10 and set(claimed) == set(more)
+
+
+async def test_events_are_gapless_with_several_runs_writing_at_once(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database, 6)
+    pieces = [f"chunk {index} {'x' * 300} " for index in range(40)]
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        for piece in pieces:
+            await asyncio.sleep(0)
+            yield TextDelta(piece, None)
+        yield RunFinished("completed")
+
+    runner = Runner(
+        app_pool, stores_replies(execute), options=RunOptions(workers=6), sleep=Timers().sleep
+    )
+    task = asyncio.create_task(Dispatcher(app_pool, runner).run())
+    try:
+
+        async def all_done() -> bool:
+            return await statuses(database) == ["completed"] * 6
+
+        async with asyncio.timeout(DEADLINE):
+            await settled(all_done)
+    finally:
+        await stop(task)
+
+    for run in seed.runs:
+        found = await events(database, run)  # asserts the sequence is gapless
+        texts = deltas(found)
+        assert len(texts) > 1, "the output was long enough for several chunks"
+        assert all(len(text) < 512 + 320 for text in texts), "a chunk is flushed at the size limit"
+        assert "".join(texts) == "".join(pieces)
+        times = await database.fetch(
+            "SELECT created_at FROM run_events WHERE root_run_id=$1 ORDER BY seq", run
+        )
+        assert times == sorted(times, key=lambda row: row["created_at"])
+
+
+async def test_a_worker_that_stops_releases_its_run_and_the_next_one_takes_it_over_at_once(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    timers = Timers()
+    paused = asyncio.Event()
+
+    async def first(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        yield TextDelta("Partial ", None)
+        await timers.asked(0.1)
+        timers.fire(0.1)
+
+        async def stored() -> bool:
+            return bool(
+                await database.fetchval(
+                    "SELECT count(*) FROM run_events WHERE type='message.delta'"
+                )
+            )
+
+        await until(stored)
+        yield TextDelta("never stored", None)
+        paused.set()
+        await asyncio.Event().wait()
+        yield RunFinished("completed")
+
+    options = RunOptions(poll_interval=3600)
+    task = asyncio.create_task(
+        Dispatcher(
+            app_pool, Runner(app_pool, stores_replies(first), options=options, sleep=timers.sleep)
+        ).run()
+    )
+    async with asyncio.timeout(DEADLINE):
+        await paused.wait()
+        await stop(task)
+
+    row = await database.fetchrow(
+        "SELECT status,attempt,lease_owner IS NOT NULL AS owned,lease_expires_at<now() AS lapsed FROM runs"
+    )
+    assert row and tuple(row) == ("running", 0, True, True), (
+        "left as it is, with its lease released"
+    )
+    assert deltas(await events(database, seed.runs[0])) == ["Partial "], (
+        "the open chunk is not written"
+    )
+
+    async def second(claim: Claim) -> AsyncIterator[AgentEvent]:
+        assert claim.attempt == 1
+        yield TextDelta("Whole.", None)
+        yield RunFinished("completed")
+
+    task = asyncio.create_task(
+        Dispatcher(
+            app_pool,
+            Runner(app_pool, stores_replies(second), options=options, sleep=Timers().sleep),
+        ).run()
+    )
+    try:
+
+        async def completed() -> bool:
+            return await statuses(database) == ["completed"]
+
+        async with asyncio.timeout(DEADLINE):
+            await until(completed)
+    finally:
+        await stop(task)
+
+    found = await events(database, seed.runs[0])
+    assert [kind for kind, _ in found] == [
+        "run.started",
+        "step.started",
+        "message.delta",
+        "run.started",
+        "step.discarded",
+        "step.started",
+        "message.delta",
+        "message.completed",
+        "run.completed",
+    ]
+    assert (
+        await database.fetchval("SELECT parts->0->>'text' FROM messages WHERE role='assistant'")
+        == "Whole."
+    )
+
+
+async def test_a_failed_claim_is_logged_and_retried_after_the_retry_delay(
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await seed_runs(database)
+    timers = Timers()
+    ran = asyncio.Event()
+    calls = 0
+    real = claim_runs
+
+    async def flaky(pool: DatabasePool, owner: str, limit: int) -> list[Claimed]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise KeyError("password=synthetic-secret")
+        return await real(pool, owner, limit)
+
+    monkeypatch.setattr(dispatch, "claim_runs", flaky)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        del claim
+        ran.set()
+        yield RunFinished("completed")
+
+    runner = Runner(app_pool, stores_replies(execute), options=RunOptions(poll_interval=0.02))
+    with caplog.at_level(logging.DEBUG):
+        task = asyncio.create_task(Dispatcher(app_pool, runner, sleep=timers.sleep).run())
+        try:
+            async with asyncio.timeout(DEADLINE):
+                await timers.asked(2.0)
+                assert not ran.is_set()
+                timers.fire(2.0)
+                await ran.wait()
+        finally:
+            await stop(task)
+    assert "Claiming runs failed (KeyError)" in caplog.text
+    assert "synthetic-secret" not in caplog.text
+
+
+async def test_a_run_that_fails_unexpectedly_does_not_end_the_dispatcher(
+    database: asyncpg.Connection, app_pool: DatabasePool, caplog: pytest.LogCaptureFixture
+) -> None:
+    seed = await seed_runs(database, 2)
+
+    async def execute(claim: Claim) -> AsyncIterator[AgentEvent]:
+        if claim.run == seed.runs[0]:
+            raise KeyError("token=synthetic-secret")
+        yield RunFinished("completed")
+
+    runner = Runner(
+        app_pool, stores_replies(execute), options=RunOptions(workers=1, poll_interval=3600)
+    )
+    with caplog.at_level(logging.DEBUG):
+        task = asyncio.create_task(Dispatcher(app_pool, runner).run())
+        try:
+
+            async def second_completed() -> bool:
+                status = await database.fetchval(
+                    "SELECT status FROM runs WHERE id=$1", seed.runs[1]
+                )
+                # Either run may be claimed first; wait for both to have been executed.
+                return bool(status == "completed") and "did not handle" in caplog.text
+
+            async with asyncio.timeout(DEADLINE):
+                await until(second_completed)
+        finally:
+            await stop(task)
+    # The run keeps its lease until it expires; the next claim takes it over as another attempt.
+    assert await database.fetchval("SELECT status FROM runs WHERE id=$1", seed.runs[0]) == "running"
+    assert "an error the runner did not handle (KeyError)" in caplog.text
+    assert "synthetic-secret" not in caplog.text
+
+
+async def test_the_lease_is_read_every_tick_without_a_row_lock_and_renewed_every_fifteen_seconds(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    await seed_runs(database)
+    claim = await claim_next(app_pool)
+    assert claim
+    clock = [100.0]
+    watch = LeaseWatch(app_pool, claim, RunOptions(), lambda: clock[0])
+
+    async def expiry() -> datetime:
+        found = await database.fetchval("SELECT lease_expires_at FROM runs")
+        assert isinstance(found, datetime)
+        return found
+
+    claimed_until = await expiry()
+    for moment in (101.0, 107.0, 114.9):
+        clock[0] = moment
+        # Another transaction holds the row: a read that took a row lock would wait for it.
+        async with database.transaction(), asyncio.timeout(DEADLINE):
+            await database.execute("SELECT 1 FROM runs FOR UPDATE")
+            assert await watch.read() == LeaseState(True, False)
+    assert await expiry() == claimed_until, "no renewal before the renew interval"
+
+    clock[0] = 115.0
+    assert await watch.read() == LeaseState(True, False)
+    renewed_until = await expiry()
+    assert renewed_until > claimed_until
+    assert await database.fetchval(
+        "SELECT lease_expires_at-now() BETWEEN interval '44 seconds' AND interval '45 seconds' FROM runs"
+    )
+
+    clock[0] = 129.9
+    assert await watch.read() == LeaseState(True, False)
+    assert await expiry() == renewed_until, "the interval is counted from the last renewal"
+
+    await database.execute("UPDATE runs SET cancel_requested_at=now()")
+    assert await watch.read() == LeaseState(True, True)
+
+    clock[0] = 131.0
+    await database.execute("UPDATE runs SET lease_owner='another-worker',attempt=attempt+1")
+    taken_until = await expiry()
+    assert not (await watch.read()).held
+    assert await expiry() == taken_until, "a renewal never touches another worker's lease"
+
+
+async def test_a_child_is_held_while_its_root_is_and_keeps_its_own_expiry_fresh(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    seed = await seed_runs(database)
+    root = await claim_next(app_pool)
+    assert root
+    child_run = await queue_run(database, seed)
+    thread = await database.fetchval("SELECT thread_id FROM runs WHERE id=$1", child_run)
+    await database.execute(
+        """UPDATE runs SET status='running',parent_run_id=$2,root_run_id=$2,depth=1,attempt=$3,
+           lease_owner=$4,lease_expires_at=now()+interval '5 seconds' WHERE id=$1""",
+        child_run,
+        root.run,
+        root.attempt,
+        root.owner,
+    )
+    child = replace(root, run=child_run, thread=thread, root=root.run)
+
+    assert await child.read_lease(app_pool, renew=False) == LeaseState(True, False)
+    assert await child.read_lease(app_pool, renew=True) == LeaseState(True, False)
+    assert await database.fetchval(
+        "SELECT lease_expires_at-now()>interval '40 seconds' FROM runs WHERE id=$1", child_run
+    )
+    await database.execute("UPDATE runs SET cancel_requested_at=now() WHERE id=$1", child_run)
+    assert await child.read_lease(app_pool, renew=False) == LeaseState(True, True)
+    await database.execute("UPDATE runs SET cancel_requested_at=now() WHERE id=$1", root.run)
+    assert not (await child.read_lease(app_pool, renew=False)).held
+    assert not (await child.read_lease(app_pool, renew=True)).held
+
+
+async def test_a_lease_that_cannot_be_read_is_kept_until_it_would_have_lapsed(
+    database: asyncpg.Connection, app_pool: DatabasePool, caplog: pytest.LogCaptureFixture
+) -> None:
+    await seed_runs(database)
+    claim = await claim_next(app_pool)
+    assert claim
+
+    class Unreachable(DatabasePool):
+        @property
+        def raw_pool(self) -> asyncpg.Pool[asyncpg.Record]:
+            raise OSError("postgresql://drover_app:synthetic-secret@db")
+
+    clock = [0.0]
+    watch = LeaseWatch(Unreachable(app_pool.raw_pool), claim, RunOptions(), lambda: clock[0])
+    with caplog.at_level(logging.DEBUG):
+        for moment in (1.0, 20.0, 44.9):
+            clock[0] = moment
+            assert await watch.read() == LeaseState(True, False)
+        clock[0] = 45.0
+        assert await watch.read() == LeaseState(False, False)
+    assert "Could not read the lease" in caplog.text and "OSError" in caplog.text
+    assert "synthetic-secret" not in caplog.text
+
+
+async def test_worker_loops_survive_any_failure_and_stop_when_cancelled(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    timers = Timers()
+    passes = 0
+
+    async def job() -> None:
+        nonlocal passes
+        passes += 1
+        if passes == 1:
+            raise KeyError("api-key=synthetic-secret")
+        if passes == 2:
+            raise asyncpg.PostgresConnectionError("password=synthetic-secret")
+
+    async def third_pass() -> bool:
+        timers.fire(30)
+        return passes == 3
+
+    with caplog.at_level(logging.DEBUG):
+        task = asyncio.create_task(periodic(job, 30, sleep=timers.sleep), name="cleanup")
+        async with asyncio.timeout(DEADLINE):
+            await until(third_pass)
+        await stop(task)
+    assert "Worker loop cleanup failed (KeyError)" in caplog.text
+    assert "Worker loop cleanup failed (PostgresConnectionError)" in caplog.text
+    assert "synthetic-secret" not in caplog.text
+
+    async def cancelled() -> None:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await periodic(cancelled, 30, sleep=timers.sleep)
+
+
+async def test_a_loop_that_ends_is_started_again(caplog: pytest.LogCaptureFixture) -> None:
+    timers = Timers()
+    starts = 0
+    started_again = asyncio.Event()
+
+    async def loop() -> None:
+        nonlocal starts
+        starts += 1
+        if starts == 1:
+            raise KeyError("token=synthetic-secret")
+        started_again.set()
+        await asyncio.Event().wait()
+
+    async def restarted(wait: Callable[[], Awaitable[object]]) -> None:
+        async with asyncio.timeout(DEADLINE):
+            await timers.asked(2.0)
+            timers.fire(2.0)
+            await wait()
+
+    with caplog.at_level(logging.DEBUG):
+        task = asyncio.create_task(supervised(loop, sleep=timers.sleep), name="push")
+        await restarted(started_again.wait)
+        await stop(task)
+    assert "Worker loop push ended (KeyError)" in caplog.text
+    assert "synthetic-secret" not in caplog.text
+
+
+async def test_run_wakes_and_job_wakes_share_one_listening_connection(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    wakes = app_pool.job_wakes
+    pool = app_pool.raw_pool
+    woken = asyncio.Event()
+    job = UUID(int=7)
+
+    def pinned() -> int:
+        return pool.get_size() - pool.get_idle_size()
+
+    listening = asyncio.create_task(wakes.listen_for_runs(woken.set, sleep=Timers().sleep))
+    try:
+        async with asyncio.timeout(DEADLINE):
+            await woken.wait()  # it looks once as soon as it listens
+            woken.clear()
+            assert pinned() == 1
+            async with wakes.listen(job, remote=True) as waiter:
+                assert pinned() == 1, "the job waiter shares the run listener's connection"
+                await database.execute("SELECT pg_notify('drover_connector_jobs',$1)", job.hex)
+                await waiter.wait()
+                assert not woken.is_set()
+                await database.execute("SELECT pg_notify('drover_runs','')")
+                await woken.wait()
+            assert pinned() == 1, "the run listener keeps the connection after the job is done"
+            with pytest.raises(RuntimeError):
+                await wakes.listen_for_runs(woken.set)
+    finally:
+        await stop(listening)
+    assert pinned() == 0
+
+
+async def test_the_run_listener_reconnects_after_its_connection_drops(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    wakes = app_pool.job_wakes
+    timers = Timers()
+    woken = asyncio.Event()
+    listening = asyncio.create_task(wakes.listen_for_runs(woken.set, sleep=timers.sleep))
+    try:
+        async with asyncio.timeout(DEADLINE):
+            await woken.wait()
+            woken.clear()
+            await database.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname=current_database() AND pid<>pg_backend_pid() AND query LIKE 'LISTEN%'"
+            )
+            await timers.asked(5.0)
+            assert not woken.is_set()
+            timers.fire(5.0)
+            await woken.wait()  # it looks again once it listens again
+            woken.clear()
+            await database.execute("SELECT pg_notify('drover_runs','')")
+            await woken.wait()
+    finally:
+        await stop(listening)
+    assert app_pool.raw_pool.get_size() == app_pool.raw_pool.get_idle_size()

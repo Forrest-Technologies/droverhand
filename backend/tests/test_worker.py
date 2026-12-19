@@ -19,6 +19,7 @@ from drover.app import create_app
 from drover.data import DatabasePool
 from drover.policy import Policy
 from drover.vault import Vault
+from drover.voice.call_work import CARD_RUN_GUIDANCE
 from drover.worker.execute import Runner
 from drover.worker.ledger import Claim
 from drover.worker.runtime import Runtime
@@ -167,7 +168,13 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         assert sent.status_code == 202
         assert await Runner(app_pool, Runtime(app_pool, vault).execute).run_one()
         assert len(called) == 1
-        assert [m["content"] for m in called[0]["messages"]] == ["Be clear.", "In scope.", "Hi"]
+        # A new bot may show cards, so its run is told how, after the instructions (RunExecutor).
+        assert [m["content"] for m in called[0]["messages"]] == [
+            "Be clear.",
+            "In scope.",
+            CARD_RUN_GUIDANCE,
+            "Hi",
+        ]
         state = (await client.get(sent.headers["location"])).json()
         assert state["status"] == "completed"
         assert await database.fetchval("SELECT usage->>'model_calls' FROM runs") == "1"
@@ -190,8 +197,8 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
             """INSERT INTO bot_rules(id,space_id,bot_id,name,enabled,position,checkpoint,effect,conditions)
             VALUES ($1,$2,$3,'Mask split reply',true,0,'before_reply','redact',
                 '[{"kind":"text_contains","entries":["Hello world"]}]'),
-                ($4,$2,$3,'Mask prompt',true,1,'message_arrives','redact',
-                '[{"kind":"text_contains","entries":["Priced"]}]')""",
+                ($4,$2,$3,'No launch codes',true,1,'message_arrives','block',
+                '[{"kind":"text_contains","entries":["launch codes"]}]')""",
             uuid4(),
             space,
             UUID(bot),
@@ -207,8 +214,9 @@ async def test_provider_turn(database: asyncpg.Connection, app_pool: DatabasePoo
         )
         assert (await client.get(messages)).json()[-1]["model"] == "spare"
         assert (await client.get(messages)).json()[-1]["parts"][0]["text"] == "[redacted]"
-        assert "Priced" not in json.dumps(called[-1])
-        assert "[redacted]" in json.dumps(called[-1])
+        # An arrival rule never rewrites a person's message: it lets it through or withholds it
+        # (RunRules.CheckArrivals; a redaction there is refused when the rule is saved).
+        assert "Priced" in json.dumps(called[-1])
         # Cancel after the framework has yielded its terminal event but before publication.
         previous = await database.fetchval("SELECT xmin::text FROM agent_sessions")
         assert previous

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import aiohttp
 
-from drover.providers.transport import JsonResponse, SecureTransport, ValidatedResolver
+from drover.providers.transport import JsonResponse, SecureTransport, guarded_connector
 
 _SIMLI_API = "https://api.simli.ai/"
 _SIMLI_SOCKET = "wss://api.simli.ai/compose/webrtc/p2p"
@@ -55,7 +55,7 @@ class AvatarFrame:
 
 
 class Peer(Protocol):
-    """WebRTC boundary pending a separately approved media implementation."""
+    """The WebRTC boundary. `drover.voice.media_peer.MediaPeer` is the real one."""
 
     async def gather_ice(
         self,
@@ -66,15 +66,17 @@ class Peer(Protocol):
         post_success_grace_seconds: float,
     ) -> None: ...
 
-    def create_offer(self) -> str: ...
+    async def create_offer(self) -> str: ...
 
     async def accept_answer(self, sdp: str) -> None: ...
 
-    def create_answer(self, sdp: str) -> str: ...
+    async def create_answer(self, sdp: str) -> str: ...
 
     async def connect(self) -> None: ...
 
-    def video(self) -> AsyncGenerator[AvatarFrame]: ...
+    def video(
+        self, speaking: Callable[[], bool | None] | None = None
+    ) -> AsyncGenerator[AvatarFrame]: ...
 
     async def close(self) -> None: ...
 
@@ -177,7 +179,7 @@ class SimliSignalingProvider:
             socket = await self._socket_factory(
                 f"{_SIMLI_SOCKET}?session_token={quote(token, safe='')}&enableSFU=true"
             )
-            offer = _sdp(peer.create_offer())
+            offer = _sdp(await peer.create_offer())
             await _send_json(socket, {"type": "offer", "sdp": offer})
             speaking = await _simli_handshake(socket, peer, access)
             return AvatarSession(
@@ -243,7 +245,7 @@ class TalkingAvatarSignalingProvider:
             remote_sdp = _text(offer, "sdp")
             if view_id is None or remote_sdp is None:
                 raise AvatarSignalingError("Talking Avatar did not offer a video stream.")
-            answer = _sdp(peer.create_answer(_sdp(remote_sdp)))
+            answer = _sdp(await peer.create_answer(_sdp(remote_sdp)))
             await _send_json(
                 socket,
                 {"type": "view_answer", "id": "answer", "viewId": view_id, "sdp": answer},
@@ -309,7 +311,9 @@ class AvatarSession:
             await self._send_json({"type": "clear"})
 
     async def video(self) -> AsyncGenerator[AvatarFrame]:
-        stream = self._peer.video()
+        # The peer reads this as each packet arrives: encoding takes time, and the face may
+        # have stopped talking by the time a picture is ready.
+        stream = self._peer.video(lambda: self._speaking)
         try:
             async for frame in stream:
                 if self._ended.is_set():
@@ -317,7 +321,11 @@ class AvatarSession:
                 await self._require_open()
                 if not _valid_jpeg(frame.jpeg):
                     raise AvatarSignalingError("The avatar peer returned an invalid video frame.")
-                yield AvatarFrame(frame.jpeg, frame.rtp_timestamp, self._speaking)
+                yield AvatarFrame(
+                    frame.jpeg,
+                    frame.rtp_timestamp,
+                    self._speaking if frame.speaking is None else frame.speaking,
+                )
         finally:
             await stream.aclose()
 
@@ -433,9 +441,7 @@ class _AiohttpSocket:
 
         redirects.on_request_redirect.append(refuse_redirect)
         session = aiohttp.ClientSession(
-            connector=aiohttp.TCPConnector(
-                resolver=ValidatedResolver(False), limit=4, limit_per_host=4
-            ),
+            connector=guarded_connector(False, limit=4, limit_per_host=4),
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=aiohttp.ClientTimeout(total=None, connect=15, sock_connect=15),
             trust_env=False,

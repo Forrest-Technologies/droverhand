@@ -19,7 +19,7 @@ from drover.accounts.credentials import Identity
 from drover.accounts.routes import Authentication
 from drover.data import DatabasePool
 from drover.http import Problem
-from drover.runs import UserSignal, publish_run_changed, publish_user_signal, run_routes
+from drover.runs import UserSignal, feed, publish_run_changed, publish_user_signal, run_routes
 from drover.runs.repository import Runs
 from drover.runs.signals import RUN_CHANNEL, USER_CHANNEL, Notifications
 
@@ -403,6 +403,8 @@ async def test_unknown_user_signal_is_never_published(app_pool: DatabasePool) ->
 async def test_signal_stream_checks_access_after_waiting(
     database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Checked before every write, which is what a stream does once its interval has passed.
+    monkeypatch.setattr(feed, "CHECK_SECONDS", 0.0)
     seed = await _seed(database)
     identity = Identity(seed.user_id, uuid4(), "stamp")
 

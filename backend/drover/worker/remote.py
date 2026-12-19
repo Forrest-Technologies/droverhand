@@ -2,7 +2,7 @@
 
 import json
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import cast
 from uuid import UUID
@@ -33,9 +33,11 @@ from drover.vault import Vault
 from drover.voice.providers import BlandPhoneProvider
 from drover.voice.relay import CellularRelayClient
 from drover.voice.tools import PHONE_TOOL_NAMES, PhoneToolContext, PhoneToolError, PhoneToolHandlers
+from drover.websearch import tool as web_search
 from drover.worker.image import ImageTool
 from drover.worker.ledger import Claim
 from drover.worker.publication import PendingFile
+from drover.worker.tool_output import LiveToolOutput
 from drover.worker.web import fetch
 
 LOCAL = {t.name for t in builtins() if t.name.startswith("local.")}
@@ -46,13 +48,19 @@ SCREEN = LOCAL - {
     "local.write_file",
     "local.list_files",
 }
-EXTERNAL = set(ALL_SANDBOX_NAMES) | LOCAL | {"web.fetch", "image.create"} | set(PHONE_TOOL_NAMES)
+EXTERNAL = (
+    set(ALL_SANDBOX_NAMES)
+    | LOCAL
+    | {"web.fetch", web_search.NAME, "image.create"}
+    | set(PHONE_TOOL_NAMES)
+)
 type Operation = Callable[[], Awaitable[ToolOutcome | PendingFile]]
 
 
-async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin, str]]:
+async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin, str, str]]:
+    """Each ready connection tool the bot may call: id, model name, tool, effect, connection name."""
     rows = await work.connection.fetch(
-        """SELECT t.*,conn.slug,g.effect,
+        """SELECT t.*,conn.slug,conn.name AS connection_name,g.effect,
             NOT EXISTS (SELECT FROM tool_grants x JOIN bot_ancestors a ON a.ancestor_bot_id=x.bot_id
               WHERE a.descendant_bot_id=$1 AND x.tool_id=t.id AND x.review_state<>'current') AS reviewed
             FROM tools t JOIN tool_connections conn ON conn.id=t.tool_connection_id
@@ -90,7 +98,7 @@ async def connected(work: TenantWork, c: Claim) -> list[tuple[UUID, str, Builtin
             defaultAllow=False,
             topAsk=False,
         )
-        found.append((r["id"], labels[r["id"]], tool, r["effect"]))
+        found.append((r["id"], labels[r["id"]], tool, r["effect"], r["connection_name"]))
     return found
 
 
@@ -103,7 +111,15 @@ class Remote:
         sandbox: SandboxBroker | None = None,
     ) -> None:
         self.sandbox = sandbox
+        # Whether the result of the prepared call holds content an untrusted party wrote. Each
+        # operation settles it when it returns. It never depends on the result's error flag,
+        # and it is cleared only when the result is a sentence this server wrote itself.
         self.taints = True
+        # Whether a command's output may go to the log as it comes, and whether it did.
+        self.live = False
+        self.streamed = False
+        # The run's own model key, held back and removed from the live output like the command's.
+        self.secrets: Sequence[str] = ()
         self.pool = pool
         self.policy = policy
         self.vault = vault
@@ -122,7 +138,7 @@ class Remote:
         if mcp:
             if self.vault is None:
                 raise ValueError("Tool credentials unavailable")
-            bridge = GovernedMcp(self.vault, self.policy)
+            bridge = GovernedMcp(self.vault, self.policy, self.pool)
             prepared = await bridge.prepare(
                 work,
                 McpRunContext(c.run, c.bot, c.thread, c.space, c.user, c.owner, c.attempt),
@@ -142,6 +158,7 @@ class Remote:
                     self.taints = answer.taints_run
                     return ToolOutcome(cast("JsonValue", answer.result), answer.is_error)
                 except (McpError, ValueError, OSError):
+                    self.taints = False
                     return ToolOutcome(
                         {"error": "The tool server could not complete this call."}, True
                     )
@@ -165,7 +182,18 @@ class Remote:
             )
 
             async def execute_sandbox() -> ToolOutcome | PendingFile:
-                answer = await executor.invoke(job)
+                if self.live and tool.name == "sandbox.run":
+                    output = LiveToolOutput(self.pool, c, call)
+                    try:
+                        answer = await executor.invoke(job, output.take, self.secrets)
+                    except BaseException:
+                        output.cancel()
+                        raise
+                    await output.close()
+                    self.streamed = True
+                else:
+                    answer = await executor.invoke(job)
+                # The sandbox layer marks a failure that carries what the sandbox printed.
                 self.taints = answer.taints_run
                 if answer.file or answer.picture:
                     from drover.sandboxes.publication import stage
@@ -202,6 +230,7 @@ class Remote:
                     self.taints = reply.taints_run
                     return ToolOutcome(cast("JsonValue", reply.value))
                 except (PhoneToolError, ValueError, OSError):
+                    self.taints = False
                     return ToolOutcome({"error": "The phone request could not be completed."}, True)
                 finally:
                     await provider.close()
@@ -257,9 +286,14 @@ class Remote:
             )
 
             async def dispatch() -> ToolOutcome:
+                self.taints = False
                 try:
                     broker = ConnectorBroker(self.pool, ScreenPreviews(), self.policy)
-                    return await ConnectorExecution(self.pool, broker).execute(local)
+                    execution = ConnectorExecution(self.pool, broker)
+                    outcome = await execution.execute(local)
+                    # What the computer answered is its own text, an error it reports included.
+                    self.taints = execution.answered
+                    return outcome
                 except (Problem, ValueError, OSError):
                     return ToolOutcome(
                         {"error": "The computer could not complete this call."}, True
@@ -267,5 +301,21 @@ class Remote:
 
             return dispatch
         if tool.name == "web.fetch":
-            return lambda: fetch(request.arguments.get("url"), self.policy)
+
+            async def read_page() -> ToolOutcome:
+                outcome = await fetch(request.arguments.get("url"), self.policy)
+                # Every failure of a page read is one fixed sentence; only a read page is web text.
+                self.taints = not outcome.is_error
+                return outcome
+
+            return read_page
+        if tool.name == web_search.NAME:
+
+            async def search_web() -> ToolOutcome:
+                outcome, self.taints = await web_search.run(
+                    web_search.configured(), request.arguments, self.policy
+                )
+                return outcome
+
+            return search_web
         raise ValueError("Unknown external tool")

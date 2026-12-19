@@ -20,6 +20,8 @@ class OAuthMetadata:
     authorization_endpoint: str
     token_endpoint: str
     registration_endpoint: str | None = None
+    client_documents: bool = False
+    """Whether the service reads client id metadata documents (a client id that is a URL)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +73,7 @@ async def discover_oauth(issuer: str, *, allow_private_network: bool) -> OAuthMe
         cast_str(authorization),
         cast_str(token),
         cast_str(registration) if isinstance(registration, str) else None,
+        published.get("client_id_metadata_document_supported") is True,
     )
 
 
@@ -201,7 +204,11 @@ async def refresh_tokens(
 
 
 async def register_client(
-    metadata: OAuthMetadata, *, redirect_uri: str, allow_private_network: bool
+    metadata: OAuthMetadata,
+    *,
+    redirect_uri: str,
+    allow_private_network: bool,
+    client_name: str = "DroverHand",
 ) -> RegisteredClient:
     if metadata.registration_endpoint is None:
         raise ValueError("The sign-in service does not register clients automatically.")
@@ -218,7 +225,7 @@ async def register_client(
             "POST",
             _path(endpoint),
             body={
-                "client_name": "DroverHand",
+                "client_name": client_name[:200],
                 "redirect_uris": [redirect_uri],
                 "grant_types": ["authorization_code", "refresh_token"],
                 "response_types": ["code"],

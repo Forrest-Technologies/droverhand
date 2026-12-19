@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from uuid import UUID
 
 import asyncpg
 from anyio import CancelScope
 
+from drover.accounts.service import SESSIONS_ENDED_CHANNEL
 from drover.data import DatabasePool, TenantWork
 from drover.runs.contracts import UserSignal
 
@@ -34,6 +35,7 @@ class Notifications:
         self._readers = 0
         self._runs: dict[UUID, set[asyncio.Event]] = {}
         self._users: dict[tuple[UUID, UUID], set[asyncio.Queue[UserSignal]]] = {}
+        self._sessions: dict[UUID, set[Callable[[], None]]] = {}
 
     @asynccontextmanager
     async def run(self, root_run_id: UUID) -> AsyncIterator[asyncio.Event]:
@@ -74,6 +76,28 @@ class Notifications:
                             self._users.pop(key)
                     await self._remove_reader()
 
+    @asynccontextmanager
+    async def sessions_ended(self, user_id: UUID, heard: Callable[[], None]) -> AsyncIterator[None]:
+        """Call ``heard`` each time sessions of the person end, on any server, until exited.
+
+        It carries no decision: whoever hears it still asks the database about its session.
+        """
+        async with self._lock:
+            await self._add_reader()
+            self._sessions.setdefault(user_id, set()).add(heard)
+        try:
+            yield
+        finally:
+            # A disconnected ASGI request remains cancelled at every await.
+            with CancelScope(shield=True):
+                async with self._lock:
+                    listeners = self._sessions.get(user_id)
+                    if listeners is not None:
+                        listeners.discard(heard)
+                        if not listeners:
+                            self._sessions.pop(user_id)
+                    await self._remove_reader()
+
     async def _add_reader(self) -> None:
         if self._readers == 0:
             await self._start()
@@ -91,6 +115,7 @@ class Notifications:
             with CancelScope(shield=True):
                 await connection.add_listener(RUN_CHANNEL, self._on_run)
                 await connection.add_listener(USER_CHANNEL, self._on_user)
+                await connection.add_listener(SESSIONS_ENDED_CHANNEL, self._on_sessions_ended)
         except BaseException:
             # A partially registered listener must never return to the pool.
             connection.terminate()
@@ -109,6 +134,7 @@ class Notifications:
         try:
             await connection.remove_listener(RUN_CHANNEL, self._on_run)
             await connection.remove_listener(USER_CHANNEL, self._on_user)
+            await connection.remove_listener(SESSIONS_ENDED_CHANNEL, self._on_sessions_ended)
         except BaseException:
             connection.terminate()
             raise
@@ -132,6 +158,24 @@ class Notifications:
             return
         for wake in tuple(self._runs.get(root_run_id, ())):
             wake.set()
+
+    def _on_sessions_ended(
+        self,
+        connection: asyncpg.Connection[asyncpg.Record]
+        | asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
+        process_id: int,
+        channel: str,
+        payload: object,
+    ) -> None:
+        del connection, process_id, channel
+        if not isinstance(payload, str):
+            return
+        try:
+            user_id = UUID(hex=payload)
+        except ValueError:
+            return
+        for heard in tuple(self._sessions.get(user_id, ())):
+            heard()
 
     def _on_user(
         self,

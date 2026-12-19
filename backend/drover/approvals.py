@@ -98,7 +98,7 @@ def approval_routes(auth: Authentication, pool: DatabasePool, policy: Policy) ->
     async def read(request: Request, space: UUID, body: Approvals | None) -> dict[str, object]:
         identity = await auth.require(request)
         role = await require_space(pool, identity, space)
-        if body and role not in {"admin", "owner"}:
+        if body is not None and role not in {"admin", "owner"}:
             raise Problem(403)
         async with TenantScope(
             pool.raw_pool, TenantContext(space, identity.user_id)

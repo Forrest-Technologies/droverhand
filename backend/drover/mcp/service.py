@@ -15,16 +15,30 @@ from uuid import UUID, uuid4
 import asyncpg
 from pydantic import BaseModel, ConfigDict, Field
 
+from drover import audit
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
-from drover.mcp.client import ListedTool, McpClient, McpEndpoint, McpError
+from drover.mcp.client import (
+    ListedTool,
+    McpClient,
+    McpEndpoint,
+    McpError,
+    McpFailure,
+    ProtocolMode,
+    ToolSignIn,
+    ToolTransport,
+)
 from drover.mcp.names import names as model_names
+from drover.mcp.source import announce_change, forget_connection, tool_sessions
 from drover.policy import Policy
+from drover.providers.transport import outbound_host
 from drover.vault import Vault
 
 _SHARED = UUID(int=0)
 AuthKind = Literal["none", "header", "oauth"]
 Trust = Literal["trusted", "untrusted"]
-ProtocolMode = Literal["automatic", "stateless_only", "session_only"]
+
+
+_NEEDS_CREDENTIAL = "This connection needs a working credential."
 
 
 class McpCredentialError(McpError):
@@ -143,6 +157,16 @@ class McpConnections:
                 )
                 if linked is None:
                     raise ValueError("The extension is missing or already connected.")
+                await audit.record(
+                    work.connection,
+                    space,
+                    user,
+                    "extension.connected",
+                    "extension",
+                    install_id,
+                    {"tool_connection_id": None},
+                    {"tool_connection_id": str(identifier)},
+                )
             await work.commit()
         if auth_kind == "oauth":
             return McpRefresh(
@@ -188,11 +212,13 @@ class McpConnections:
             ]
 
     async def refresh(self, space: UUID, user: UUID, connection_id: UUID) -> McpRefresh:
+        endpoint: McpEndpoint | None = None
         try:
             endpoint = await self.resolve(space, user, connection_id)
-            async with McpClient(endpoint) as client:
-                listed = await client.list_tools()
-                protocol = client.protocol
+            tool_sessions().follow(self._pool.raw_pool)
+            client = McpClient(endpoint)
+            listed = await client.list_tools()
+            protocol = f"{'stateless' if client.stateless else 'session-based'} {client.protocol}"
         except LookupError:
             raise
         except McpCredentialError as failure:
@@ -201,7 +227,18 @@ class McpConnections:
                 tuple(await self.list_tools(space, user, connection_id)),
                 str(failure),
             )
-        except (McpError, ValueError):
+        except McpError as failure:
+            ended = failure.failure is McpFailure.SIGN_IN_REQUIRED
+            if ended:
+                await self._needs_reconnect(endpoint)
+            else:
+                await self._record_failure(space, user, connection_id)
+            return McpRefresh(
+                await self.get(space, user, connection_id),
+                tuple(await self.list_tools(space, user, connection_id)),
+                _NEEDS_CREDENTIAL if ended else "The tool server could not list its tools safely.",
+            )
+        except ValueError:
             await self._record_failure(space, user, connection_id)
             connection = await self.get(space, user, connection_id)
             return McpRefresh(
@@ -232,6 +269,8 @@ class McpConnections:
             if row is None:
                 raise LookupError("Tool connection not found.")
             headers: dict[str, str] = {}
+            sign_in: ToolSignIn | None = None
+            credential_key: UUID | None = None
             auth_kind = cast(str, row["auth_kind"])
             if auth_kind != "none":
                 audience = _SHARED if row["credential_scope"] == "space" else user
@@ -242,7 +281,8 @@ class McpConnections:
                     audience,
                 )
                 if credential is None:
-                    raise McpCredentialError("This connection needs a working credential.")
+                    raise McpCredentialError(_NEEDS_CREDENTIAL)
+                credential_key = cast(UUID, credential["id"])
                 kind = "tool_header" if auth_kind == "header" else "oauth_tokens"
                 secret = await self._vault.reveal(
                     work, space, credential["secret_id"], kind, audience=audience
@@ -251,7 +291,13 @@ class McpConnections:
                 if auth_kind == "header":
                     headers[cast(str, value["name"])] = cast(str, value["value"])
                 else:
-                    headers["authorization"] = f"Bearer {value['access_token']}"
+                    kept = await self.kept_tokens(
+                        work, space, user, connection_id, row["oauth"], credential, audience, secret
+                    )
+                    if kept is None:
+                        headers["authorization"] = f"Bearer {value['access_token']}"
+                    else:
+                        sign_in = kept.sign_in
             return McpEndpoint(
                 connection_id,
                 cast(str, row["url"]),
@@ -259,7 +305,62 @@ class McpConnections:
                 await self._private(work, space, user),
                 _policy_int(self._policy, "MaxToolResponseBytes"),
                 _policy_int(self._policy, "MaxToolsPerConnection"),
+                credential_key=credential_key,
+                protocol_mode=protocol_mode_of(row),
+                transport=transport_of(row),
+                sign_in=sign_in,
             )
+
+    async def kept_tokens(
+        self,
+        work: TenantWork,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        oauth: object,
+        credential: asyncpg.Record,
+        audience: UUID,
+        text: str,
+    ) -> KeptToolTokens | None:
+        """The sign-in a use of an OAuth connection carries (ToolConnectionService.SignInFor), so
+        an access token that ran out is renewed inside the use. None when the connection names no
+        sign-in service or client id: the renewal worker keeps such tokens working instead."""
+        if isinstance(oauth, str):
+            oauth = json.loads(oauth)
+        if not isinstance(oauth, dict):
+            return None
+        issuer, client_id = oauth.get("issuer"), oauth.get("clientId")
+        if not (isinstance(issuer, str) and issuer and isinstance(client_id, str) and client_id):
+            return None
+        secret_id = oauth.get("clientSecretId")
+        client_secret = (
+            await self._vault.reveal(
+                work, space, UUID(secret_id), "oauth_client_secret", audience=_SHARED
+            )
+            if isinstance(secret_id, str)
+            else None
+        )
+        return KeptToolTokens(
+            self,
+            space,
+            user,
+            connection_id,
+            cast(UUID, credential["id"]),
+            cast(UUID, credential["secret_id"]),
+            audience,
+            text,
+            issuer=issuer,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+
+    async def _needs_reconnect(self, endpoint: McpEndpoint | None) -> None:
+        """A refresh token the sign-in service refused: the person must sign in again
+        (RunGovernor marks the credential needs_reconnect)."""
+        sign_in = endpoint.sign_in if endpoint is not None else None
+        kept = getattr(sign_in.read_tokens, "__self__", None) if sign_in is not None else None
+        if isinstance(kept, KeptToolTokens):
+            await kept.needs_reconnect()
 
     async def private_allowed(self, space: UUID, user: UUID) -> bool:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
@@ -299,7 +400,11 @@ class McpConnections:
             )
             if row is None:
                 raise LookupError("Tool connection not found.")
+            if protocol_mode is not None:
+                await announce_change(work, connection_id)
             await work.commit()
+        if protocol_mode is not None:
+            await forget_connection(connection_id)
         return await self.get(space, user, connection_id)
 
     async def replace_header(
@@ -356,8 +461,10 @@ class McpConnections:
                     secret,
                 )
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", old["secret_id"])
+            await announce_change(work, connection_id)
             await work.commit()
-            return _connection_view(row)
+        await forget_connection(connection_id)
+        return _connection_view(row)
 
     async def confirm_review(
         self,
@@ -412,14 +519,25 @@ class McpConnections:
             ):
                 raise ValueError("Remove the extension that owns this tool connection.")
             if install_id is not None:
-                removed_install = await work.connection.fetchval(
+                removed_install = await work.connection.fetchrow(
                     """DELETE FROM extension_installs
-                        WHERE id=$1 AND tool_connection_id=$2 RETURNING id""",
+                        WHERE id=$1 AND tool_connection_id=$2
+                        RETURNING package_id,name,content_hash""",
                     install_id,
                     connection_id,
                 )
                 if removed_install is None:
                     raise ValueError("The extension does not own this tool connection.")
+                await audit.record(
+                    work.connection,
+                    space,
+                    user,
+                    "extension.removed",
+                    "extension",
+                    install_id,
+                    dict(removed_install),
+                    None,
+                )
             oauth = connection["oauth"]
             if isinstance(oauth, str):
                 oauth = json.loads(oauth)
@@ -445,8 +563,10 @@ class McpConnections:
             await work.connection.execute("DELETE FROM tool_connections WHERE id=$1", connection_id)
             if client_secret_id is not None:
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", client_secret_id)
+            await announce_change(work, connection_id)
             await work.commit()
-            return True
+        await forget_connection(connection_id)
+        return True
 
     async def sign_out(self, space: UUID, user: UUID, connection_id: UUID) -> bool:
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
@@ -474,8 +594,10 @@ class McpConnections:
                 await work.connection.execute(
                     "DELETE FROM secrets WHERE id=$1", credential["secret_id"]
                 )
+            await announce_change(work, connection_id)
             await work.commit()
-            return True
+        await forget_connection(connection_id)
+        return True
 
     async def sign_in_status(
         self, space: UUID, user: UUID, connection_id: UUID
@@ -589,6 +711,10 @@ class McpConnections:
         attempt: OAuthAttempt | None = None,
     ) -> bool:
         expires_at = _token_expiry(tokens)
+        if expires_at is not None and "expires_at" not in tokens:
+            # The tool source renews by when tokens run out (SignIn.RunsOutAt), so the first tokens
+            # say it as renewed ones do; a lifetime alone would never be renewed ahead of time.
+            tokens = {**tokens, "expires_at": expires_at.isoformat()}
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             if attempt is not None:
                 try:
@@ -660,6 +786,25 @@ class McpConnections:
         tokens: dict[str, object],
     ) -> bool:
         """Store rotated tokens only while the exact credential still names the old secret."""
+        return (
+            await self._rotate(
+                space, user, connection_id, credential_id, old_secret_id, audience, tokens
+            )
+            is not None
+        )
+
+    async def _rotate(
+        self,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        credential_id: UUID,
+        old_secret_id: UUID,
+        audience: UUID,
+        tokens: dict[str, object],
+    ) -> UUID | None:
+        """Rotates the tokens and returns the new secret's id, or None when the credential no
+        longer names the old secret."""
         expires_at = _token_expiry(tokens)
         async with TenantScope(self._pool.raw_pool, TenantContext(space, user)).begin() as work:
             secret = await self._vault.store(
@@ -689,12 +834,12 @@ class McpConnections:
             if changed != "UPDATE 1":
                 await work.connection.execute("DELETE FROM secrets WHERE id=$1", secret)
                 await work.commit()
-                return False
+                return None
             await work.connection.execute(
                 "DELETE FROM secrets WHERE id=$1 AND kind='oauth_tokens'", old_secret_id
             )
             await work.commit()
-            return True
+            return secret
 
     async def mark_oauth_needs_reconnect(
         self,
@@ -943,7 +1088,7 @@ class McpConnections:
                 """UPDATE tool_connections SET status='ready',negotiated_protocol=$2,
                        last_listed_at=now(),last_error=NULL WHERE id=$1""",
                 connection_id,
-                f"session-based {protocol}"[:64],
+                protocol[:64],
             )
             await work.commit()
             return added, changed, missing, reviews
@@ -1057,6 +1202,10 @@ def _validate(
         raise ValueError("Give the tool connection a name of up to 200 characters.")
     if len(url) > 2048 or parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Give the tool connection an http or https address.")
+    try:
+        outbound_host(url, allow_private_network=True)
+    except ValueError:
+        raise ValueError("Give the tool connection an http or https address.") from None
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError(
             "The tool connection address cannot contain credentials, query, or fragment."
@@ -1301,3 +1450,129 @@ def _token_expiry(tokens: dict[str, object]) -> datetime | None:
     if expires_at.tzinfo is None:
         raise ValueError("The sign-in tokens have an invalid expiration.")
     return expires_at
+
+
+_PROTOCOL_MODES = frozenset({"automatic", "stateless_only", "session_only"})
+
+
+def protocol_mode_of(row: asyncpg.Record) -> ProtocolMode:
+    """The connection's protocol setting; a row that does not carry it is automatic."""
+    value = row.get("protocol_mode")
+    return cast(ProtocolMode, value) if value in _PROTOCOL_MODES else "automatic"
+
+
+def transport_of(row: asyncpg.Record) -> ToolTransport:
+    return "sse" if row.get("transport") == "sse" else "streamable_http"
+
+
+class KeptToolTokens:
+    """One OAuth credential's tokens as a use of a tool connection keeps them.
+
+    The first read is the copy revealed when the use was authorized, so a use whose tokens work
+    costs nothing more. A later read (another use may have renewed them while this one waited) and
+    a write each run in a tenant scope of their own and hold none across the network. A write
+    stores only while the credential still names the secret this use read, as the renewal worker
+    does, so a sign-out or a newer sign-in is never overwritten. Every token handed out is
+    remembered, so the caller can scrub it from what the tool server answered."""
+
+    def __init__(
+        self,
+        connections: McpConnections,
+        space: UUID,
+        user: UUID,
+        connection_id: UUID,
+        credential_id: UUID,
+        secret_id: UUID,
+        audience: UUID,
+        text: str,
+        *,
+        issuer: str,
+        client_id: str,
+        client_secret: str | None,
+    ) -> None:
+        self._connections = connections
+        self._space = space
+        self._user = user
+        self._connection_id = connection_id
+        self._credential_id = credential_id
+        self._secret_id: UUID | None = secret_id
+        self._audience = audience
+        self._first: str | None = text
+        self.seen: list[str] = []
+        self._remember(text)
+        if client_secret:
+            self.seen.append(client_secret)
+        self.sign_in = ToolSignIn(
+            self.read,
+            self.write,
+            issuer=issuer,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+
+    def __repr__(self) -> str:
+        return "KeptToolTokens"
+
+    async def read(self) -> str | None:
+        if self._first is not None:
+            text, self._first = self._first, None
+            return text
+        connections = self._connections
+        context = TenantContext(self._space, self._user)
+        async with TenantScope(connections._pool.raw_pool, context).begin() as work:
+            row = await work.connection.fetchrow(
+                """SELECT secret_id FROM tool_connection_credentials
+                    WHERE id=$1 AND tool_connection_id=$2 AND audience_user_id=$3
+                      AND status='active'""",
+                self._credential_id,
+                self._connection_id,
+                self._audience,
+            )
+            if row is None:
+                self._secret_id = None
+                return None
+            text = await connections._vault.reveal(
+                work, self._space, row["secret_id"], "oauth_tokens", audience=self._audience
+            )
+        self._secret_id = cast(UUID, row["secret_id"])
+        self._remember(text)
+        return text
+
+    async def write(self, text: str, runs_out_at: datetime | None) -> None:
+        self._remember(text)
+        tokens = json.loads(text)
+        if self._secret_id is None or not isinstance(tokens, dict):
+            return
+        self._secret_id = await self._connections._rotate(
+            self._space,
+            self._user,
+            self._connection_id,
+            self._credential_id,
+            self._secret_id,
+            self._audience,
+            tokens,
+        )
+
+    async def needs_reconnect(self) -> None:
+        """The sign-in service refused the refresh token: the person must sign in again."""
+        if self._secret_id is not None:
+            await self._connections.mark_oauth_needs_reconnect(
+                self._space,
+                self._user,
+                self._connection_id,
+                self._credential_id,
+                self._secret_id,
+                self._audience,
+            )
+
+    def _remember(self, text: str) -> None:
+        try:
+            tokens = json.loads(text)
+        except json.JSONDecodeError:
+            return
+        if isinstance(tokens, dict):
+            self.seen.extend(
+                value
+                for name, value in tokens.items()
+                if "token" in name and isinstance(value, str) and value
+            )

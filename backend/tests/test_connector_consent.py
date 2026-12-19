@@ -102,7 +102,7 @@ async def test_consent_binds_one_computer_and_scope(
         == 1
     )
     async with claim.begin(app_pool) as work:
-        assert await store.remove(work, bot_id=seed.bot, rule_id=rule_id)
+        assert await store.remove(work, bot_id=seed.bot, rule_id=rule_id, actor_user_id=seed.owner)
         await work.commit()
     await database.execute("UPDATE runs SET status='waiting' WHERE id=$1", seed.run)
     app = FastAPI()

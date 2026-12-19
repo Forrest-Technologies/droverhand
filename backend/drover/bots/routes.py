@@ -232,14 +232,14 @@ def bot_routes(
     async def set_grants(
         request: Request, space_id: UUID, bot_id: UUID, body: SetToolGrantsRequest
     ) -> list[BotToolEntry]:
+        # The role is settled before the body is judged: a member learns nothing from it.
+        current = await access(request, space_id, admin=True)
         if not body.grants or len({item.toolId for item in body.grants}) != len(body.grants):
             raise Problem(400, "Name each tool once, and at least one.")
         if any(item.grant is None for item in body.grants):
             raise Problem(400, "Set a tool to off, ask, or allow.")
         try:
-            found = await bots.set_grants(
-                await access(request, space_id, admin=True), bot_id, body.grants
-            )
+            found = await bots.set_grants(current, bot_id, body.grants)
         except BotProblem as problem:
             raise Problem(problem.status, problem.title) from problem
         if found is None:
@@ -254,13 +254,12 @@ def bot_routes(
         tool_id: UUID,
         body: SetToolGrantRequest,
     ) -> BotToolEntry:
+        current = await access(request, space_id, admin=True)
         if body.grant is None:
             raise Problem(400, "Set a tool to off, ask, or allow.")
         try:
             found = await bots.set_grants(
-                await access(request, space_id, admin=True),
-                bot_id,
-                [ToolGrantChange(toolId=tool_id, grant=body.grant)],
+                current, bot_id, [ToolGrantChange(toolId=tool_id, grant=body.grant)]
             )
         except BotProblem as problem:
             raise Problem(problem.status, problem.title) from problem

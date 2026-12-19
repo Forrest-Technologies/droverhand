@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from uuid import uuid4
 
 import asyncpg
@@ -8,11 +9,13 @@ import pytest
 from test_mcp_postgres import _seed_execution
 
 from drover.agents import ToolCallRequest, ToolOutcome
+from drover.agents.governance import JsonValue
 from drover.catalog import seed_tools
 from drover.data import DatabasePool
 from drover.http import Problem
 from drover.policy import DEFAULT, Policy
 from drover.threads.cards import Answer, card, words
+from drover.threads.handoff import dotnet_json
 from drover.threads.service import Threads
 from drover.vault import Vault
 from drover.worker.ledger import Claim
@@ -260,7 +263,8 @@ async def test_cards_per_reply_limit_and_no_limit(
     )
 
     assert not first.is_error
-    assert refused.is_error
+    # ConversationCards.Write: the reference's sentence, with the limit in force.
+    assert refused == ToolOutcome({"error": "A reply can show at most 1 cards."}, True)
     assert not unbounded.is_error
 
 
@@ -318,3 +322,41 @@ async def test_duplicate_card_answers_serialize(
         )
     )
     assert not page.is_error
+
+
+async def test_a_card_is_shown_whole_in_its_tool_completed_preview(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunSession.Preview: a card is sent whole (it is already bounded, and a client cannot draw
+    a card from half of its JSON), written as System.Text.Json writes it."""
+    seed = await _seed_execution(database, Vault([b"x" * 32]))
+    c = Claim(seed.run, seed.space, seed.user, "worker-one", 1, seed.thread, seed.bot, seed.user)
+    async with c.begin(app_pool) as work:
+        await seed_tools(work, seed.space)
+        await work.connection.execute(
+            """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state)
+            SELECT space_id,$1,id,'allow','current' FROM tools WHERE name='conversation.show'""",
+            seed.bot,
+        )
+        await work.commit()
+    guard = Governor(app_pool, c)
+    tool = (await guard.prepare())[0][0]
+    choices: list[JsonValue] = [f"Choice {n} <{'é' * 40}>" for n in range(6)]
+    result = await guard.invoke(
+        ToolCallRequest(
+            str(seed.run),
+            "card",
+            tool.tool_id,
+            "conversation_show",
+            {"kind": "choices", "title": "When?", "choices": choices},
+            False,
+        )
+    )
+    assert not result.is_error
+    preview = json.loads(
+        await database.fetchval(
+            "SELECT data FROM run_events WHERE run_id=$1 AND type='tool.completed'", seed.run
+        )
+    )["preview"]
+    assert len(preview) > 500
+    assert preview == dotnet_json(result.result)

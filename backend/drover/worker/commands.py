@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
 
 from drover.accounts.routes import Authentication
+from drover.catalog import catalog_name
 from drover.connectors import consent
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.http import Problem
@@ -29,8 +30,8 @@ class Decision(BaseModel):
 def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
     router = APIRouter(prefix="/api/spaces/{space_id:uuid}")
 
-    async def summary(space: UUID, user: UUID, run: UUID) -> RunSummary:
-        found = await Runs(pool).get(space, user, run)
+    async def summary(space: UUID, user: UUID, run: UUID, *, admin: bool = False) -> RunSummary:
+        found = await Runs(pool).get(space, user, run, admin=admin)
         if not found:
             raise Problem(404)
         return found
@@ -72,7 +73,8 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             ):
                 raise Problem(409, "This call is no longer waiting for an answer.")
             source = await db.fetchval("SELECT source_kind FROM tools WHERE id=$1", call["tool_id"])
-            name = call["tool_name"]
+            # Either name a row may hold for a built-in (.NET writes the model's).
+            name = catalog_name(call["tool_name"])
             secret = name in SECRET_REQUESTS
             if (name in PERSONAL_TOOLS or source == "mcp" or name.startswith("local.")) and run[
                 "acting_user"
@@ -156,23 +158,33 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
         async with TenantScope(pool.raw_pool, TenantContext(space_id, user)).begin() as work:
             db = work.connection
             role = await lock_membership(work, space_id, user)
-            # Same lock order as Runner._finish.
+            admin = role in {"owner", "admin"}
+            # Same lock order as Runner._finish: the thread, when this person can see it, then
+            # the run. Row-level security keeps both to this space. NO KEY UPDATE, as every
+            # thread lock a run writer takes: a tree's sweep holds the branch's runs and inserts
+            # events that reference this thread, whose key check must not wait on this lock.
             thread = await db.fetchval(
-                "SELECT t.id FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t",
+                """SELECT t.id FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1
+                   FOR NO KEY UPDATE OF t""",
                 run_id,
             )
-            if not thread:
+            # RunService.Cancel: a space admin may stop a run in a thread they cannot see.
+            # Nothing of that thread is read, and the answer is the run's summary as GET shows
+            # it to an admin.
+            if not thread and not admin:
                 raise Problem(404)
             run = await db.fetchrow(
-                "SELECT * FROM runs WHERE id=$1 AND thread_id=$2 FOR UPDATE", run_id, thread
+                "SELECT * FROM runs WHERE id=$1 AND ($2::uuid IS NULL OR thread_id=$2) FOR UPDATE",
+                run_id,
+                thread,
             )
             if not run:
                 raise Problem(404)
-            if run["principal_user_id"] != user and role not in {"owner", "admin"}:
+            if run["principal_user_id"] != user and not admin:
                 raise Problem(403)
-            await request_cancel(pool, work, run)
+            await request_cancel(pool, work, run, visible=thread is not None)
             await work.commit()
-        return await summary(space_id, user, run_id)
+        return await summary(space_id, user, run_id, admin=admin)
 
     @router.post("/runs/{run_id:uuid}/retry", status_code=202)
     async def retry(
@@ -187,7 +199,7 @@ def command_routes(auth: Authentication, pool: DatabasePool) -> APIRouter:
             await lock_membership(work, space_id, identity.user_id)
             row = await db.fetchrow(
                 """SELECT t.*,r.principal_user_id,r.status run_status,r.parent_run_id,r.trigger_message_id
-                FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR UPDATE OF t""",
+                FROM threads t JOIN runs r ON r.thread_id=t.id WHERE r.id=$1 FOR NO KEY UPDATE OF t""",
                 run_id,
             )
             if not row:

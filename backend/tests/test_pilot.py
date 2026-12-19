@@ -20,6 +20,7 @@ from drover.connectors.pilot import (
     _SystemOneDecider,
 )
 from drover.connectors.pilot_plan import PilotCollect, PilotPlan, PilotPlanError, PilotStep
+from drover.connectors.pilot_watcher import PilotCorrection, PilotWatchState
 from drover.data import TenantWork
 
 
@@ -72,12 +73,9 @@ class _Transport:
 
 
 class _Decider:
-    def __init__(
-        self, *, reviewed: bool = True, completed: bool = True, watching: bool = True
-    ) -> None:
+    def __init__(self, *, reviewed: bool = True, completed: bool = True) -> None:
         self.reviewed = reviewed
         self.completed = completed
-        self.watching = watching
         self.review_calls = 0
 
     async def review(
@@ -107,12 +105,6 @@ class _Decider:
         del plan, step, screen, collect
         return ("kept",), ("unsure",)
 
-    async def watch(
-        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, actions: int
-    ) -> bool:
-        del plan, step, screen, actions
-        return self.watching
-
 
 def _plan(*, routine: bool = True, expect: str | None = None) -> PilotPlan:
     step: dict[str, object] = {
@@ -139,7 +131,7 @@ def test_pilot_plan_rejects_secrets_duplicate_ids_and_unbounded_moves() -> None:
                     "do": "type",
                     "on": "field",
                     "input": "value",
-                    "inputs": {"value": "password hunter2"},
+                    "inputs": {"value": "password: hunter2"},
                 }
             ],
         },
@@ -211,16 +203,21 @@ async def test_steering_stops_before_dispatch_and_watcher_can_return_control() -
     watched = PilotPlan.read(
         {
             "window": "window-1",
-            "goal": "four moves",
-            "steps": [
-                {"intent": str(index), "do": "tap", "on": str(index), "routine": True}
-                for index in range(4)
-            ],
+            "goal": "two moves",
+            "steps": [{"intent": str(index), "expect": "moved"} for index in range(2)],
         }
     )
-    stopped = await PilotRunner(_Authority(), _Transport(), _Decider(watching=False)).run(watched)
+
+    async def stop(state: PilotWatchState) -> PilotCorrection:
+        del state
+        return PilotCorrection("stop", "This is the wrong account.")
+
+    stopped = await PilotRunner(
+        _Authority(), _Transport(), _Decider(), watch=stop, watch_every=1
+    ).run(watched)
     assert stopped["reason"] == "needs_planner"
-    assert stopped["actions"] == 4
+    assert stopped["note"] == "This is the wrong account."
+    assert stopped["actions"] == 1
 
 
 class _RecoveryTransport(_Transport):

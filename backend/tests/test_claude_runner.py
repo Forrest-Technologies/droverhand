@@ -380,3 +380,29 @@ async def test_sign_in_status_models_turn_and_delete_use_simulated_processes(
 
     assert all("CLAUDE_RUNNER_SECRET" not in environment for *_, environment in launcher.calls)
     assert launcher.calls[1][1] == ("auth", "login", "--claudeai")
+
+
+def test_a_runner_app_configured_for_the_dotnet_runner_keeps_its_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("CLAUDE_RUNNER_SECRET", "CLAUDE_RUNNER_SECRET_FILE", "CLAUDE_RUNNER_MOST_TURNS"):
+        monkeypatch.delenv(name, raising=False)
+    shared = "s" * 40
+    monkeypatch.setenv("ClaudeRunner__Secret", shared)
+    monkeypatch.setenv("claudeRunner__mostTurns", "3")
+    monkeypatch.setenv("ClaudeRunner__ProfilesPath", str(tmp_path))
+    options = RunnerOptions.from_environment()
+    assert (options.secret, options.most_turns, options.profiles_path) == (shared, 3, tmp_path)
+    secret_file = tmp_path / "secret"
+    secret_file.write_text("f" * 40 + "\n", encoding="utf-8")
+    monkeypatch.delenv("ClaudeRunner__Secret")
+    monkeypatch.setenv("ClaudeRunner__SecretFile", str(secret_file))
+    assert RunnerOptions.from_environment().secret == "f" * 40
+    # This runner's own name wins.
+    monkeypatch.setenv("CLAUDE_RUNNER_SECRET", "o" * 40)
+    assert RunnerOptions.from_environment().secret == "o" * 40
+
+
+def test_a_runner_without_its_secret_names_the_settings() -> None:
+    with pytest.raises(ValueError, match="CLAUDE_RUNNER_SECRET.*ClaudeRunner__Secret"):
+        create_app(RunnerOptions(secret=None))

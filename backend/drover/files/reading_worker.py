@@ -1,6 +1,9 @@
 """Extract document text without resolving external relationships or writing archive members."""
 
+from __future__ import annotations
+
 import base64
+import importlib
 import io
 import json
 import posixpath
@@ -8,12 +11,16 @@ import resource
 import sys
 import warnings
 import zipfile
+from typing import TYPE_CHECKING
 from xml.etree.ElementTree import Element, TreeBuilder
 from xml.parsers import expat
 
-from PIL import Image, ImageOps
-from pypdf import PageObject, PdfReader, apply_configuration
-from pypdf.errors import LimitReachedError
+# The PDF and picture libraries cost about 100 ms of the roughly 130 ms this one-shot
+# process takes to start. Word, Excel and PowerPoint files use neither, so only the PDF
+# path loads them. main() loads them before the resource limits so the PDF budget is unchanged.
+if TYPE_CHECKING:
+    from PIL import Image
+    from pypdf import PageObject, PdfReader
 
 MAX_UNITS = 100_000
 MAX_EXPANDED = 64 << 20
@@ -50,6 +57,10 @@ class Collected:
         }
 
 
+# Rust candidate: the element callbacks below run in Python for every node. A sheet of
+# 10,000 rows by 14 cells (290,000 nodes, near the limit) costs 0.30 s of CPU, about nine
+# tenths of it here. Benchmark sheets and slides at the node limit against the 4 s CPU
+# budget. Preserve the depth, node and attribute limits, the DOCTYPE refusal and name stripping.
 def xml(archive: zipfile.ZipFile, path: str) -> Element:
     info = archive.getinfo(path)
     if info.file_size > 20_000_000:
@@ -196,6 +207,8 @@ def _largest_picture(page: PageObject) -> Image.Image | None:
 
 
 def page_pictures(reader: PdfReader, pages: int) -> list[dict[str, object]]:
+    from PIL import Image, ImageOps
+
     pictures: list[dict[str, object]] = []
     encoded_total = decoded_total = 0
     Image.MAX_IMAGE_PIXELS = MAX_SOURCE_PIXELS
@@ -245,6 +258,18 @@ def page_pictures(reader: PdfReader, pages: int) -> list[dict[str, object]]:
 
 
 def pdf(data: bytes, limit: int, max_images: int) -> dict[str, object]:
+    from pypdf.errors import LimitReachedError
+
+    try:
+        return _pdf(data, limit, max_images)
+    except LimitReachedError:
+        return {"error": "expanded"}
+
+
+def _pdf(data: bytes, limit: int, max_images: int) -> dict[str, object]:
+    from PIL import Image
+    from pypdf import PdfReader, apply_configuration
+
     with apply_configuration(
         jbig2dec_binary=None,
         maximum_declared_stream_length=MAX_EXPANDED,
@@ -286,20 +311,20 @@ def pdf(data: bytes, limit: int, max_images: int) -> dict[str, object]:
 
 
 def main() -> None:
+    kind = sys.argv[1]
+    if kind == "pdf":
+        for module in ("PIL.Image", "PIL.ImageOps", "pypdf"):
+            importlib.import_module(module)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (4, 5))
     if sys.platform == "linux":
         resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))
-    kind = sys.argv[1]
     limit = int(sys.argv[2])
     max_images = min(MAX_PICTURES, max(0, int(sys.argv[3]))) if len(sys.argv) > 3 else 0
     data = sys.stdin.buffer.read(MAX_EXPANDED + 1)
     if len(data) > MAX_EXPANDED:
         raise ValueError
-    try:
-        result = pdf(data, limit, max_images) if kind == "pdf" else office(data, kind, limit)
-    except LimitReachedError:
-        result = {"error": "expanded"}
+    result = pdf(data, limit, max_images) if kind == "pdf" else office(data, kind, limit)
     print(json.dumps(result))
 
 

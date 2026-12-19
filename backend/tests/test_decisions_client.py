@@ -1,11 +1,14 @@
-from collections.abc import Mapping
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from typing import Any, ClassVar, Self
 
 import pytest
 
 from drover.decisions import client as decisions_client
 from drover.decisions.client import Client, Failure, box
-from drover.providers.transport import JsonResponse
 
 
 class FakeTransport:
@@ -21,16 +24,33 @@ class FakeTransport:
     async def __aexit__(self, *_args: object) -> None:
         return None
 
-    async def request_json(
+    @asynccontextmanager
+    async def stream(
         self,
         _method: str,
         _path: str,
         *,
         headers: dict[str, str] | None = None,
         body: object | None = None,
-    ) -> JsonResponse:
+    ) -> AsyncIterator[_Response]:
         self.requests.append((headers or {}, body))
-        return JsonResponse(200, self.reply)
+        yield _Response(json.dumps(self.reply).encode())
+
+
+class _Content:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    async def iter_chunked(self, _size: int) -> AsyncIterator[bytes]:
+        yield self._body
+
+
+class _Response:
+    status = 200
+    content_length = None
+
+    def __init__(self, body: bytes) -> None:
+        self.content = _Content(body)
 
 
 @pytest.fixture(autouse=True)

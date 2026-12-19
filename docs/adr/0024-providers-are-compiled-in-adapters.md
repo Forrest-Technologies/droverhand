@@ -1,6 +1,6 @@
 # 0024. Providers are compiled-in adapters
 
-- Status: Proposed in its pull request
+- Status: Proposed in its pull request; superseded in part by [0053](0053-the-server-is-written-in-python.md): in the Python server a provider is a module of the package, not a `Drover.Adapters.*` project added by `AddModelProvider<TProvider>`
 - Date: 2026-11-26
 - Source: [issue 849](https://github.com/Forrest-Technologies/droverhand/issues/849), [15-model-providers.md](../architecture/15-model-providers.md)
 

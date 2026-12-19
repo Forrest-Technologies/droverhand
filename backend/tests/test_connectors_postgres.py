@@ -678,8 +678,10 @@ async def test_claim_and_renewal_recheck_call_and_run_authority(
     )
 
 
+# The reference writes the model's name into the row and reads either (RunContext.NewToolCallRow).
+@pytest.mark.parametrize("stored", ["local.run", "local_run"])
 async def test_authorized_local_call_runs_through_broker_without_holding_database(
-    database: asyncpg.Connection[Any], app_pool: DatabasePool
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, stored: str
 ) -> None:
     seed = await _seed(database)
     tickets = Tickets([Fernet.generate_key()])
@@ -703,7 +705,7 @@ async def test_authorized_local_call_runs_through_broker_without_holding_databas
     )
     await database.execute("UPDATE tools SET name='local.run' WHERE id=$1", seed.tool)
     await database.execute(
-        "UPDATE tool_calls SET status='running',tool_name='local.run' WHERE id=$1", seed.call
+        "UPDATE tool_calls SET status='running',tool_name=$2 WHERE id=$1", seed.call, stored
     )
     await database.execute(
         """INSERT INTO connector_thread_approvals(space_id,connector_id,thread_id,bot_id,
@@ -760,7 +762,9 @@ async def test_authorized_local_call_runs_through_broker_without_holding_databas
             result={"exitCode": 0, "timedOut": False, "platform": "macos"},
         ),
     )
+    assert not execution.answered
     outcome = await pending
+    assert execution.answered
     assert not outcome.is_error
     assert outcome.result == {
         "computer": "Mac mini",

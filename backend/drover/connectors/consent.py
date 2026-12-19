@@ -9,6 +9,7 @@ from uuid import UUID
 
 import asyncpg
 
+from drover.catalog import catalog_name, stored_names
 from drover.data import TenantWork
 from drover.ids import uuid7
 
@@ -33,6 +34,8 @@ _SCREEN = frozenset(
 
 
 def scope_of(name: str) -> str | None:
+    """Takes either name a ``tool_calls`` row may hold for a built-in."""
+    name = catalog_name(name)
     if name in _FOLDER:
         return "folder"
     return "screen" if name in _SCREEN else None
@@ -245,7 +248,7 @@ async def settle_others(
         root,
         answered,
         user,
-        list(_SCREEN if target.scope == "screen" else _FOLDER),
+        stored_names(*(_SCREEN if target.scope == "screen" else _FOLDER)),
         target.name,
         approved,
         json.dumps(target.details()),

@@ -1,6 +1,7 @@
 """OpenAI-compatible Microsoft Agent Framework client."""
 
 import json
+import time
 from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from dataclasses import dataclass
@@ -21,15 +22,38 @@ from agent_framework import (
 )
 from agent_framework.observability import ChatTelemetryLayer
 
+from drover.providers.failures import (
+    NO_RETRIES,
+    ProviderError,
+    ProviderFailure,
+    ProviderTooLong,
+    Retries,
+    Rule,
+    compatible_failure,
+    compatible_retry_after,
+    compatible_rule,
+    cut_short,
+    from_limit,
+    from_malformed,
+    read_json,
+    respond,
+    says_too_long,
+    transport_failure,
+)
 from drover.providers.multimodal import ModelInputError, inline_image
-from drover.providers.transport import JsonResponse, SecureTransport
+from drover.providers.resilience import CircuitBreaker, breaker_for
+from drover.providers.transport import SecureTransport
 
-
-class ProviderError(RuntimeError):
-    pass
-
-
-_TRANSPORT_FAILURES = (aiohttp.ClientError, OSError, UnicodeDecodeError, ValueError)
+# Re-exported: callers import these names from here.
+__all__ = [
+    "ConnectionTest",
+    "ModelInfo",
+    "OpenAICompatibleChatClient",
+    "ProviderError",
+    "ProviderFailure",
+    "ProviderTooLong",
+    "says_too_long",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +72,8 @@ class OpenAICompatibleChatClient(
     FunctionInvocationLayer, ChatTelemetryLayer, ChatMiddlewareLayer, BaseChatClient
 ):
     OTEL_PROVIDER_NAME = "drover-openai-compatible"
+    # The named client whose circuit breaker this adapter shares, one per authority (SelectPipelineByAuthority).
+    PIPELINE = "openai-compatible"
 
     def __init__(
         self,
@@ -57,6 +83,8 @@ class OpenAICompatibleChatClient(
         *,
         extra_headers: Mapping[str, str] | None = None,
         close_tool_objects: bool = False,
+        retries: Retries | None = None,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         super().__init__()
         self._transport = transport
@@ -64,6 +92,28 @@ class OpenAICompatibleChatClient(
         self._api_key = api_key
         self._extra_headers = dict(extra_headers or {})
         self._close_tool_objects = close_tool_objects
+        self._retries = Retries() if retries is None else retries
+        self._breaker = breaker or breaker_for(self.PIPELINE, transport.url("/"), time.monotonic)
+
+    def _rule(self) -> Rule:
+        return compatible_rule()
+
+    def _failure(self, status: int, body: object, headers: Mapping[str, str]) -> ProviderFailure:
+        return compatible_failure(status, body, headers, compatible_retry_after(headers))
+
+    def _send(self, method: str, path: str, body: object | None, *, retry: bool = True) -> Any:
+        return respond(
+            self._transport,
+            method,
+            path,
+            headers=self._headers(),
+            body=body,
+            describe=self._failure,
+            rule=self._rule(),
+            retries=self._retries if retry else NO_RETRIES,
+            malformed=False,
+            breaker=self._breaker,
+        )
 
     def _inner_get_response(
         self,
@@ -83,54 +133,48 @@ class OpenAICompatibleChatClient(
         messages: Sequence[Message],
         options: Mapping[str, Any],
     ) -> ChatResponse[Any]:
+        body = _request_body(
+            self._model,
+            messages,
+            options,
+            stream=False,
+            close_tool_objects=self._close_tool_objects,
+        )
         try:
-            response = await self._transport.request_json(
-                "POST",
-                "/chat/completions",
-                headers=self._headers(),
-                body=_request_body(
-                    self._model,
-                    messages,
-                    options,
-                    stream=False,
-                    close_tool_objects=self._close_tool_objects,
-                ),
-            )
+            async with self._send("POST", "/chat/completions", body) as response:
+                answer = await read_json(response)
         except CancelledError:
             raise
-        except _TRANSPORT_FAILURES:
-            raise ProviderError("Provider request could not be completed.") from None
-        _require_success(response)
-        return ChatResponse.from_updates([_response_update(_object(response.body))])
+        except _TRANSPORT_FAILURES as error:
+            raise transport_failure(error, malformed=False) from None
+        return ChatResponse.from_updates([_response_update(_object(answer))])
 
     async def _stream(
         self,
         messages: Sequence[Message],
         options: Mapping[str, Any],
     ) -> AsyncIterator[ChatResponseUpdate]:
+        # The .NET adapter streams through the OpenAI SDK (2.15.0, ProtocolChatClient): a chunk without choices,
+        # an {"error":...} chunk among them, yields nothing (StreamingChatCompletionUpdate.Serialization.cs keeps the
+        # unknown member aside). The SDK also ends cleanly without [DONE] (Utility/AsyncSseUpdateCollection.cs);
+        # this port keeps refusing an answer cut off before [DONE], which tests/test_providers_openai_compatible.py
+        # requires, so a cut-off answer is never taken as whole.
         tool_calls: dict[int, dict[str, str]] = {}
         total_bytes = 0
         done = False
+        body = _request_body(
+            self._model,
+            messages,
+            options,
+            stream=True,
+            close_tool_objects=self._close_tool_objects,
+        )
         try:
-            async with self._transport.stream(
-                "POST",
-                "/chat/completions",
-                headers=self._headers(),
-                body=_request_body(
-                    self._model,
-                    messages,
-                    options,
-                    stream=True,
-                    close_tool_objects=self._close_tool_objects,
-                ),
-            ) as response:
-                if response.status >= 400 or 300 <= response.status < 400:
-                    await response.content.read(64 * 1024)
-                    raise ProviderError(f"Provider request failed with HTTP {response.status}.")
+            async with self._send("POST", "/chat/completions", body) as response:
                 async for line in response.content:
                     total_bytes += len(line)
                     if len(line) > 1024 * 1024 or total_bytes > 16 * 1024 * 1024:
-                        raise ProviderError("Provider stream exceeds its size limit.")
+                        raise from_limit("answer")
                     text = line.decode("utf-8").strip()
                     if not text.startswith("data:"):
                         continue
@@ -168,22 +212,24 @@ class OpenAICompatibleChatClient(
             raise
         except ProviderError:
             raise
-        except _TRANSPORT_FAILURES:
-            raise ProviderError("Provider stream could not be completed.") from None
+        except _TRANSPORT_FAILURES as error:
+            raise transport_failure(error, malformed=False) from None
         if not done:
-            raise ProviderError("Provider stream ended before its completion marker.")
+            raise cut_short()
 
     async def list_models(self) -> Sequence[ModelInfo]:
         try:
-            response = await self._transport.request_json("GET", "/models", headers=self._headers())
+            async with self._send("GET", "/models", None) as response:
+                answer = await read_json(response)
         except CancelledError:
             raise
-        except _TRANSPORT_FAILURES:
-            raise ProviderError("Provider model discovery could not be completed.") from None
-        _require_success(response)
-        data = _object(response.body).get("data")
+        except ProviderError:
+            raise
+        except _TRANSPORT_FAILURES as error:
+            raise transport_failure(error, malformed=False) from None
+        data = _object(answer).get("data")
         if not isinstance(data, list):
-            raise ProviderError("Provider model list is malformed.")
+            raise from_malformed()
         return [
             ModelInfo(item["id"], item.get("owned_by"))
             for raw in data
@@ -347,7 +393,7 @@ def _message_content(message: Message) -> str | list[dict[str, object]] | None:
 def _response_update(body: dict[str, Any]) -> ChatResponseUpdate:
     choices = body.get("choices")
     if not isinstance(choices, list) or not choices:
-        raise ProviderError("Provider response has no choices.")
+        raise from_malformed()
     choice = _object(choices[0])
     message = _object(choice.get("message"))
     contents: list[Content] = []
@@ -458,14 +504,12 @@ def _arguments(raw: object) -> Mapping[str, Any]:
     return {}
 
 
+_TRANSPORT_FAILURES = (aiohttp.ClientError, OSError, ValueError)
+
+
 def _integer(value: object) -> int:
     return value if isinstance(value, int) else 0
 
 
 def _object(value: object) -> dict[str, Any]:
     return cast("dict[str, Any]", value) if isinstance(value, dict) else {}
-
-
-def _require_success(response: JsonResponse) -> None:
-    if response.status >= 400 or 300 <= response.status < 400:
-        raise ProviderError(f"Provider request failed with HTTP {response.status}.")
