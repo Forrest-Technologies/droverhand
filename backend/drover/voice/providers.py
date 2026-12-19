@@ -7,7 +7,7 @@ import os
 import unicodedata
 from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass
-from typing import TypeGuard
+from typing import Literal, TypeGuard
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -380,6 +380,94 @@ class TalkingAvatarHttpProvider:
         await self._http.close()
 
 
+type PhoneFailure = Literal[
+    "invalid_key",
+    "invalid_number",
+    "not_found",
+    "rate_limited",
+    "provider_error",
+    "network_error",
+    "refused",
+]
+
+
+class PhoneCallerError(VoiceProviderError):
+    """PhoneCallerException: ``reason`` is PhoneCallerFailure, why a phone call failed."""
+
+    def __init__(self, message: str, reason: PhoneFailure, *, status: int = 502) -> None:
+        super().__init__(message, status=status)
+        self.reason: PhoneFailure = reason
+
+
+_EMERGENCY_NUMBERS = frozenset({"000", "110", "112", "911", "999"})
+_PREMIUM_RATE = (
+    ("1", ("900", "976")),
+    ("31", ("900",)),
+    ("33", ("89",)),
+    ("34", ("806", "807", "905")),
+    ("39", ("899",)),
+    ("41", ("900", "901", "906")),
+    ("43", ("900", "901", "930", "939")),
+    ("44", ("9",)),
+    ("45", ("900",)),
+    ("46", ("900", "939", "944")),
+    ("49", ("900",)),
+    ("61", ("190",)),
+    ("64", ("900",)),
+    ("81", ("990",)),
+    ("82", ("60",)),
+    ("353", ("1550", "1553", "1590")),
+)
+_NATIONAL_PREMIUM = tuple(
+    dict.fromkeys(p for _, prefixes in _PREMIUM_RATE for p in prefixes if len(p) >= 3)
+)
+
+
+def phone_number_refusal(number: str | None) -> PhoneFailure | None:
+    """PhoneNumberRules.Refusal: ``refused`` for an emergency or premium-rate number (with or
+    without a country code, formatting ignored), ``invalid_number`` for one that is not E.164,
+    None when it may be dialed."""
+    text = "".join(c for c in number or "" if c not in " -().")
+    international = text.startswith("+")
+    digits = text[1:] if international else text
+    if international and digits.startswith("00"):
+        digits = digits[2:]
+    if (
+        number
+        and number.strip()
+        and digits.isascii()
+        and digits.isdigit()
+        and (
+            digits in _EMERGENCY_NUMBERS
+            or any(digits[n:] in _EMERGENCY_NUMBERS for n in range(1, min(4, len(digits))))
+            # In North America, 976 can be the exchange right after the area code.
+            or (len(digits) == 11 and digits[0] == "1" and digits[4:7] == "976")
+            or any(
+                digits.startswith(country) and digits[len(country) :].startswith(prefixes)
+                for country, prefixes in _PREMIUM_RATE
+            )
+            or (
+                not international
+                and (
+                    (national := digits[1:] if digits[0] == "0" and len(digits) > 1 else digits)
+                    in _EMERGENCY_NUMBERS
+                    or national.startswith(_NATIONAL_PREMIUM)
+                )
+            )
+        )
+    ):
+        return "refused"
+    valid = (
+        number is not None
+        and 8 <= len(number) <= 16
+        and number[0] == "+"
+        and number[1:].isascii()
+        and number[1:].isdigit()
+        and number[1] != "0"
+    )
+    return None if valid else "invalid_number"
+
+
 class BlandPhoneProvider:
     kind = "bland"
     display_name = "Bland"
@@ -410,6 +498,15 @@ class BlandPhoneProvider:
         return PhoneTest(False, "unreachable", f"Bland answered with status {status}.")
 
     async def place_call(self, key: str, request: PhoneCallRequest) -> PlacedPhoneCall:
+        # PhoneNumberRules.EnsureCallable: the adapter itself never dials such a number.
+        if refusal := phone_number_refusal(request.phone_number):
+            raise PhoneCallerError(
+                "That number is an emergency or premium-rate number, and DroverHand does not dial it."
+                if refusal == "refused"
+                else "That is not a phone number DroverHand can dial. Numbers are E.164.",
+                refusal,
+                status=400,
+            )
         body: dict[str, object] = {
             "phone_number": request.phone_number,
             "task": request.task,
@@ -424,24 +521,26 @@ class BlandPhoneProvider:
         )
         _bland_status(status)
         if not isinstance(value, dict) or value.get("status") == "error":
-            raise VoiceProviderError("Bland refused to place the call.")
+            raise PhoneCallerError("Bland refused to place the call.", "provider_error")
         call_id = _call_id(value.get("call_id"))
         if call_id is None:
-            raise VoiceProviderError("Bland's answer did not name the call it placed.")
+            raise PhoneCallerError(
+                "Bland's answer did not name the call it placed.", "provider_error"
+            )
         return PlacedPhoneCall(call_id, "queued")
 
     async def get_call(self, key: str, call_id: str) -> PhoneCallDetails:
         if not call_id or len(call_id) > 200:
-            raise VoiceProviderError("No call with that id exists.", status=404)
+            raise PhoneCallerError("No call with that id exists.", "not_found", status=404)
         status, value = await self._http.json(
             "GET", f"calls/{_path(call_id)}", headers={"authorization": key}
         )
         _bland_status(status)
         if not isinstance(value, dict):
-            raise VoiceProviderError("Bland's answer could not be read.")
+            raise PhoneCallerError("Bland's answer could not be read.", "provider_error")
         found = _call_id(value.get("call_id"))
         if found is None:
-            raise VoiceProviderError("Bland's answer did not name the call.")
+            raise PhoneCallerError("Bland's answer did not name the call.", "provider_error")
         turns: list[PhoneCallTurn] = []
         raw_turns = value.get("transcripts")
         if isinstance(raw_turns, list):
@@ -683,15 +782,18 @@ def _bland_status(status: int) -> None:
     if status < 400:
         return
     if status in {401, 403}:
-        raise VoiceProviderError(
+        raise PhoneCallerError(
             "Bland refused the key. Check it in your Bland account, then paste it again.",
+            "invalid_key",
             status=400,
         )
     if status == 404:
-        raise VoiceProviderError("No call with that id exists.", status=404)
+        raise PhoneCallerError("No call with that id exists.", "not_found", status=404)
     if status == 429:
-        raise VoiceProviderError("Bland is limiting requests. Try again in a minute.", status=429)
-    raise VoiceProviderError(f"Bland answered with status {status}.")
+        raise PhoneCallerError(
+            "Bland is limiting requests. Try again in a minute.", "rate_limited", status=429
+        )
+    raise PhoneCallerError(f"Bland answered with status {status}.", "provider_error")
 
 
 def _call_id(value: object) -> str | None:
