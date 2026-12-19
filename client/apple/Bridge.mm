@@ -70,8 +70,13 @@ RCT_REMAP_METHOD(secureGet, secureGet:(NSString *)key
   NSError *error = nil;
   NSString *value = [DroverKeychain get:key error:&error];
   if (error) reject(@"secure", error.localizedDescription, error);
-  else if ([key isEqualToString:DroverUpgradeOriginKey]) resolve([DroverUpgradeSession restoredOrigin:value]);
-  else resolve(value);
+  else if ([key isEqualToString:DroverUpgradeOriginKey]) {
+#if TARGET_OS_MACCATALYST
+    resolve(value);
+#else
+    resolve([DroverUpgradeSession restoredOrigin:value]);
+#endif
+  } else resolve(value);
 }
 
 RCT_REMAP_METHOD(secureSet, secureSet:(NSString *)key value:(NSString *)value
@@ -80,7 +85,9 @@ RCT_REMAP_METHOD(secureSet, secureSet:(NSString *)key value:(NSString *)value
   NSError *error = nil;
   if (![DroverKeychain set:key value:value error:&error]) reject(@"secure", error.localizedDescription, error);
   else {
+#if !TARGET_OS_MACCATALYST
     [DroverUpgradeSession noteModernWrite:key];
+#endif
     resolve(nil);
   }
 }
@@ -91,7 +98,9 @@ RCT_REMAP_METHOD(secureRemove, secureRemove:(NSString *)key
   NSError *error = nil;
   if (![DroverKeychain remove:key error:&error]) reject(@"secure", error.localizedDescription, error);
   else {
+#if !TARGET_OS_MACCATALYST
     [DroverUpgradeSession noteModernRemove:key];
+#endif
     resolve(nil);
   }
 }
@@ -102,7 +111,9 @@ RCT_REMAP_METHOD(secureClearPrefix, secureClearPrefix:(NSString *)prefix
   NSError *error = nil;
   if (![DroverKeychain clearPrefix:prefix error:&error]) reject(@"secure", error.localizedDescription, error);
   else {
+#if !TARGET_OS_MACCATALYST
     [DroverUpgradeSession noteModernClearPrefix:prefix];
+#endif
     resolve(nil);
   }
 }

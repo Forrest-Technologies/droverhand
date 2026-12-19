@@ -3,12 +3,15 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSString *const DroverUpgradeProductionIdentity;
+FOUNDATION_EXPORT NSString *const DroverUpgradeShippedIdentity;
 FOUNDATION_EXPORT NSString *const DroverUpgradeOriginKey;
 FOUNDATION_EXPORT NSString *const DroverUpgradeLegacyPointerKey;
 FOUNDATION_EXPORT NSString *const DroverUpgradeRefreshPrefix;
+FOUNDATION_EXPORT NSString *const DroverUpgradeMacDesktopKeychainService;
 
 @protocol DroverUpgradeStore <NSObject>
 - (NSString *)identity;
+- (BOOL)legacyUpgradeAllowed;
 - (BOOL)secureStoreAvailable;
 - (nullable NSString *)secureValueForKey:(NSString *)key unavailable:(BOOL *)unavailable;
 - (BOOL)setSecureValue:(NSString *)value forKey:(NSString *)key;

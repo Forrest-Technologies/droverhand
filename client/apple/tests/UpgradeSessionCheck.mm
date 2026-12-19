@@ -12,12 +12,14 @@ static void expect(BOOL ok, const char *message) {
 
 @interface FakeUpgradeStore : NSObject <DroverUpgradeStore>
 @property(nonatomic, copy) NSString *identity;
+@property(nonatomic) BOOL legacyUpgradeAllowed;
 @property(nonatomic) BOOL available;
 @property(nonatomic) BOOL persistFails;
 @property(nonatomic, copy, nullable) NSString *pointer;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *secure;
 @property(nonatomic) NSInteger writes;
 @property(nonatomic) NSInteger clears;
+@property(nonatomic) NSInteger reads;
 @end
 
 @implementation FakeUpgradeStore
@@ -25,6 +27,7 @@ static void expect(BOOL ok, const char *message) {
   self = [super init];
   if (self) {
     _identity = DroverUpgradeProductionIdentity;
+    _legacyUpgradeAllowed = YES;
     _available = YES;
     _secure = [NSMutableDictionary new];
   }
@@ -32,6 +35,7 @@ static void expect(BOOL ok, const char *message) {
 }
 - (BOOL)secureStoreAvailable { return self.available; }
 - (nullable NSString *)secureValueForKey:(NSString *)key unavailable:(BOOL *)unavailable {
+  self.reads++;
   if (unavailable) *unavailable = !self.available;
   if (!self.available) return nil;
   return self.secure[key];
@@ -42,7 +46,10 @@ static void expect(BOOL ok, const char *message) {
   self.secure[key] = value;
   return YES;
 }
-- (nullable NSString *)legacyPointer { return self.pointer; }
+- (nullable NSString *)legacyPointer {
+  self.reads++;
+  return self.pointer;
+}
 - (void)clearLegacyPointer {
   self.clears++;
   self.pointer = nil;
@@ -62,6 +69,11 @@ static FakeUpgradeStore *SignedInUpgrade(void) {
 
 int main(void) {
   @autoreleasepool {
+    expect([DroverUpgradeMacDesktopKeychainService isEqualToString:@"Drover"],
+           "Uno macOS desktop Keychain service name stays documented");
+    expect([DroverUpgradeShippedIdentity isEqualToString:@"com.forresttechnologies.drover.client"],
+           "shipped Apple identity stays the released client");
+
     FakeUpgradeStore *upgrade = SignedInUpgrade();
     NSString *migrated = [DroverUpgradeSession originAfterReading:nil store:upgrade];
     expect([migrated isEqualToString:@"https://signed-in.example.test"], "signed-in upgrade returns the modern origin");
@@ -163,6 +175,54 @@ int main(void) {
     port.secure[RefreshKey(port.pointer)] = @"port-refresh";
     expect([[DroverUpgradeSession originAfterReading:nil store:port] isEqualToString:@"https://signed-in.example.test:8443"],
            "canonical HTTPS origin with a port migrates");
+
+    FakeUpgradeStore *catalyst = SignedInUpgrade();
+    catalyst.legacyUpgradeAllowed = NO;
+    expect([DroverUpgradeSession originAfterReading:nil store:catalyst] == nil,
+           "Catalyst never restores a Uno desktop sign-in");
+    expect(catalyst.writes == 0 && catalyst.clears == 0 && catalyst.reads == 0 &&
+               [catalyst.pointer isEqualToString:@"https://signed-in.example.test/"],
+           "Catalyst leaves the fake desktop pointer and credential unread");
+    expect([catalyst.secure[RefreshKey(catalyst.pointer)] isEqualToString:@"upgrade-refresh"],
+           "Catalyst leaves the matching fake refresh credential");
+
+    FakeUpgradeStore *catalystModern = SignedInUpgrade();
+    catalystModern.legacyUpgradeAllowed = NO;
+    catalystModern.secure[DroverUpgradeOriginKey] = @"https://modern.example.test";
+    expect([[DroverUpgradeSession originAfterReading:@"https://modern.example.test" store:catalystModern]
+               isEqualToString:@"https://modern.example.test"],
+           "Catalyst keeps an existing modern origin");
+    expect(catalystModern.writes == 0 && catalystModern.clears == 0 && catalystModern.reads == 0 &&
+               [catalystModern.pointer isEqualToString:@"https://signed-in.example.test/"],
+           "Catalyst does not clear a leftover desktop pointer when a modern origin exists");
+
+    FakeUpgradeStore *catalystShipped = SignedInUpgrade();
+    catalystShipped.legacyUpgradeAllowed = NO;
+    catalystShipped.identity = DroverUpgradeShippedIdentity;
+    expect([DroverUpgradeSession originAfterReading:nil store:catalystShipped] == nil,
+           "Catalyst production identity never migrates Uno desktop state");
+    expect(catalystShipped.writes == 0 && catalystShipped.clears == 0 && catalystShipped.reads == 0,
+           "Catalyst production identity never reads the fake desktop store");
+    [DroverUpgradeSession noteSecureWrite:DroverUpgradeOriginKey store:catalystShipped];
+    [DroverUpgradeSession noteSecureRemove:RefreshKey(catalystShipped.pointer) store:catalystShipped];
+    [DroverUpgradeSession noteSecureClearPrefix:@"drover.native." store:catalystShipped];
+    expect(catalystShipped.clears == 0 && [catalystShipped.pointer isEqualToString:@"https://signed-in.example.test/"],
+           "Catalyst sign-out leaves the Uno desktop pointer untouched");
+
+    FakeUpgradeStore *shipped = SignedInUpgrade();
+    shipped.identity = DroverUpgradeShippedIdentity;
+    expect([DroverUpgradeSession originAfterReading:nil store:shipped] == nil,
+           "shipped identity never uses the iOS production upgrade helper");
+    expect(shipped.writes == 0 && shipped.clears == 0 &&
+               [shipped.pointer isEqualToString:@"https://signed-in.example.test/"],
+           "shipped identity leaves the fake pointer unused");
+
+    FakeUpgradeStore *otherOrigin = SignedInUpgrade();
+    otherOrigin.legacyUpgradeAllowed = NO;
+    otherOrigin.secure[RefreshKey(@"https://other.example.test/")] = @"other-refresh";
+    expect([DroverUpgradeSession originAfterReading:nil store:otherOrigin] == nil,
+           "Catalyst never adopts a refresh credential from another origin");
+    expect(otherOrigin.writes == 0 && otherOrigin.reads == 0, "Catalyst origin isolation does not scan credentials");
 
     if (failures) {
       fprintf(stderr, "%d upgrade session checks failed\n", failures);
