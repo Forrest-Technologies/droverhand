@@ -65,7 +65,7 @@ export async function handleBotRoutines(http: ScopedHttp, action: string, args: 
         return readCheck(await call(http, 'POST', botPath(http, botId, '/schedules/check'), checkOf(args)))
     }
     if (action === 'createRoutine') {
-        const body = writeOf(args)
+        const body = writeOf({ ...args, enabled: false })
         if (body.trigger === 'call') {
             refuseCalls(readOptions(await call(http, 'GET', botPath(http, botId, '/schedules/options'))), body.trigger)
         }
