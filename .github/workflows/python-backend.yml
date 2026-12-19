@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   checks:
+    name: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -74,6 +75,7 @@ jobs:
           path: ${{ runner.temp }}/runtime.cdx.json
           if-no-files-found: ignore
   images:
+    name: images
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
