@@ -15,7 +15,7 @@ Screens do not show a Notifications control yet. When that control is added, it 
 | `rotateNotifications` | The platform issued a new token | Re-registers only when this origin and user already opted in |
 | `openNotification` | A notification was tapped | `{ refreshInbox: true }` lists the inbox through the signed-in session. Payload URLs, thread ids, and other targets are ignored |
 
-`resume` and `login` already call restore sync. A cold-start tap stays pending until the person is signed in and a space is chosen; then call `openNotification` with no `data` so the host can consume the pending wake. Do not open a URL, thread, or other target named by the notification.
+`resume` and `login` already call restore sync. A cold-start tap stays pending until the first successful authenticated inbox read. An active inbox receives a change signal and refreshes through its existing subscription. Do not open a URL, thread, or other target named by the notification.
 
 The Apple live entry binds `DroverPush` and these actions. A later Preferences row can use the table above. This slice does not add that row.
 

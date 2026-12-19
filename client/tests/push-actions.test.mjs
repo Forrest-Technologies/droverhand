@@ -123,6 +123,12 @@ async function servePush(options = {}) {
             send(res, 204, '')
             return
         }
+        if (url.pathname === '/api/spaces/space-a/stream' && options.ready) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' })
+            res.write(': connected\n\n')
+            options.ready.resolve()
+            return
+        }
         if (url.pathname === '/api/spaces/space-a/threads') {
             if (req.headers.authorization !== `Bearer access-${issued}`) {
                 send(res, 401, { title: 'Sign in again.' }, { type: 'application/problem+json' })
@@ -348,6 +354,72 @@ test('offline registration does not mark notifications on', async () => {
         await assert.rejects(() => request('enableNotifications'), /Couldn’t connect/)
         assert.equal((await request('notifications')).status, 'off')
         assert.equal(server.registrations.size, 0)
+    } finally {
+        await server.close()
+    }
+})
+
+test('a permission prompt cannot grant notifications to a later account', async () => {
+    const server = await servePush()
+    const started = Promise.withResolvers()
+    const granted = Promise.withResolvers()
+    try {
+        const push = hostPush()
+        push.requestPermission = () => {
+            started.resolve()
+            return granted.promise
+        }
+        const request = transport(memoryStore(), push)
+        await request('login', { address: server.origin, email: user.email, password })
+        const pending = request('enableNotifications')
+        await started.promise
+        await request('login', { address: server.origin, email: other.email, password })
+        granted.resolve()
+        await assert.rejects(pending, /session changed/)
+        assert.equal(push.state.reads, 0)
+        assert.equal(server.registrations.size, 0)
+        assert.equal((await request('notifications')).status, 'off')
+    } finally {
+        granted.resolve()
+        await server.close()
+    }
+})
+
+test('a cold wake is consumed by the first authenticated inbox load', async () => {
+    const server = await servePush()
+    try {
+        const push = hostPush()
+        push.state.pending = { kind: 'wake' }
+        const request = transport(memoryStore(), push)
+        await request('openNotification')
+        await request('login', { address: server.origin, email: user.email, password })
+        assert.deepEqual(push.state.pending, { kind: 'wake' })
+        const threads = await request('inbox', { account: user.email, space: 'space-a' })
+        assert.equal(threads[0].id, 'thread-1')
+        assert.deepEqual(push.state.pending, {})
+        assert.equal(server.seen.filter(item => item.path === '/api/spaces/space-a/threads').length, 1)
+    } finally {
+        await server.close()
+    }
+})
+
+test('a live wake invalidates the active inbox without passing payload targets to subscribers', async () => {
+    const ready = Promise.withResolvers()
+    const server = await servePush({ ready })
+    const request = transport(memoryStore(), hostPush())
+    const scope = { account: user.email, space: 'space-a', subscription: 11 }
+    try {
+        await request('login', { address: server.origin, email: user.email, password })
+        const events = []
+        const watching = request('signals', scope, event => events.push(event))
+        await ready.promise
+        await request('openNotification', { data: { kind: 'wake', threadId: 'ignored' } })
+        assert.deepEqual(events, [{ kind: 'thread.changed' }])
+        assert.equal(server.seen.some(item => item.path.endsWith('/threads')), false)
+        await request('unwatch', scope)
+        await watching
+        await request('openNotification', { data: { kind: 'wake' } })
+        assert.equal(events.length, 1)
     } finally {
         await server.close()
     }

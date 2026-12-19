@@ -81,6 +81,7 @@ export function createDroverClient(options: DroverClientOptions) {
             timeoutMs: options.timeoutMs,
         }),
     )
+    const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
     session.onReset(() => {
         for (const controller of subscriptions.values()) controller.abort()
@@ -141,7 +142,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async enableNotifications(): Promise<NotificationState> {
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
+            const generation = session.generation
             const current = await push.state()
+            if (session.generation !== generation) throw new Error('The session changed. Try again.')
             if (current.status === 'unconfigured' || current.status === 'signed-out') return withNative(current)
             if (!options.push?.requestPermission) {
                 return withNative({ status: current.status === 'on' ? 'on' : 'off', problem: pushPermissionNeeded })
@@ -152,6 +155,7 @@ export function createDroverClient(options: DroverClientOptions) {
                 const problem = error instanceof Error ? error.message : pushPermissionNeeded
                 return withNative({ ...(await push.state()), problem })
             }
+            if (session.generation !== generation) throw new Error('The session changed. Try again.')
             return withNative(await push.enable())
         },
         async disableNotifications(): Promise<NotificationState> {
@@ -164,10 +168,8 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async rotateNotifications(): Promise<NotificationState> {
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
-            const current = await push.state()
-            if (current.status !== 'on') return withNative(current)
-            const token = await options.push?.readToken()
-            return withNative(await push.rotate(token ?? ''))
+            // Read the device token inside the same owner-bound queue as registration.
+            return withNative(await push.sync())
         },
         async openNotification(data?: unknown): Promise<NotificationOpen> {
             const payload = data === undefined && options.push?.readPendingWake ? await options.push.readPendingWake() : data
@@ -180,6 +182,11 @@ export function createDroverClient(options: DroverClientOptions) {
                 return { refreshInbox: false }
             }
             if (!session.spaceId) return { refreshInbox: true }
+            // The active inbox owns the refresh. Keep the native wake until its read succeeds.
+            if (inboxListeners.size) {
+                for (const listener of inboxListeners.values()) listener({ kind: 'thread.changed' })
+                return { refreshInbox: true }
+            }
             const origin = session.origin
             const userId = session.person?.userId
             const threads = await thisListThreads()
@@ -233,8 +240,13 @@ export function createDroverClient(options: DroverClientOptions) {
             return projectBots(result.value)
         },
         async listThreads(): Promise<Thread[]> {
-            const result = await session.request('GET', spacePath('/threads'))
-            return projectThreads(result.value)
+            const generation = session.generation
+            const wake = await options.push?.readPendingWake?.().catch(() => undefined)
+            if (generation !== session.generation) throw new Error('The session changed. Try again.')
+            const threads = await thisListThreads()
+            if (push?.readWake(wake).refreshInbox) await options.push?.clearPendingWake?.().catch(() => {})
+            if (generation !== session.generation) throw new Error('The session changed. Try again.')
+            return threads
         },
         async openMainThread(botId: string) {
             const result = await session.request('PUT', spacePath(`/bots/${encodeURIComponent(botId)}/main-thread`))
@@ -355,6 +367,10 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async watchSignals(signal: AbortSignal, onSignal: (signal: Signal) => void): Promise<void> {
             let release = () => {}
+            if (signal.aborted) return
+            const remove = () => { inboxListeners.delete(signal) }
+            inboxListeners.set(signal, onSignal)
+            signal.addEventListener('abort', remove, { once: true })
             try {
                 await followSignals({
                     signal,
@@ -368,6 +384,8 @@ export function createDroverClient(options: DroverClientOptions) {
                     },
                 })
             } finally {
+                remove()
+                signal.removeEventListener('abort', remove)
                 release()
             }
         },
