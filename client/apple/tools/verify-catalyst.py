@@ -14,8 +14,8 @@ from apple_release import (
     FORBIDDEN,
     REQUIRED_FRAMEWORKS,
     fail,
-    pending_reviews,
     sha256_file,
+    verify_packaged_notices,
 )
 from catalyst_release import (
     ENTITLEMENTS_NAME,
@@ -114,10 +114,10 @@ def inspect_app(
         fail("A .NET assembly is present in the Catalyst candidate")
     if "Drover.Native" in names or "libhostfxr.dylib" in names:
         fail("The Catalyst candidate must not carry the current .NET Mac payload")
-    notice_text = paths["notices"].read_text()
-    if MAC_IDENTITY not in notice_text or "Pending maintainer reviews" not in notice_text:
-        fail("Packaged notices must name the current Mac identity and remaining reviews")
-    pending_reviews()
+    heading = f"Application: {MAC_IDENTITY}\nVersion: {parsed['shortVersion']} ({parsed['bundleVersion']})\n"
+    if heading not in paths["notices"].read_text(encoding="utf-8"):
+        fail("Packaged notices must name the current Mac identity and this version")
+    verify_packaged_notices(paths["notices"])
     planned_path = entitlements or (app.parent / ENTITLEMENTS_NAME)
     if not planned_path.is_file():
         fail(f"Missing later signing entitlements: {planned_path}")

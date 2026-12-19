@@ -123,7 +123,7 @@ Framework slices must be `ios-arm64_x86_64-maccatalyst`. The packager copies Her
 
 The unsigned app carries no team identifier, no provisioning profile, and no Keychain entitlements. Missing entitlements keep host storage in `sessionOnly`, as on the current Catalyst development build. A later signed build must carry `Catalyst.entitlements` before a refresh token can persist.
 
-Notices fail closed when a vendored text, the pinned Hermes license, a JavaScript LICENSE file, or `THIRD-PARTY-NOTICES.txt` is missing. Pending items in [notices/pending-reviews.json](notices/pending-reviews.json) stay listed. Unsigned local staging still succeeds. Distribution preflight fails while that list is non-empty.
+Notices fail closed when a vendored text, the pinned Hermes license, a JavaScript LICENSE file, or `THIRD-PARTY-NOTICES.txt` is missing. Pending items in [notices/pending-reviews.json](notices/pending-reviews.json) stay listed. Unsigned local staging still succeeds. Distribution preflight compares the embedded frameworks with the recorded Catalyst slices and fails while that list is non-empty.
 
 ## Commands
 
@@ -138,7 +138,7 @@ export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
 
 ## Remaining gates
 
-1. Maintainer review of every item in [notices/pending-reviews.json](notices/pending-reviews.json) under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). Catalyst and the stock Hermes xcframework still need their own slice check.
+1. Maintainer review of every item in [notices/pending-reviews.json](notices/pending-reviews.json) under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). The Catalyst slices now have [their own check](audit/RESULTS.md#mac-catalyst-slices). The proposed SocketRocket exception excludes Mac Catalyst.
 2. A later workflow opt-in that swaps the .NET publish for this packager and the Catalyst signer. This change does not edit `release.yml`.
 3. Developer ID signing with `Catalyst.entitlements`, notarization, and staple on the existing protected Mac secrets.
 4. Signed Keychain persistence and upgrade continuity for `com.forresttechnologies.drover.client`. The current upgrade-session helper still keys off `ai.droverhand.client`.

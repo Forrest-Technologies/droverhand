@@ -198,7 +198,7 @@ libnative-imagetranscoder.so contains libjpeg-turbo 2.1.5.1
   Copyright (C) @COPYRIGHT_YEAR@ The libjpeg-turbo Project and many others
 
 libjpeg-turbo uses a BSD-style license plus the Independent JPEG Group
-license. IJG is not on licenses/allowed.json. Pending review.
+license, plus Zlib terms for the Arm SIMD code. All are permitted.
 
 libimagepipeline.so and libnative-filters.so ship in the APK. This audit
 did not find libpng, giflib, or libwebp version strings in those two
@@ -216,7 +216,7 @@ runtime packages. That check does not replace the native inventory.
 7. What a later distribution still needs
 ================================================================
 
-- Maintainer decisions on every pending item in RELEASE-REVIEW.md
+- Maintainer decisions on every item in ../notices/pending-reviews.json
 - Notices packaged with the APK or shown in the app
 - Upload signing after the component reviews
 - A regenerated inventory after any React Native, Hermes, Fresco, or

@@ -33,7 +33,7 @@ Debug application ID is `com.forresttechnologies.drover.client.dev` so debug ins
 - Unit test runner: `org.testng:testng:7.11.0` (Apache-2.0).
 - Every build bundles `client/index.android.js` through `client/bundle.cjs`, checking reachable JS packages against `licenses/allowed.json`.
 - `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved Maven POM licenses (walking parent POMs) against `licenses/allowed.json`.
-- Bundled C++ components inside prebuilt `react-android` / `hermes-android` AARs (such as Boost, LLVM support, Dragonbox, dtoa, and ZIP) and transitive `com.parse.bolts:bolts-tasks:1.4.0` (pulled in by Fresco inside `react-android`, whose 1.4.0 tag carries BSD-3-Clause plus Facebook's legacy `PATENTS` file) remain subject to maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836); this host grants no release or license exceptions. Pass `-Pdrover.strictLicenses=true` to fail on any pending `#1836` item.
+- The C++ components inside the prebuilt AARs and their terms are listed in [notices/components.json](notices/components.json). Permissive terms need no approval and ship with their notices. The entries in [notices/pending-reviews.json](notices/pending-reviews.json), such as `com.parse.bolts:bolts-tasks:1.4.0` (pulled in by Fresco, BSD terms plus Facebook's `PATENTS` file), remain subject to maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836); this host grants no release or license exceptions. Pass `-Pdrover.strictLicenses=true` to fail on any pending `#1836` item.
 
 ## Build and test
 
@@ -44,6 +44,8 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run check
 python3 android/tools/test-packaging.py
 python3 android/tools/test-push-config.py
+python3 audit/test_native_notices.py
+python3 android/tools/test-distribution.py
 python3 android/tools/test-notices.py
 ```
 
@@ -155,7 +157,7 @@ The shared client maps sign-in, account appearance, inbox, live signals, opening
 5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.
 6. **Device and emulator verification**: Install a debug or internal-testing build on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
 7. **Android Expo push / Firebase.** The native `DroverPush` module, the messaging service, and the opt-in release configuration are in place. Push on a device is not verified: it needs a signed build with real Firebase and Expo values, which are not in this tree. The Google Play services licenses behind `firebase-messaging` need maintainer review, and the release audit inventory needs regenerating. See [Push/README.md](Push/README.md). Do not add `google-services.json` or a live project UUID to this tree.
-8. **Maintainer license review (#1836)**: Complete Android-target notice and native library inspection for `react-android` and `hermes-android` before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
+8. **Maintainer license review (#1836)**: Settle every entry in [notices/pending-reviews.json](notices/pending-reviews.json) before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
 9. **Play Console**: Create the `ai.droverhand.client` app, enroll Play App Signing, and upload the first signed bundle to Internal testing. This packaging change does not perform that upload.
 
 

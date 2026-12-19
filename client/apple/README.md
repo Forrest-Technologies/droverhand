@@ -78,5 +78,50 @@ The staging app is `client/apple/build/testflight/DroverHand.app`. Version and b
 1. Verify the native HTTP module against a live HTTPS session.
 2. Draw the conversation call controls against the typed actions in [src/call/README.md](../src/call/README.md). Mount `LiveAvatar` from `client/src/LiveAvatar.apple.tsx` for the native face. Metro's iOS platforms are `ios` and `native`, so `bundle.cjs --apple-host` maps `./LiveAvatar` to `LiveAvatar.apple.tsx`. Default Metro does not. The fallback `LiveAvatar.tsx` belongs to the screen work. Live faces stay off until a member-readable policy read exists.
 3. Device, simulator, and Catalyst launch checks are separate from this packaging host. This change does not install or start an app.
-4. Native framework licenses remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). Neither the development host nor the unsigned staging candidate grants a release exception.
+4. The open native license reviews in [notices/pending-reviews.json](notices/pending-reviews.json) remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). Neither the development host nor the unsigned staging candidate grants a release exception.
 5. Production registration of `index.js` stays on the current client until #1844 parity checks. The staging candidate uses the explicit Apple entry and does not replace that registration.
+
+## Native component notices
+
+See the [notice inventory](notices/components.json) for every component and its terms.
+
+### Lucent conversion routines
+
+```text
+/****************************************************************
+ *
+ * The author of this software is David M. Gay.
+ *
+ * Copyright (c) 1991, 2000, 2001 by Lucent Technologies.
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose without fee is hereby granted, provided that this entire notice
+ * is included in all copies of any software which is or includes a copy
+ * or modification of this software and in all copies of the supporting
+ * documentation for such software.
+ *
+ * THIS SOFTWARE IS BEING PROVIDED "AS IS", WITHOUT ANY EXPRESS OR IMPLIED
+ * WARRANTY.  IN PARTICULAR, NEITHER THE AUTHOR NOR LUCENT MAKES ANY
+ * REPRESENTATION OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY
+ * OF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.
+ *
+ ***************************************************************/
+/****************************************************************
+ *
+ * The author of this software is David M. Gay.
+ *
+ * Copyright (c) 1991, 1996 by Lucent Technologies.
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose without fee is hereby granted, provided that this entire notice
+ * is included in all copies of any software which is or includes a copy
+ * or modification of this software and in all copies of the supporting
+ * documentation for such software.
+ *
+ * THIS SOFTWARE IS BEING PROVIDED "AS IS", WITHOUT ANY EXPRESS OR IMPLIED
+ * WARRANTY.  IN PARTICULAR, NEITHER THE AUTHOR NOR LUCENT MAKES ANY
+ * REPRESENTATION OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY
+ * OF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.
+ *
+ ***************************************************************/
+```

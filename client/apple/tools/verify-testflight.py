@@ -20,9 +20,9 @@ from apple_release import (
     codesign_text,
     fail,
     load_plist,
-    pending_reviews,
     require_version,
     sha256_file,
+    verify_packaged_notices,
 )
 
 
@@ -98,10 +98,9 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool) 
             fail(f"Managed or signing payload is present: {banned}")
     if any(name.endswith(".dll") for name in names):
         fail("A .NET assembly is present in the Apple staging app")
-    notice_text = notices.read_text()
-    if RELEASE_IDENTITY not in notice_text or "Pending maintainer reviews" not in notice_text:
-        fail("Packaged notices must name the production identity and remaining reviews")
-    pending_reviews()
+    if f"Application: {RELEASE_IDENTITY}\nVersion: {version} ({build})\n" not in notices.read_text(encoding="utf-8"):
+        fail("Packaged notices must name the production identity and this version")
+    verify_packaged_notices(notices)
     detail = codesign_text(app)
     unsigned = "code object is not signed at all" in detail
     if require_unsigned and not unsigned:

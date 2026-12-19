@@ -2,7 +2,8 @@
 """Fail-closed distribution preflight for the Apple TestFlight candidate.
 
 Unsigned local staging builds stay available. This command never signs,
-uploads, or publishes. It exits non-zero while any pending review remains
+uploads, or publishes. It ties the notices and the embedded frameworks to the
+exact unsigned candidate, then exits non-zero while any review stays open
 or while signing and profile gates are still open.
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from apple_push_config import load_push_config
-from apple_release import fail, pending_reviews
+from apple_release import fail, pending_reviews, verify_framework_slices
 
 
 def load_verify():
@@ -43,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         build=args.build,
         require_unsigned=args.require_unsigned,
     )
+    verify_framework_slices(args.app / "Frameworks", "ios-arm64")
     pending = pending_reviews()
     push = load_push_config()
     print(f"identity={report['identity']}")
@@ -61,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         "Pending maintainer reviews remain:",
     ]
     for item in pending["items"]:
-        lines.append(f" - {item['id']}: {item['reason']}")
+        lines.append(f" - {item['id']} ({item['kind']}): {item['reason']}")
     lines.extend(
         [
             "Signing and profile gates remain:",

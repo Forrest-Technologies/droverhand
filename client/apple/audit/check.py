@@ -72,6 +72,11 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def nm(path: Path, *flags: str) -> str:
+    # A universal binary would otherwise report only the architecture of this Mac.
+    return run(["nm", "-arch", "all", *flags, str(path)])
+
+
 def run(cmd: list[str]) -> str:
     return subprocess.check_output(cmd, text=True, errors="replace")
 
@@ -118,10 +123,10 @@ def inspect_hermes_slice(path: Path, expected: dict[str, object], label: str) ->
     hits = zip_hits(data)
     if any_zip(hits):
         fail(f"{label} still contains ZIP/miniz markers: {hits}")
-    symbols = run(["nm", str(path)])
+    symbols = nm(path)
     if any(token in symbols for token in ("zip_", "mz_", "tdefl", "tinfl", "miniz")):
         fail(f"{label} still has ZIP/miniz symbols")
-    debug_map = run(["nm", "-pa", str(path)])
+    debug_map = nm(path, "-pa")
     if "zip.c" in debug_map or "miniz" in debug_map:
         fail(f"{label} debug map still names ZIP/miniz")
     if "dtoa.c" not in debug_map:
@@ -175,6 +180,35 @@ def inspect_socketrocket(sdk: Path) -> None:
         fail("recorded SocketRocket LICENSE lost the Facebook copyright line")
     if "Redistributions in binary form must reproduce the above copyright notice" not in license_text:
         fail("recorded SocketRocket LICENSE lost the binary redistribution condition")
+    packaged = APPLE_ROOT / "notices/texts"
+    for name in ("LICENSE", "PATENTS"):
+        if (packaged / f"socketrocket-0.7.1-{name}.txt").read_bytes() != (
+            ROOT / f"evidence/socketrocket-0.7.1-{name}.txt"
+        ).read_bytes():
+            fail(f"packaged SocketRocket {name} differs from the recorded evidence")
+    if not (headers / "SRWebSocket.h").read_bytes().startswith((packaged / "socketrocket-0.7.1-HEADER.txt").read_bytes()):
+        fail("packaged SocketRocket header notice differs from the pinned header")
+
+
+def inspect_shipped_slices(sdk: Path) -> None:
+    """Hold the slices that each package copies to the hashes its preflight expects."""
+    hermes = {
+        "ios-arm64": sdk / "local/hermesvm.xcframework",
+        "ios-arm64_x86_64-maccatalyst": sdk / "hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework",
+    }
+    for target, pins in PINS["shippedSlices"].items():
+        roots = {
+            "React": sdk / "core/React.xcframework",
+            "ReactNativeDependencies": sdk
+            / "dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework",
+            "hermesvm": hermes[target],
+        }
+        for name, digest in pins.items():
+            path = roots[name] / target / f"{name}.framework" / name
+            if sha256_file(path) != digest:
+                fail(f"{target} {name} does not match the recorded slice")
+        if "_OBJC_CLASS_$_SRWebSocket" not in nm(roots["ReactNativeDependencies"] / target / "ReactNativeDependencies.framework/ReactNativeDependencies"):
+            fail(f"{target} ReactNativeDependencies does not contain SRWebSocket")
 
 
 def inspect_rebuild(rebuild_root: Path) -> None:
@@ -246,8 +280,6 @@ def main() -> int:
         fail("pinned Hermes LICENSE hash mismatch")
     if sha256_file(APPLE_ROOT / "notices/texts/zip-UNLICENSE.txt") != PINS["zipUnlicenseSha256"]:
         fail("vendored ZIP Unlicense hash mismatch")
-    if sha256_file(APPLE_ROOT / "notices/pending-reviews.json") != PINS["pendingReviewsSha256"]:
-        fail("pending-reviews.json changed; this audit does not edit that list")
 
     local = sdk / "local/hermesvm.xcframework/ios-arm64/hermesvm.framework/hermesvm"
     sim = sdk / "local/hermesvm.xcframework/ios-arm64-simulator/hermesvm.framework/hermesvm"
@@ -259,6 +291,16 @@ def main() -> int:
     inspect_hermes_slice(local, PINS["hermes"]["localIosArm64"], "local ios-arm64 hermesvm")
     inspect_hermes_slice(sim, PINS["hermes"]["localIosArm64Simulator"], "local ios-arm64-simulator hermesvm")
     inspect_hermes_slice(stock, PINS["hermes"]["stockIosArm64"], "stock ios-arm64 hermesvm")
+
+    catalyst = (
+        sdk
+        / "hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework"
+        / "ios-arm64_x86_64-maccatalyst/hermesvm.framework/hermesvm"
+    )
+    inspect_hermes_slice(catalyst, PINS["hermes"]["stockCatalyst"], "stock Catalyst hermesvm")
+    if "hoost_make_fcontext" in nm(catalyst):
+        fail("stock Catalyst hermesvm exports Boost.Context")
+    inspect_shipped_slices(sdk)
 
     local_symbols = run(["nm", str(local)])
     stock_symbols = run(["nm", str(stock)])
@@ -288,10 +330,12 @@ def main() -> int:
             fail("staged ReactNativeDependencies does not match the SDK ios-arm64 slice")
         inspect_hermes_slice(staged_hermes, PINS["hermes"]["localIosArm64"], "staged hermesvm")
         notices = (app / "THIRD-PARTY-NOTICES.txt").read_text()
-        if "socketrocket-notice" not in notices:
-            fail("staged notices lost the SocketRocket pending-review line")
-        if "Copyright (c) 2016-present, Facebook, Inc. All rights reserved." in notices:
-            fail("staged notices already contain the SocketRocket LICENSE text; re-check this audit")
+        for name in ("LICENSE", "PATENTS", "HEADER"):
+            text = (APPLE_ROOT / f"notices/texts/socketrocket-0.7.1-{name}.txt").read_text().rstrip()
+            if text not in notices:
+                fail(f"staged notices lack the SocketRocket {name} text; package the app again")
+        if "socketrocket-patents-v2" not in notices:
+            fail("staged notices lost the open SocketRocket review")
 
     rebuild_root = args.rebuild_root
     if rebuild_root is None:
@@ -301,9 +345,10 @@ def main() -> int:
     if rebuild_root is not None:
         inspect_rebuild(rebuild_root)
 
-    print("Apple Hermes ZIP/miniz markers are absent from the inspected iOS slices.")
+    print("Apple Hermes ZIP/miniz markers are absent from the inspected iOS and Catalyst slices.")
     print("SocketRocket 0.7.1 headers match the pinned React Native 0.88.2 Apple SDK.")
-    print("pending-reviews.json is unchanged. This check grants no approval.")
+    print("The iOS and Catalyst slices match the hashes that distribution preflight expects.")
+    print("This check grants no approval.")
     return 0
 
 

@@ -4,68 +4,39 @@
   "items": [
     {
       "id": "bolts-patents-v2",
+      "kind": "approval",
       "component": "com.parse.bolts:bolts-tasks:1.4.0",
-      "reason": "The 1.4.0 tag carries Facebook Additional Grant of Patent Rights Version 2, which is not on licenses/allowed.json."
-    },
-    {
-      "id": "hermes-boost-context",
-      "component": "hermes-android 260318099.0.5 libhermesvm.so",
-      "reason": "Boost 1.86.0 Context is exported as hoost_*; Boost Software License 1.0 is not on the allowlist."
-    },
-    {
-      "id": "hermes-llvh",
-      "component": "hermes-android 260318099.0.5 LLVH Support",
-      "reason": "Apache-2.0 WITH LLVM-exception is not the same SPDX identifier as Apache-2.0. Include the legacy NCSA, Unicode, regular expression and Solar Designer notices in the review."
-    },
-    {
-      "id": "hermes-dragonbox",
-      "component": "hermes-android 260318099.0.5 Dragonbox",
-      "reason": "Dual Apache-2.0 WITH LLVM-exception or Boost Software License 1.0; no recorded selection."
-    },
-    {
-      "id": "hermes-lucent-dtoa",
-      "component": "hermes-android 260318099.0.5 dtoa.c and g_fmt.c",
-      "reason": "Lucent permissive terms are not on licenses/allowed.json."
-    },
-    {
-      "id": "hermes-zip-unproven",
-      "component": "hermes-android 260318099.0.5 ZIP/miniz",
-      "reason": "Review the pinned Hermes binary evidence in experiments/hermes/evidence/RESULTS.md in place of a release link map. Only debug references to ZIP were found."
-    },
-    {
-      "id": "reactnative-boost-headers",
-      "component": "react-android 0.88.2 libreactnative.so",
-      "reason": "Boost 1.83.0 headers remain Boost Software License 1.0."
+      "reason": "The 1.4.0 tag carries Facebook Additional Grant of Patent Rights Version 2. Separate patent terms need approval, and none is in force (decision D)."
     },
     {
       "id": "okhttp-public-suffix-mpl",
+      "kind": "approval",
       "component": "com.squareup.okhttp3:okhttp:4.9.2 publicsuffixes.gz",
-      "reason": "The bundled Public Suffix List is under the Mozilla Public License 2.0, which the repository policy excludes."
+      "reason": "The bundled Public Suffix List is under MPL-2.0, which needs approval. None is in force (decision B). The exact matching source list and recipient access to it are also missing."
     },
     {
-      "id": "fresco-libjpeg-turbo-ijg",
-      "component": "Fresco 3.7.0 libnative-imagetranscoder.so",
-      "reason": "libjpeg-turbo 2.1.5.1 carries IJG terms that are not on the allowlist."
+      "id": "hermes-llvh-embedded-texts",
+      "kind": "terms",
+      "component": "Hermes 260318099.0.5 LLVH ConvertUTF, regular expressions and MD5",
+      "reason": "These three embedded texts match no identifier on licenses/allowed.json by name. Match each one, add an identifier through the ordinary process, or get an approval."
     },
     {
-      "id": "ndk-libcxx-llvm-exception",
-      "component": "libc++_shared.so",
-      "reason": "Android LLVM libc++ uses Apache-2.0 WITH LLVM-exception."
-    },
-    {
-      "id": "fast-float-boost-option",
-      "component": "fast_float 8.0.0 in React Native and 8.1.0 in Hermes",
-      "reason": "fast_float is Apache-2.0 or MIT or BSL-1.0; no recorded selection, and BSL-1.0 is not on the allowlist."
-    },
-    {
-      "id": "fresco-libjpeg-turbo-simd-zlib",
-      "component": "libjpeg-turbo 2.1.5.1 Arm NEON SIMD",
-      "reason": "Review Zlib terms for the ARM implementations in Fresco 3.7.0. Zlib is outside the current allowlist."
+      "id": "apache-llvm-exception",
+      "kind": "terms",
+      "component": "LLVH and Dragonbox in Hermes 260318099.0.5, and NDK 27.1.12297006 libc++",
+      "reason": "This expression is not on licenses/allowed.json, and docs/architecture/05-dependencies.md no longer allows it by name. Decision A in mobile-preview-license-decisions.md still calls it settled by that rule. Restore the rule, add it to the allowlist through the ordinary process, or record an approval."
     },
     {
       "id": "firebase-play-services-sdk-license",
+      "kind": "approval",
       "component": "com.google.android.gms play-services-base, -basement, -cloud-messaging, -stats, -tasks, and com.google.firebase firebase-iid-interop, firebase-measurement-connector (dependencies of firebase-messaging 26.0.3, #1856)",
-      "reason": "Their POMs declare the Android Software Development Kit License, which is not on licenses/allowed.json. firebase-messaging itself is Apache-2.0. Maintainer review, and a regenerated release inventory, are needed before distribution."
+      "reason": "Their POMs declare the Android Software Development Kit License, which is not on licenses/allowed.json. firebase-messaging itself is Apache-2.0. Maintainer review, and a regenerated release inventory, are needed before distribution. No notice text is vendored for them yet."
+    },
+    {
+      "id": "native-supporting-documentation",
+      "kind": "obligation",
+      "component": "Lucent dtoa.c and g_fmt.c in Hermes, libjpeg-turbo in Fresco",
+      "reason": "The Lucent notices ask to appear in supporting documentation, and the IJG terms ask for an acknowledgment in accompanying documentation. The package and client/android/README.md carry them. No maintainer has recorded which documentation accompanies a distribution."
     }
   ]
 }

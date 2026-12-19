@@ -16,6 +16,7 @@ CLIENT_ROOT = APPLE_ROOT.parent
 REPO_ROOT = CLIENT_ROOT.parent
 NOTICES = APPLE_ROOT / "notices"
 sys.path.insert(0, str(CLIENT_ROOT / "audit"))
+import native_notices
 import npm_notices
 
 NOTICE_ASSET = "THIRD-PARTY-NOTICES.txt"
@@ -41,27 +42,30 @@ REQUIRED_USAGE = {
     "NSLocalNetworkUsageDescription": "Connect to the DroverHand server you choose on your network.",
 }
 VENDORED_TEXTS = (
-    "texts/mit-react-native.txt",
-    "texts/mit-hermes.txt",
-    "texts/mit-yoga.txt",
-    "texts/folly-LICENSE.txt",
-    "texts/glog-COPYING.txt",
-    "texts/double-conversion-LICENSE.txt",
-    "texts/mit-fmt.txt",
-    "texts/boost-BSL-1.0.txt",
-    "texts/llvh-LICENSE.txt",
-    "texts/llvh-unicode.txt",
-    "texts/llvh-regex.txt",
-    "texts/llvh-md5.txt",
-    "texts/dragonbox-NOTICE.txt",
-    "texts/dragonbox-LLVM.txt",
-    "texts/dtoa-NOTICE.txt",
-    "texts/gfmt-NOTICE.txt",
-    "texts/zip-UNLICENSE.txt",
-    "texts/fastfloat-LICENSE-MIT.txt",
-    "texts/fastfloat-LICENSE-APACHE.txt",
-    "texts/fastfloat-LICENSE-BOOST.txt",
-    "texts/apache-2.0.txt",
+    ("Hermes 260318099.0.5", "texts/mit-hermes.txt"),
+    ("React Native 0.88.2", "texts/mit-react-native.txt"),
+    ("Yoga in React Native 0.88.2", "texts/mit-yoga.txt"),
+    ("Folly", "texts/folly-LICENSE.txt"),
+    ("glog", "texts/glog-COPYING.txt"),
+    ("double-conversion", "texts/double-conversion-LICENSE.txt"),
+    ("fmt", "texts/mit-fmt.txt"),
+    ("Boost Software License 1.0", "texts/boost-BSL-1.0.txt"),
+    ("LLVH / LLVM Support", "texts/llvh-LICENSE.txt"),
+    ("LLVH ConvertUTF", "texts/llvh-unicode.txt"),
+    ("LLVH regular expressions", "texts/llvh-regex.txt"),
+    ("LLVH MD5 attribution", "texts/llvh-md5.txt"),
+    ("Dragonbox", "texts/dragonbox-NOTICE.txt"),
+    ("Dragonbox Apache option", "texts/dragonbox-LLVM.txt"),
+    ("Lucent dtoa.c", "texts/dtoa-NOTICE.txt"),
+    ("Lucent g_fmt.c", "texts/gfmt-NOTICE.txt"),
+    ("ZIP / miniz Unlicense", "texts/zip-UNLICENSE.txt"),
+    ("fast_float MIT option", "texts/fastfloat-LICENSE-MIT.txt"),
+    ("fast_float Apache option", "texts/fastfloat-LICENSE-APACHE.txt"),
+    ("fast_float Boost option", "texts/fastfloat-LICENSE-BOOST.txt"),
+    ("SocketRocket 0.7.1 LICENSE", "texts/socketrocket-0.7.1-LICENSE.txt"),
+    ("SocketRocket 0.7.1 PATENTS", "texts/socketrocket-0.7.1-PATENTS.txt"),
+    ("SocketRocket 0.7.1 source header", "texts/socketrocket-0.7.1-HEADER.txt"),
+    ("Apache License 2.0", "texts/apache-2.0.txt"),
 )
 
 
@@ -104,7 +108,7 @@ def verify_vendored_texts() -> dict[str, Path]:
         digest, name = line.split()
         expected[name] = digest
     loaded = {}
-    for relative in VENDORED_TEXTS:
+    for _, relative in VENDORED_TEXTS:
         path = NOTICES / relative
         name = path.name
         if not path.is_file():
@@ -113,7 +117,7 @@ def verify_vendored_texts() -> dict[str, Path]:
         if expected.get(name) != digest:
             fail(f"Vendored notice text changed: {name}")
         loaded[relative] = path
-    if set(expected) != {Path(relative).name for relative in VENDORED_TEXTS}:
+    if set(expected) != {Path(relative).name for _, relative in VENDORED_TEXTS}:
         fail("texts.sha256 does not match the Apple notice inventory.")
     return loaded
 
@@ -126,6 +130,7 @@ def pending_reviews() -> dict:
         fail("pending-reviews.json must name the production Apple identity.")
     if "items" not in pending:
         fail("pending-reviews.json must list remaining Apple license gates.")
+    native_notices.require_inventory(native_notices.load_inventory(NOTICES / "components.json"), pending["items"])
     return pending
 
 
@@ -142,7 +147,7 @@ def load_js_packages(packages_path: Path) -> list[dict[str, str]]:
     if not recorded:
         fail("The Apple JavaScript package list is empty.")
     lock = read_json(CLIENT_ROOT / "package-lock.json")["packages"]
-    allowed = set(read_json(REPO_ROOT / "licenses" / "allowed.json"))
+    allowed = native_notices.permitted_terms()
     loaded = []
     for key in recorded:
         meta = lock.get(key) or {}
@@ -163,7 +168,7 @@ def load_js_packages(packages_path: Path) -> list[dict[str, str]]:
         loaded.append(
             {
                 "key": key,
-                "name": meta.get("name") or Path(key).name,
+                "name": native_notices.npm_name(key, meta),
                 "version": meta.get("version") or "",
                 "license": license_name,
                 "licenseText": license_text,
@@ -178,16 +183,50 @@ def section(title: str, body: str) -> str:
     return f"{bar}\n{title}\n{bar}\n\n{body.rstrip()}\n"
 
 
-def render_notices(*, version: str, build: str, js_packages: list[dict[str, str]], sdk: Path) -> str:
-    texts = verify_vendored_texts()
-    pending = pending_reviews()
+def verified_hermes_text(sdk: Path) -> str:
     hermes_license = sdk / "hermes" / "LICENSE"
     if not hermes_license.is_file():
         fail(f"Pinned Hermes license is missing: {hermes_license}")
     hermes_text = hermes_license.read_text().replace("\r\n", "\n")
-    if sha256_bytes(hermes_text.encode()) != sha256_file(texts["texts/mit-hermes.txt"]):
+    if sha256_bytes(hermes_text.encode()) != sha256_file(verify_vendored_texts()["texts/mit-hermes.txt"]):
         fail("Pinned Hermes LICENSE does not match the vendored MIT text.")
+    return hermes_text
 
+
+def pending_section() -> str:
+    return section(
+        "5. Pending maintainer reviews",
+        "Distribution stays closed while any of these remain.\n\n"
+        + native_notices.review_lines(pending_reviews()["items"]),
+    )
+
+
+def notice_sections(frameworks: list[str], js_packages: list[dict[str, str]], sdk: Path) -> str:
+    """The notices that the iOS and Mac Catalyst packages share."""
+    texts = verify_vendored_texts()
+    vendored = [f"----- {title} -----\n{native_notices.notice_text(texts[key])}\n" for title, key in VENDORED_TEXTS]
+    javascript = [
+        f"----- {package['name']} {package['version']} ({package['license']}) -----\n{package['licenseText'].rstrip()}\n"
+        for package in js_packages
+    ]
+    return "\n".join(
+        [
+            section("1. Native frameworks", "\n".join(frameworks)),
+            section("2. Hermes 260318099.0.5", verified_hermes_text(sdk)),
+            section(
+                "3. Notices for components whose Apple frameworks omit LICENSE files",
+                "The pinned React Native and Hermes xcframeworks ship no LICENSE files beside the binaries. "
+                "The texts below are the tagged upstream notices already recorded for these versions. "
+                "The MIT option applies to fast_float.\n\n" + "\n".join(vendored),
+            ),
+            section("4. JavaScript packages in the Apple host bundle", "\n".join(javascript)),
+            pending_section(),
+            npm_notices.render(),
+        ]
+    )
+
+
+def render_notices(*, version: str, build: str, js_packages: list[dict[str, str]], sdk: Path) -> str:
     parts = [
         "DroverHand Apple React host — third-party notices",
         f"Application: {RELEASE_IDENTITY}",
@@ -196,73 +235,41 @@ def render_notices(*, version: str, build: str, js_packages: list[dict[str, str]
         "This file grants no license approval and no permission to distribute.",
         "Pending maintainer reviews remain listed at the end.",
         "",
-        section(
-            "1. Native frameworks",
-            "\n".join(
-                [
-                    "React Native 0.88.2 React.xcframework ios-arm64",
-                    "React Native 0.88.2 ReactNativeDependencies.xcframework ios-arm64",
-                    "Hermes 260318099.0.5 local/hermesvm.xcframework ios-arm64, built without Boost.Context",
-                    "Archive SHA-256 values are in client/apple/frameworks.sha256.",
-                ]
-            ),
+        notice_sections(
+            [
+                "React Native 0.88.2 React.xcframework ios-arm64",
+                "React Native 0.88.2 ReactNativeDependencies.xcframework ios-arm64",
+                "Hermes 260318099.0.5 local/hermesvm.xcframework ios-arm64, built without Boost.Context",
+                "Archive SHA-256 values are in client/apple/frameworks.sha256.",
+            ],
+            js_packages,
+            sdk,
         ),
-        section("2. Hermes 260318099.0.5", hermes_text),
     ]
-
-    vendored_order = [
-        ("React Native 0.88.2", "texts/mit-react-native.txt"),
-        ("Yoga in React Native 0.88.2", "texts/mit-yoga.txt"),
-        ("Folly", "texts/folly-LICENSE.txt"),
-        ("glog", "texts/glog-COPYING.txt"),
-        ("double-conversion", "texts/double-conversion-LICENSE.txt"),
-        ("fmt", "texts/mit-fmt.txt"),
-        ("Boost Software License 1.0", "texts/boost-BSL-1.0.txt"),
-        ("LLVH / LLVM Support", "texts/llvh-LICENSE.txt"),
-        ("LLVH ConvertUTF", "texts/llvh-unicode.txt"),
-        ("LLVH regular expressions", "texts/llvh-regex.txt"),
-        ("LLVH MD5 attribution", "texts/llvh-md5.txt"),
-        ("Dragonbox", "texts/dragonbox-NOTICE.txt"),
-        ("Dragonbox Apache option", "texts/dragonbox-LLVM.txt"),
-        ("Lucent dtoa.c", "texts/dtoa-NOTICE.txt"),
-        ("Lucent g_fmt.c", "texts/gfmt-NOTICE.txt"),
-        ("ZIP / miniz Unlicense", "texts/zip-UNLICENSE.txt"),
-        ("fast_float MIT option", "texts/fastfloat-LICENSE-MIT.txt"),
-        ("fast_float Apache option", "texts/fastfloat-LICENSE-APACHE.txt"),
-        ("fast_float Boost option", "texts/fastfloat-LICENSE-BOOST.txt"),
-        ("Apache License 2.0", "texts/apache-2.0.txt"),
-    ]
-    vendored_blocks = []
-    for title, key in vendored_order:
-        vendored_blocks.append(
-            f"----- {title} -----\n{texts[key].read_text().replace(chr(13)+chr(10), chr(10)).rstrip()}\n"
-        )
-    parts.append(
-        section(
-            "3. Notices for components whose Apple frameworks omit LICENSE files",
-            "The pinned React Native and Hermes xcframeworks ship no LICENSE files beside the binaries. "
-            "The texts below are the tagged upstream notices already recorded for these versions.\n\n"
-            + "\n".join(vendored_blocks),
-        )
-    )
-
-    js_blocks = []
-    for package in js_packages:
-        js_blocks.append(
-            f"----- {package['name']} {package['version']} ({package['license']}) -----\n"
-            f"{package['licenseText'].rstrip()}\n"
-        )
-    parts.append(section("4. JavaScript packages in the Apple host bundle", "\n".join(js_blocks)))
-
-    pending_lines = [f"- {item['id']}: {item['reason']}" for item in pending["items"]]
-    parts.append(
-        section(
-            "5. Pending maintainer reviews",
-            "Distribution stays closed while any of these remain.\n\n" + "\n".join(pending_lines),
-        )
-    )
-    parts.append(npm_notices.render())
     return "\n".join(parts).rstrip() + "\n"
+
+
+def verify_packaged_notices(path: Path) -> None:
+    """Require every notice in the exact app, word for word."""
+    expected = {name: native_notices.notice_text(text) for name, text in verify_vendored_texts().items()}
+    expected["the pending reviews"] = pending_section().rstrip()
+    expected["the npm notices"] = npm_notices.render().rstrip()
+    native_notices.require_packaged(path.read_text(encoding="utf-8"), expected, str(path))
+
+
+def verify_framework_slices(frameworks: Path, target: str) -> None:
+    """Tie the license evidence to the exact embedded binaries.
+
+    Signing rewrites these files, so this check belongs to the unsigned candidate.
+    """
+    pins = read_json(APPLE_ROOT / "audit" / "pins.json")["shippedSlices"][target]
+    embedded = sorted(path.name for path in frameworks.iterdir())
+    if embedded != sorted(f"{name}.framework" for name in pins):
+        fail(f"Embedded framework set changed: {', '.join(embedded)}. Review the notices of each one.")
+    for name, digest in pins.items():
+        binary = frameworks / f"{name}.framework" / name
+        if not binary.is_file() or sha256_file(binary) != digest:
+            fail(f"{name}.framework differs from the audited {target} slice. Repeat the Apple audit.")
 
 
 def codesign_text(app: Path) -> str:

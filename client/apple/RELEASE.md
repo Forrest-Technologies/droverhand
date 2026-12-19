@@ -52,6 +52,8 @@ Distribution preflight fails closed while any of these remain:
 
 This change uses no signing secrets, performs no upload, and makes no Apple network call.
 
+Preflight also ties the packaged notices and the three embedded frameworks to the recorded iOS slices. See [notices/README.md](notices/README.md).
+
 ## What this change does not do
 
 - No edit to `licenses/allowed.json`

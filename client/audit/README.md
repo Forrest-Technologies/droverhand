@@ -15,6 +15,7 @@ The GitHub dependency-review check reads lockfiles. It does not use Metro source
 | [evidence/](evidence/) | Exact license texts and the CI license-failure excerpt |
 | [check.py](check.py) | Reproducible checks |
 | [test_check.py](test_check.py) | Negative tests for policy edits, lockfile drift, and output inclusion |
+| [native_notices.py](native_notices.py) | License inventory checks for the Android and Apple hosts, tested by [test_native_notices.py](test_native_notices.py) |
 
 ## How to re-run the checks
 

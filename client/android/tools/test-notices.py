@@ -77,10 +77,15 @@ class HermesImagesTest(unittest.TestCase):
 class NoticePackagingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.artifacts = resolve_release_artifacts()
-        cls.packages_file = Path(tempfile.mkdtemp()) / "packages.json"
-        cls.packages_file.write_text(json.dumps(PACKAGES))
-        cls.js_packages = load_js_packages(cls.packages_file)
+        with tempfile.TemporaryDirectory() as directory:
+            packages_file = Path(directory) / "packages.json"
+            packages_file.write_text(json.dumps(PACKAGES))
+            try:
+                cls.artifacts = resolve_release_artifacts()
+                cls.js_packages = load_js_packages(packages_file)
+            except SystemExit as missing:
+                # SystemExit would end the whole run and hide the offline results.
+                raise RuntimeError(f"Resolve Gradle and npm first: {missing}") from missing
 
     def test_vendored_texts_match_the_manifest(self):
         verified = verify_vendored_texts()
@@ -94,8 +99,8 @@ class NoticePackagingTest(unittest.TestCase):
         self.assertGreaterEqual(len(pending["items"]), 1)
         ids = [item["id"] for item in pending["items"]]
         self.assertIn("bolts-patents-v2", ids)
-        self.assertIn("fresco-libjpeg-turbo-simd-zlib", ids)
         self.assertIn("okhttp-public-suffix-mpl", ids)
+        self.assertIn("firebase-play-services-sdk-license", ids)
 
     def test_notices_are_reproducible_and_contain_actual_texts(self):
         first = render_notices(

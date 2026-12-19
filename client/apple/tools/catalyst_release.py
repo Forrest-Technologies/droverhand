@@ -17,11 +17,7 @@ from apple_release import (
     NOTICE_ASSET,
     fail,
     load_js_packages,
-    pending_reviews,
-    npm_notices,
-    sha256_bytes,
-    sha256_file,
-    verify_vendored_texts,
+    notice_sections,
 )
 
 
@@ -313,19 +309,6 @@ def nested_macho_files(root: Path) -> list[Path]:
 
 def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], sdk: Path) -> str:
     parsed = parse_macos_version(version)
-    texts = verify_vendored_texts()
-    pending = pending_reviews()
-    hermes_license = sdk / "hermes" / "LICENSE"
-    if not hermes_license.is_file():
-        fail(f"Pinned Hermes license is missing: {hermes_license}")
-    hermes_text = hermes_license.read_text().replace("\r\n", "\n")
-    if sha256_bytes(hermes_text.encode()) != sha256_file(texts["texts/mit-hermes.txt"]):
-        fail("Pinned Hermes LICENSE does not match the vendored MIT text.")
-
-    def section(title: str, body: str) -> str:
-        bar = "=" * 64
-        return f"{bar}\n{title}\n{bar}\n\n{body.rstrip()}\n"
-
     parts = [
         "DroverHand Mac Catalyst host — third-party notices",
         f"Application: {MAC_IDENTITY}",
@@ -334,70 +317,18 @@ def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], 
         "This file grants no license approval and no permission to distribute.",
         "Pending maintainer reviews remain listed at the end.",
         "",
-        section(
-            "1. Native frameworks",
-            "\n".join(
-                [
-                    f"React Native 0.88.2 React.xcframework {CATALYST_SLICE}",
-                    f"React Native 0.88.2 ReactNativeDependencies.xcframework {CATALYST_SLICE}",
-                    f"Hermes 260318099.0.5 stock hermesvm.xcframework {CATALYST_SLICE}",
-                    "Archive SHA-256 values are in client/apple/frameworks.sha256.",
-                    "The iOS local/hermesvm.xcframework rebuild is not the Catalyst copy source.",
-                ]
-            ),
+        notice_sections(
+            [
+                f"React Native 0.88.2 React.xcframework {CATALYST_SLICE}",
+                f"React Native 0.88.2 ReactNativeDependencies.xcframework {CATALYST_SLICE}",
+                f"Hermes 260318099.0.5 stock hermesvm.xcframework {CATALYST_SLICE}",
+                "Archive SHA-256 values are in client/apple/frameworks.sha256.",
+                "The iOS local/hermesvm.xcframework rebuild is not the Catalyst copy source.",
+            ],
+            js_packages,
+            sdk,
         ),
-        section("2. Hermes 260318099.0.5", hermes_text),
     ]
-    vendored_order = [
-        ("React Native 0.88.2", "texts/mit-react-native.txt"),
-        ("Yoga in React Native 0.88.2", "texts/mit-yoga.txt"),
-        ("Folly", "texts/folly-LICENSE.txt"),
-        ("glog", "texts/glog-COPYING.txt"),
-        ("double-conversion", "texts/double-conversion-LICENSE.txt"),
-        ("fmt", "texts/mit-fmt.txt"),
-        ("Boost Software License 1.0", "texts/boost-BSL-1.0.txt"),
-        ("LLVH / LLVM Support", "texts/llvh-LICENSE.txt"),
-        ("LLVH ConvertUTF", "texts/llvh-unicode.txt"),
-        ("LLVH regular expressions", "texts/llvh-regex.txt"),
-        ("LLVH MD5 attribution", "texts/llvh-md5.txt"),
-        ("Dragonbox", "texts/dragonbox-NOTICE.txt"),
-        ("Dragonbox Apache option", "texts/dragonbox-LLVM.txt"),
-        ("Lucent dtoa.c", "texts/dtoa-NOTICE.txt"),
-        ("Lucent g_fmt.c", "texts/gfmt-NOTICE.txt"),
-        ("ZIP / miniz Unlicense", "texts/zip-UNLICENSE.txt"),
-        ("fast_float MIT option", "texts/fastfloat-LICENSE-MIT.txt"),
-        ("fast_float Apache option", "texts/fastfloat-LICENSE-APACHE.txt"),
-        ("fast_float Boost option", "texts/fastfloat-LICENSE-BOOST.txt"),
-        ("Apache License 2.0", "texts/apache-2.0.txt"),
-    ]
-    vendored_blocks = []
-    for title, key in vendored_order:
-        vendored_blocks.append(
-            f"----- {title} -----\n{texts[key].read_text().replace(chr(13)+chr(10), chr(10)).rstrip()}\n"
-        )
-    parts.append(
-        section(
-            "3. Notices for components whose Apple frameworks omit LICENSE files",
-            "The pinned React Native and Hermes xcframeworks ship no LICENSE files beside the binaries. "
-            "The texts below are the tagged upstream notices already recorded for these versions.\n\n"
-            + "\n".join(vendored_blocks),
-        )
-    )
-    js_blocks = []
-    for package in js_packages:
-        js_blocks.append(
-            f"----- {package['name']} {package['version']} ({package['license']}) -----\n"
-            f"{package['licenseText'].rstrip()}\n"
-        )
-    parts.append(section("4. JavaScript packages in the Apple host bundle", "\n".join(js_blocks)))
-    pending_lines = [f"- {item['id']}: {item['reason']}" for item in pending["items"]]
-    parts.append(
-        section(
-            "5. Pending maintainer reviews",
-            "Distribution stays closed while any of these remain.\n\n" + "\n".join(pending_lines),
-        )
-    )
-    parts.append(npm_notices.render())
     return "\n".join(parts).rstrip() + "\n"
 
 
