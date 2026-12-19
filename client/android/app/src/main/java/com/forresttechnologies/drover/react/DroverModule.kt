@@ -23,6 +23,7 @@ import java.util.concurrent.Executors
 class DroverModule(
     private val reactContext: ReactApplicationContext,
     private val secureStorage: SecureStorageStore,
+    private val heldFiles: AndroidHeldFiles,
 ) : ReactContextBaseJavaModule(reactContext) {
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -179,6 +180,46 @@ class DroverModule(
                 return@runOnUiThread
             }
             activity.launchDocumentPicker(mimeTypes.toTypedArray(), maxBytes, purpose, promise)
+        }
+    }
+
+    @ReactMethod
+    fun readFile(localId: String, offset: Double, length: Double, promise: Promise) {
+        ioExecutor.execute {
+            try {
+                val bytes = heldFiles.read(localId, offset.toInt(), length.toInt())
+                promise.resolve(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+            } catch (ex: IllegalStateException) {
+                promise.reject("FILE_GONE", AndroidHeldFiles.GONE, ex)
+            } catch (ex: Exception) {
+                promise.reject("FILE_UNREADABLE", AndroidHeldFiles.UNREADABLE, ex)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun releaseFile(localId: String, promise: Promise) {
+        ioExecutor.execute {
+            try {
+                heldFiles.release(localId)
+                promise.resolve(null)
+            } catch (ex: Exception) {
+                promise.reject("FILE_UNREADABLE", AndroidHeldFiles.UNREADABLE, ex)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun saveFile(name: String, bytesBase64: String, promise: Promise) {
+        ioExecutor.execute {
+            try {
+                val bytes = AndroidHttpBody.decode(null, bytesBase64)
+                    ?: throw IllegalArgumentException(AndroidHeldFiles.UNSAVED)
+                heldFiles.save(name, bytes)
+                promise.resolve(null)
+            } catch (ex: Exception) {
+                promise.reject("FILE_UNSAVED", AndroidHeldFiles.UNSAVED, ex)
+            }
         }
     }
 

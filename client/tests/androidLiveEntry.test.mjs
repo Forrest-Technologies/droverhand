@@ -67,6 +67,9 @@ test('live entry uses the shared client and does not fall back to the sample fix
             fetched += 1
             throw new Error('themes does not use the network')
         },
+        attachmentFetch: async () => {
+            throw new Error('themes does not upload a file')
+        },
     })
     assert.equal(await transport('address'), null)
     const themes = await transport('themes')
@@ -89,6 +92,30 @@ test('live entry fails closed when the streaming adapter is missing', () => {
         /Live Android networking is unavailable/,
     )
     assert.throws(() => createAndroidStreamingFetch(undefined), /Live Android networking is unavailable/)
+})
+
+test('live entry fails closed when attachment HTTP is missing', () => {
+    assert.throws(
+        () =>
+            createAndroidEntryTransport({
+                live: true,
+                secureStorage: memoryStorage(),
+                pickFile: async () => null,
+                fetch: async () => {
+                    throw new Error('JSON fetch is not enough for attachments')
+                },
+            }),
+        /Live Android attachment HTTP is unavailable/,
+    )
+})
+
+test('the Android live entry wires files and binary attachment HTTP', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const entry = readFileSync(resolve(import.meta.dirname, '../index.android.js'), 'utf8')
+    assert.match(entry, /attachmentFetch: live \? createAndroidAttachmentFetch\(androidHttpNative\(\)\)/)
+    assert.match(entry, /files: live \? createAndroidFileOperations\(androidFilesNative\(\)\)/)
+    assert.doesNotMatch(entry, /pilotRequest/)
 })
 
 test('session-only secure storage is not treated as a saved secret', async () => {

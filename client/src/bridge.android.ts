@@ -62,6 +62,9 @@ type NativeDroverAndroid = {
     secureRemove?: (key: string) => Promise<void>
     secureClearPrefix?: (prefix: string) => Promise<void>
     pickFile?: (options: PickFileRequest) => Promise<PickedAndroidFile | null>
+    readFile?: (localId: string, offset: number, length: number) => Promise<string>
+    releaseFile?: (localId: string) => Promise<void>
+    saveFile?: (name: string, bytesBase64: string) => Promise<void>
     getWindowMetrics?: () => Promise<WindowFoldMetrics>
     addListener?: (eventName: string) => void
     removeListeners?: (count: number) => void
@@ -80,6 +83,21 @@ export function androidLiveTransportEnabled(): boolean {
 export function androidHttpNative(): AndroidStreamingNative | undefined {
     if (!httpNative?.open || !httpNative.read || !httpNative.cancel) return undefined
     return httpNative
+}
+
+export function androidFilesNative(): {
+    pick: (options: PickFileRequest) => Promise<PickedAndroidFile | null>
+    read: (localId: string, offset: number, length: number) => Promise<string>
+    release: (localId: string) => Promise<void>
+    save?: (name: string, bytesBase64: string) => Promise<void>
+} | undefined {
+    if (!native?.pickFile || !native.readFile || !native.releaseFile) return undefined
+    return {
+        pick: (options) => native.pickFile!(options),
+        read: (localId, offset, length) => native.readFile!(localId, offset, length),
+        release: (localId) => native.releaseFile!(localId),
+        save: native.saveFile ? (name, bytesBase64) => native.saveFile!(name, bytesBase64) : undefined,
+    }
 }
 
 const backStack = createBackStack((depth) => {

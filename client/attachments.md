@@ -139,7 +139,7 @@ The Apple development host compiles `client/apple/Files/DroverFiles.mm` and pass
 
 ## Gaps
 
-- Android live entry does not yet pass `files` or a binary upload body. Sample fixture `attach` is unchanged.
+- Android live entry passes `createAndroidFileOperations` and `createAndroidAttachmentFetch`. Sample fixture `attach` is unchanged.
 - Apple uploads use `appleAttachmentFetch`, which sends exact bytes through `DroverHttp` and does not cast `appleFetch` to a binary platform fetch.
 - Browser drop and paste still need a host `files.pick` (or a drop path that returns a handle).
 - `choosePortrait`, project files, and `picture` stay on the pilot gateway.

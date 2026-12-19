@@ -1,8 +1,16 @@
 import { AppRegistry } from 'react-native'
 import App from './src/App'
 import { configureTransport } from './src/client'
+import { createAndroidAttachmentFetch } from './src/androidAttachmentFetch'
+import { createAndroidFileOperations } from './src/androidFiles'
 import { createAndroidEntryTransport, createAndroidStreamingFetch } from './src/androidLiveEntry'
-import { androidHttpNative, androidLiveTransportEnabled, createAndroidSecureStorage, pickAndroidFile } from './src/bridge.android'
+import {
+    androidFilesNative,
+    androidHttpNative,
+    androidLiveTransportEnabled,
+    createAndroidSecureStorage,
+    pickAndroidFile,
+} from './src/bridge.android'
 
 // Debug stays on the labeled sample unless -Pdrover.liveTransport=true.
 // Release always sets live transport and fails closed when the streaming
@@ -14,6 +22,8 @@ configureTransport(
         secureStorage: createAndroidSecureStorage(),
         pickFile: pickAndroidFile,
         fetch: live ? createAndroidStreamingFetch(androidHttpNative()) : undefined,
+        attachmentFetch: live ? createAndroidAttachmentFetch(androidHttpNative()) : undefined,
+        files: live ? createAndroidFileOperations(androidFilesNative()) : undefined,
     }),
 )
 

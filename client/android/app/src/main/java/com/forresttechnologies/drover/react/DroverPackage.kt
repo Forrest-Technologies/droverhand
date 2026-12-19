@@ -8,11 +8,12 @@ import com.facebook.react.module.model.ReactModuleInfoProvider
 
 class DroverPackage(
     private val secureStorage: SecureStorageStore,
+    private val heldFiles: AndroidHeldFiles,
 ) : BaseReactPackage() {
 
     override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
         when (name) {
-            DroverModule.NAME -> DroverModule(reactContext, secureStorage)
+            DroverModule.NAME -> DroverModule(reactContext, secureStorage, heldFiles)
             DroverHttpModule.NAME -> DroverHttpModule(reactContext)
             else -> null
         }

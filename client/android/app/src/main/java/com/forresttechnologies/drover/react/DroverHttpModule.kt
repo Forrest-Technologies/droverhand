@@ -51,16 +51,18 @@ class DroverHttpModule(
                 if (value != null) headers.add(name to value)
             }
         }
-        val body = if (request.hasKey("body") && !request.isNull("body")) request.getString("body") else null
+        val text = if (request.hasKey("body") && !request.isNull("body")) request.getString("body") else null
+        val binary = if (request.hasKey("bodyBase64") && !request.isNull("bodyBase64")) request.getString("bodyBase64") else null
         executor.execute {
             try {
+                val body = AndroidHttpBody.decode(text, binary)
                 val head = sessions.open(
                     id,
                     StreamingRequest(
                         url = url,
                         method = method,
                         headers = headers,
-                        body = body?.toByteArray(Charsets.UTF_8),
+                        body = body,
                     ),
                 )
                 val map = Arguments.createMap()
@@ -80,6 +82,8 @@ class DroverHttpModule(
                 promise.resolve(map)
             } catch (ex: StreamingCancelled) {
                 promise.reject("CANCELLED", safeMessage(ex))
+            } catch (ex: IllegalArgumentException) {
+                promise.reject("HTTP_OPEN_FAILED", bodyMessage(ex))
             } catch (ex: IOException) {
                 promise.reject("HTTP_OPEN_FAILED", safeMessage(ex))
             } catch (_: Exception) {
@@ -132,6 +136,14 @@ class DroverHttpModule(
                 return message
             }
             return "Couldn’t connect."
+        }
+
+        private fun bodyMessage(error: IllegalArgumentException): String {
+            val message = error.message
+            if (message == AndroidHttpBody.OVERSIZE || message == AndroidHttpBody.UNOPENABLE) {
+                return message
+            }
+            return AndroidHttpBody.UNOPENABLE
         }
     }
 }
