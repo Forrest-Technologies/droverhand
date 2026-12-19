@@ -13,6 +13,7 @@ import {
 } from '../src/botDefinition.ts'
 import { handleBotDefinition, saveBotDefinition } from '../src/botDefinitionHandlers.ts'
 import { limitsEditsFrom, projectLimits, readRunLimitOptions } from '../src/botLimits.ts'
+import { memoryLimitsDraft } from '../src/memoryLimitsDraft.ts'
 import { loadBotLimits, saveBotLimits } from '../src/botLimitsHandlers.ts'
 
 const ids = {
@@ -249,4 +250,80 @@ test('load and save limits through the definition path, including stale run limi
     })
     await assert.rejects(saveBotLimits(invalid, draftFrom(saved()), { maxSteps: 41 }), DefinitionProblem)
     assert.equal(invalid.calls.some((call) => call.method === 'PUT'), false)
+})
+
+test('Crew validates each section independently and retains the tightest known ceiling', () => {
+    const bot = saved()
+    const context = { locks: locks({ limitsChangeable: false, maxSteps: 23, maxTokens: 150000, maxJudgedChecks: 4 }) }
+    const invalid = memoryLimitsDraft(bot, {
+        start: 'tokens', compactAtTokens: '1.5', maxSteps: '24', maxNoteCharacters: '0', maxDepthBelow: '1001',
+    }, context, options())
+    assert.equal(invalid.needs, 'behavior')
+    assert.match(invalid.problems.behavior, /positive/)
+    assert.match(invalid.problems.compaction, /whole number/)
+    assert.match(invalid.problems.runs, /23/)
+    assert.match(invalid.problems.team, /1000/)
+    assert.deepEqual(invalid.bounds, { maxSteps: 23, maxTokens: 100000, maxDelegations: 4, maxJudgedChecks: 4 })
+    assert.equal(memoryLimitsDraft(bot, { maxJudgedChecks: '5' }, context).needs, 'runs')
+    const unknown = memoryLimitsDraft(bot, { maxJudgedChecks: '2147483648' }, {})
+    assert.equal(unknown.bounds.maxSteps, undefined)
+    assert.equal(unknown.needs, 'runs')
+    const reverted = memoryLimitsDraft(bot, {
+        maxSteps: '020', maxDepthBelow: '', maxJudgedChecks: '4', start: 'default', keepRecentMessages: '6',
+    }, { locks: locks({ maxSteps: 10 }) }, options())
+    assert.equal(reverted.bounds.maxSteps, 40)
+    assert.deepEqual(reverted.edits, {})
+    assert.equal(reverted.needs, undefined)
+})
+
+test('Crew combines drafts, clears and explicit zero in the definition update', async () => {
+    const bot = saved()
+    const draft = memoryLimitsDraft(bot, {
+        start: 'percent', compactAtPercent: '50', compactAtTokens: '9000', compaction: 'sliding_window',
+        keepRecentMessages: '0', maxNoteCharacters: '', maxSteps: '', maxJudgedChecks: '0', maxDepthBelow: '0',
+    }, { contextSize: 200000, maxOutputTokens: 8000 }, options())
+    assert.equal(draft.needs, undefined)
+    assert.equal(draft.memory.startTokens, 96000)
+    const http = client(({ method, path, body }) => {
+        if (path === optionsPath) return { status: 200, value: options() }
+        assert.equal(path, definitionPath)
+        if (method === 'GET') return { status: 200, value: bot }
+        assert.equal(method, 'PUT')
+        assert.deepEqual(body.memorySettings, {
+            enabled: true, compaction: 'sliding_window', compactAtPercent: 50, compactAtTokens: null,
+            keepRecentMessages: 0, maxNoteCharacters: null, maxNotesCharacters: 20000,
+        })
+        assert.deepEqual(body.runLimits, { maxSteps: null, maxTokens: null, maxDelegations: 2, maxJudgedChecks: 0 })
+        assert.deepEqual(body.buildLimits, { maxDepthBelow: 0, maxChildren: null })
+        assert.equal(body.modelSettings.temperature, 0)
+        return { status: 200, value: { ...bot, memorySettings: body.memorySettings, runLimits: body.runLimits, buildLimits: body.buildLimits, modelSettings: body.modelSettings } }
+    })
+    const changed = await handleBotDefinition(http, 'updateBot', {
+        bot: bot.id, saved: bot, locks: locks(), memoryEnabled: true, limits: { temperature: 0 }, ...draft.edits,
+    })
+    assert.equal(http.calls.filter(call => call.method === 'PUT').length, 1)
+    const clear = memoryLimitsDraft(changed.saved, { start: 'default' }, { contextSize: 200000 })
+    assert.equal(clear.memory.startTokens, 64000)
+    assert.deepEqual(clear.edits.memorySettings, { compactAtTokens: null, compactAtPercent: null })
+})
+
+test('Crew requests space ceilings only for editing and keeps unavailable bounds distinct', async () => {
+    let available = true
+    const http = client(({ method, path }) => {
+        assert.equal(method, 'GET')
+        if (path === defaultsPath) return { status: 200, value: defaults() }
+        if (path === definitionPath) return { status: 200, value: detail() }
+        assert.equal(path, optionsPath)
+        return available ? { status: 200, value: options() } : { status: 404 }
+    })
+    const read = (includeRunCeilings) => handleBotDefinition(http, 'definition', { bot: ids.bot, includeRunCeilings })
+    assert.equal((await read(false)).runCeilings, undefined)
+    assert.equal(http.calls.some(call => call.path === optionsPath), false)
+    const edit = await read(true)
+    assert.deepEqual(edit.runCeilings, readRunLimitOptions(options()))
+    assert.equal(edit.runCeilings.maxJudgedChecks, undefined)
+    available = false
+    const unavailable = await read(true)
+    assert.equal(unavailable.runCeilings, undefined)
+    assert.equal(unavailable.maxJudgedChecks, 4)
 })

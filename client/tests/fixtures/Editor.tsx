@@ -33,6 +33,7 @@ const catalog = ['night-planner', 'star-map'].map((model, index) => ({
         webSearch: !index,
         structuredOutput: !index,
         toolCalling: true,
+        contextSize: 200000,
         maxOutputSize: index ? 1024 : 8192,
         vision: !!index,
     },
@@ -99,18 +100,36 @@ export default function Editor({
     empty = false,
     loading = false,
     sandboxMode,
+    limitMode,
     ...scenario
 }: Scenario & {
     failLoad?: boolean
     failSave?: boolean
     loading?: boolean
+    limitMode?: 'locked' | 'unavailable' | 'unlimited'
     sandboxMode?: 'limited' | 'unavailable' | 'loading' | 'failure' | 'retired' | 'screen'
 }) {
+    const locked = limitMode === 'locked'
+    const locks = {
+        memoryEnabled: !locked,
+        memoryChangeable: !locked,
+        limitsChangeable: !locked,
+        maxSteps: 12,
+        maxTokens: 50000,
+        maxDelegations: 0,
+        sandboxChangeable: sandboxMode !== 'limited',
+        sandboxPolicy: 'private',
+        sandboxNetwork: 'off',
+        sandboxDesktop: false,
+    }
+    const ceilings = limitMode === 'unavailable' ? undefined
+        : limitMode === 'unlimited' ? { maxSteps: null, maxTokens: 2147483647, maxDelegations: 2147483647 }
+        : { maxSteps: 40, maxTokens: 30000, maxDelegations: 4 }
     const guard: Guard = useRef(null)
     const c = useTheme()
     const [bots, setBots] = useState<Bot[]>(() => sandboxMode === 'retired'
         ? crew.map(bot => ({ ...bot, sandboxSettings: { ...bot.sandboxSettings, network: 'open' } }))
-        : crew)
+        : locked ? crew.map(bot => ({ ...bot, memorySettings: { ...bot.memorySettings, enabled: false } })) : crew)
     const sandboxError = useRef(sandboxMode === 'failure')
     const [other, show] = useState('')
     const loadError = useRef(failLoad),
@@ -149,6 +168,8 @@ export default function Editor({
                             descriptionForBots: bot?.purpose ?? '',
                             avatar: { emoji: bot?.emoji, liveFace: bot?.liveFace },
                         }),
+                        limitMode === 'unavailable' ? undefined : locks,
+                        args.includeRunCeilings ? ceilings : undefined,
                     ),
                 ) as T
             case 'newBot':
@@ -211,14 +232,7 @@ export default function Editor({
                         openNetwork: sandboxMode !== 'retired',
                         maxIdleMinutes: 60,
                     },
-                    locks: {
-                        memoryChangeable: true,
-                        limitsChangeable: true,
-                        sandboxChangeable: sandboxMode !== 'limited',
-                        sandboxPolicy: 'private',
-                        sandboxNetwork: 'off',
-                        sandboxDesktop: false,
-                    },
+                    locks: limitMode === 'unavailable' ? undefined : locks,
                     status: { hasSandbox: true, state: 'paused' },
                     gitLine: 'Git — sample-observatory (read)',
                     tools: [

@@ -133,7 +133,12 @@ export async function createBot(
 export async function handleBotDefinition(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'definition') {
         const locks = await editorLocks(http, args)
-        const draft = await loadBotDefinition(http, required(args, 'bot'), locks)
+        const botId = required(args, 'bot')
+        const [draft, ceilings] = await Promise.all([
+            loadBotDefinition(http, botId, locks),
+            args.includeRunCeilings === true ? loadRunLimitCeilings(http, botId) : undefined,
+        ])
+        draft.runCeilings = ceilings
         return toCrewDefinition(draft)
     }
     if (action === 'updateBot') {

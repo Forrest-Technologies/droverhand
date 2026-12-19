@@ -8,8 +8,8 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 44 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
-| `preserved` | 11 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
+| `editable` | 51 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `preserved` | 4 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
 | `missing` | 19 | The full job is absent. A partial screen can expose a subset, such as reading incoming-call policy. |
 | **Total** | **74** | Every inventory ID is classified once. |
@@ -19,9 +19,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 50 |
+| Current React screen present (`yes` or `partial`) | 57 |
 | All required TypeScript actions registered | 58 |
-| Reachable on a live `createApiTransport` host | 44 |
+| Reachable on a live `createApiTransport` host | 51 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -74,12 +74,12 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `rules.sentence_and_trial` | editable | yes | yes | yes | The server’s offer controls sentence drafting. Try saved rules or a draft with the edited rule ID. Samples stay in the open form. |
 | `rules.space_rule_bot_toggle` | editable | yes | yes | yes | Rules shows locked and inherited checks. A confirmed opt-out or opt-in for an enabled, unlocked space rule checks the latest version. |
 | `rules.suggest_rules` | editable | yes | yes | yes | Memory and initiative switch. Native still hides this toggle. |
-| `memory.enabled` | editable | partial | yes | yes | Personal memory switch. No SpaceDefaultMark. Locks load fail-open from `/bot-defaults`. |
+| `memory.enabled` | editable | yes | yes | yes | Personal memory shows a matching default or a space lock when available. |
 | `memory.initiative_allowed` | editable | yes | yes | yes | Allow initiative switch. |
-| `memory.compaction` | preserved | no | yes | no | Copied when `memorySettings` is sent because memory enabled changed. |
-| `memory.compaction_threshold` | preserved | no | yes | no | Same memory merge. |
-| `memory.keep_recent_messages` | preserved | no | yes | no | Same memory merge. |
-| `memory.note_character_limits` | preserved | no | yes | no | Same memory merge. |
+| `memory.compaction` | editable | yes | yes | yes | Compaction offers a summary or a sliding window. |
+| `memory.compaction_threshold` | editable | yes | yes | yes | Default, percent or token count with a model estimate when context size is known. |
+| `memory.keep_recent_messages` | editable | yes | yes | yes | Compaction can keep zero recent messages or return to the default. |
+| `memory.note_character_limits` | editable | yes | yes | yes | Memory and initiative shows per-note and per-person character counts when personal memory is on. |
 | `routines.crud_and_run_once` | editable | partial | yes | yes | Create time schedules off, check cron and zone, edit owned prompts and schedules, confirm run once and removal. Existing incoming routines retain their trigger and setup. |
 | `routines.call_secret_and_options` | missing | partial | yes | no | Checks whether incoming calls are allowed when a call routine is selected. No setup or secret rotation. |
 | `routines.call_advanced_api_only` | missing | no | no | no | Server call-auth/filter/delivery routes remain. |
@@ -90,9 +90,9 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `sandbox.staged_tool_grants` | editable | yes | yes | yes | Sandbox stages individual sandbox and desktop tools within the ceiling. The definition saves first. Recovery retries remaining grants only. |
 | `sandbox.size_cpu_memory` | preserved | no | yes | no | Merge keeps `size`, `cpu`, `memoryMb`. |
 | `sandbox.status_and_git_links` | missing | partial | yes | no | Sandbox reads status and a Git access summary with the sandbox options. No continuously updated status or links. |
-| `team.build_limits` | preserved | no | yes | no | `buildLimits` sent as `null` unless edited. |
-| `limits.run_limits` | preserved | no | yes | no | `runLimits` sent as `null` unless edited. |
-| `limits.max_judged_checks` | preserved | no | yes | no | Copied when `runLimits` is sent. |
+| `team.build_limits` | editable | yes | yes | yes | Team and availability sets direct reports and depth below the bot. |
+| `limits.run_limits` | editable | yes | yes | yes | Set calls, tokens and handoffs within the lower of the known space and locked limits. |
+| `limits.max_judged_checks` | editable | yes | yes | yes | Run limits accepts zero or an empty field. The server checks its own ceiling. |
 | `limits.accepts_bot_requests` | editable | yes | yes | yes | Memory and initiative switch. |
 | `secondary.bot_list_import` | missing | partial | no | no | Crew lists bots through `bots`. There is no import or preview. |
 | `secondary.meet_bot_onboarding` | missing | no | no | no | Empty crew asks an admin to add a bot. No MeetBot flow. |
@@ -119,7 +119,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 - Tool groups and bulk grants remain open. Definition review starts in Tool permissions. Connections has no comparison view.
 - The model default action copies the current choice. Fallback-chain editing, space defaults administration and first-bot onboarding remain open.
 - Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
-- Sandbox sizing, console access, compaction and run or build limits still lack editors.
+- Sandbox sizing and console access still lack editors.
 
 ## 5. Evidence from the sample
 
@@ -141,6 +141,12 @@ A person can decide who shares the bot’s sandbox and what it can reach before 
 
 The follow-up started at `f23187036`. Chromium used the labeled observatory sample with keyboard and touch at 360 and 1280 px in dark and light. Save and retry remained reachable with long host names. The sample also exercised loading, missing providers and failed loads. Earlier simulator results do not cover these controls.
 
+### Memory and limits follow-up
+
+Starting at `8df436c7d`, [the Crew interaction check](tests/fixtures/check-memory-limits.mjs) uses the labeled observatory sample to search, edit, discard, recover from a refused save, retry a pending grant and reopen the saved definition. [Draft tests](tests/bot-limits.test.mjs) check the combined definition request, explicit zeros, clearing, unknown bounds and locked defaults.
+
+Single-worker Chromium at 360 and 1280 px kept Save above the scrolling fields in Daybreak and Front Office, dark and light. The shorter Compaction title fits beside Save. The sample supplies run options on request. Crew requests run options when opening a bot for editing. The definition handler loads the options alongside the definition and checks them again on a run-limit save. The editor shows unavailable bounds separately from an explicit absence of limits. The server's options omit the judged-check maximum. The earlier device checks do not cover this follow-up.
+
 ## 6. Verification limits
 
 The fixture holds its data in memory. The TypeScript tests exercise handler paths with offline responses, including stale edits, refusal and partial success. No physical device, Android emulator, legacy native editor, production pilot gateway, live provider or real server was exercised. The inventory’s historical pilot coverage is unchanged.
@@ -158,14 +164,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 44,
-    "preserved": 11,
+    "editable": 51,
+    "preserved": 4,
     "pilot_only": 0,
     "missing": 19,
     "serverPresent": 74,
-    "screenPresent": 50,
+    "screenPresent": 57,
     "tsComplete": 58,
-    "liveReachable": 44
+    "liveReachable": 51
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -204,12 +210,12 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"rules.sentence_and_trial","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["ruleOptions","readRuleSentence","tryRules"]},
     {"id":"rules.space_rule_bot_toggle","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["rules","setSpaceRuleForBot"]},
     {"id":"rules.suggest_rules","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
-    {"id":"memory.enabled","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"memory.enabled","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"memory.initiative_allowed","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
-    {"id":"memory.compaction","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"memory.compaction_threshold","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"memory.keep_recent_messages","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"memory.note_character_limits","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
+    {"id":"memory.compaction","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"memory.compaction_threshold","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"memory.keep_recent_messages","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"memory.note_character_limits","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"routines.crud_and_run_once","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["routines","createRoutine","updateRoutine","disableRoutine","removeRoutine","runRoutine","checkRoutine","timeZones","myRoutines","routineOptions"]},
     {"id":"routines.call_secret_and_options","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["routineOptions","replaceRoutineSecret"]},
     {"id":"routines.call_advanced_api_only","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
@@ -220,9 +226,9 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"sandbox.staged_tool_grants","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["sandbox","saveSandbox","retrySandboxGrants"]},
     {"id":"sandbox.size_cpu_memory","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"sandbox.status_and_git_links","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["sandbox"]},
-    {"id":"team.build_limits","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"limits.run_limits","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
-    {"id":"limits.max_judged_checks","status":"preserved","screen":"no","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
+    {"id":"team.build_limits","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"limits.run_limits","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
+    {"id":"limits.max_judged_checks","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"limits.accepts_bot_requests","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"secondary.bot_list_import","status":"missing","screen":"partial","ts":"no","server":"yes","live":"no","actions":["bots"]},
     {"id":"secondary.meet_bot_onboarding","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},

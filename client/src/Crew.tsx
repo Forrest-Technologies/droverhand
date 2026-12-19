@@ -1,3 +1,5 @@
+import { BuildLimits, Compaction, NoteLimits, RunLimits } from './MemoryLimits'
+import { memoryLimitsDraft, runKeys, type Fields } from './memoryLimitsDraft'
 import BotAutomation from './BotAutomation'
 import SandboxAccess, { type Sandbox } from './SandboxAccess'
 import { policies, sandboxDraft, type SandboxFields } from './sandboxDraft'
@@ -351,6 +353,7 @@ function Profile({
     }
     const [symbol, setSymbol] = useState('')
     const [editedLimits, limits] = useState<LimitEdit>({})
+    const [fields, setFields] = useState<Fields>({})
     const [behavior, modify] = useState<Partial<Behavior>>({})
     const [section, select] = useState<Section | undefined>(
         panel.view === 'edit' && panel.behavior
@@ -388,7 +391,7 @@ function Profile({
         async function load() {
             if (bot) {
                 const [details, list, rules] = await Promise.all([
-                    request<Definition>('definition', { bot: bot.id }),
+                    request<Definition>('definition', { bot: bot.id, includeRunCeilings: panel.view === 'edit' }),
                     panel.view === 'move' ? Promise.resolve([]) : request<Connection[]>('connections'),
                     panel.view === 'move' ? undefined : request<Policy>('approvals'),
                 ])
@@ -411,6 +414,7 @@ function Profile({
                 }
                 setHandle(details.handle)
                 limits({})
+                setFields({})
                 preview(undefined)
                 cannotRead(false)
                 setSymbol(details.emoji ?? '')
@@ -451,10 +455,10 @@ function Profile({
             ? { bot: baseline.id }
             : null,
     )
-    const sandboxLocks = sandboxOptions.data?.locks ?? original?.locks
+    const locks = sandboxOptions.data?.locks ?? original?.locks
     const sandbox = useMemo(
-        () => baseline && sandboxDraft(baseline, sandboxFields, sandboxOptions.data?.options, sandboxLocks),
-        [baseline, sandboxFields, sandboxOptions.data, sandboxLocks],
+        () => baseline && sandboxDraft(baseline, sandboxFields, sandboxOptions.data?.options, locks),
+        [baseline, sandboxFields, sandboxOptions.data, locks],
     )
     const calls = baseline && callEdits(baseline, slots, editedFace ? face : undefined)
     const modelChanged =
@@ -469,11 +473,11 @@ function Profile({
         baseline &&
             panel.view === 'edit' &&
             connection &&
-            (modelChanged || section === 'model' || section === 'limits')
+            (modelChanged || section === 'model' || section === 'limits' || section === 'compaction')
             ? { connection }
             : null,
     )
-    const context = { ...modelOptions.data, locks: sandboxLocks }
+    const context = { ...modelOptions.data, locks }
     const hasDesktop = sandbox?.policy !== 'none' && sandbox?.desktop
     const tuned = baseline && tuneModel(baseline, connection, model, tuning, context, hasDesktop)
     const maximum = tuned?.projection.capabilities?.maxOutputSize
@@ -481,11 +485,28 @@ function Profile({
     const limitsProblem =
         limitEdit.problem ||
         (maximum && tokens > maximum ? 'Reduce maximum output tokens to ' + maximum + ' or less.' : '')
+    const contextSize = tuned?.projection.capabilities?.contextSize
+    const settings = useMemo(
+        () => baseline && memoryLimitsDraft(
+            baseline,
+            fields,
+            { locks, contextSize, maxOutputTokens: tokens || maximum || 0 },
+            original?.runCeilings,
+        ),
+        [baseline, fields, locks, contextSize, tokens, maximum, original?.runCeilings],
+    )
+    const controls = settings && {
+        draft: settings,
+        fields,
+        disabled: saving,
+        edit: (patch: Fields) => setFields(current => ({ ...current, ...patch })),
+    }
     const callProblem = calls?.voiceProblem || calls?.faceProblem
     const identity = editHandle(original?.handle ?? '', handle)
     const change = original
         ? {
               ...identity.patch,
+              ...settings?.edits,
               ...sandbox?.action,
               ...calls?.edits,
               ...tuned?.edits,
@@ -507,6 +528,7 @@ function Profile({
         ? !!original &&
           !identity.invalid &&
           !limitsProblem &&
+          !settings?.needs &&
           !callProblem &&
           !sandbox?.problem &&
           !(modelChanged && modelOptions.loading) &&
@@ -521,7 +543,7 @@ function Profile({
     const dirty = move
         ? parent !== (original?.parentBotId ?? bot?.parentBotId ?? '')
         : bot
-          ? hasGrants || !!sandbox?.problem || !!limitsProblem || !!callProblem || Object.keys(change).length > 0
+          ? hasGrants || !!settings?.needs || !!sandbox?.problem || !!limitsProblem || !!callProblem || Object.keys(change).length > 0
           : !!(
                 name ||
                 instructions ||
@@ -921,7 +943,7 @@ function Profile({
                           ? 'limits'
                           : sandbox?.problem
                             ? 'sandbox'
-                            : undefined
+                            : settings?.needs
         const defaults =
             (editedLimits.temperature ?? original.temperature ?? '') === '' &&
             (editedLimits.maxOutputTokens ?? original.maxOutputTokens ?? '') === ''
@@ -936,9 +958,9 @@ function Profile({
                     disabled={
                         saving ||
                         (key === 'memoryEnabled' &&
-                            !!original.locks &&
-                            !original.locks.memoryChangeable &&
-                            !original.locks.memoryEnabled &&
+                            !!locks &&
+                            !locks.memoryChangeable &&
+                            !locks.memoryEnabled &&
                             !current[key])
                     }
                     value={current[key]}
@@ -1195,13 +1217,29 @@ function Profile({
                             )}
                         </View>
                     )
+                case 'compaction':
+                    return controls && (
+                        <>
+                            {modelOptions.notice}
+                            <Compaction {...controls} />
+                        </>
+                    )
+                case 'runs':
+                    return controls && <RunLimits {...controls} />
                 case 'behavior':
                     return (
                         <>
                             {changeSwitch(
                                 'memoryEnabled',
                                 'Personal memory',
-                                'Each person has their own notes.',
+                                locks && !locks.memoryEnabled && !locks.memoryChangeable
+                                    ? settings?.memory.enabled.notice ?? 'This space keeps memory off.'
+                                    : locks && current.memoryEnabled === locks.memoryEnabled
+                                      ? 'Matches the space default.'
+                                      : 'Each person has their own notes.',
+                            )}
+                            {controls && (current.memoryEnabled || settings?.problems.behavior) && (
+                                <NoteLimits {...controls} />
                             )}
                             {changeSwitch('acceptsBotRequests', 'Accept requests from other bots')}
                             {changeSwitch('initiativeAllowed', 'Allow initiative')}
@@ -1274,7 +1312,7 @@ function Profile({
                             data={sandboxOptions.data}
                             saved={baseline}
                             bots={bots}
-                            locks={sandboxLocks}
+                            locks={locks}
                             draft={sandbox}
                             fields={sandboxFields}
                             change={(edit) => {
@@ -1291,6 +1329,7 @@ function Profile({
                         <>
                             <T kind="name">{reports}</T>
                             {!baseline && <T>Sandbox policy — {original.sandboxPolicy}</T>}
+                            {controls && <BuildLimits {...controls} />}
                             <T kind="name">Availability</T>
                             {['active', 'paused'].includes(original.status) && (
                                 <>
@@ -1396,6 +1435,12 @@ function Profile({
                               : 'Voice only',
                         model: model || 'Choose a model',
                         limits: limitsProblem || (defaults ? 'Model defaults' : 'Custom model settings'),
+                        compaction: settings?.memory.compaction.options.find(option =>
+                            option.value === (fields.compaction ?? settings.memory.compaction.value),
+                        )?.label ?? 'Choose how to shorten conversations',
+                        runs: settings && runKeys.some(key => !settings.limits[key].inherited)
+                            ? 'Custom run limits'
+                            : 'Follows the space',
                         behavior: current.memoryEnabled ? 'Personal memory on' : 'Personal memory off',
                         approvals: (follows ? 'Space default — ' : '') + (applied?.title || approval),
                         tools: 'Review access and grants',

@@ -13,6 +13,8 @@ const marks = {
     model: 'Connections',
     limits: 'Controls',
     behavior: 'Reply',
+    compaction: 'Chats',
+    runs: 'Controls',
     approvals: 'Settings',
     tools: 'Projects',
     rules: 'File',
@@ -60,7 +62,7 @@ export default function BotProfile({
     const active = selected ?? (split ? 'instructions' : undefined)
     const detail = !split && !!selected
     const matches = findSections(query, summaries).filter(
-        (key) => hasDefinition || (key !== 'rules' && key !== 'routines' && key !== 'sandbox'),
+        (key) => hasDefinition || (!['rules', 'routines', 'sandbox', 'runs', 'compaction'].includes(key)),
     )
     const destination = useRef<React.ComponentRef<typeof View>>(null)
     const origin = useRef<React.ComponentRef<typeof View>>(null)
