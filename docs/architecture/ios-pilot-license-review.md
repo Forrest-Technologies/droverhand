@@ -6,6 +6,10 @@ This private evaluation of React Native 0.88.2 grants no policy exceptions or le
 
 IPA SHA-256 `02e5937bebc66ccfbeaef26b71654689a935971add626a97ecb72e3efa69ca31`
 
+## Later iOS preview candidate
+
+The newer bridge-free candidate contains SocketRocket 0.7.1 with a separate Facebook patent grant. See [decision C and the binary evidence](mobile-preview-license-decisions.md#record-the-votes). The historical pilot hashes below do not identify the new candidate.
+
 ## Evidence from this build
 
 The signed package’s main.jsbundle matches the audited Metro output by SHA-256 (`9cd912ebbfd2e270c234fba09a32d65331c5c50eca04ecf9e0dfbcf178f8b88c`). The 17 JavaScript runtime packages declare MIT. The five reviewed managed dependencies declare MIT or BSD-2-Clause. These counts exclude native code in the runtimes. Payload/Live.app/Notices.txt matches the lab notice file byte for byte. A notice alone does not prove that code shipped or that all obligations are met.

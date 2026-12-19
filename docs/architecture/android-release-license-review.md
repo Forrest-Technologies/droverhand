@@ -26,9 +26,9 @@ Before any exception takes effect, require the following evidence under [MPL Â§Â
 
 ## Decision 2. Replace Bolts 1.4.0
 
-Keep 1.4.0 blocked because its tagged source adds patent terms. Review a reproducible build of only `bolts-tasks` from [MIT 1.5.0](https://github.com/BoltsFramework/Bolts-Android/tree/54e9cb8bdd4950aa4d418dcbc0ea65414762aef5). The repository is archived and the tag is unsigned. No published replacement was verified. A temporary debug APK passed image loading, offline cache after restart and JPEG transcode on a foldable emulator.
+The tagged source adds patent terms. [Decision D](mobile-preview-license-decisions.md#record-the-votes) proposes a temporary exception for internal Play testing while replacement proceeds. Keep 1.4.0 blocked unless every condition is met. Review a reproducible build of only `bolts-tasks` from [MIT 1.5.0](https://github.com/BoltsFramework/Bolts-Android/tree/54e9cb8bdd4950aa4d418dcbc0ea65414762aef5). The repository is archived and the tag is unsigned. No published replacement was verified. A temporary debug APK passed image loading, offline cache after restart and JPEG transcode on a foldable emulator.
 
-Before adopting, assign maintenance ownership, review the pinned source and build recipe, verify the resulting JAR hash, include the MIT notice and prove that 1.4.0 is absent from both release artifacts. Repeat the image tests on a release candidate. If declined, wait for a reviewed upstream replacement.
+Before adopting, assign maintenance ownership, review the pinned source and build recipe, verify the resulting JAR hash, include the MIT notice and prove that 1.4.0 is absent from both release artifacts. Repeat the image tests on a release candidate. If the source build is declined, pursue a reviewed upstream replacement. The preview exception expires independently.
 
 ## Decision 3. Review native inputs individually
 

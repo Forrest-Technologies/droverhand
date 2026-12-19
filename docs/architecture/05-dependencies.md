@@ -200,4 +200,6 @@ A framework can embed code under different terms from its package. Prefer removi
 4. **Verify before adoption.** Require automated checks for the approved inputs and scope, a per-target software bill of materials and verification of notices in the packaged artifact. Test that an unreviewed input fails. Keep existing package checks passing. Where these checks are missing, adoption stays blocked.
 5. **Recheck changes.** Reopen review when the parent or component version, source hash, terms, build options or distribution targets change. Approval never extends to another package by license name alone.
 
+The [mobile preview decisions](mobile-preview-license-decisions.md) propose separate, time-limited patent reviews for two specific versions. The permissive component process alone cannot authorize those exceptions.
+
 The [iOS pilot review](ios-pilot-license-review.md) illustrates the evidence and remaining questions. It approves no components and makes no client architecture decision.
