@@ -104,6 +104,7 @@ cd client && npm run browser                  # static browser bundle (client/di
 node --test contracts/voice/protocol.test.mjs
 python3 -B -m unittest discover -s contracts/openapi
 docker compose up --build                     # the deployment a self-hoster runs
+client/android/tools/build-signed-aab.sh      # signed, push-enabled Android internal-test bundle; see client/android/README.md
 ```
 
 Scanners, the same ones CI runs:

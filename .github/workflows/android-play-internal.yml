@@ -1,0 +1,95 @@
+# Builds the push-enabled, signed ai.droverhand.client app bundle and rolls it out to the
+# Google Play internal testing track on every push to develop (each merge), or by hand.
+# It never runs on a pull request or a tag.
+# Local builders run the same tools/build-signed-aab.sh and stop before the upload.
+name: android-play-internal
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+    inputs:
+      version_code_offset:
+        description: Added to the run number to form the Play version code. Raise it if Play already has a higher code.
+        type: string
+        default: '0'
+      release_status:
+        description: Use draft for an app that Play Console has never published. completed rolls out to testers.
+        type: choice
+        options:
+          - completed
+          - draft
+        default: completed
+
+permissions: {}
+
+concurrency:
+  group: android-play-internal
+  cancel-in-progress: false
+
+jobs:
+  play-internal:
+    name: Build and upload to Play internal testing
+    if: github.repository_id == '1453320200'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # The environment holds the upload key, the push configuration and the Workload Identity Federation settings.
+    # Restrict its deployment branches in repository settings so only reviewed code can read them.
+    environment: android-play-internal
+    permissions:
+      contents: read
+      id-token: write # exchange the GitHub identity for a short-lived Google Play access token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platforms;android-37 build-tools;37.0.0 ndk;27.1.12297006 cmake;3.22.1'
+      - name: Install client dependencies
+        run: npm ci --prefix client --ignore-scripts --no-audit --no-fund
+      - name: Choose the version code
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          OFFSET: ${{ inputs.version_code_offset || '0' }}
+        run: |
+          if [[ ! "$OFFSET" =~ ^[0-9]{1,7}$ ]]; then
+            echo "::error::version_code_offset must be a whole number up to seven digits."
+            exit 1
+          fi
+          echo "code=$((RUN_NUMBER + OFFSET))" >> "$GITHUB_OUTPUT"
+      - name: Build, sign and verify the push-enabled bundle
+        env:
+          DROVER_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          DROVER_ANDROID_PUSH_EXPO_PROJECT_ID: ${{ secrets.DROVER_ANDROID_PUSH_EXPO_PROJECT_ID }}
+          DROVER_ANDROID_PUSH_FIREBASE_APP_ID: ${{ secrets.DROVER_ANDROID_PUSH_FIREBASE_APP_ID }}
+          DROVER_ANDROID_PUSH_FIREBASE_API_KEY: ${{ secrets.DROVER_ANDROID_PUSH_FIREBASE_API_KEY }}
+          DROVER_ANDROID_PUSH_FIREBASE_PROJECT_ID: ${{ secrets.DROVER_ANDROID_PUSH_FIREBASE_PROJECT_ID }}
+          DROVER_ANDROID_PUSH_FIREBASE_SENDER_ID: ${{ secrets.DROVER_ANDROID_PUSH_FIREBASE_SENDER_ID }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
+        run: client/android/tools/build-signed-aab.sh
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        id: play-auth
+        with:
+          workload_identity_provider: ${{ vars.ANDROID_PLAY_WIF_PROVIDER }}
+          service_account: ${{ vars.ANDROID_PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Roll the signed bundle out to Play internal testing
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.play-auth.outputs.access_token }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}
+        run: |
+          python3 client/android/tools/play_internal_upload.py \
+            client/android/app/build/outputs/bundle/release/app-release.aab \
+            "$VERSION_CODE" "Internal $VERSION_CODE" --status "$RELEASE_STATUS"
