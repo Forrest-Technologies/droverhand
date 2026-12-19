@@ -16,8 +16,11 @@ from drover.agents.history import _tool_call_id
 from drover.agents.lookup import LOOKUP_NAMES, preferred, split
 from drover.data import DatabasePool, TenantWork
 from drover.ids import uuid7
+from drover.redaction import redact_json
+from drover.threads.handoff import dotnet_json
 from drover.worker.feed import spoken
 from drover.worker.ledger import Claim, append
+from drover.worker.tools import preview
 
 # RunOptions.cs and RunExecutor.cs.
 DIRECT_TOOL_LIMIT = 30
@@ -27,7 +30,6 @@ RECENT_TOOL_DAYS = 30
 MAX_RECENT_TOOLS = 50
 MAX_TOOL_QUERY_CHARACTERS = 1_000
 KEEP_RECENT_MESSAGES = 6
-PREVIEW_LENGTH = 500
 
 
 async def unlisted_tools(
@@ -185,12 +187,15 @@ class LookupCalls:
 
     They have no tool_calls row. Their activity is tool.requested (effect allow) and tool.completed,
     under the id ToolCallIds.For gives, and the call and its result are kept as messages like any
-    other tool's, all in one transaction when the result arrives.
+    other tool's, all in one transaction when the result arrives. The run's secrets are removed
+    from the requested arguments and the kept call (RunSession.RequestTool and the history's
+    WithRedactedArguments) and from the preview (RunSession.Preview).
     """
 
-    def __init__(self, pool: DatabasePool, claim: Claim) -> None:
+    def __init__(self, pool: DatabasePool, claim: Claim, secrets: Sequence[str] = ()) -> None:
         self.pool = pool
         self.claim = claim
+        self.secrets = secrets
         self.pending: dict[str, tuple[str, str]] = {}
 
     def requested(self, call_id: str, name: str, arguments: str) -> bool:
@@ -207,6 +212,7 @@ class LookupCalls:
         c = self.claim
         tool_call = _tool_call_id(c.run, call_id)
         value: JsonValue = json.loads(result)
+        redacted = redact_json(json.loads(arguments), self.secrets)
         async with c.begin(self.pool) as work:
             await c.lock(work)
             await append(
@@ -217,7 +223,7 @@ class LookupCalls:
                     "toolCallId": tool_call,
                     "toolName": name,
                     "title": name,
-                    "arguments": arguments,
+                    "arguments": dotnet_json(redacted),
                     "effect": "allow",
                     "via": None,
                 },
@@ -230,7 +236,7 @@ class LookupCalls:
                         "tool_call_id": str(tool_call),
                         "call_id": call_id,
                         "tool_name": name,
-                        "arguments": json.loads(arguments),
+                        "arguments": redacted,
                     },
                 ),
                 (
@@ -245,7 +251,6 @@ class LookupCalls:
                 ),
             ):
                 await _message(work, c, role, part)
-            text = value if isinstance(value, str) else result
             await append(
                 work,
                 c,
@@ -254,7 +259,7 @@ class LookupCalls:
                     "toolCallId": tool_call,
                     "outcome": "failed" if is_error else "completed",
                     "isError": is_error,
-                    "preview": text[:PREVIEW_LENGTH],
+                    "preview": preview(value, self.secrets),
                     "durationMs": 0,
                 },
             )

@@ -445,6 +445,18 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
         )
         assert saved_call is not None and saved_call["status"] == "completed"
         assert saved_call["result"] == '{"typed": true}'
+        # SecretInputService.Finish: ToolCompleted(id, "completed", false, the result's raw JSON, 0).
+        finished = await database.fetch(
+            "SELECT type,data::text data FROM run_events WHERE run_id=$1 ORDER BY seq", run
+        )
+        assert [row["type"] for row in finished][-2:] == ["tool.approved", "tool.completed"]
+        assert json.loads(finished[-1]["data"]) == {
+            "toolCallId": str(call),
+            "outcome": "completed",
+            "isError": False,
+            "preview": '{"typed":true}',
+            "durationMs": 0,
+        }
         assert (
             await owner_client.post(
                 path + "/secret-input",

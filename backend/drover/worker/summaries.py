@@ -102,7 +102,11 @@ class ConversationSummarizer:
             timeout = self._policy.limit("MaxConversationSummarySeconds")
             remaining = pending.plan
             while remaining.covered:
-                current = _fit(remaining, pending.context_tokens)
+                current = _fit(
+                    remaining,
+                    pending.context_tokens,
+                    [pending.config.api_key] if pending.config is not None else [],
+                )
                 prompt = framing(current)
                 answer = await asyncio.wait_for(
                     (self._ask_override or self._ask)(pending, prompt, claim.user),
@@ -378,12 +382,15 @@ def framing(plan: SummaryPlan) -> str:
     )
 
 
-def _fit(plan: SummaryPlan, context_tokens: int | None) -> SummaryPlan:
+def _fit(plan: SummaryPlan, context_tokens: int | None, key: Sequence[str | None]) -> SummaryPlan:
+    """FitSummary: halves the pass until the request as sent, redacted by the connection's key
+    (Request(pass, new Redactor([key]))), leaves room for the answer. A sign-in's token is only
+    known once the call is made, so its pass is estimated with the credential shapes removed."""
     if not context_tokens:
         return plan
     limit = max(1, context_tokens - MAX_SUMMARY_TOKENS)
     current = plan
-    while _tokens(INSTRUCTION) + _tokens(framing(current)) > limit:
+    while _tokens(INSTRUCTION) + _tokens(redact(framing(current), key)) > limit:
         if len(current.covered) <= 1:
             raise ValueError("A summary message is too large for the model context.")
         count = (len(current.covered) + 1) // 2

@@ -50,6 +50,7 @@ from drover.sandboxes.protocol import (
     Spec,
 )
 from drover.sandboxes.transcript import TOKEN_MARK, LiveTranscript, OnOutput
+from drover.threads.handoff import dotnet_json
 from drover.vault import Vault
 
 _LOG = logging.getLogger(__name__)
@@ -1077,9 +1078,9 @@ class SandboxRuntime:
                     """UPDATE tool_calls SET status='completed',result=$2::jsonb,is_error=false,
                     finished_at=now() WHERE id=$1""",
                     tool_call_id,
-                    json.dumps({"typed": True}),
+                    json.dumps(_TYPED),
                 )
-                await _append_secret_events(work, current, self._user)
+                await _append_secret_events(work, current, self._user, _TYPED)
                 await _audit(
                     work,
                     self._space,
@@ -1754,7 +1755,14 @@ def _secret_arguments(raw: str) -> dict[str, object]:
     return {"label": label.strip(), "x": x, "y": y, "submit": bool(submit)}
 
 
-async def _append_secret_events(work: TenantWork, call: asyncpg.Record, user_id: UUID) -> None:
+_TYPED: dict[str, object] = {"typed": True}
+
+
+async def _append_secret_events(
+    work: TenantWork, call: asyncpg.Record, user_id: UUID, result: dict[str, object]
+) -> None:
+    """SecretInputService.Finish: tool.approved, then ToolCompleted with the result's raw JSON as
+    its preview, whole and unredacted, as the engine writes it (it holds no typed value)."""
     root = call["run_id"]
     run = await work.connection.fetchrow("SELECT root_run_id FROM runs WHERE id=$1", call["run_id"])
     if run is None:
@@ -1778,9 +1786,9 @@ async def _append_secret_events(work: TenantWork, call: asyncpg.Record, user_id:
             "tool.completed",
             {
                 "toolCallId": str(call["id"]),
-                "status": "completed",
+                "outcome": "completed",
                 "isError": False,
-                "result": json.dumps({"typed": True}),
+                "preview": dotnet_json(result),
                 "durationMs": 0,
             },
         ),

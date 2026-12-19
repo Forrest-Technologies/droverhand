@@ -455,12 +455,14 @@ async def test_a_provider_failure_is_the_runs_error_in_the_engines_codes(
         assert len(world.called) == calls
 
 
-@pytest.mark.parametrize("through", ["tool_call", "mention"])
+@pytest.mark.parametrize("through", ["tool_call", "lookup", "mention"])
 async def test_the_worker_removes_the_runs_own_key_wherever_a_real_run_shows_it(
     database: asyncpg.Connection, app_pool: DatabasePool, through: str
 ) -> None:
     """RunExecutor builds the session's Redactor with the run's own key: a tool call's arguments
-    and a mention's task, title and quoted reading never hold it, only the mark."""
+    and a mention's task, title and quoted reading never hold it, only the mark. A lookup call,
+    which no governor sees, is redacted by RunSession too: its requested arguments
+    (RequestTool), its preview (Preview) and its kept call (WithRedactedArguments)."""
     key = secrets.token_urlsafe(32)
     async with _world(database, app_pool, key=key) as world:
         bot = UUID(world.bot)
@@ -489,6 +491,39 @@ async def test_the_worker_removes_the_runs_own_key_wherever_a_real_run_shows_it(
                 "SELECT arguments::text FROM tool_calls WHERE run_id=$1", run
             )
             assert arguments is not None and "Zone [redacted]" in arguments
+        elif through == "lookup":
+            looked: list[int] = []
+
+            def look(body: dict[str, Any]) -> web.Response:
+                looked.append(1)
+                if len(looked) > 1:
+                    return _chunks({"role": "assistant", "content": "Done"}, "stop")
+                call = {
+                    "index": 0,
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {
+                        "name": "tool_result_read",
+                        "arguments": json.dumps({"id": f"absent {key}"}),
+                    },
+                }
+                return _chunks({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+
+            world.reply[0] = look
+            run = await world.run(thread, "Read it")
+            completed = await _events(database, run, "tool.completed")
+            # Preview(result): the error object as System.Text.Json writes it, redacted.
+            assert completed[0]["preview"].startswith(
+                '{"error":"No result with id \\u0022absent [redacted]\\u0022'
+            )
+            requested = await _events(database, run, "tool.requested")
+            assert requested[0]["arguments"] == '{"id":"absent [redacted]"}'
+            kept = await database.fetchval(
+                "SELECT parts::text FROM messages WHERE run_id=$1 AND role='assistant'"
+                " ORDER BY position LIMIT 1",
+                run,
+            )
+            assert key not in kept and "absent [redacted]" in kept
         else:
             helper = (
                 await world.client.post(
