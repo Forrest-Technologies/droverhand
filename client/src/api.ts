@@ -24,6 +24,7 @@ import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleConversationModel } from './conversationModelHandlers.ts'
 import { handleThread } from './threadHandlers.ts'
+import { handleTurnActions } from './turnActionHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
@@ -181,6 +182,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async conversationModel(action: string, args: Record<string, unknown>) {
             return handleConversationModel(scopedHttp(), action, args)
+        },
+        async turnAction(action: string, args: Record<string, unknown>) {
+            return handleTurnActions(scopedHttp(), action, args, session.person?.userId ?? '')
         },
         bind: (address: string) => session.bind(address),
         useSpace: (account: string, space: string) => session.useSpace(account, space),
