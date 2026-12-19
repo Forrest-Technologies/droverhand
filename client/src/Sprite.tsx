@@ -10,13 +10,15 @@ export default function Sprite({ sheet, pose, uri, size, fallback }: Props) {
     const [time, tick] = useState(0)
     useEffect(() => {
         let active = true
-        Image.getSize(uri)
-            .then((v) => {
-                if (active) set({ ...v, uri })
-            })
-            .catch(() => {
+        Image.getSize(
+            uri,
+            (width, height) => {
+                if (active) set({ width, height, uri })
+            },
+            () => {
                 if (active) set(undefined)
-            })
+            },
+        )
         AccessibilityInfo.isReduceMotionEnabled().then((v) => {
             if (active) reduce(v)
         })

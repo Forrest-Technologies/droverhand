@@ -48,3 +48,9 @@ test('the static web build pins scratch packages, caps Metro at one worker, and 
     assert.match(bundle, /android: \{ entry: 'index.android.js', appleHost: false \}/)
     assert.match(bundle, /config.maxWorkers = 4/)
 })
+
+test('Sprite uses callback-based Image.getSize for react-native-web compatibility', () => {
+    const sprite = fs.readFileSync(path.join(root, 'src/Sprite.tsx'), 'utf8')
+    assert.doesNotMatch(sprite, /Image\.getSize\([^)]*\)\s*\.then/)
+    assert.match(sprite, /Image\.getSize\(\s*uri\s*,\s*\(\s*width\s*,\s*height\s*\)\s*=>/)
+})
