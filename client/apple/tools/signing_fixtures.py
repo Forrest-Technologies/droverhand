@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parents[3]
 TEAM = "TEAMSAMPLE"
 PREFIX = "APPIDSAMPL"
 CERTIFICATE = b"synthetic certificate"
-FINGERPRINT = hashlib.sha1(CERTIFICATE).hexdigest().upper()
+FINGERPRINT = "A" * 40  # Synthetic codesign selector.
 MACHO = bytes.fromhex("cffaedfe0c000001000000000600000000000000000000000000000000000000")
 FRAMEWORKS = ("React", "ReactNativeDependencies", "hermesvm")
 ARCHIVES = ("core.tar.gz", "dependencies.tar.gz", "hermes.tar.gz")
@@ -45,6 +45,8 @@ if name == "security":
         out(Path(args[-1]).read_bytes())
     elif args[0] == "find-identity":
         out(state["identities"])
+    elif args[0] == "find-certificate":
+        out(state["certificates"])
 elif name == "codesign":
     target = Path(args[-1])
     contents = target / "Contents" if (target / "Contents").is_dir() else target
@@ -83,8 +85,17 @@ elif name == "hdiutil":
     elif args[0] == "attach":
         with tarfile.open(args[1]) as image:
             # Mount only the app. Never extract the absolute /Applications shortcut.
-            app = [entry for entry in image if entry.name.startswith("./DroverHand.app/")]
-            image.extractall(args[args.index("-mountpoint") + 1], members=app)
+            mount = Path(args[args.index("-mountpoint") + 1])
+            for entry in image:
+                path = Path(entry.name)
+                if not path.parts or path.parts[0] != "DroverHand.app" or entry.isdir():
+                    continue
+                if ".." in path.parts or not entry.isfile():
+                    sys.exit("Unexpected mock disk image entry")
+                destination = mount / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with image.extractfile(entry) as source, destination.open("xb") as output:
+                    shutil.copyfileobj(source, output)
     elif args[0] == "detach":
         for item in Path(args[1]).iterdir():
             item.unlink() if item.is_symlink() or item.is_file() else shutil.rmtree(item)
@@ -155,6 +166,10 @@ class SigningCase(unittest.TestCase):
 
         self.state = {
             "identities": self.listing(),
+            "certificates": (
+                f"SHA-256 hash: {hashlib.sha256(CERTIFICATE).hexdigest().upper()}\n"
+                f"SHA-1 hash: {FINGERPRINT}\n-----BEGIN CERTIFICATE-----\n"
+            ),
             "team": TEAM,
             "leaf": CERTIFICATE.decode(),
             "extraEntitlements": {},

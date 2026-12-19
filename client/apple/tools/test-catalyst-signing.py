@@ -84,18 +84,6 @@ class CatalystSigningTest(SigningCase):
     def notarize(self):
         return self.run_tool(self.tools / "notarize-catalyst.sh", "0.1.0", self.signed, NOTARY, self.output)
 
-    def unpack(self, image: Path) -> Path:
-        target = self.root / "unpacked"
-        shutil.rmtree(target, ignore_errors=True)
-        with tarfile.open(image) as archive:
-            # Inspect the absolute shortcut without creating it in the test directory.
-            shortcut = archive.getmember("./Applications")
-            self.assertTrue(shortcut.issym())
-            self.assertEqual(shortcut.linkname, "/Applications")
-            app = [entry for entry in archive if entry.name.startswith("./DroverHand.app/")]
-            archive.extractall(target, members=app)
-        return target
-
     def uploads(self):
         return [call for call in self.calls("xcrun") if call[:2] == ["notarytool", "submit"]]
 
@@ -117,11 +105,17 @@ class CatalystSigningTest(SigningCase):
             self.assertEqual("--entitlements" in call, call[-1].endswith(".app"))
         self.assertEqual(self.uploads(), [])
 
-        image = self.unpack(self.signed)
-        contents = image / "DroverHand.app" / "Contents"
-        self.assertEqual((contents / "embedded.provisionprofile").read_bytes(), self.profile.read_bytes())
+        with tarfile.open(self.signed) as image:
+            shortcut = image.getmember("./Applications")
+            self.assertTrue(shortcut.issym())
+            self.assertEqual(shortcut.linkname, "/Applications")
+            contents = "./DroverHand.app/Contents"
+            with image.extractfile(f"{contents}/embedded.provisionprofile") as profile:
+                self.assertEqual(profile.read(), self.profile.read_bytes())
+            with image.extractfile(f"{contents}/_CodeSignature/CodeResources") as seal:
+                entitlements = json.load(seal)["entitlements"]
         self.assertEqual(
-            json.loads((contents / "_CodeSignature" / "CodeResources").read_text())["entitlements"],
+            entitlements,
             {
                 "com.apple.security.device.audio-input": True,
                 "com.apple.application-identifier": APP_ID,
@@ -195,6 +189,13 @@ class CatalystSigningTest(SigningCase):
         )
         self.assert_refused(ad_hoc, "SHA-1 fingerprint")
         self.assertEqual(self.signatures(), [])
+
+    def test_missing_or_ambiguous_certificate_is_refused_before_signing(self):
+        record = self.state["certificates"]
+        for records in ("", record * 2, record.replace(FINGERPRINT, "B" * 40)):
+            with self.subTest(records):
+                self.state["certificates"] = records
+                self.assert_not_signed("Cannot uniquely identify")
 
     def test_unexpected_payloads_are_refused_before_signing(self):
         contents = self.app / "Contents"

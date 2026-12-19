@@ -154,7 +154,7 @@ def profile_app_id(profile: dict, *, identity: str, key: str, platform_name: str
 
 
 def require_profile_certificate(fingerprint: str, profile: dict) -> None:
-    allowed = {hashlib.sha1(bytes(item)).hexdigest().upper() for item in profile.get("DeveloperCertificates") or []}
+    allowed = {hashlib.sha256(bytes(item)).hexdigest().upper() for item in profile.get("DeveloperCertificates") or []}
     if fingerprint not in allowed:
         fail("The signing certificate is not in the provisioning profile.")
 
@@ -172,7 +172,16 @@ def require_identity(identity: str, keychain: Path, profile: dict, kind: str) ->
         fail(f"This signer requires a {kind} identity.")
     if not names[0].endswith(f"({profile_team(profile)})"):
         fail("The signing identity and provisioning profile belong to different teams.")
-    require_profile_certificate(identity, profile)
+    # codesign uses the short identity selector. Verify the corresponding SHA-256
+    # from the same keychain record against the profile before signing.
+    records = run("security", "find-certificate", "-a", "-Z", "-p", str(keychain)).decode()
+    matches = re.findall(
+        rf"^SHA-256 hash: ([0-9A-F]{{64}})\nSHA-1 hash: {identity}\n-----BEGIN CERTIFICATE-----",
+        records, re.MULTILINE,
+    )
+    if len(matches) != 1:
+        fail("Cannot uniquely identify the signing certificate in the keychain.")
+    require_profile_certificate(matches[0], profile)
 
 
 # Finished signature
@@ -196,4 +205,4 @@ def require_signature(code: Path, *, identifier: str, profile: dict, entitlement
         leaf = Path(directory) / "codesign0"
         if not leaf.is_file():
             fail(f"{code.name} has no signing certificate.")
-        require_profile_certificate(hashlib.sha1(leaf.read_bytes()).hexdigest().upper(), profile)
+        require_profile_certificate(hashlib.sha256(leaf.read_bytes()).hexdigest().upper(), profile)
