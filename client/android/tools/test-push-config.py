@@ -200,6 +200,18 @@ class MainTest(unittest.TestCase):
         self.assertEqual(lines.pop("configured"), "true")
         self.assertEqual(lines, values)
 
+    def test_require_configured_refuses_an_unconfigured_build(self):
+        code, out, err = self.run_main({}, ["--require-configured"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("required", err)
+
+    def test_require_configured_accepts_a_complete_set_without_printing_values(self):
+        values = make_values()
+        code, out, _ = self.run_main(as_environ(values), ["--require-configured"])
+        self.assertEqual(code, 0)
+        for value in values.values():
+            self.assertNotIn(value, out)
+
     def test_a_partial_set_exits_nonzero_with_a_clear_message(self):
         code, out, err = self.run_main({push.FIELDS["expoProjectId"][0]: str(uuid.uuid4())}, ["--gradle"])
         self.assertEqual(code, 1)

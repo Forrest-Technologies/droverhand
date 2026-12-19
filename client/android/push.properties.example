@@ -1,0 +1,13 @@
+# Copy to push.properties (gitignored) and replace every value. Supply all five or none.
+# The same values can come from DROVER_ANDROID_PUSH_* environment variables instead:
+#   expoProjectId     DROVER_ANDROID_PUSH_EXPO_PROJECT_ID     Expo project UUID
+#   firebaseAppId     DROVER_ANDROID_PUSH_FIREBASE_APP_ID     1:<sender id>:android:<hex>
+#   firebaseApiKey    DROVER_ANDROID_PUSH_FIREBASE_API_KEY    Firebase Android API key
+#   firebaseProjectId DROVER_ANDROID_PUSH_FIREBASE_PROJECT_ID Firebase project id
+#   firebaseSenderId  DROVER_ANDROID_PUSH_FIREBASE_SENDER_ID  Firebase sender (project) number
+# The placeholders below are rejected by the build on purpose.
+expoProjectId=replace-with-expo-project-uuid
+firebaseAppId=replace-with-firebase-app-id
+firebaseApiKey=replace-with-firebase-api-key
+firebaseProjectId=replace-with-firebase-project-id
+firebaseSenderId=replace-with-firebase-sender-id
