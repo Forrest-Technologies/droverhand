@@ -1,0 +1,59 @@
+# Expo push lifecycle
+
+Opt-in Expo registration for the shared client. It is not a screen, and it is not registered in `createApiTransport`, `pilotRequest`, or `index.js`. Hosts import it from `src/push`. Do not import it through `src/transport.ts`.
+
+A push is a wake-up. The payload is untrusted. The host refreshes the inbox through the signed-in session. It never opens a URL, thread, or other target named by the notification.
+
+## What the host wires
+
+Create one lifecycle beside the session. Pass `configured: true` only when this build has an Expo project. A missing project fails closed: `enable`, `sync`, and `rotate` do not ask for a token and do not call the server.
+
+```ts
+import { createExpoPush } from './push/index.ts'
+
+const push = createExpoPush({
+    session,
+    store,
+    configured: Boolean(expoProjectId),
+    readToken: () => host.readExpoPushToken(),
+})
+```
+
+`session` is the object `createSession` returns, or any value with `origin`, `person`, and `request`. Credentials stay on the session. The lifecycle never logs a token, never puts one in an error, and never returns one from `state()`.
+
+| Call | When the host uses it |
+| --- | --- |
+| `state()` | Read `unconfigured`, `signed-out`, `off`, or `on` for the current origin and user |
+| `enable()` | The person turned notifications on. This is the consent. Ask the platform for permission first |
+| `disable()` | The person turned notifications off |
+| `leave()` | Immediately before sign-out or an account switch, while the session can still authenticate |
+| `rotate(token)` | The platform issued a new token. Ignored unless this origin and user already opted in |
+| `sync()` | After restore, to refresh a registration this origin and user already opted into |
+| `readWake(data)` | A notification arrived. `{ refreshInbox: true }` means refresh the inbox with the signed-in session |
+
+`enable` is the only path that records consent. Launch, sign-in, restore, and `sync` never register a person who has not opted in. Consent is stored per origin and user. Another account, or the same account on another server, starts off.
+
+## Server
+
+Registration is authenticated:
+
+- `PUT /api/push/expo` with `{ token, installationId }`
+- `DELETE /api/push/expo/{installationId}`
+
+`installationId` is a UUID kept on the device. The token is an Expo push token. A server that has not configured Expo answers 404, 501, or 503; the lifecycle treats that as unconfigured and does not mark notifications on.
+
+Call `leave()` before `session.signOut()`. Sign-out drops credentials first, so a later delete cannot authenticate. If the delete cannot reach the server, local consent is still forgotten so the next person on the device is not treated as registered.
+
+## Wake-ups
+
+`readWake` accepts the notification data object, or an envelope whose `data` field holds it. The only accepted payload is `{ kind: 'wake' }`. Extra fields, including `url`, `thread`, `user`, and any target address, are ignored. When nobody is signed in, the result is `{ refreshInbox: false }`.
+
+The host then lists the inbox through the existing authenticated client. It does not follow a link from the notification.
+
+## What this slice does not do
+
+- No permission prompt, native module, or Expo package.
+- No screen, badge, or notification copy.
+- No change to `session.ts`.
+- No automatic registration.
+- No live tokens, device checks, or publishing.
