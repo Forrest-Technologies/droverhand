@@ -12,7 +12,7 @@ export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
 ANDROID_JAR="${ANDROID_JAR:-$ANDROID_HOME/platforms/android-37.0/android.jar}"
-SCRATCH="${BOLTS_EXPERIMENT_SCRATCH:-$(mktemp -d "${TMPDIR:-/tmp}/drover-bolts-exp.XXXXXX")}"
+SCRATCH=$(mktemp -d "${BOLTS_EXPERIMENT_SCRATCH:-${TMPDIR:-/tmp}}/drover-bolts-exp.XXXXXX")
 KEEP_SCRATCH="${BOLTS_EXPERIMENT_KEEP_SCRATCH:-0}"
 
 cleanup() {
@@ -273,12 +273,8 @@ HOST="$SCRATCH/android-host"
 rm -rf "$HOST"
 mkdir -p "$HOST"
 # Copy the Android host into scratch. Do not edit the real client/android Gradle files.
-tar -C "$REPO/client/android" --exclude build --exclude app/build --exclude .gradle --exclude experiments -cf - . | tar -C "$HOST" -xf -
+tar -C "$REPO/client/android" --exclude build --exclude app/build --exclude .gradle --exclude experiments --exclude keystore.properties --exclude "*.jks" --exclude "*.keystore" --exclude "*.p12" --exclude local.properties -cf - . | tar -C "$HOST" -xf -
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > "$HOST/local.properties"
-if [[ -f "$REPO/client/android/local.properties" ]]; then
-  cp "$REPO/client/android/local.properties" "$HOST/local.properties"
-fi
-
 run_release_print() {
   local init="$1"
   local out="$2"

@@ -13,7 +13,7 @@ Keep the current artifacts blocked. Clear a blocker only by removing the extra t
 | Bolts 1.4.0 `PATENTS` v2 | Yes, through Fresco disk cache | Replace with a published MIT Bolts artifact, then re-audit image load, disk cache, and transcode | Fresco 3.7.0, 3.9.0, and 3.10.0 still pin `bolts-tasks` 1.4.0. React Native 0.89.1 still pins Fresco 3.9.0. Maven Central still publishes Bolts only through 1.4.0. |
 | OkHttp Public Suffix List, MPL-2.0 | Yes, in `okhttp-4.9.2.jar` and the APK | Remove the MPL-covered data from the distributed artifact, or replace it with data under an allowed license, then prove cookie and public-suffix behavior | React Native 0.88.2 and 0.89.1 still pin OkHttp 4.9.2. OkHttp 5.5.1 still ships the list. Dropping the host’s direct OkHttp call leaves React Native’s OkHttp on the classpath. |
 | Boost, LLVM exception, Dragonbox, Lucent dtoa, ZIP, IJG | Native libraries in the stock AARs | Prefer removal where the code is unused. Otherwise review each exact term under the proposed process | A React Native or Hermes bump needs a new inventory. The iOS Boost.Context rebuild does not cover this Android binary. |
-| Notices | Missing from the APK except AndroidX LICENSE and the OkHttp public-suffix NOTICE | Package the selected notices with any later distribution | A notice file in the repository is not a packaged notice. |
+| Notices | Packaged in the APK and Play bundle | Verify notices against each candidate | Release preflight still blocks pending reviews. |
 
 The current package allowlist remains Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, and MS-PL. A POM license is not the shipped terms. Metadata correction cannot authorize `PATENTS` or MPL-2.0.
 
@@ -101,6 +101,8 @@ The public method declarations in `Task.java` match between 1.4.0 and 1.5.0: 65 
 - React Native 0.89.1 still depends on Fresco 3.9.0, so a React Native bump does not clear Bolts.
 - Substituting a GitHub source build, a locally published JAR, or a coordinate that is not the reviewed Maven artifact is a supply-chain change. It needs its own pin, hash, license check, and Fresco proof.
 
+The [isolated compatibility experiment](../../client/android/experiments/bolts/evidence/RESULTS.md) built the pinned 1.5.0 source and substituted it in a disposable release classpath. Public API, task behavior, and Fresco disk-cache checks passed on the JVM with Android shims. The release host still resolves 1.4.0.
+
 Safe Bolts options, in order:
 
 1. Keep distribution blocked while Fresco still resolves 1.4.0.
@@ -183,9 +185,7 @@ The proposed process prefers removal of unused code, then an allowed license whe
 
 ## Notices
 
-A later distribution still needs notices in the APK or in materials that accompany it. The unsigned APK currently contains one AndroidX LICENSE file and the OkHttp public-suffix NOTICE. It does not contain React Native, Hermes, Fresco, Bolts, Boost, LLVH, dtoa, or libjpeg-turbo notices.
-
-[`client/android/audit/THIRD-PARTY-NOTICES.txt`](../../client/android/audit/THIRD-PARTY-NOTICES.txt) is a draft inventory. Packaging that draft, or an equivalent selected set, is a separate change after the component decisions.
+The [Android packaging process](../../client/android/README.md) now embeds third-party notices in the APK and Play bundle and generates a separate CycloneDX inventory. Check both packages against the final dependency set after any substitution. The pending reviews remain open.
 
 ## What maintainers can decide now
 
@@ -208,6 +208,6 @@ Repeat this evidence when any of these change: React Native, Hermes, Fresco, Bol
 - No dependency update, Hermes rebuild, Bolts publication, or OkHttp resource replacement.
 - No APK signing, device install, Play upload, or other distribution.
 - No link-map proof that ZIP objects survive into stripped `libhermesvm.so`.
-- No binary-compatibility run of Bolts 1.5.0 against Fresco 3.7.0.
+- No candidate APK verification of image loading, disk cache across process restarts, or native transcoding with Bolts 1.5.0.
 - No inspection of `hermes-android` 260318099.0.9.
 - No legal opinion. License names above are inventory labels for maintainers.
