@@ -188,6 +188,62 @@ class WorkflowRulesTest(unittest.TestCase):
         self.assertNotIn("run: ${{", self.text)
 
 
+class DistributionGateTest(unittest.TestCase):
+    """The signed build may run at any time. Nothing reaches Play before the preflight passes."""
+
+    BUILD = "tools/build-signed-aab.sh"
+    GATE = "tools/preflight-distribution.py"
+    AUTH = "google-github-actions/auth@"
+    UPLOAD = "tools/play_internal_upload.py"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lines = [line for line in WORKFLOW.read_text().splitlines() if not line.lstrip().startswith("#")]
+        cls.steps = re.split(r"(?m)^      - ", "\n".join(cls.lines).split("    steps:\n", 1)[1])[1:]
+
+    def position(self, marker):
+        found = [index for index, step in enumerate(self.steps) if marker in step]
+        self.assertEqual(len(found), 1, marker)
+        return found[0]
+
+    def test_the_preflight_runs_after_the_build_and_before_the_play_sign_in(self):
+        order = [self.position(marker) for marker in (self.BUILD, self.GATE, self.AUTH, self.UPLOAD)]
+        self.assertEqual(order, sorted(order))
+
+    def test_no_step_can_outlive_a_failed_preflight(self):
+        for step in self.steps:
+            self.assertNotRegex(step, r"(?m)^\s*(if|continue-on-error|shell):", step.splitlines()[0])
+        self.assertNotIn("continue-on-error", "\n".join(self.lines))
+        # One job, so a second one cannot upload without the gate.
+        jobs = "\n".join(self.lines).split("\njobs:\n", 1)[1]
+        self.assertEqual(re.findall(r"(?m)^  (\S+):$", jobs), ["play-internal"])
+
+    def test_the_preflight_result_is_the_step_result(self):
+        command = self.steps[self.position(self.GATE)].split("run: |\n", 1)[1]
+        for escape in ("||", "&", ";", "| ", "set +e", "exit "):
+            self.assertNotIn(escape, command)
+        self.assertTrue(command.rstrip().endswith('--version-name "$VERSION_NAME"'), command)
+
+    def test_the_preflight_reads_the_packages_that_the_build_writes(self):
+        gate = self.steps[self.position(self.GATE)]
+        for path in ("apk/release/app-release.apk", "bundle/release/app-release.aab"):
+            self.assertIn(path, gate)
+        self.assertIn("bundle/release/app-release.aab", self.steps[self.position(self.UPLOAD)])
+        self.assertIn("DROVER_ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}",
+                      self.steps[self.position(self.BUILD)])
+
+    def test_no_other_workflow_uploads_to_play(self):
+        for path in WORKFLOW.parent.glob("*.y*ml"):
+            if path != WORKFLOW:
+                for marker in ("play_internal_upload", "androidpublisher", "upload-google-play"):
+                    self.assertNotIn(marker, path.read_text(), path.name)
+
+    def test_the_signed_bundle_is_not_published_as_a_build_artifact(self):
+        text = "\n".join(self.lines)
+        for publisher in ("upload-artifact", "gh release", "action-gh-release"):
+            self.assertNotIn(publisher, text)
+
+
 class RepositoryRulesTest(unittest.TestCase):
     def test_example_files_name_the_same_inputs_as_the_tools(self):
         push_example = (ANDROID / "push.properties.example").read_text()
@@ -241,7 +297,7 @@ class ScriptBehaviourTest(unittest.TestCase):
         cls.android = root / "android"
         shutil.copytree(TOOLS, cls.android / "tools", ignore=shutil.ignore_patterns("__pycache__"))
         stub = cls.android / "gradlew"
-        stub.write_text("#!/usr/bin/env bash\necho gradle-stub-reached\nexit 7\n", newline="\n")
+        stub.write_bytes(b'#!/usr/bin/env bash\necho "gradle-stub-reached $*"\nexit 7\n')
         stub.chmod(0o755)
         cls.store = root / "upload.p12"
         subprocess.run(
@@ -287,6 +343,7 @@ class ScriptBehaviourTest(unittest.TestCase):
         code, output = self.run_script()
         self.assertEqual(code, 7)
         self.assertIn("gradle-stub-reached", output)
+        self.assertIn(":app:bundleRelease :app:assembleRelease", output)
         self.assertNotIn(self.PASSWORD, output)
 
     def test_missing_push_configuration_fails_before_gradle(self):

@@ -1,5 +1,7 @@
-# Builds the push-enabled, signed ai.droverhand.client app bundle and rolls it out to the
-# Google Play internal testing track on every push to develop (each merge), or by hand.
+# Builds and verifies the push-enabled, signed ai.droverhand.client packages on every push to
+# develop (each merge), or by hand. The bundle goes to the Google Play internal testing track
+# only if the distribution preflight passes. It fails while any license review is open (#1836),
+# so a red preflight step after a green build step is the expected result until then.
 # It never runs on a pull request or a tag.
 # Local builders run the same tools/build-signed-aab.sh and stop before the upload.
 name: android-play-internal
@@ -62,10 +64,17 @@ jobs:
             echo "::error::version_code_offset must be a whole number up to seven digits."
             exit 1
           fi
-          echo "code=$((RUN_NUMBER + OFFSET))" >> "$GITHUB_OUTPUT"
+          code=$((RUN_NUMBER + OFFSET))
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "name=0.1.0-internal.$code" >> "$GITHUB_OUTPUT"
+      - name: Check the distribution gate and build tooling offline
+        run: |
+          python3 -B client/android/tools/test-distribution.py
+          python3 -B client/android/tools/test-play-internal.py
       - name: Build, sign and verify the push-enabled bundle
         env:
           DROVER_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          DROVER_ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
           DROVER_ANDROID_PUSH_EXPO_PROJECT_ID: ${{ secrets.DROVER_ANDROID_PUSH_EXPO_PROJECT_ID }}
           DROVER_ANDROID_PUSH_FIREBASE_APP_ID: ${{ secrets.DROVER_ANDROID_PUSH_FIREBASE_APP_ID }}
           DROVER_ANDROID_PUSH_FIREBASE_API_KEY: ${{ secrets.DROVER_ANDROID_PUSH_FIREBASE_API_KEY }}
@@ -75,6 +84,20 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
           ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
         run: client/android/tools/build-signed-aab.sh
+      # The distribution gate. Keep it before the Google sign-in, with no condition and no
+      # continue-on-error, so a failure leaves the job without a Play token.
+      - name: Distribution preflight
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          outputs=client/android/app/build/outputs
+          python3 client/android/tools/preflight-distribution.py \
+            --apk "$outputs/apk/release/app-release.apk" \
+            --aab "$outputs/bundle/release/app-release.aab" \
+            --sbom "$outputs/sbom/drover-android-$VERSION_NAME-$VERSION_CODE.cdx.json" \
+            --version-code "$VERSION_CODE" \
+            --version-name "$VERSION_NAME"
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         id: play-auth
         with:

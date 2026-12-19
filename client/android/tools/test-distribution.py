@@ -2,17 +2,30 @@
 """Hold the Android package checks offline, with sample artifacts and packages."""
 from __future__ import annotations
 
+import importlib.util
+import io
 import json
 import sys
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import android_release as release
+
+
+def load_preflight():
+    spec = importlib.util.spec_from_file_location(
+        "preflight_distribution", Path(__file__).with_name("preflight-distribution.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 ABIS = ("arm64-v8a", "x86")
 PREFIXES = {"apk": ("lib/", "assets/"), "aab": ("base/lib/", "base/assets/")}
@@ -132,6 +145,41 @@ class PackageCheckTest(unittest.TestCase):
             release.load_reviewed_inventory()
         self.assertIn("bolts-patents-v2", str(raised.exception))
         self.assertIn("firebase-play-services-sdk-license", str(raised.exception))
+
+
+class PreflightResultTest(unittest.TestCase):
+    """Run the real command on packages that pass every other check. Only the reviews can stop it."""
+
+    PACKAGE_CHECKS = {
+        "resolve_release_artifacts": {}, "verify_public_suffix": None, "verify_hermes_images": None,
+        "verify_native_libraries": {}, "verify_packaged_notices": "digest", "verify_sbom_inventory": None,
+        "sha256_file": "digest",
+    }
+
+    def run_preflight(self, inventory=None):
+        preflight = load_preflight()
+        verify = Mock()
+        verify.inspect_package.return_value = {"unsigned": "false"}
+        replaced = {name: Mock(return_value=value) for name, value in self.PACKAGE_CHECKS.items()}
+        replaced["load_verify_release"] = lambda: verify
+        if inventory is not None:
+            replaced["load_reviewed_inventory"] = lambda: inventory
+        with patch.multiple(preflight, **replaced), redirect_stdout(io.StringIO()), \
+                self.assertRaises(SystemExit) as raised:
+            preflight.main(["--apk", "a.apk", "--aab", "a.aab", "--sbom", "s.json",
+                            "--version-code", "1", "--version-name", "0.1.0"])
+        self.assertNotIn(raised.exception.code, (None, 0))
+        return str(raised.exception)
+
+    def test_signed_packages_fail_and_name_every_open_review(self):
+        message = self.run_preflight()
+        _, pending = release.load_reviewed_inventory()
+        self.assertTrue(pending["items"])
+        for item in pending["items"]:
+            self.assertIn(item["id"], message)
+
+    def test_an_empty_review_list_alone_does_not_authorize_an_upload(self):
+        self.assertIn("grants no publication approval", self.run_preflight(([], {"items": []})))
 
 
 class JavaScriptNoticeTest(unittest.TestCase):

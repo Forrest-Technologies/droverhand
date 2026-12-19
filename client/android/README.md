@@ -82,13 +82,13 @@ A partial or malformed set fails the build. With none, the build is unchanged an
 
 ## Push-enabled internal test build
 
-One script builds the signed, push-enabled release bundle for `ai.droverhand.client`: `client/android/tools/build-signed-aab.sh`. The Play internal testing workflow and a local builder run this same script, so the Gradle task (`:app:bundleRelease`), the push configuration check and the upload certificate check cannot drift. It stops at a verified signed bundle. Uploading to Play is CI only.
+One script builds the signed, push-enabled release bundle for `ai.droverhand.client`: `client/android/tools/build-signed-aab.sh`. The Play internal testing workflow and a local builder run this same script, so the Gradle task (`:app:bundleRelease`), the push configuration check and the upload certificate check cannot drift. It stops at a verified signed bundle that is not approved for distribution. Uploading to Play is CI only, after the [distribution preflight](#private-google-play-internal-testing) passes.
 
 The script fails closed. It refuses to run unless all five push values are present and well formed, the upload keystore opens with the given password, and the keystore certificate SHA-256 equals the expected one. After Gradle it checks that the bundle is a signed release for `ai.droverhand.client`, carries the push values and the requested version, and that its signature certificate SHA-256 matches again. No value is printed.
 
 ### Run it in CI
 
-The `android-play-internal` workflow runs automatically on every push to `develop`, so each merge triggers a build and rollout of a new internal test bundle. You can also run it by hand (Actions, `android-play-internal`, Run workflow), or with `gh workflow run android-play-internal.yml --ref <branch>`. It never runs on a pull request or tag. It runs on a GitHub-hosted runner in the `android-play-internal` environment and needs:
+The `android-play-internal` workflow runs automatically on every push to `develop`, so each merge builds, signs and verifies a new internal test bundle. The job then runs the distribution preflight on those exact packages, before it signs in to Google. While a license review is open the preflight fails, nothing is uploaded, and the run is red. Read the build step, not the run, to see whether the signed build works. The bundle is not kept as a workflow artifact, because this repository is public. You can also run it by hand (Actions, `android-play-internal`, Run workflow), or with `gh workflow run android-play-internal.yml --ref <branch>`. It never runs on a pull request or tag. It runs on a GitHub-hosted runner in the `android-play-internal` environment and needs:
 
 | Kind | Name | Used for |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ The `android-play-internal` workflow runs automatically on every push to `develo
 | Variable | `ANDROID_PLAY_UPLOAD_CERT_SHA256` | Expected upload certificate fingerprint |
 | Variable | `ANDROID_PLAY_WIF_PROVIDER`, `ANDROID_PLAY_SERVICE_ACCOUNT` | Workload Identity Federation. There is no JSON key |
 
-The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. The version name is `0.1.0-internal.<code>`. Raise the offset on a manual run if Play already holds a higher code. Manual runs can choose `release_status` `draft` while Play Console has never published the app; automatic runs and the manual default use `completed`, which rolls out to internal testers. The upload fails, with its Play edit discarded, if the internal track already has an equal or higher version code. Restrict the environment's deployment branches in repository settings to `develop` (and `main` only if you want manual runs from there), because anyone who can run the workflow from a branch can read the environment's secrets.
+The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. A run that the preflight stops still uses up its number. The version name is `0.1.0-internal.<code>`. Raise the offset on a manual run if Play already holds a higher code. Manual runs can choose `release_status` `draft` while Play Console has never published the app; automatic runs and the manual default use `completed`, which rolls out to internal testers once the preflight passes. The upload fails, with its Play edit discarded, if the internal track already has an equal or higher version code. Restrict the environment's deployment branches in repository settings to `develop` (and `main` only if you want manual runs from there), because anyone who can run the workflow from a branch can read the environment's secrets.
 
 ### Build it locally
 
@@ -113,7 +113,7 @@ DROVER_ANDROID_VERSION_CODE=42 tools/build-signed-aab.sh
 
 Environment variables win over the files. The signing names are `ANDROID_PLAY_UPLOAD_KEYSTORE_FILE` (a path; CI passes `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64` instead), `ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS` (default `droverhand-play-upload`) and `ANDROID_PLAY_UPLOAD_CERT_SHA256`. `DROVER_ANDROID_VERSION_CODE` is required; `DROVER_ANDROID_VERSION_NAME` is optional. The result is `app/build/outputs/bundle/release/app-release.aab`. Never commit `push.properties`, `play-signing.properties` or a keystore. Only the `.example` files are tracked, and the build rejects their placeholders.
 
-The script does not run the distribution preflight, which stays closed while `notices/pending-reviews.json` lists a review, and it does not run `verifyAndroidDependencyLicenses`.
+The same Gradle run also writes `app/build/outputs/apk/release/app-release.apk`, signed with the upload key, because the preflight compares the two packages. The script does not run the distribution preflight, which stays closed while `notices/pending-reviews.json` lists a review, so a local signed build still works. Do not hand either package to a tester before the preflight passes. The script does not run `verifyAndroidDependencyLicenses`.
 
 ## Private Google Play internal testing
 
@@ -156,7 +156,7 @@ python3 tools/preflight-distribution.py \
   --require-unsigned
 ```
 
-The preflight command is expected to fail until every pending review is recorded. That failure is the distribution gate.
+The preflight command is expected to fail. That failure is the distribution gate, and the Play workflow stops on it. Emptying the review list does not open it: the command also refuses an empty list, so opening distribution takes a separately reviewed change that records the approved scope.
 
 Upload signing is opt-in and reads only external configuration. Supply every value, or none:
 
