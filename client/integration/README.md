@@ -9,7 +9,7 @@ It starts its own resources, then drives the real `createApiTransport` against a
 - a first-run sample account labeled `Sample 1854`
 - a sample bot labeled `Sample bot 1854`
 
-It does not use a real model provider, an existing account, or another worktree. Production registration of `createApiTransport` stays unchanged.
+It does not use a real model provider, an existing account, or another worktree. Default native bundles register `createApiTransport`. The rollback `index.js` entry still uses `pilotRequest`.
 
 ## Run
 
@@ -52,4 +52,4 @@ Cleanup always runs: the server process, the sample model, the named PostgreSQL 
 - Native device hosts, push, and live calls
 - A second space, a second account, or tenant isolation
 - Attachments, cancellation, and bot lifecycle actions such as pause or move
-- Production wiring of `createApiTransport` into `index.js` (that stays until #1844)
+- Device and browser host verification before maintainers retire the rollback `index.js` entry

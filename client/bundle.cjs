@@ -3,15 +3,23 @@ const { mkdirSync, writeFileSync } = require('node:fs')
 const { getDefaultConfig } = require('@react-native/metro-config')
 const { runBuild } = require('metro')
 
+const nativeDefaults = {
+    ios: { entry: 'index.apple.js', appleHost: true },
+    android: { entry: 'index.android.js', appleHost: false },
+}
+
 function parseArgs(argv) {
     const platform = argv[0]
-    let entry = 'index.js'
+    const defaults = nativeDefaults[platform]
+    let entry = defaults ? defaults.entry : 'index.js'
     let out
-    let appleHost = false
+    let appleHost = defaults ? defaults.appleHost : false
     let packagesOut
+    let entrySet = false
     for (let i = 1; i < argv.length; i++) {
         if (argv[i] === '--entry' && argv[i + 1]) {
             entry = argv[++i]
+            entrySet = true
         } else if (argv[i] === '--out' && argv[i + 1]) {
             out = argv[++i]
         } else if (argv[i] === '--packages-out' && argv[i + 1]) {
@@ -22,6 +30,10 @@ function parseArgs(argv) {
             throw new Error(`Unknown argument: ${argv[i]}`)
         }
     }
+    // An explicit Apple live entry still needs the Apple resolver. A rollback
+    // entry such as index.js does not.
+    if (platform === 'ios' && entry === 'index.apple.js') appleHost = true
+    if (entrySet && entry === 'index.js') appleHost = false
     return { platform, entry, out, appleHost, packagesOut }
 }
 

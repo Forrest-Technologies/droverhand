@@ -6,6 +6,7 @@ export { createDroverClient } from './api.ts'
 export { memoryStore, refreshKey } from './session.ts'
 export type { SecretStore } from './session.ts'
 
+// Rollback adapter for the managed gateway. Default native bundles do not import this module.
 const native = NativeModules.Drover
 const events = new NativeEventEmitter(native)
 function listen(receive: (data: unknown) => void) {
