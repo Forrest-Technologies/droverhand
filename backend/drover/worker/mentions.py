@@ -85,20 +85,20 @@ def direct_text(parts: list[dict[str, Any]]) -> str:
     return "".join(said).strip()
 
 
-def _task_parts(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _task_parts(parts: list[dict[str, Any]], secrets: Sequence[str]) -> list[dict[str, Any]]:
     task: list[dict[str, Any]] = []
     for part in parts:
         kind = part.get("type")
         if kind == "text":
-            task.append({"type": "text", "text": redact(str(part.get("text", "")))})
+            task.append({"type": "text", "text": redact(str(part.get("text", "")), secrets)})
         elif kind == "bot_mention":
             task.append({"type": "text", "text": f"@{part.get('bot_name', '')}"})
         elif kind == "thread_reference":
             task.append(
                 part
                 | {
-                    "title": redact(str(part.get("title", ""))),
-                    "excerpt": redact(str(part.get("excerpt", ""))),
+                    "title": redact(str(part.get("title", "")), secrets),
+                    "excerpt": redact(str(part.get("excerpt", "")), secrets),
                 }
             )
     return task
@@ -137,12 +137,20 @@ class Mentions:
     """Runs the mentions of the messages that started or steered one run."""
 
     def __init__(
-        self, pool: DatabasePool, claim: Claim, policy: Policy, run_child: RunChild
+        self,
+        pool: DatabasePool,
+        claim: Claim,
+        policy: Policy,
+        run_child: RunChild,
+        secrets: Sequence[str] = (),
     ) -> None:
         self.pool = pool
         self.claim = claim
         self.policy = policy
         self.run_child = run_child
+        # The asking run's key or sign-in tokens (parent.Redactor): removed from what a mention
+        # hands its bot and from what the asking run shows of the answer.
+        self.secrets = secrets
         self.written: set[str] = set()
 
     async def run(self, sources: Sequence[asyncpg.Record] | None = None) -> Mentioned:
@@ -256,7 +264,7 @@ class Mentions:
             asked = direct_text(parts)
             arguments: dict[str, object] = {
                 "bot_id": str(target_id),
-                "task": redact(asked),
+                "task": redact(asked, self.secrets),
                 "message_id": str(source["id"]),
             }
             target = await db.fetchrow(
@@ -426,7 +434,7 @@ class Mentions:
             c.audience,
             target["id"],
             owner,
-            redact(asked).strip()[:_TITLE_LENGTH] or None,
+            redact(asked, self.secrets).strip()[:_TITLE_LENGTH] or None,
         )
         approval = bool(run["requires_call_approval"])
         await db.execute(
@@ -449,7 +457,7 @@ class Mentions:
             c.attempt,
             c.owner,
         )
-        task = _task_parts(parts)
+        task = _task_parts(parts, self.secrets)
         recent = await db.fetch(
             """SELECT id,role,author_bot_id,parts FROM messages WHERE thread_id=$1
                AND position IS NOT NULL AND position<$2 AND NOT withheld AND shelved_at IS NULL
@@ -465,8 +473,10 @@ class Mentions:
                 {
                     "type": "thread_reference",
                     "thread_id": str(c.thread),
-                    "title": redact(title if title and title.strip() else "Recent conversation"),
-                    "excerpt": redact(excerpt),
+                    "title": redact(
+                        title if title and title.strip() else "Recent conversation", self.secrets
+                    ),
+                    "excerpt": redact(excerpt, self.secrets),
                     "cutoff_message_id": cutoff,
                     "cut": cut,
                 }
@@ -567,7 +577,8 @@ class Mentions:
                     "childRunId": work_item.child.run,
                     "childBotId": work_item.child.bot,
                     "outcome": child["status"],
-                    "summary": answer[:500],
+                    # parent.Preview(answer): redacted by the asking run, then cut.
+                    "summary": redact(answer, self.secrets)[:500],
                     "handoffMessageId": note,
                 },
             )
@@ -579,7 +590,7 @@ class Mentions:
                     "toolCallId": work_item.row_id,
                     "outcome": "failed" if is_error else "completed",
                     "isError": is_error,
-                    "preview": json.dumps(result)[:500],
+                    "preview": redact(json.dumps(result), self.secrets)[:500],
                     "durationMs": 0,
                 },
             )

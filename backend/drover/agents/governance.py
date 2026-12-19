@@ -84,8 +84,9 @@ class ToolGate(FunctionMiddleware):
     ) -> None:
         self._run_id = run_id
         # The run's own model key, removed wherever it shows, as the session's Redactor removes
-        # it (RunExecutor: new Redactor([loaded.Credential.Value])).
-        self._secrets = tuple(secrets)
+        # it (RunExecutor: new Redactor([loaded.Credential.Value])). Kept, not copied: a
+        # sign-in token renewed during the run joins it (redaction.Secrets).
+        self._secrets = secrets
         self._definitions = {definition.name: definition for definition in definitions}
         self._governor = governor
         # Lookup tools: they read only this run's own granted tools or its own stored results

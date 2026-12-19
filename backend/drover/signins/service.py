@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
@@ -475,7 +476,14 @@ async def load_signed_in_provider(
     user_id: UUID,
     connection_id: UUID,
     model: str,
+    revealed: Callable[[str], None] | None = None,
 ) -> OpenAICompatibleChatClient | OpenAIResponsesClient | ClaudeRunnerClient:
+    """The person's signed-in client for one run.
+
+    ``revealed`` is handed the access token, and each token renewed for the client after it, so
+    the run removes them wherever they show (RenewingChatClient's revealed, Redactor.Remember).
+    No token is logged or kept in a repr.
+    """
     scope = TenantScope(pool.raw_pool, TenantContext(space_id, user_id))
     async with scope.begin() as work:
         row = await work.connection.fetchrow(
@@ -541,6 +549,7 @@ async def load_signed_in_provider(
         cast("UUID", row["secret_id"]),
         kind,
         current,
+        revealed,
     )
     if kind != "anthropic_signin":
         await token.ready()
@@ -639,6 +648,7 @@ class RunToken:
         secret_id: UUID,
         kind: str,
         tokens: OAuthTokens,
+        revealed: Callable[[str], None] | None = None,
     ) -> None:
         self._pool = pool
         self._vault = vault
@@ -648,7 +658,21 @@ class RunToken:
         self._secret_id = secret_id
         self._kind = kind
         self._gate = asyncio.Lock()
-        self.tokens = tokens
+        self._revealed = revealed
+        self._tokens = tokens
+        if revealed is not None:
+            revealed(tokens.access_token)
+
+    @property
+    def tokens(self) -> OAuthTokens:
+        return self._tokens
+
+    @tokens.setter
+    def tokens(self, value: OAuthTokens) -> None:
+        # Every token this run is handed is told first, before any call can carry it.
+        if self._revealed is not None and value.access_token != self._tokens.access_token:
+            self._revealed(value.access_token)
+        self._tokens = value
 
     @property
     def ends(self) -> bool:

@@ -1,6 +1,7 @@
 """Persist the entire delegation edge before allowing the child to run."""
 
 import json
+from collections.abc import Sequence
 from decimal import Decimal
 from uuid import UUID
 
@@ -14,6 +15,7 @@ from drover.redaction import redact
 from drover.worker.ledger import Claim, append
 
 NAMES = {"delegate", "message_bot"}
+_TITLE_LENGTH = 500
 
 
 def _over(detail: str, rest: str) -> dict[str, JsonValue]:
@@ -25,8 +27,18 @@ def _over(detail: str, rest: str) -> dict[str, JsonValue]:
 
 
 async def begin(
-    work: TenantWork, parent: Claim, policy: Policy, call: UUID, request: ToolCallRequest
+    work: TenantWork,
+    parent: Claim,
+    policy: Policy,
+    call: UUID,
+    request: ToolCallRequest,
+    secrets: Sequence[str] = (),
 ) -> Claim | ToolOutcome:
+    """Starts the child run of a delegation, or says why not.
+
+    The task the child is handed, and its conversation's title, pass the parent run's redactor
+    (``secrets``, its own key or sign-in tokens) first (RunExecutor.Delegation).
+    """
     db = work.connection
     run = await parent.lock(work)
     root = run["root_run_id"]
@@ -121,7 +133,7 @@ async def begin(
     if over is not None:
         return ToolOutcome(over, True)
     thread, child, source = uuid7(), uuid7(), uuid7()
-    task = redact(task)
+    task = redact(task, secrets)
     await db.execute(
         """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin,title)
         VALUES($1,$2,$3,$4,$5,'delegation',$6)""",
@@ -130,7 +142,8 @@ async def begin(
         parent.audience,
         bot,
         target["owner_user_id"],
-        task[:80],
+        # ThreadService.Shorten: trimmed, at most 500 characters, none when blank.
+        task.strip()[:_TITLE_LENGTH] or None,
     )
     await db.execute(
         """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,trigger_message_id,

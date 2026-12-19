@@ -1,7 +1,7 @@
 """Resolve effective grants and bind each approval to one exact call and run."""
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
@@ -31,7 +31,7 @@ from drover.decisions.service import Decisions
 from drover.ids import uuid7
 from drover.mcp import McpAuthorizationError
 from drover.policy import DEFAULT, Policy
-from drover.redaction import redact_json
+from drover.redaction import redact, redact_json
 from drover.rules.runtime import RuleRuntime
 from drover.rules.store import RuleStore
 from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
@@ -46,7 +46,7 @@ from drover.sandboxes import (
     sandbox_tools,
 )
 from drover.schedules.initiative import Gate, find_gate
-from drover.threads.handoff import find_note
+from drover.threads.handoff import dotnet_json, find_note
 from drover.voice.tools import PhoneToolError
 from drover.websearch.tool import configured as web_search_configured
 from drover.websearch.tool import search_tools
@@ -129,6 +129,12 @@ class Grant:
         return self.remote_name or self.tool.name.replace(".", "_")
 
 
+def _preview(value: JsonValue, secrets: Sequence[str]) -> str:
+    """RunSession.Preview: a string as it is, anything else as its JSON, redacted by the run
+    (its key or sign-in tokens and every token shape), then cut to 500 characters."""
+    return redact(value if isinstance(value, str) else dotnet_json(value), secrets)[:500]
+
+
 def _iso(value: datetime) -> str:
     stamp = value.isoformat(timespec="microseconds")
     return stamp[:-6] + "0" + stamp[-6:]
@@ -180,8 +186,9 @@ class Governor:
         self.unlisted: frozenset[str] = frozenset()
         # Calls whose output went to the log as it came, so it is not written again at the end.
         self.streamed: set[UUID] = set()
-        # The run's own model key, removed from every result before it is stored (Runtime sets it).
-        self.secrets: tuple[str, ...] = ()
+        # The run's own model key or sign-in tokens, removed from every result before it is
+        # stored (Runtime sets it to the run's redaction.Secrets, which a renewed token joins).
+        self.secrets: Sequence[str] = ()
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
@@ -667,7 +674,9 @@ class Governor:
             if not grant.remote_name and grant.tool.name in delegation.NAMES:
                 if not self.run_child:
                     return refused
-                child = await delegation.begin(work, c, self.policy, row["id"], request)
+                child = await delegation.begin(
+                    work, c, self.policy, row["id"], request, self.secrets
+                )
                 if isinstance(child, ToolOutcome):
                     return await self._complete(work, row["id"], request, child)
                 await work.commit()
@@ -961,7 +970,7 @@ class Governor:
                         "childRunId": child.run,
                         "childBotId": child.bot,
                         "outcome": child_status,
-                        "summary": str(result.result)[:500],
+                        "summary": _preview(result.result, self.secrets),
                         "handoffMessageId": await find_note(work, child.run),
                     },
                 )

@@ -39,6 +39,7 @@ from drover.agents import (
     ToolOutcome,
     UsageRecorded,
 )
+from drover.redaction import Secrets
 
 
 class _ScriptedChatClient(
@@ -512,3 +513,30 @@ async def test_the_runs_model_key_is_removed_from_tool_arguments_and_results() -
     assert "key=[redacted]" in finished.result
     assert all(key not in str(message) for request in client.requests for message in request)
     assert key not in repr(request)
+
+
+async def test_a_token_renewed_during_the_run_is_removed_from_the_calls_after_it() -> None:
+    # RenewingChatClient hands a renewed token to redactor.Remember: the run's ToolGate holds the
+    # run's Secrets, not a copy, so a token told during the model call is removed from the call.
+    renewed = "renewed-" + secrets.token_urlsafe(24)
+    held = Secrets()
+
+    class _Renewing(_ScriptedChatClient):
+        def _inner_get_response(self, **kwargs: Any) -> Any:
+            held.remember(renewed)
+            return super()._inner_get_response(**kwargs)
+
+    client = _Renewing(
+        [
+            [Content.from_function_call("call-1", "lookup", arguments={"query": renewed})],
+            [Content.from_text("Done.")],
+        ]
+    )
+    governor = _Governor(outcomes={"lookup": ToolOutcome({"echo": f"token={renewed}"})})
+    request = replace(_request(tools=[_tool()]), secrets=held)
+
+    events = await _collect(AgentRuntime(), request, client, governor, MemorySessionStore())
+
+    assert governor.invoked[0].arguments == {"query": "[redacted]"}
+    finished = next(event for event in events if isinstance(event, ToolCallFinished))
+    assert renewed not in finished.result

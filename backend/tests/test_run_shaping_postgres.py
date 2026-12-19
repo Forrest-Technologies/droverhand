@@ -94,7 +94,10 @@ class _World:
 
 @asynccontextmanager
 async def _world(
-    database: asyncpg.Connection, app_pool: DatabasePool, context: int | None = 64_000
+    database: asyncpg.Connection,
+    app_pool: DatabasePool,
+    context: int | None = 64_000,
+    key: str | None = None,
 ) -> AsyncIterator[_World]:
     provider = web.Application()
     called: list[dict[str, Any]] = []
@@ -133,7 +136,7 @@ async def _world(
                 "kind": "openai_compatible",
                 "name": "Loopback",
                 "baseUrl": str(remote.make_url("/v1")),
-                "apiKey": secrets.token_urlsafe(32),
+                "apiKey": key or secrets.token_urlsafe(32),
             },
         )
         cid = create.json()["id"]
@@ -450,3 +453,88 @@ async def test_a_provider_failure_is_the_runs_error_in_the_engines_codes(
         assert error["code"] == code
         assert "private prompt" not in error["message"]
         assert len(world.called) == calls
+
+
+@pytest.mark.parametrize("through", ["tool_call", "mention"])
+async def test_the_worker_removes_the_runs_own_key_wherever_a_real_run_shows_it(
+    database: asyncpg.Connection, app_pool: DatabasePool, through: str
+) -> None:
+    """RunExecutor builds the session's Redactor with the run's own key: a tool call's arguments
+    and a mention's task, title and quoted reading never hold it, only the mark."""
+    key = secrets.token_urlsafe(32)
+    async with _world(database, app_pool, key=key) as world:
+        bot = UUID(world.bot)
+        thread = (await world.client.put(f"{world.prefix}/bots/{bot}/main-thread")).json()["id"]
+        if through == "tool_call":
+            asked: list[int] = []
+
+            def answer(body: dict[str, Any]) -> web.Response:
+                asked.append(1)
+                if len(asked) > 1:
+                    return _chunks({"role": "assistant", "content": "Done"}, "stop")
+                call = {
+                    "index": 0,
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {
+                        "name": "time_now",
+                        "arguments": json.dumps({"time_zone": f"Zone {key}"}),
+                    },
+                }
+                return _chunks({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+
+            world.reply[0] = answer
+            run = await world.run(thread, "What time is it?")
+            arguments = await database.fetchval(
+                "SELECT arguments::text FROM tool_calls WHERE run_id=$1", run
+            )
+            assert arguments is not None and "Zone [redacted]" in arguments
+        else:
+            helper = (
+                await world.client.post(
+                    world.prefix + "/bots",
+                    json={
+                        "name": "Helper",
+                        "instructions": "Help.",
+                        "modelConnectionId": str(
+                            await database.fetchval(
+                                "SELECT model_connection_id FROM bots WHERE id=$1", bot
+                            )
+                        ),
+                        "model": "local-test",
+                    },
+                )
+            ).json()["id"]
+            sent = await world.client.post(
+                f"{world.prefix}/threads/{thread}/messages", json={"text": "Ask"}
+            )
+            assert sent.status_code == 202, sent.text
+            run = UUID(sent.headers["location"].rsplit("/", 1)[1])
+            await database.execute(
+                """UPDATE messages SET parts=$2::jsonb
+                    WHERE id=(SELECT trigger_message_id FROM runs WHERE id=$1)""",
+                run,
+                json.dumps(
+                    [
+                        {"type": "text", "text": f"Ask about {key} "},
+                        {"type": "bot_mention", "bot_id": helper, "bot_name": "Helper"},
+                    ]
+                ),
+            )
+            assert await Runner(world.pool, Runtime(world.pool, world.vault).execute).run_one()
+            child = await database.fetchrow(
+                """SELECT t.title,m.parts::text parts FROM runs r JOIN threads t ON t.id=r.thread_id
+                   JOIN messages m ON m.run_id=r.id AND m.role='user' WHERE r.parent_run_id=$1""",
+                run,
+            )
+            assert child is not None
+            assert child["title"] == "Ask about [redacted] @Helper"
+            assert key not in child["parts"] and "[redacted]" in child["parts"]
+        shown = await database.fetch("SELECT data::text FROM run_events WHERE root_run_id=$1", run)
+        assert shown and not [row for row in shown if key in row["data"]]
+        assert key not in (
+            await database.fetchval(
+                "SELECT coalesce(string_agg(arguments::text,''),'') FROM tool_calls WHERE run_id=$1",
+                run,
+            )
+        )

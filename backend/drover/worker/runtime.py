@@ -1,5 +1,6 @@
 """Compose the production model, framework checkpoint and durable tool governor."""
 
+import json
 from collections.abc import AsyncIterator, Awaitable
 from dataclasses import replace
 from uuid import UUID
@@ -34,6 +35,7 @@ from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
 from drover.providers.openai_compatible import ProviderTooLong
 from drover.push.jobs import PushQueue
+from drover.redaction import Secrets
 from drover.rules.runtime import RuleRuntime
 from drover.rules.suggestions import RuleSuggestions
 from drover.sandboxes import SandboxBroker
@@ -104,6 +106,40 @@ async def require_sign_in(
         )
 
 
+async def run_secret(work: TenantWork, claim: Claim, vault: Vault) -> str | None:
+    """The run's own model key, or its person's access token on a sign-in connection.
+
+    .NET builds the session's Redactor with it before RunMentions; here a person's bot mentions
+    run before the run is loaded, so this reads it for them, only when a message mentions a bot.
+    One read. None when there is none: loading the run then says why.
+    """
+    row = await work.connection.fetchrow(
+        """SELECT s.id,s.audience_user_id,s.kind,s.ciphertext
+             FROM threads t JOIN bots b ON b.id=t.bot_id
+             JOIN model_connections c ON c.id=coalesce(t.model_connection_id,b.model_connection_id)
+             LEFT JOIN model_connection_credentials k
+               ON c.auth_kind='sign_in' AND k.model_connection_id=c.id AND k.audience_user_id=$3
+             JOIN secrets s ON s.id=CASE c.auth_kind WHEN 'api_key' THEN c.secret_id
+                                                     WHEN 'sign_in' THEN k.secret_id END
+            WHERE t.id=$1 AND b.id=$2""",
+        claim.thread,
+        claim.bot,
+        claim.user,
+    )
+    if row is None:
+        return None
+    try:
+        value = vault.open(
+            claim.space, row["id"], row["audience_user_id"], row["kind"], row["ciphertext"]
+        )
+        if row["kind"] != "oauth_tokens":
+            return value
+        token = json.loads(value).get("access_token")
+    except (ValueError, AttributeError):
+        return None
+    return token if isinstance(token, str) else None
+
+
 def _sign_in_refusal(
     failure: SignInEndedError | SignInUnreachableError, connection: str
 ) -> Refused:
@@ -165,14 +201,20 @@ class Runtime:
         governor = Governor(
             self.pool, claim, self.policy, service, self._run_child, sandbox=self.sandbox
         )
+        # RunSession.Redactor: the run's own key or sign-in tokens, removed wherever they show.
+        # One object for everything that redacts for the run, so a renewed token joins it.
+        secrets = Secrets()
+        governor.secrets = secrets
         # A person's bot mentions run before the model turn, and before resume_children reads open calls.
-        mentions = Mentions(self.pool, claim, self.policy, self._run_child)
+        mentions = Mentions(self.pool, claim, self.policy, self._run_child, secrets)
         async with claim.begin(self.pool) as work:
             rules = await RuleRuntime(self.policy).load(work, claim.bot)
             arriving = enabled(rules, "message_arrives") and claim.placed != ()
             counts = await counters(work, claim) if arriving else {}
             arrived = await arrived_at_start(work, claim) if arriving else []
             sources = await mention_sources(work, claim)
+            if sources:
+                secrets.remember(await run_secret(work, claim, self.vault))
             await work.commit()
         # RunExecutor: the messages that started this run are checked before the model is given
         # anything, and before their mentions run (CheckArrivals withholds and ends the run).
@@ -221,7 +263,7 @@ class Runtime:
                 )
             )
             # RunExecutor: the session's Redactor removes the run's own key wherever it shows.
-            governor.secrets = (config.api_key,) if config and config.api_key else ()
+            secrets.remember(config.api_key if config else None)
             instructions = await load_instructions(work, claim.space)
             catalog = await db.fetchrow(
                 "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2",
@@ -418,7 +460,7 @@ class Runtime:
             read_result=result_loader(self.pool, claim),
             too_long=lambda message: Refused("context_too_long", message),
             refusals=(ProviderTooLong,),
-            secrets=governor.secrets,
+            secrets=secrets,
         )
         lookups = LookupCalls(self.pool, claim)
         provider = (
@@ -433,6 +475,7 @@ class Runtime:
                     claim.user,
                     row["id"],
                     row["chosen_model"],
+                    revealed=secrets.remember,
                 ),
                 row["name"],
             )

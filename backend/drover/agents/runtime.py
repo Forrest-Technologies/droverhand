@@ -129,8 +129,9 @@ class RunRequest:
     too_long: Callable[[str], Exception] | None = None
     # What the provider raises when it says the request is too long; retried once, shorter.
     refusals: tuple[type[BaseException], ...] = ()
-    # The run's own model key: removed from tool arguments and results wherever it shows.
-    secrets: tuple[str, ...] = field(default=(), repr=False)
+    # The run's own model key or sign-in tokens: removed from tool arguments and results
+    # wherever they show. A redaction.Secrets is kept, so a renewed token joins it.
+    secrets: Sequence[str] = field(default=(), repr=False)
 
 
 def lookup_tools(

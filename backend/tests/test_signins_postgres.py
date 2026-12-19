@@ -575,6 +575,73 @@ async def test_a_token_that_runs_out_while_a_run_goes_on_is_renewed_and_the_late
     assert len(refreshes) == 1
 
 
+@pytest.mark.parametrize("rejected", [False, True])
+async def test_the_run_is_told_every_token_it_is_handed_so_it_redacts_them(
+    database: asyncpg.Connection[asyncpg.Record],
+    app_pool: DatabasePool,
+    monkeypatch: pytest.MonkeyPatch,
+    rejected: bool,
+) -> None:
+    """RunExecutor.ChatClient: RenewingChatClient hands each token to redactor.Remember.
+
+    The first token is told at load, a renewed one before any call carries it: renewed because it
+    runs out soon, or after the provider refused it (Recover)."""
+    vault = Vault([secrets.token_bytes(32)])
+    first = "first-" + secrets.token_hex(8)
+    ends = timedelta(hours=1) if rejected else timedelta(minutes=5, seconds=2)
+    _, attempt, connection = await _expiring_xai_sign_in(
+        database,
+        app_pool,
+        vault,
+        tokens=OAuthTokens(
+            first,
+            "refresh-" + secrets.token_hex(8),
+            expires_at=datetime.now(UTC) + ends,
+            account_label="Person",
+        ),
+    )
+    renewed = "renewed-" + secrets.token_hex(8)
+    model = _Model([401] if rejected else [])
+    told: list[str] = []
+    keys_when_told: list[int] = []
+
+    def revealed(value: str) -> None:
+        told.append(value)
+        keys_when_told.append(len(model.keys))
+
+    async with (
+        _answering_refresh(
+            200, {"access_token": renewed, "refresh_token": "rotated", "expires_in": 3600}
+        ) as (origin, _),
+        _serving(model) as api,
+    ):
+        monkeypatch.setattr(
+            protocols, "ORIGINS", ProtocolOrigins(xai_auth=origin, allow_private_network=True)
+        )
+        client = await load_signed_in_provider(
+            app_pool,
+            vault,
+            DEFAULT,
+            attempt.space_id,
+            attempt.user_id,
+            connection,
+            "grok",
+            revealed=revealed,
+        )
+        assert told == [first]
+        await _aim(client, api)
+        async with client:
+            await client.get_response(_HELLO)
+            if not rejected:
+                await asyncio.sleep(2.5)
+                await client.get_response(_HELLO)
+
+    assert told == [first, renewed]
+    # Told before the call that carries it was sent.
+    assert model.keys[keys_when_told[1]] == renewed
+    assert first not in repr(client) and renewed not in repr(client)
+
+
 @pytest.mark.parametrize(
     ("status", "reject_again", "refreshes", "completed"),
     [(401, False, 1, True), (401, True, 1, False), (400, False, 0, False), (403, False, 0, False)],

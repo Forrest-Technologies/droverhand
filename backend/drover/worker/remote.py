@@ -2,7 +2,7 @@
 
 import json
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import cast
 from uuid import UUID
@@ -119,7 +119,7 @@ class Remote:
         self.live = False
         self.streamed = False
         # The run's own model key, held back and removed from the live output like the command's.
-        self.secrets: tuple[str, ...] = ()
+        self.secrets: Sequence[str] = ()
         self.pool = pool
         self.policy = policy
         self.vault = vault

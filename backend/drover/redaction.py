@@ -13,7 +13,8 @@ The reference bounds a match at two seconds; this reads the text once instead.
 """
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from typing import overload
 
 MARK = "[redacted]"
 _SHORTEST_SECRET = 8
@@ -88,9 +89,54 @@ _PEM_HEADER_SO_FAR = re.compile(r"-----BEGIN [A-Z ]*-{0,4}")
 _MOVES = 4
 
 
+class Secrets(Sequence[str]):
+    """The exact values one run removes wherever they show (RunSession.Redactor's secrets).
+
+    Shared by everything that redacts for the run, so a value handed to the run after it
+    started, such as a renewed sign-in token, is removed from then on (Redactor.Remember). Kept
+    longest first, so a value inside another is not cut out of it first. Its repr names no value.
+    """
+
+    __slots__ = ("_values",)
+
+    def __init__(self, values: Iterable[str | None] = ()) -> None:
+        self._values = _ordered(values)
+
+    def remember(self, value: str | None) -> None:
+        """Removes ``value`` from everything redacted from now on. A short value is ignored."""
+        if value and len(value) >= _SHORTEST_SECRET and value not in self._values:
+            # One tuple swapped whole: a reader on another task sees the old or the new one.
+            self._values = _ordered((*self._values, value))
+
+    @overload
+    def __getitem__(self, index: int) -> str: ...
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[str]: ...
+    def __getitem__(self, index: int | slice) -> str | Sequence[str]:
+        return self._values[index]
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __repr__(self) -> str:
+        return f"Secrets({len(self._values)} values)"
+
+
+def _ordered(secrets: Iterable[str | None]) -> tuple[str, ...]:
+    if isinstance(secrets, Secrets):
+        return secrets._values
+    return tuple(
+        sorted({s for s in secrets if s and len(s) >= _SHORTEST_SECRET}, key=len, reverse=True)
+    )
+
+
 def redact(text: str, secrets: Iterable[str | None] = ()) -> str:
     """The text without the revealed values and without anything shaped like a credential."""
-    for value in sorted({s for s in secrets if s and len(s) >= _SHORTEST_SECRET}, key=len)[::-1]:
+    return _redact(text, _ordered(secrets))
+
+
+def _redact(text: str, ordered: tuple[str, ...]) -> str:
+    for value in ordered:
         text = text.replace(value, MARK)
     return _shapes(text) if _HINT.search(text) else text
 
@@ -197,13 +243,14 @@ def redact_json(value: object, secrets: Iterable[str | None] = ()) -> object:
     Keys are assigned, not added: two keys can redact to the same text, and the last one
     wins, as it does for most readers of JSON.
     """
-    known = tuple(secrets)
+    # Ordered once for the whole value, not once for each string in it.
+    known = _ordered(secrets)
 
     def walk(item: object) -> object:
         if isinstance(item, str):
-            return redact(item, known)
+            return _redact(item, known)
         if isinstance(item, Mapping):
-            return {redact(str(key), known): walk(inner) for key, inner in item.items()}
+            return {_redact(str(key), known): walk(inner) for key, inner in item.items()}
         if isinstance(item, list | tuple):
             return [walk(inner) for inner in item]
         return item

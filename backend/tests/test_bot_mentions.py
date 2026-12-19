@@ -15,6 +15,7 @@ from drover.agents.governance import ChildWaiting
 from drover.catalog import seed_tools
 from drover.data import DatabasePool
 from drover.policy import DEFAULT
+from drover.redaction import Secrets
 from drover.threads.handoff import reference_text
 from drover.threads.service import message_view
 from drover.vault import Vault
@@ -122,6 +123,48 @@ class _World:
 @pytest.fixture
 async def world(database: asyncpg.Connection, app_pool: DatabasePool) -> _World:
     return _World(database, app_pool)
+
+
+async def test_a_mention_redacts_the_asking_runs_key_from_what_it_hands_over_and_shows(
+    world: _World,
+) -> None:
+    """RunExecutor.Mentions: the task, its title, the quoted reading and the answer's preview
+    pass parent.Redactor, which holds the asking run's own key (exact, not only by shape)."""
+    key = "run-key-" + uuid4().hex
+    await world.create("Researcher")
+    await world.say({"type": "text", "text": f"The earlier question uses {key}."})
+    await world.say({"type": "text", "text": "The earlier answer."}, role="assistant")
+    await world.say(
+        {"type": "text", "text": f"Ask about {key} "}, world.mention("Researcher"), run=True
+    )
+
+    async def answer(_: Claim) -> str:
+        return f"The key was {key}."
+
+    mentions = Mentions(world.pool, world.claim, DEFAULT, world.runner(answer), Secrets([key]))
+    assert _answered(await mentions.run()) == 1
+
+    child = await world.database.fetchrow(
+        """SELECT r.id,t.title FROM runs r JOIN threads t ON t.id=r.thread_id
+           WHERE r.parent_run_id=$1""",
+        world.seed.run,
+    )
+    assert child is not None
+    assert child["title"] == "Ask about [redacted] @Researcher"
+    task = await world.database.fetchval(
+        "SELECT parts::text FROM messages WHERE run_id=$1 AND role='user'", child["id"]
+    )
+    (call,) = await world.calls()
+    events = [json.loads(e["data"]) for e in await world.events()]
+    shown = [task, call["arguments"], *(json.dumps(e) for e in events)]
+    assert not [text for text in shown if key in text]
+    parts = json.loads(task)
+    assert parts[0]["text"] == "Ask about [redacted] "
+    (reference,) = [p for p in parts if p["type"] == "thread_reference"]
+    assert "uses [redacted]." in reference["excerpt"]
+    assert json.loads(call["arguments"])["task"] == "Ask about [redacted] @Researcher"
+    assert events[3]["summary"] == "The key was [redacted]."
+    assert "[redacted]" in events[4]["preview"]
 
 
 async def test_mentioning_a_bot_runs_it_and_shows_its_answer(world: _World) -> None:

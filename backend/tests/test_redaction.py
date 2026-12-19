@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from drover.redaction import MARK, redact, redact_json
+from drover.redaction import MARK, Secrets, redact, redact_json
 
 # The reference server's one alternation, word for word: the oracle the scan must agree with.
 _REFERENCE = re.compile(
@@ -168,3 +168,28 @@ def test_text_made_to_be_read_again_and_again_is_read_once(unit: str) -> None:
     second = time.perf_counter() - started
     assert second < 2.0
     assert second < max(first, 0.002) * 24
+
+
+def test_a_value_the_run_is_handed_later_is_removed_from_then_on_by_everything_holding_it() -> None:
+    """Redactor.Remember: a renewed token joins the run's secrets; short or repeated ones do not."""
+    first = "first-" + secrets.token_hex(8)
+    renewed = "renewed-" + secrets.token_hex(8)
+    held = Secrets([first, None, "short"])
+    shared: list[str] = []
+
+    def shown(text: str) -> str:
+        return redact(text, held)
+
+    assert shown(f"{first} {renewed}") == f"{MARK} {renewed}"
+    held.remember(renewed)
+    held.remember(renewed)
+    held.remember("tiny")
+    held.remember(None)
+    shared.extend(held)
+    assert shown(f"{first} {renewed}") == f"{MARK} {MARK}"
+    assert redact_json({renewed: [renewed]}, held) == {MARK: [MARK]}
+    assert sorted(shared) == sorted([first, renewed])
+    # A value inside a longer one does not cut the longer one first.
+    held.remember(renewed + "-extra")
+    assert shown(renewed + "-extra") == MARK
+    assert first not in repr(held) and renewed not in repr(held)
