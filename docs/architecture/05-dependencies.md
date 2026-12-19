@@ -182,7 +182,13 @@ The [package allowlist](../../licenses/allowed.json) covers Apache-2.0, MIT, BSD
 
 - Check direct and transitive packages. For each NuGet addition, pin the version in `Directory.Packages.props`, record its license, maintainer and wrapped-or-direct reason here, and pass the license check.
 - Missing or incorrect NuGet metadata requires upstream evidence and an exact-version correction in [allowed-exceptions.json](../../licenses/allowed-exceptions.json). A correction must describe the actual license. It cannot authorize different terms.
-- Keep excluding copyleft licenses including LGPL, GPL and MPL, source-available licenses, commercial restrictions and revenue thresholds. Unknown terms block adoption.
+- Keep excluding copyleft licenses including LGPL, GPL and MPL, source-available licenses, commercial restrictions and revenue thresholds. Unknown terms block adoption. The development exception below never applies to a distributed artifact.
+
+### Development-only tools
+
+A maintainer may approve an unmodified MPL-2.0 development tool by name and exact version only when it is never packaged, distributed or present in a serving image. Record the approval and pin in the development inventory. Require an automated check that rejects unreviewed versions and fails if the tool enters the runtime inventory or final package. Review each upgrade. Keep the package allowlist unchanged.
+
+The [Android review](android-release-license-review.md) proposes a separate decision about bundled data. The development exception cannot cover it.
 
 ### Bundled component review
 

@@ -1,0 +1,50 @@
+# Android release license decisions
+
+For #1836, review the Android package `ai.droverhand.client` separately from the [iOS pilot](ios-pilot-license-review.md). These recommendations grant no approval. The local unsigned 0.1.0 (1) APK and Play bundle passed packaging checks. Distribution preflight still reported 12 pending items. The experiments and release tooling are on the client integration branch, outside this policy PR.
+
+## Decision 1. Keep cookie behavior or wait for a replacement
+
+**Current rule.** MPL is excluded from shipped artifacts. The [development tool exception](05-dependencies.md#development-only-tools) cannot cover data in an APK or Play bundle. Keeping the rule unchanged blocks this build until an independently licensed equivalent passes compatibility tests or upstream removes the dependency safely.
+
+**Recommendation for a separate vote.** Consider the following amendment only for the pinned Android resource. Accepting this review document leaves the rule unchanged. If both maintainers agree, amend the policy explicitly and require the evidence below before release.
+
+> Android may distribute the unmodified Public Suffix List resource bundled in OkHttp 4.9.2 under MPL-2.0 after independent approval of its exact source, packaged hashes, attribution and recipient access to source. This exception covers only the identified data file. It grants no permission for MPL code, other data, other versions or other targets.
+
+The [upstream notice](https://github.com/square/okhttp/blob/parent-4.9.2/okhttp/src/main/resources/okhttp3/internal/publicsuffix/NOTICE) identifies the compiled list. React Native still uses OkHttp for cookies even though the dedicated streaming client disables cookies. In the JVM experiment, removing the list caused an exception followed by blocked lookups. Returning null rejected 14 accepted parent-domain cases. Each simplified rule accepted six rejected cases, including public suffixes such as `co.uk` and `github.io`. Android system cookie storage was outside that test.
+
+Before any exception takes effect, require the following evidence under [MPL §§3.1–3.4](https://www.mozilla.org/en-US/MPL/2.0/#responsibilities).
+
+1. Identify and archive the exact corresponding editable list and its notices. Document how to reproduce the compiled data. A link to today's list cannot establish a match.
+2. Make the matching source available under MPL-2.0 and include durable retrieval instructions and license information with the release. Verify access from the tester's perspective.
+3. Check both packages against the following SHA-256 values and record the data separately in the release inventory. Repeat review on any input change.
+
+| OkHttp 4.9.2 input | SHA-256 |
+| --- | --- |
+| JAR | `3b2ee1b768c1df28c30d2fe6b38dda4d2c519210e30ca3d27950618c563c92de` |
+| `publicsuffixes.gz` | `a1ef3d0e4ec2cbce14c1884ab0f3a4fef46e258de83530dc562ebb805bdb12fd` |
+| `NOTICE` | `8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a` |
+
+## Decision 2. Replace Bolts 1.4.0
+
+Keep 1.4.0 blocked because its tagged source adds patent terms. Review a reproducible build of only `bolts-tasks` from [MIT 1.5.0](https://github.com/BoltsFramework/Bolts-Android/tree/54e9cb8bdd4950aa4d418dcbc0ea65414762aef5). The repository is archived and the tag is unsigned. No published replacement was verified. A temporary debug APK passed image loading, offline cache after restart and JPEG transcode on a foldable emulator.
+
+Before adopting, assign maintenance ownership, review the pinned source and build recipe, verify the resulting JAR hash, include the MIT notice and prove that 1.4.0 is absent from both release artifacts. Repeat the image tests on a release candidate. If declined, wait for a reviewed upstream replacement.
+
+## Decision 3. Review native inputs individually
+
+Apply the [component process](05-dependencies.md#bundled-component-review) to each row. Require exact upstream terms, hashes, platform scope, packaged notices and a recorded independent decision in the implementation review. The table covers the other ten pending items.
+
+| Input | Proposed disposition |
+| --- | --- |
+| fast_float 8.0.0 and 8.1.0 | Record MIT selection for both versions. |
+| React Native 0.88.2 Boost 1.83 headers | Review BSL-1.0 for compiled headers. |
+| Hermes 260318099.0.5 Boost.Context 1.86 | Review BSL-1.0 separately for linked code across four ABIs. Rebuild without Context if declined. |
+| Hermes LLVH | Review LLVM exception, legacy NCSA and embedded Unicode, regex and Solar Designer terms separately. |
+| Hermes Dragonbox | Select Apache-2.0 WITH LLVM-exception subject to review of the full license. |
+| Hermes dtoa and g_fmt | Review Lucent notices in packages and supporting documentation. |
+| Hermes ZIP/miniz | Review evidence of absence across four ABIs. Debug paths remained but no live code or data was found. Require a link map if inconclusive. |
+| NDK 27.1.12297006 libc++ | Review Apache-2.0 WITH LLVM-exception for shared and static runtime copies with the toolchain notice. |
+| Fresco 3.7.0 libjpeg-turbo 2.1.5.1 | Review IJG and BSD terms and verify the acknowledgment in accompanying documentation. |
+| libjpeg-turbo Arm SIMD | Review Zlib separately and check the Arm inventory and notices. |
+
+Any unresolved item keeps distribution blocked, including internal testing through Play.
