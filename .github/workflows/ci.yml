@@ -296,7 +296,7 @@ jobs:
   build-test:
     name: Build, format, test
     if: always()
-    needs: [build, format, engine-tests, other-tests, server-tests, native-plan, native]
+    needs: [build, format, openapi-contract, engine-tests, other-tests, server-tests, native-plan, native]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
