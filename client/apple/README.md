@@ -6,7 +6,7 @@ The shipped client stays `com.forresttechnologies.drover.client`. This host uses
 
 ## Current mode
 
-`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), and `appleAttachmentFetch` for file bytes. The entry binds NativeModules.DroverHttp before the first request and NativeModules.DroverSocket before the first call. It does not fall back to a sample fixture or to React Native's default fetch. A live call is not a transport action: a later screen hook uses `createAppleCall`.
+`client/index.apple.js` registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Keychain store, `appleFetch` from [#1851](https://github.com/Forrest-Technologies/droverhand/issues/1851), and `appleAttachmentFetch` for file bytes. The entry binds NativeModules.DroverHttp before the first request, NativeModules.DroverSocket before the first call, and NativeModules.DroverMedia for the call ports. It does not fall back to a sample fixture or to React Native's default fetch. Live-call actions are `callStatus`, `startCall`, `muteCall`, `videoCall`, and `endCall`. Launch does not start a call or ask for the microphone.
 
 Keychain uses the bundle identifier as the service name and `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` for stored items. Before the first secret write, the host writes and removes a probe item. Missing entitlements result in `sessionOnly` storage, as on the unsigned Catalyst host. Drafts can stay in memory, but a refresh token cannot be reported as saved. A locked or temporarily unavailable Keychain can recover on the next access. A failed individual item write does not disable the store.
 
@@ -61,7 +61,7 @@ Outputs:
 ## Remaining work
 
 1. Verify the native HTTP module against a live HTTPS session.
-2. Hook `createAppleCall` from the conversation screen. The controller, Apple media ports, and authenticated socket are in place; the screen still does not start a call.
+2. Draw the conversation call controls against the typed actions in [src/call/README.md](../src/call/README.md). Mount `LiveAvatar` from `client/src/LiveAvatar.apple.tsx` for the native face. Metro's iOS platforms are `ios` and `native`, so `bundle.cjs --apple-host` maps `./LiveAvatar` to `LiveAvatar.apple.tsx`. Default Metro does not. The fallback `LiveAvatar.tsx` belongs to the screen work. Live faces stay off until a member-readable policy read exists.
 3. Device, simulator, and Catalyst launch checks are separate from this packaging host. This change does not install or start an app.
 4. Native framework licenses remain under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). This host grants no release exception.
 5. Production registration stays on the current client until #1844 parity checks.

@@ -27,6 +27,7 @@ import { typingActions } from './chatTyping.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient, type DroverClientOptions } from './api.ts'
 import { isPushAction, pushActions } from './pushHandlers.ts'
+import { callActions, isCallAction } from './callHandlers.ts'
 
 /** Pilot actions this transport speaks. Every other inventory name stays on the pilot gateway. */
 export const implementedActions = [
@@ -72,6 +73,7 @@ export const implementedActions = [
     'disableNotifications',
     'enableNotifications',
     'notifications',
+    ...callActions,
     'resume',
     'rotateNotifications',
     'syncNotifications',
@@ -124,6 +126,10 @@ async function dispatch(
     }
     if (action === 'logout') return client.signOut()
     if (isPushAction(action)) return dispatchPush(client, action, args)
+    if (isCallAction(action)) {
+        scope(client, args)
+        return dispatchCall(client, action, args)
+    }
     if (action === 'unwatch') {
         const subscription = args.subscription
         if (typeof subscription === 'number') client.cancel(subscription)
@@ -204,6 +210,25 @@ async function dispatch(
         return undefined
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+}
+
+async function dispatchCall(
+    client: ReturnType<typeof createDroverClient>,
+    action: (typeof callActions)[number],
+    args: Params,
+): Promise<unknown> {
+    const thread = text(args, 'thread', 'Choose a conversation first.')
+    if (action === 'callStatus') return client.callStatus(thread)
+    if (action === 'startCall') return client.startCall(thread, args.video === true)
+    if (action === 'muteCall') {
+        if (typeof args.muted !== 'boolean') throw new Error('Choose whether the call is muted.')
+        return client.muteCall(thread, args.muted)
+    }
+    if (action === 'videoCall') {
+        if (typeof args.on !== 'boolean') throw new Error('Choose whether the live face is on.')
+        return client.videoCall(thread, args.on)
+    }
+    return client.endCall(thread)
 }
 
 async function dispatchPush(
