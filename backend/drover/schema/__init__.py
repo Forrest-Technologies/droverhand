@@ -1,6 +1,8 @@
 """Apply the historical SQL exported from Drover.Data without a CLR dependency."""
 
+import enum
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -106,8 +108,60 @@ async def initialize(admin_config: Database, owner_config: Database, app_config:
             await admin.execute((_ROOT / "database.sql").read_text(encoding="utf-8"))
     finally:
         await admin.close()
+    await _upgrade(owner_config)
+
+
+async def _upgrade(owner_config: Database) -> None:
     owner = await asyncpg.connect(owner_config.dsn(), timeout=owner_config.timeout)
     try:
         await migrate(owner)
     finally:
         await owner.close()
+
+
+class StartupMigration(enum.Enum):
+    """What the serving process does about the database's migrations before it serves."""
+
+    # Nothing: the one-off --initialize-database step is how migrations are applied.
+    OFF = "off"
+    # Apply pending migrations as drover_owner only. The roles already exist from an earlier
+    # initialization, so the superuser password need not be kept on the serving process.
+    OWNER_ONLY = "owner only"
+    # The whole initialization, as the one-off step does it: roles, passwords, then migrations.
+    FULL = "full"
+
+
+def startup_migration(env: Mapping[str, str], *, allowed: bool) -> StartupMigration:
+    """Lets an upgrade work without a separate step, where the deployment allows it.
+
+    ``allowed`` is the AllowMigrationCredentialInServer rule. Only a connection built from
+    Database__* settings qualifies: an explicit ConnectionStrings__Drover is a custom deployment,
+    which initializes its database separately.
+    """
+    settings = {key.lower(): value for key, value in env.items()}
+
+    def given(setting: str) -> bool:
+        return any((settings.get(setting + suffix) or "").strip() for suffix in ("", "file"))
+
+    if (
+        not allowed
+        or "connectionstrings__drover" in settings
+        or not given("database__ownerpassword")
+    ):
+        return StartupMigration.OFF
+    return StartupMigration.FULL if given("database__password") else StartupMigration.OWNER_ONLY
+
+
+async def migrate_at_start(mode: StartupMigration) -> None:
+    """Apply pending migrations before the first request.
+
+    Safe to repeat and to run from several processes at once: both steps take the advisory lock.
+    The passwords are read for the one connection and not kept; the server then serves as
+    drover_app as ever.
+    """
+    if mode is StartupMigration.FULL:
+        await initialize(Database.load("postgres"), Database.load("drover_owner"), Database.load())
+    elif mode is StartupMigration.OWNER_ONLY:
+        await _upgrade(Database.load("drover_owner"))
+    else:
+        raise ValueError("There is nothing to apply at start")

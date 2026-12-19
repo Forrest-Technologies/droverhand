@@ -68,20 +68,6 @@ class Database:
         )
 
 
-def runtime_database() -> Database:
-    if any(
-        os.environ.get(key + suffix)
-        for key in (
-            "Database__Password",
-            "Database__OwnerPassword",
-            "ConnectionStrings__DroverOwner",
-        )
-        for suffix in ("", "File")
-    ):
-        raise ValueError("Remove all migration credentials from the serving process")
-    return Database.load()
-
-
 def ticket_keys() -> Tickets:
     path = Path(os.environ["DROVER_TICKET_KEYS_FILE"])
     keys = private_bytes(path).splitlines()
