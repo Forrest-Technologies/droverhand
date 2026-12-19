@@ -1,19 +1,23 @@
-# Remaining decisions
+# N1–N5 review for the React client
 
-This audit records evidence for [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) and the React baseline in [#1838](https://github.com/Forrest-Technologies/droverhand/issues/1838). It grants no license approval, no allowlist change, and no dependency change.
+Brian approved N1, N2, N4 and N5 on 2026-12-19 and approved N3 subject to data verification and notices. The verification is below. This audit grants no license approval. An independent maintainer must explicitly review N1–N5 on [PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858) before merge. Record that review link when available.
 
-1. **Dependency-review remains blocking.** PR 1858 still introduces five lockfile packages whose GitHub license expressions are outside the workflow allow-list. This audit does not clear that check.
-2. **0BSD for `jsc-safe-url@0.2.4`.** Decide whether maintainers will keep blocking 0BSD, or later review a scoped allow-list addition for this Metro helper. Either choice is a policy decision.
-3. **CC-BY-4.0 for `caniuse-lite@1.0.30001835`.** Decide whether transform-time use of the Browserslist dataset needs a scoped CC-BY-4.0 review, attribution if any artifact shares the data, or a replacement. No replacement was adopted here.
-4. **Unicode classification for `unicode-match-property-value-ecmascript@2.2.1`.** npm says MIT. GitHub says LicenseRef-scancode-unicode AND MIT. The published generated file is Unicode property-value alias data. Decide whether that is a metadata correction or a Unicode-data review. Include the sibling Unicode packages in that decision.
-5. **Scratch browser packages.** `css-in-js-utils@3.1.0` and `inline-style-prefixer@7.0.1` failed the same check as CC-BY-4.0 AND MIT because of README documentation sentences. The scratch npm license check does not see that classification. Decide whether those README terms need a scoped review before the browser proof is treated as a distribution input.
-6. **Output rebuild.** This checkout had no `client/dist` outputs, and this audit did not rebuild them. A later native or web build should re-run `client/audit/run.sh --require-outputs` against the new bundles and source maps, including generated-data markers.
-7. **Installed-package rehash.** Re-run with `--require-packages` after `npm ci` if a reviewer wants the tarball contents hashed from `node_modules` rather than from the vendored license texts and lockfile pins.
-8. **Policy and docs mismatch.** `docs/architecture/05-dependencies.md` lists Unicode. `AGENTS.md`, `licenses/allowed.json`, and the dependency-review workflow do not. Aligning those texts is a separate documentation and policy change.
+The scope is the five [pinned artifacts](pins.json), their listed parents and the two recorded lockfiles. The general package allowlist, vulnerability checks and native distribution gates are unchanged.
 
-## What this change does not do
+| Decision | Scope and conditions |
+|---|---|
+| N1 | Metro helper jsc-safe-url 0.2.4, [0BSD](evidence/jsc-safe-url-0.2.4-LICENSE.txt). Build only. |
+| N2 | Browserslist data caniuse-lite 1.0.30001835, [CC BY 4.0](evidence/caniuse-lite-1.0.30001835-LICENSE.txt). Build only. Credit the original and packed data and identify transformations even where only generated tables may remain. |
+| N3 | Babel helper unicode-match-property-value-ecmascript 2.2.1, [MIT code](evidence/unicode-match-property-value-ecmascript-2.2.1-LICENSE-MIT.txt) and [Unicode License v3](evidence/Unicode-3.0.txt) for the alias data. Build only. Retain both notices. |
+| N4 | Browser only, css-in-js-utils 3.1.0, [MIT code](evidence/css-in-js-utils-3.1.0-LICENSE.txt). Exclude CC BY 4.0 documentation. |
+| N5 | Browser only, inline-style-prefixer 7.0.1, [MIT code](evidence/inline-style-prefixer-7.0.1-LICENSE.txt). Exclude CC BY 4.0 documentation and retain browser data credits for generated prefix maps. |
 
-- No edit to `licenses/allowed.json` or `licenses/allowed-exceptions.json`
-- No workflow, lockfile, or package change
-- No license exception
-- No approval of CC-BY-4.0, 0BSD, Unicode, or LicenseRef-scancode-unicode
+The browser proof includes both runtime modules. Browser and native packaging include the [attribution](evidence/attribution.txt) and full texts. The notice covers all build inputs even when they are absent from runtime code. No patent exception or approval for sibling packages is included.
+
+## Unicode evidence
+
+All 772 entries in the pinned mappings file match the [Unicode 17 property aliases](https://www.unicode.org/Public/17.0.0/ucd/PropertyValueAliases.txt), including the 346 Script aliases also used for Script_Extensions. This establishes data correspondence, without inferring which generator release upstream ran. Apply the [Unicode data terms](https://www.unicode.org/copyright.html) alongside MIT. Download that file and run `node client/audit/verify-unicode.cjs /path/to/PropertyValueAliases.txt` after installing the locked client. The script checks the input digest before comparing the tables.
+
+## Enforcement
+
+The [pinned GitHub action](https://github.com/actions/dependency-review-action/blob/bbc44d14a204704ccc493733616cd1e93a0321ec/src/purl.ts) ignores versions when comparing package URLs. CI therefore checks the complete lockfile hashes, package URLs, integrity, licenses, parents, workflow and evidence before applying the five license exclusions. Other dependency graphs cannot reuse those names. Review changed pins before updating hashes. Repeat the review for changes to terms, versions, parents, scope or distribution. Keep the standard vulnerability review for all five.

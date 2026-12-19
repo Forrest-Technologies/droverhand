@@ -227,6 +227,11 @@ A framework can embed code under different terms from its package. Prefer removi
 4. **Verify before adoption.** Require automated checks for the approved inputs and scope, a per-target software bill of materials and verification of notices in the packaged artifact. Test that an unreviewed input fails. Keep existing package checks passing. Where these checks are missing, adoption stays blocked.
 5. **Recheck changes.** Reopen review when the parent or component version, source hash, terms, build options or distribution targets change. Approval never extends to another package by license name alone.
 
-The [mobile preview decisions](mobile-preview-license-decisions.md) record a reported targeted acceptance of one Android data file, a reported provisional acceptance of two Facebook patent-grant components, and five pending npm reviews for the React client. None of those records changes the package allowlist or authorizes distribution. The permissive component process alone cannot authorize the patent-grant exceptions.
+The [mobile preview decisions](mobile-preview-license-decisions.md) record a reported targeted acceptance of one Android data file, a reported provisional acceptance of two Facebook patent-grant components, and five npm reviews for the React client. None of those records changes the package allowlist or authorizes distribution. The permissive component process alone cannot authorize the patent-grant exceptions.
 
 The [iOS pilot review](ios-pilot-license-review.md) illustrates the evidence and remaining questions. It approves no components and makes no client architecture decision.
+
+
+### React npm exceptions
+
+[PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858) proposes [N1–N5](../../client/audit/REMAINING-DECISIONS.md) for independent approval. Only these locked inputs may use the scoped workflow exclusions. Run the [audit](../../client/audit/README.md) before dependency review. Retain the seven default licenses and enforce vulnerability checks on all packages. The separate Android data and Facebook patent decisions remain outside this scope.

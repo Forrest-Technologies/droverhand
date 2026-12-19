@@ -59,6 +59,10 @@ export async function buildStaticWeb({ out, scratch } = {}) {
         await bundleBrowser(scratchDir, bundle)
         const page = html()
         await fs.writeFile(path.join(target, 'index.html'), page)
+        const notices = spawnSync('python3', [path.join(client, 'audit/npm_notices.py')])
+        if (notices.error) throw notices.error
+        assert.equal(notices.status, 0, notices.stderr.toString())
+        await fs.writeFile(path.join(target, 'THIRD-PARTY-NOTICES.txt'), notices.stdout)
         const manifest = await writeManifest(target)
         return { out: target, manifest }
     } finally {
@@ -168,7 +172,7 @@ export async function bundleBrowser(scratch, out) {
 
 async function writeManifest(target) {
     const files = {}
-    for (const name of ['index.html', 'app.js']) {
+    for (const name of ['index.html', 'app.js', 'THIRD-PARTY-NOTICES.txt']) {
         const bytes = await fs.readFile(path.join(target, name))
         files[name] = createHash('sha256').update(bytes).digest('hex')
     }

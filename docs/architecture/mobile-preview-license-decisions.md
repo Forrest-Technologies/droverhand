@@ -15,11 +15,11 @@ Each maintainer can copy the decision IDs into a review and write **approve**, *
 | C | Temporarily accept SocketRocket 0.7.1 for internal iOS TestFlight previews under the conditions below. | Reported provisional acceptance, 2026-12-19. Not in force. |
 | D | Temporarily accept bolts-tasks 1.4.0 via Fresco 3.7.0 for Google Play internal testing under the same conditions. | Reported provisional acceptance, 2026-12-19. Not in force. |
 | E | Pursue the MIT Bolts replacement and investigate removing SocketRocket while retaining React Native. Track each separately, even if a preview exception is approved. | Pending |
-| N1 | Review `jsc-safe-url` 0.2.4 as an exact 0BSD Metro input, or keep the check blocking. | Pending specific review |
-| N2 | Review `caniuse-lite` 1.0.30001835 as an exact CC-BY-4.0 Browserslist dataset. | Pending specific review |
-| N3 | Review `unicode-match-property-value-ecmascript` 2.2.1 against the published files, not npm metadata alone. | Pending specific review |
-| N4 | Review `css-in-js-utils` 3.1.0 MIT code separately from the README CC-BY-4.0 documentation sentence. | Pending specific review |
-| N5 | Review `inline-style-prefixer` 7.0.1 on the same split as N4, and confirm browser-bundle inclusion. | Pending specific review |
+| N1 | Review `jsc-safe-url` 0.2.4 as an exact 0BSD Metro input, or keep the check blocking. | Brian approved, independent review pending |
+| N2 | Review `caniuse-lite` 1.0.30001835 as an exact CC-BY-4.0 Browserslist dataset. | Brian approved, independent review pending |
+| N3 | Review `unicode-match-property-value-ecmascript` 2.2.1 against the published files, not npm metadata alone. | Brian conditionally approved, independent review pending |
+| N4 | Review `css-in-js-utils` 3.1.0 MIT code separately from the README CC-BY-4.0 documentation sentence. | Brian approved, independent review pending |
+| N5 | Review `inline-style-prefixer` 7.0.1 on the same split as N4, and confirm browser-bundle inclusion. | Brian approved, independent review pending |
 
 Decision A keeps the seven package defaults. A future expansion of the general allowlist requires its own review. Decision B goes beyond the existing development-tool exception. If declined, retain the current block until a tested replacement preserves cookie boundaries. Neither A nor B accepts patent terms. N1–N5 stay outside the package allowlist until a later reviewed change records a specific decision.
 
@@ -95,7 +95,7 @@ The benefit of temporary acceptance is earlier testing with upstream builds whil
 
 ## Pending npm reviews for PR 1858
 
-These five lockfile packages made the required check `New dependencies (vulnerabilities and licenses)` fail on [PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858). The evidence is the client audit on `origin/feat/react-wave-three`: [results](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/RESULTS.md), [recommended treatment](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/MAINTAINER-REVIEW.md) and [remaining decisions](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/REMAINING-DECISIONS.md). That audit is not merged here.
+These five lockfile packages made the required check `New dependencies (vulnerabilities and licenses)` fail on [PR #1858](https://github.com/Forrest-Technologies/droverhand/pull/1858). The evidence is the client audit on `origin/feat/react-wave-three`: [results](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/RESULTS.md), [recommended treatment](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/MAINTAINER-REVIEW.md) and [remaining decisions](https://github.com/Forrest-Technologies/droverhand/blob/feat/react-wave-three/client/audit/REMAINING-DECISIONS.md). See the [implementation and review record](../../client/audit/REMAINING-DECISIONS.md).
 
 Each row is a pending specific review. None is an approved exception. Do not add these packages to `licenses/allowed.json` or `licenses/allowed-exceptions.json` from this sheet. Keep the dependency-review check fail-closed.
 

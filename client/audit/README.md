@@ -10,7 +10,7 @@ The GitHub dependency-review check reads lockfiles. It does not use Metro source
 | --- | --- |
 | [RESULTS.md](RESULTS.md) | Locked inputs, package contents, generated data, and output inclusion |
 | [MAINTAINER-REVIEW.md](MAINTAINER-REVIEW.md) | Scoped recommendation. No decision is recorded as approved |
-| [REMAINING-DECISIONS.md](REMAINING-DECISIONS.md) | Decisions this audit leaves open |
+| [REMAINING-DECISIONS.md](REMAINING-DECISIONS.md) | Current N1–N5 scope, conditions and independent review |
 | [pins.json](pins.json) | Lockfile, tarball, generated-data, and policy hashes |
 | [evidence/](evidence/) | Exact license texts and the CI license-failure excerpt |
 | [check.py](check.py) | Reproducible checks |

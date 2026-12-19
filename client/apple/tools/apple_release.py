@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import plistlib
 import re
 import subprocess
@@ -14,6 +15,9 @@ APPLE_ROOT = Path(__file__).resolve().parents[1]
 CLIENT_ROOT = APPLE_ROOT.parent
 REPO_ROOT = CLIENT_ROOT.parent
 NOTICES = APPLE_ROOT / "notices"
+sys.path.insert(0, str(CLIENT_ROOT / "audit"))
+import npm_notices
+
 NOTICE_ASSET = "THIRD-PARTY-NOTICES.txt"
 DEV_IDENTITY = "ai.droverhand.client.dev"
 RELEASE_IDENTITY = "ai.droverhand.client"
@@ -257,6 +261,7 @@ def render_notices(*, version: str, build: str, js_packages: list[dict[str, str]
             "Distribution stays closed while any of these remain.\n\n" + "\n".join(pending_lines),
         )
     )
+    parts.append(npm_notices.render())
     return "\n".join(parts).rstrip() + "\n"
 
 

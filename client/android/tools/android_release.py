@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import zipfile
 from pathlib import Path
 
@@ -13,6 +14,9 @@ REPO_ROOT = ANDROID_ROOT.parents[1]
 AUDIT = ANDROID_ROOT / "audit"
 NOTICES = ANDROID_ROOT / "notices"
 CLIENT_ROOT = ANDROID_ROOT.parent
+sys.path.insert(0, str(CLIENT_ROOT / "audit"))
+import npm_notices
+
 NOTICE_ASSET = "THIRD-PARTY-NOTICES.txt"
 RELEASE_APPLICATION_ID = "ai.droverhand.client"
 
@@ -328,6 +332,7 @@ def render_notices(
     for item in pending["items"]:
         pending_lines.append(f"- {item['id']}: {item['component']}. {item['reason']}")
     parts.append(section("5. Pending maintainer reviews", "\n".join(pending_lines)))
+    parts.append(npm_notices.render())
     return "\n".join(parts).rstrip() + "\n"
 
 

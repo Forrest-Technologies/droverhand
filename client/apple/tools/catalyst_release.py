@@ -18,6 +18,7 @@ from apple_release import (
     fail,
     load_js_packages,
     pending_reviews,
+    npm_notices,
     sha256_bytes,
     sha256_file,
     verify_vendored_texts,
@@ -396,6 +397,7 @@ def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], 
             "Distribution stays closed while any of these remain.\n\n" + "\n".join(pending_lines),
         )
     )
+    parts.append(npm_notices.render())
     return "\n".join(parts).rstrip() + "\n"
 
 

@@ -370,6 +370,7 @@ androidComponents {
             packagesFile.set(bundleTask.flatMap { it.packagesFile })
             noticeInputs.from(
                 File(rootProject.projectDir, "notices"),
+                File(rootProject.projectDir, "../audit"),
                 File(rootProject.projectDir, "audit"),
                 File(rootProject.projectDir, "tools/package-notices.py"),
                 File(rootProject.projectDir, "tools/android_release.py"),

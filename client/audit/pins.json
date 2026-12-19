@@ -55,7 +55,7 @@
   "policyFiles": {
     "licenses/allowed.json": "6e3c3341ba68586793b91e7ba52e0d4bfb00b0ce24ac760891a4e268b7d86cb9",
     "licenses/allowed-exceptions.json": "e10b54fd71021799cc2b064032ab938749358eb08cf42a1a460077f4a7909d70",
-    ".github/workflows/security.yml": "3859efeadbea8fc74f12fbf3e211cf518d99e4052b012cc0b3501200f1b01900"
+    ".github/workflows/security.yml": "50d25af1d036fa820da4a763a1f75013ea4be95b2ccc1326e4efb8642c11ad51"
   },
   "lockfiles": {
     "client/package-lock.json": "be9dac20231c435e130d57fd1aec2788034d3207979fd74a44e220a64435e835",
@@ -217,7 +217,9 @@
     "evidence/jsc-safe-url-0.2.4-LICENSE.txt": "096ff3c9ceea6df46491b0d04e4a9dca7b4be87b1b7f0b7c08a8aea08a0ffb40",
     "evidence/unicode-match-property-value-ecmascript-2.2.1-LICENSE-MIT.txt": "483acb265f182907d1caf6cff9c16c96f31325ed23792832cc5d8b12d5f88c8a",
     "evidence/css-in-js-utils-3.1.0-LICENSE.txt": "350d3529dc75e7a9b463b62c959a2abd24b568b8a6a39e3fb006f1a3c8cb31a0",
-    "evidence/inline-style-prefixer-7.0.1-LICENSE.txt": "4345c259177dc1f552479360a7deed393207504d75603111c81efeba2202c559"
+    "evidence/inline-style-prefixer-7.0.1-LICENSE.txt": "4345c259177dc1f552479360a7deed393207504d75603111c81efeba2202c559",
+    "evidence/attribution.txt": "65c4ac63b3939d2611703dc6c539c47e4121f289b158ac6f33450024f93eaa99",
+    "evidence/Unicode-3.0.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
   },
   "outputSearchRoots": [
     "client/dist"
@@ -233,5 +235,14 @@
     "CSS Grid Layout (level 1)",
     "Caucasian_Albanian",
     "JavaScriptCore stack traces"
+  ],
+  "noticeFiles": [
+    "evidence/attribution.txt",
+    "evidence/caniuse-lite-1.0.30001835-LICENSE.txt",
+    "evidence/jsc-safe-url-0.2.4-LICENSE.txt",
+    "evidence/unicode-match-property-value-ecmascript-2.2.1-LICENSE-MIT.txt",
+    "evidence/css-in-js-utils-3.1.0-LICENSE.txt",
+    "evidence/inline-style-prefixer-7.0.1-LICENSE.txt",
+    "evidence/Unicode-3.0.txt"
   ]
 }

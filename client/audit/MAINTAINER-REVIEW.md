@@ -2,9 +2,9 @@
 
 This packet organizes lockfile, package, generated-data, and CI evidence for maintainers. It grants no license approval, no waiver, no allowlist or policy change, no removal of the dependency-review blocker, and no legal clearance.
 
-Keep the required check fail-closed until a later reviewed change records a decision. Do not add `license-check: false`, `allow-dependencies-licenses`, rewritten lockfile license fields, or a source-map exception.
+See the [current review and enforcement](REMAINING-DECISIONS.md) for the proposed exact-input exceptions. The recommendations below describe the original failure.
 
-## Recommended dispositions
+## Original recommendations
 
 These are recommendations only.
 
