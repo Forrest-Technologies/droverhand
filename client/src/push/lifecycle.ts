@@ -139,7 +139,7 @@ export function createExpoPush(options: ExpoPushOptions) {
             return run(async () => {
                 const owner = ownerNow()
                 try {
-                    await drop(owner)
+                    if (owner && await saved.consented(owner)) await drop(owner)
                 } catch {
                     if (owner) await saved.forget(owner).catch(() => {})
                 }

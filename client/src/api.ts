@@ -18,6 +18,8 @@ import { handleBotLifecycle } from './botLifecycleHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import type { Activity, Bot, History, Message, Params, Signal, Thread } from './client.ts'
 import { createLocalStore, type LocalScope } from './localScope.ts'
+import { parseOrigin } from './origin.ts'
+import { createExpoPush, type ExpoPushOptions } from './push/index.ts'
 import { builtinThemes } from './palette.ts'
 import { ApiError } from './http.ts'
 import { createSession, type ClientOptions } from './session.ts'
@@ -51,12 +53,16 @@ export type SendInput = {
 
 export type DroverClientOptions = ClientOptions & {
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+    push?: Pick<ExpoPushOptions, 'configured' | 'readToken'>
     files?: HostFileOperations
     attachmentFetch?: AttachmentFetch
 }
 
 export function createDroverClient(options: DroverClientOptions) {
     const session = createSession(options)
+    const push = options.store && options.mode === 'device'
+        ? createExpoPush({ configured: false, readToken: async () => null, ...options.push, session, store: options.store })
+        : undefined
     const local = createLocalStore(options.store)
     const attachments = createAttachmentHandlers(
         createAttachmentGateway(session, {
@@ -77,6 +83,15 @@ export function createDroverClient(options: DroverClientOptions) {
     }
 
     return {
+        push,
+        async bindForAuth(address: string, email?: string) {
+            const next = parseOrigin(address)
+            const prior = session.person
+            if (push && prior && (next !== session.origin || (email && email.trim() !== prior.email))) {
+                await push.leave()
+            }
+            session.bind(next)
+        },
         async botDefinition(action: string, args: Record<string, unknown>) {
             return handleBotDefinition(scopedHttp(), action, args)
         },
@@ -109,6 +124,7 @@ export function createDroverClient(options: DroverClientOptions) {
         signOut: async () => {
             const current = session.origin
             const userId = session.person?.userId
+            if (push && userId) await push.leave()
             await session.signOut()
             if (current && userId) await local.forget(current, userId)
         },

@@ -67,11 +67,11 @@ async function dispatch(
         const address = text(args, 'address', 'Choose a server first.')
         const email = text(args, 'email', 'Enter an email and a password.')
         const password = text(args, 'password', 'Enter an email and a password.')
-        client.bind(address)
+        await client.bindForAuth(address, email)
         return client.signIn(email, password)
     }
     if (action === 'resume') {
-        client.bind(text(args, 'address', 'Choose a server first.'))
+        await client.bindForAuth(text(args, 'address', 'Choose a server first.'))
         return client.restore()
     }
     if (action === 'logout') return client.signOut()

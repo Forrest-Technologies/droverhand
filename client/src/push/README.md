@@ -1,12 +1,12 @@
 # Expo push lifecycle
 
-Opt-in Expo registration for the shared client. It is not a screen, and it is not registered in `createApiTransport`, `pilotRequest`, or `index.js`. Hosts import it from `src/push`. Do not import it through `src/transport.ts`.
+Opt-in Expo registration for the shared client. The shared device transport owns the lifecycle when secure storage is provided. Logout and account or server changes attempt revocation before changing credentials, including in builds without a configured project. Hosts must supply the push configuration to enable registration. Do not import it through `src/transport.ts`.
 
 A push is a wake-up. The payload is untrusted. The host refreshes the inbox through the signed-in session. It never opens a URL, thread, or other target named by the notification.
 
 ## What the host wires
 
-Create one lifecycle beside the session. Pass `configured: true` only when this build has an Expo project. A missing project fails closed: `enable`, `sync`, and `rotate` do not ask for a token and do not call the server.
+Use the shared client’s `push` instance. The example below illustrates standalone construction for tests. Pass `configured: true` only when this build has an Expo project. A missing project fails closed: `enable`, `sync`, and `rotate` do not ask for a token and do not call the server.
 
 ```ts
 import { createExpoPush } from './push/index.ts'

@@ -1,3 +1,4 @@
+import { createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -335,5 +336,29 @@ test('queued consent and pending token reads cannot register a different user or
         await assert.rejects(pending, /session changed/)
         assert.deepEqual(requests, [])
         assert.equal((await push.state()).status, 'off')
+    }
+})
+
+test('shared logout and account switch revoke the opted-in installation before replacing credentials', async () => {
+    for (const action of ['logout', 'login']) {
+        const server = await servePush()
+        try {
+            const { session, store } = await signedIn(server)
+            const push = pushFor(session, store)
+            await push.enable()
+            const request = createApiTransport({
+                mode: 'device', store,
+                push: action === 'logout' ? undefined : { configured: true, readToken: async () => assert.fail('Unexpected permission request') },
+            })
+            await request('resume', { address: server.origin })
+            assert.equal(server.registrations.size, 1)
+            const start = server.seen.length
+            await request(action, { address: server.origin, email: other.email, password })
+            assert.equal(server.seen[start].method, 'DELETE')
+            assert.equal(server.registrations.size, 0)
+            assert.equal((await push.state()).status, 'off')
+        } finally {
+            await server.close()
+        }
     }
 })
