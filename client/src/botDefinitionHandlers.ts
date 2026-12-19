@@ -20,6 +20,12 @@ import {
     validateDefinition,
 } from './botDefinition.ts'
 import { loadSpaceLocks } from './botEditorHandlers.ts'
+import {
+    applyKnownCapabilities,
+    modelSaveProblem,
+    readCatalogModels,
+    type ModelContext,
+} from './botModel.ts'
 
 export const botDefinitionActions = ['definition', 'updateBot', 'makeBot'] as const
 
@@ -51,11 +57,15 @@ export async function loadBotDefinition(http: ScopedHttp, botId: string, locks?:
     return draftFrom(readBotDetail(value), locks)
 }
 
-export async function saveBotDefinition(http: ScopedHttp, draft: Draft): Promise<Draft> {
-    const problem = validateDefinition(draft.saved, draft.edits, draft.locks)
+export async function saveBotDefinition(http: ScopedHttp, draft: Draft, context?: ModelContext): Promise<Draft> {
+    const touched = modelFieldsTouched(draft.edits)
+    const edits = context?.catalog && touched ? applyKnownCapabilities(draft.saved, draft.edits, context.catalog) : draft.edits
+    const problem =
+        validateDefinition(draft.saved, edits, draft.locks) ??
+        (context && touched ? modelSaveProblem(draft.saved, edits, context) : null)
     if (problem) throw new DefinitionProblem(problem)
     const current = readBotDetail(await call(http, 'GET', botPath(http, draft.saved.id, '/definition')))
-    const plan = planSave(draft.saved, current, draft.edits)
+    const plan = planSave(draft.saved, current, edits)
     if (!plan.ok) throw new StaleDefinition(plan.fields)
     if (plan.empty) return draftFrom(current, draft.locks)
     const saved = readBotDetail(await call(http, 'PUT', botPath(http, draft.saved.id, '/definition'), plan.body))
@@ -112,16 +122,17 @@ export async function handleBotDefinition(http: ScopedHttp, action: string, args
         const botId = required(args, 'bot')
         const locks = await editorLocks(http, args)
         const edits = editsFromAction(args)
+        const context = modelContextFrom(args, locks)
         if (args.saved) {
             const saved = readBotDetail(args.saved)
             if (saved.id !== botId) throw new DefinitionProblem('The draft belongs to another bot.')
-            const draft = await saveBotDefinition(http, { saved, baseline: '', edits, locks })
+            const draft = await saveBotDefinition(http, { saved, baseline: '', edits, locks }, context)
             return toCrewDefinition(draft)
         }
         const current = await loadBotDefinition(http, botId, locks)
         const fields = previousConflict(current.saved, args, edits)
         if (fields.length > 0) throw new StaleDefinition(fields)
-        const draft = await saveBotDefinition(http, { ...current, edits })
+        const draft = await saveBotDefinition(http, { ...current, edits }, context)
         return toCrewDefinition(draft)
     }
     if (action === 'makeBot') {
@@ -144,6 +155,27 @@ export async function handleBotDefinition(http: ScopedHttp, action: string, args
 
 async function editorLocks(http: ScopedHttp, args: Record<string, unknown>) {
     return readLocks(args.locks) ?? (await loadSpaceLocks(http))
+}
+
+function modelFieldsTouched(edits: Draft['edits']): boolean {
+    return (
+        edits.model !== undefined ||
+        edits.modelConnectionId !== undefined ||
+        edits.modelSettings !== undefined ||
+        (edits.sandboxSettings != null && 'screenReader' in edits.sandboxSettings)
+    )
+}
+
+function modelContextFrom(args: Record<string, unknown>, locks: Draft['locks']): ModelContext | undefined {
+    if (!Array.isArray(args.catalog) && args.readers === undefined && args.spaceDefault === undefined) return undefined
+    const context: ModelContext = { locks }
+    if (Array.isArray(args.catalog)) context.catalog = readCatalogModels(args.catalog)
+    if (args.readers === null) context.readers = null
+    else if (Array.isArray(args.readers)) context.readers = args.readers as ModelContext['readers']
+    if (args.spaceDefault && typeof args.spaceDefault === 'object') {
+        context.spaceDefault = args.spaceDefault as ModelContext['spaceDefault']
+    }
+    return context
 }
 
 function previousConflict(current: BotDefinition, args: Record<string, unknown>, edits: DefinitionEdits) {
