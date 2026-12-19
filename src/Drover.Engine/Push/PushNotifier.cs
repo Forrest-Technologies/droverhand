@@ -8,15 +8,19 @@ namespace Drover.Engine.Push;
 /// </summary>
 public sealed class PushNotifier(
     IEnumerable<IPushChannel> channels,
+    IEnumerable<IExpoPushChannel> expoChannels,
     UserSignalHub signals,
     RunScopes scopes,
     IOptions<RunOptions> options,
+    IOptions<DeploymentPolicyOptions> policy,
     TimeProvider time,
     ILogger<PushNotifier> logger) : IDisposable
 {
     #region Private Fields
 
     private readonly IPushChannel? channel = channels.FirstOrDefault();
+
+    private readonly IExpoPushChannel? expo = expoChannels.FirstOrDefault();
 
     private readonly CancellationTokenSource stopping = new();
 
@@ -39,7 +43,7 @@ public sealed class PushNotifier(
     /// </summary>
     public void RunEnded(Guid spaceId, Guid userId, Guid botId, Guid threadId, RunStatus status)
     {
-        if (channel is null || KindFor(status) is not { } kind || signals.IsWatched(spaceId, userId))
+        if (!CanWake || KindFor(status) is not { } kind || signals.IsWatched(spaceId, userId))
         {
             return;
         }
@@ -59,7 +63,7 @@ public sealed class PushNotifier(
     /// </summary>
     public void Outreach(Guid spaceId, Guid userId, Guid botId, Guid threadId)
     {
-        if (channel is null || signals.IsWatched(spaceId, userId))
+        if (!CanWake || signals.IsWatched(spaceId, userId))
         {
             return;
         }
@@ -79,7 +83,7 @@ public sealed class PushNotifier(
     /// </summary>
     public async Task<PushJob?> Deliver(PushJob job, CancellationToken cancellationToken)
     {
-        if (channel is null)
+        if (!CanWake)
         {
             return null;
         }
@@ -94,31 +98,26 @@ public sealed class PushNotifier(
         }
 
         job = job with { WakeUp = wakeUp };
-        var devices = await tenant.Transact(services => DevicesFor(services, job, cancellationToken), cancellationToken);
-        List<Guid> gone = [];
         List<Guid> later = [];
-
-        foreach (var device in devices)
+        if (channel is not null)
         {
-            var outcome = await SendTo(channel, device, job.WakeUp, cancellationToken);
-            (outcome switch
+            later.AddRange(await DeliverWeb(tenant, channel, job, cancellationToken));
+        }
+
+        List<Guid> expoLater = [];
+        if (ExpoOn)
+        {
+            expoLater.AddRange(await DeliverExpo(tenant, job, cancellationToken));
+        }
+
+        var retry = later.Count > 0 || expoLater.Count > 0;
+        return retry && job.Attempt < options.Value.PushRetryDelays.Count
+            ? job with
             {
-                PushOutcome.SubscriptionGone => gone,
-                PushOutcome.RetryLater => later,
-                _ => null,
-            })?.Add(device.Id);
-        }
-
-        if (gone.Count > 0)
-        {
-            await tenant.Transact(
-                services => services.GetRequiredService<PushRepository>().RemoveSubscriptions(gone, cancellationToken),
-                cancellationToken);
-            logger.LogInformation("Forgot {Count} devices their push service reports gone", gone.Count);
-        }
-
-        return later.Count > 0 && job.Attempt < options.Value.PushRetryDelays.Count
-            ? job with { DeviceIds = later, Attempt = job.Attempt + 1 }
+                DeviceIds = later.Count > 0 ? later : job.DeviceIds,
+                ExpoIds = expoLater.Count > 0 ? expoLater : job.ExpoIds,
+                Attempt = job.Attempt + 1,
+            }
             : null;
     }
 
@@ -135,6 +134,93 @@ public sealed class PushNotifier(
     #endregion
 
     #region Private Methods
+
+    private bool CanWake => channel is not null || ExpoOn;
+
+    private bool ExpoOn => expo is not null && policy.Value.Rules.AllowExpoPush;
+
+    private async Task<IReadOnlyList<Guid>> DeliverWeb(
+        RunTenant tenant,
+        IPushChannel to,
+        PushJob job,
+        CancellationToken cancellationToken)
+    {
+        var devices = await tenant.Transact(services => DevicesFor(services, job, cancellationToken), cancellationToken);
+        List<Guid> gone = [];
+        List<Guid> later = [];
+
+        foreach (var device in devices)
+        {
+            var outcome = await SendTo(to, device, job.WakeUp, cancellationToken);
+            (outcome switch
+            {
+                PushOutcome.SubscriptionGone => gone,
+                PushOutcome.RetryLater => later,
+                _ => null,
+            })?.Add(device.Id);
+        }
+
+        if (gone.Count > 0)
+        {
+            await tenant.Transact(
+                services => services.GetRequiredService<PushRepository>().RemoveSubscriptions(gone, cancellationToken),
+                cancellationToken);
+            logger.LogInformation("Forgot {Count} devices their push service reports gone", gone.Count);
+        }
+
+        return later;
+    }
+
+    private async Task<IReadOnlyList<Guid>> DeliverExpo(RunTenant tenant, PushJob job, CancellationToken cancellationToken)
+    {
+        var registrations = await tenant.Transact(services => ExpoFor(services, job, cancellationToken), cancellationToken);
+        List<Guid> gone = [];
+        List<Guid> later = [];
+        var now = time.GetUtcNow();
+
+        foreach (var registration in registrations)
+        {
+            var result = await SendExpo(registration, cancellationToken);
+            if (result.Outcome is PushOutcome.SubscriptionGone)
+            {
+                gone.Add(registration.Id);
+            }
+            else if (result.Outcome is PushOutcome.RetryLater)
+            {
+                later.Add(registration.Id);
+            }
+            else if (result.TicketId is { } ticket)
+            {
+                await tenant.Transact(
+                    services => services.GetRequiredService<ExpoPushRepository>()
+                        .RememberTicket(registration.Id, ticket, now, cancellationToken),
+                    cancellationToken);
+            }
+        }
+
+        if (gone.Count > 0)
+        {
+            await tenant.Transact(
+                services => services.GetRequiredService<ExpoPushRepository>().RemoveIds(gone, cancellationToken),
+                cancellationToken);
+            logger.LogInformation("Forgot {Count} Expo installations the push service reports gone", gone.Count);
+        }
+
+        return later;
+    }
+
+    private async Task<ExpoPushSendResult> SendExpo(ExpoPushRegistration registration, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await expo!.Send(registration.Token, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogError(exception, "An Expo push to installation {RegistrationId} failed; it will be tried again", registration.Id);
+            return new ExpoPushSendResult(PushOutcome.RetryLater, null);
+        }
+    }
 
     /// <summary>One device's try. A failure of one device is that device's alone: the others are still sent to.</summary>
     private async Task<PushOutcome> SendTo(IPushChannel to, PushSubscription device, PushWakeUp wakeUp, CancellationToken cancellationToken)
@@ -189,6 +275,21 @@ public sealed class PushNotifier(
         return job.DeviceIds is { } only ? [.. devices.Where(device => only.Contains(device.Id))] : devices;
     }
 
+    private static async Task<IReadOnlyList<ExpoPushRegistration>> ExpoFor(
+        IServiceProvider services,
+        PushJob job,
+        CancellationToken cancellationToken)
+    {
+        var push = services.GetRequiredService<PushRepository>();
+        if (await push.IsMuted(job.BotId, job.UserId, cancellationToken))
+        {
+            return [];
+        }
+
+        var registrations = await services.GetRequiredService<ExpoPushRepository>().List(cancellationToken);
+        return job.ExpoIds is { } only ? [.. registrations.Where(row => only.Contains(row.Id))] : registrations;
+    }
+
     private static async Task<PushWakeUp?> WakeUpFor(
         IServiceProvider services,
         PushJob job,
@@ -219,4 +320,11 @@ public sealed class PushNotifier(
 /// One wake-up for one person's devices. <see cref="DeviceIds"/> is null on the first try, which is for every device
 /// of theirs, and names the devices still owed it on a later try.
 /// </summary>
-public sealed record PushJob(Guid SpaceId, Guid UserId, Guid BotId, PushWakeUp WakeUp, IReadOnlyList<Guid>? DeviceIds, int Attempt);
+public sealed record PushJob(
+    Guid SpaceId,
+    Guid UserId,
+    Guid BotId,
+    PushWakeUp WakeUp,
+    IReadOnlyList<Guid>? DeviceIds,
+    int Attempt,
+    IReadOnlyList<Guid>? ExpoIds = null);

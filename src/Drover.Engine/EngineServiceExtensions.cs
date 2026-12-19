@@ -125,6 +125,7 @@ public static class EngineServiceExtensions
         services.AddScoped<ConversationSearchService>();
         services.AddScoped<ConversationExporter>();
         services.AddScoped<PushService>();
+        services.AddScoped<ExpoPushService>();
         services.AddScoped<AppearanceService>();
         services.AddScoped<ThreadLine>();
         services.AddScoped<HandoffNotes>();

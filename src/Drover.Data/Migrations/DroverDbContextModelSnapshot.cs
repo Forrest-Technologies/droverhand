@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261215005500_ProjectWorkspace";
+    public override string LastMigrationId => "20261219011123_ExpoPushChannelSnapshot";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2939,6 +2939,57 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("bot_push_mutes");
             });
 
+        modelBuilder.Entity("Drover.Domain.Push.ExpoPushRegistration", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<Guid>("InstallationId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("installation_id");
+
+                b.Property<string>("PendingTicketId")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("pending_ticket_id");
+
+                b.Property<DateTimeOffset?>("TicketedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("ticketed_at");
+
+                b.Property<string>("Token")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("token");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at");
+
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("user_id");
+
+                b.HasKey("Id")
+                    .HasName("pk_expo_push_registrations");
+
+                b.HasIndex("Token")
+                    .IsUnique()
+                    .HasDatabaseName("ix_expo_push_registrations_token");
+
+                b.HasIndex("UserId", "InstallationId")
+                    .IsUnique()
+                    .HasDatabaseName("ix_expo_push_registrations_user_id_installation_id");
+
+                b.ToTable("expo_push_registrations");
+            });
+
         modelBuilder.Entity("Drover.Domain.Push.PushSubscription", b =>
             {
                 b.Property<Guid>("Id")
@@ -5267,6 +5318,16 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired()
                     .HasConstraintName("fk_bot_push_mutes_bots_space_id_bot_id");
+            });
+
+        modelBuilder.Entity("Drover.Domain.Push.ExpoPushRegistration", b =>
+            {
+                b.HasOne("Drover.Data.Identity.User", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_expo_push_registrations_users_user_id");
             });
 
         modelBuilder.Entity("Drover.Domain.Push.PushSubscription", b =>

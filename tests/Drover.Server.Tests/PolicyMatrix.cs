@@ -131,6 +131,7 @@ public static class PolicyMatrix
         new(nameof(DeploymentPolicy.MaxCallMinutes), "No limit", "30"),
         new(nameof(DeploymentPolicy.AllowLiveAvatars), "true", "false"),
         new(nameof(DeploymentPolicy.AllowPhoneCalls), "true", "false"),
+        new(nameof(DeploymentPolicy.AllowExpoPush), "false", "false"),
         new(nameof(DeploymentPolicy.MaxPhoneCallMinutes), "15", "10"),
     ];
 

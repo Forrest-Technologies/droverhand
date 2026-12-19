@@ -6,6 +6,8 @@ public static class PushServiceExtensions
 
     private const string HttpClientName = "Drover.WebPush";
 
+    private const string ExpoHttpClientName = "Drover.ExpoPush";
+
     #endregion
 
     #region Public Methods
@@ -22,25 +24,40 @@ public static class PushServiceExtensions
         if (subject is null)
         {
             services.AddSingleton(PushAvailability.Off(PushAvailability.NoAddress));
-            return services;
+            services.AddSingleton<IEnumerable<IPushChannel>>([]);
+        }
+        else
+        {
+            services.AddSingleton(provider => new PushKeyStore(
+                keyRingPath,
+                provider.GetRequiredService<IDataProtectionProvider>(),
+                provider.GetRequiredService<ILogger<PushKeyStore>>()).Open(subject));
+            services.AddHttpClient(HttpClientName, client => { client.Timeout = TimeSpan.FromSeconds(30); })
+                .ConfigurePrimaryHttpMessageHandler(provider =>
+                    OutboundHttp.CreateHandlerWithoutRedirects(provider.GetRequiredService<IOptions<DeploymentPolicyOptions>>().Value.Rules));
+
+            // The notifier takes every channel there is. With keys it cannot read there is none, and push stays off.
+            services.AddSingleton<IEnumerable<IPushChannel>>(provider =>
+                provider.GetRequiredService<PushAvailability>().Keys is { } keys
+                    ? [new WebPushChannel(
+                        provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientName),
+                        keys,
+                        provider.GetRequiredService<ILogger<WebPushChannel>>())]
+                    : []);
         }
 
-        services.AddSingleton(provider => new PushKeyStore(
-            keyRingPath,
-            provider.GetRequiredService<IDataProtectionProvider>(),
-            provider.GetRequiredService<ILogger<PushKeyStore>>()).Open(subject));
-        services.AddHttpClient(HttpClientName, client => { client.Timeout = TimeSpan.FromSeconds(30); })
+        services.AddHttpClient(ExpoHttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(30);
+                client.BaseAddress = ExpoPushChannel.SendAddress;
+            })
             .ConfigurePrimaryHttpMessageHandler(provider =>
                 OutboundHttp.CreateHandlerWithoutRedirects(provider.GetRequiredService<IOptions<DeploymentPolicyOptions>>().Value.Rules));
-
-        // The notifier takes every channel there is. With keys it cannot read there is none, and push stays off.
-        services.AddSingleton<IEnumerable<IPushChannel>>(provider =>
-            provider.GetRequiredService<PushAvailability>().Keys is { } keys
-                ? [new WebPushChannel(
-                    provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientName),
-                    keys,
-                    provider.GetRequiredService<ILogger<WebPushChannel>>())]
-                : []);
+        services.AddSingleton<IExpoPushChannel>(provider => new ExpoPushChannel(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient(ExpoHttpClientName),
+            provider.GetRequiredService<ILogger<ExpoPushChannel>>()));
+        services.AddSingleton<ExpoPushReceipts>();
+        services.AddHostedService<ExpoPushReceiptLoop>();
         return services;
     }
 
