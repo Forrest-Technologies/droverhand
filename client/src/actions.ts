@@ -4,6 +4,7 @@ import { botEditorActions } from './botEditorHandlers.ts'
 import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
+import { pictureActions } from './pictureHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient, type DroverClientOptions } from './api.ts'
 import { isPushAction, pushActions } from './pushHandlers.ts'
@@ -15,6 +16,7 @@ export const implementedActions = [
     ...botToolGrantActions,
     ...botLifecycleActions,
     ...spaceInstructionActions,
+    ...pictureActions,
     'address',
     'appearance',
     'attach',
@@ -95,6 +97,8 @@ async function dispatch(
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action)
+    if (action === 'picture') return client.picture(args)
+    if (action === 'choosePortrait') return client.choosePortrait(args)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {
         return client.setAppearance({
