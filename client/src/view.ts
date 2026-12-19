@@ -145,7 +145,10 @@ export function projectMessage(value: unknown, userId: string): Message {
         files,
         pending: record.position == null,
         steers: record.steers === true,
-        owned: record.role === 'user' && record.authorUserId === userId,
+        owned: !!userId && (
+            (record.role === 'user' && record.authorUserId === userId) ||
+            (record.role === 'assistant' && record.runPrincipalUserId === userId)
+        ),
         tools,
         edited: record.edited === true,
         scheduled: typeof record.scheduleId === 'string',

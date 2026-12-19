@@ -1,3 +1,4 @@
+import { actions } from '../src/messageActions.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -485,4 +486,18 @@ test('tenant and session changes keep turn actions inside the chosen space', asy
     assert.equal(seen.includes(`POST /api/spaces/${ids.otherSpace}/threads/${ids.thread}/messages/${ids.reply}/regenerate`), true)
     await request('logout')
     await assert.rejects(request('rewrite', { ...scope, thread: ids.thread, message: ids.reply, text: 'Hi', was: 'Hello' }), /Sign in|account|space/)
+})
+
+test('reply actions follow the run principal and user actions follow the author', () => {
+    const question = readTurnMessage(userMessage(), 'owner')
+    for (const principal of ['owner', 'another', null, undefined, '']) {
+        const answer = readTurnMessage(reply({ runPrincipalUserId: principal, authorUserId: 'owner' }), 'owner')
+        const available = actions(answer, [question, answer])
+        for (const key of ['regenerate', 'rewrite', 'remove']) {
+            assert.equal(available[key], principal === 'owner', key)
+        }
+    }
+    assert.equal(readTurnMessage(userMessage({ runPrincipalUserId: 'another' }), 'owner').owned, true)
+    assert.equal(readTurnMessage(userMessage({ runPrincipalUserId: 'another' }), 'another').owned, false)
+    assert.equal(readTurnMessage(reply({ runPrincipalUserId: '' }), '').owned, false)
 })
