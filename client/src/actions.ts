@@ -239,15 +239,23 @@ async function dispatchPush(
     action: (typeof pushActions)[number],
     args: Params,
 ): Promise<unknown> {
-    if (action === 'notifications') return client.notificationState()
-    if (action === 'enableNotifications') return client.enableNotifications()
-    if (action === 'disableNotifications') return client.disableNotifications()
     if (action === 'syncNotifications') return client.syncNotifications()
     if (action === 'rotateNotifications') return client.rotateNotifications()
-    if (typeof args.account === 'string' && typeof args.space === 'string') {
-        client.useSpace(args.account, args.space)
+    if (action === 'openNotification') {
+        if (typeof args.account === 'string' && typeof args.space === 'string') {
+            client.useSpace(args.account, args.space)
+        }
+        return client.openNotification(args.data)
     }
-    return client.openNotification(args.data)
+    // A stale Preferences request must never switch the active workspace.
+    if (args.account !== undefined || args.space !== undefined) {
+        const current = client.chosenSpace()
+        if (current && current !== args.space) throw new Error('This request belongs to another space.')
+        scope(client, args)
+    }
+    if (action === 'enableNotifications') return client.enableNotifications()
+    if (action === 'disableNotifications') return client.disableNotifications()
+    return client.notificationState()
 }
 
 function scope(client: ReturnType<typeof createDroverClient>, args: Params) {

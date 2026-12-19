@@ -120,8 +120,23 @@ async function main() {
     await composer.press('Control+Enter')
     await page.getByText(keyboardMessage).waitFor({ timeout: 5000 })
     await page.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
+    await checkNotificationPreference(page)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
+}
+
+// This host has no mobile push registration. Opening Preferences must not offer consent.
+async function checkNotificationPreference(page) {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const row = page.getByRole('button', { name: 'Notifications', exact: true })
+    await row.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Notifications' })
+    await dialog.getByText('Unavailable in this app').waitFor({ timeout: 5000 })
+    assert.equal(await dialog.getByRole('button').count(), 1)
+    await dialog.getByRole('button', { name: 'Close notifications' }).waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    assert.ok(await row.evaluate(node => node === document.activeElement))
 }
 
 // Check before clicking. Playwright would otherwise scroll a covered action into view.

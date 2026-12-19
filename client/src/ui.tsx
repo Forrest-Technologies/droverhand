@@ -37,6 +37,7 @@ export const s = StyleSheet.create({
         alignItems: 'center',
         gap: 8,
     },
+    dialog: { width: '100%', maxWidth: 480, alignSelf: 'center', borderWidth: StyleSheet.hairlineWidth },
     panel: { padding: 16, gap: 8, borderRadius: 18 },
     button: {
         minHeight: 48,

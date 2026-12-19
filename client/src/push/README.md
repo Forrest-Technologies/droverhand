@@ -4,7 +4,9 @@ Opt-in Expo registration for the shared client. The shared device transport owns
 
 ## UX hookup
 
-Screens do not show a Notifications control yet. When that control is added, it should call the typed transport actions and nothing else:
+Settings → Notifications shows the choice for the signed-in account on this device across spaces on the current server. Opening it and choosing **Check again** only read status. Only **Turn on notifications** can request permission. A device block explains where to allow alerts. A person can still turn off an existing registration when the device blocks delivery. After a failed change, check status before making another change.
+
+Preferences calls the first three actions through the workspace request. The host owns synchronization, rotation and taps.
 
 | Action | Person's job | Result |
 | --- | --- | --- |
@@ -17,7 +19,7 @@ Screens do not show a Notifications control yet. When that control is added, it 
 
 `resume` and `login` already call restore sync. A cold-start tap stays pending until the first successful authenticated inbox read. An active inbox receives a change signal and refreshes through its existing subscription. Do not open a URL, thread, or other target named by the notification.
 
-The Apple live entry binds `DroverPush` and these actions. A later Preferences row can use the table above. This slice does not add that row.
+The Apple live entry binds `DroverPush` and these actions. An unconfigured host offers no opt-in. This control does not manage Web Push.
 
 A push is a wake-up. The payload is untrusted. The host refreshes the inbox through the signed-in session. It never opens a URL, thread, or other target named by the notification.
 
@@ -69,7 +71,6 @@ The host then lists the inbox through the existing authenticated client. It does
 
 ## What this slice does not do
 
-- No screen, badge, or notification copy.
 - No change to `session.ts`.
 - No automatic registration.
 - No live tokens, device checks, or publishing.
