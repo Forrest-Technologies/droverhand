@@ -12,6 +12,7 @@ started calls), and the model is not called again.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -30,7 +31,7 @@ async def _rule(
     name: str,
     checkpoint: str,
     effect: str,
-    conditions: list[dict[str, object]],
+    conditions: Sequence[Mapping[str, object]],
 ) -> UUID:
     rule = uuid4()
     await world.database.execute(
