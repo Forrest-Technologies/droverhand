@@ -22,7 +22,7 @@ The direct token exchange depends on the SDK wire format. Recheck it on SDK upgr
 
 ## What this host does today
 
-`DroverPushModule.mm` self-registers as `DroverPush`. The host compiles every `Push/*.mm` file and forwards APNs callbacks from `Host.mm`. Launch does not prompt and does not call `registerForRemoteNotifications`.
+`DroverPushModule.mm` self-registers as `DroverPush`. The host compiles every `Push/*.mm` file and forwards APNs callbacks from `Host.mm`. Launch installs the notification-center delegate so a tap can be recorded, but it does not prompt and does not call `registerForRemoteNotifications`. A tap keeps only `{ kind }` from the payload. JavaScript then refreshes the inbox through the signed-in session.
 
 `status` reports whether the process has an `aps-environment` entitlement. The current development builds do not:
 
@@ -32,7 +32,18 @@ The direct token exchange depends on the SDK wire format. Recheck it on SDK upgr
 
 Until a later signed build carries the Push Notifications capability, `available` is false and permission is not requested. The app still builds and runs.
 
-JavaScript binds the module from `client/index.apple.js` with no project id. An empty or malformed project id keeps Expo push unconfigured and disabled. The sibling lifecycle owns when to pass a project id and when to call the registration hooks in `client/src/expoNativeRegistration.ts`.
+JavaScript binds the module from `client/index.apple.js`. The live entry passes `applePushOptions` into `createAppleEntryTransport` and starts `startApplePush` after the transport is configured. Launch does not prompt, register, or call `enableNotifications`.
+
+## Project UUID
+
+The Expo project id is a UUID, not a secret. This development host leaves it unset:
+
+- `DroverPush.constantsToExport` reads `DroverExpoProjectId` from `Info.plist`.
+- A missing, empty, or malformed value becomes `""`.
+- `index.apple.js` passes that value to `bindExpoNative`.
+- An empty or malformed project id keeps Expo push unconfigured. `enableNotifications`, restore sync, and rotation do not prompt, read a token, or call Expo.
+
+A later signed published build sets `DroverExpoProjectId` to that build's Expo project UUID. Do not commit a live UUID into this development host. Do not put an Apple key, Expo access token, or other credential in the plist.
 
 ## Account setup a signed build still needs
 

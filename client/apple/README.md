@@ -14,7 +14,7 @@ The production identity `ai.droverhand.client` can restore a sign-in left by the
 
 The root view is pinned to the keyboard layout guide. Hardware Command+Return and Control+Return send the focused `chat-composer` field. React Native `AppState` follows the scene lifecycle. Shared screens keep using `SafeAreaView`.
 
-`index.apple.js` binds `NativeModules.DroverPush` with no Expo project id. Push stays unconfigured. The host does not ask for notification permission at launch.
+`index.apple.js` binds `NativeModules.DroverPush` and passes the shared push lifecycle into the live transport. The Expo project UUID comes from `DroverExpoProjectId` in `Info.plist` and is unset on this development host, so push stays unconfigured. The host does not ask for notification permission at launch. A tap records `{ kind }` only; JavaScript refreshes the inbox after sign-in and never opens a payload URL.
 
 ## Sibling hookup
 
@@ -22,7 +22,7 @@ The root view is pinned to the keyboard layout guide. Hardware Command+Return an
 | --- | --- | --- |
 | #1851 | `client/apple/Networking/*.mm`, `client/src/appleFetch.ts`, `client/src/appleAttachmentFetch.ts` | `appleFetch` implements `ClientOptions.fetch`. `appleAttachmentFetch` sends and reads attachment bytes. Each `.mm` file is a self-registering React Native module. This host compiles every `Networking/*.mm` into the same binary. |
 | #1853 | `client/apple/Media/*.mm`, `client/apple/Networking/DroverSocket*.mm` | Self-registering microphone, playback, avatar, and authenticated call-socket modules. Compiled when present. |
-| #1856 | `client/apple/Push/*.mm`, `client/src/expoNative.ts`, `client/src/expoNativeRegistration.ts` | Self-registering `DroverPush` module. Permission is explicit. Unconfigured builds stay disabled. See [Push/README.md](Push/README.md). |
+| #1856 | `client/apple/Push/*.mm`, `client/src/expoNative.ts`, `client/src/expoNativeRegistration.ts`, `client/src/applePush.ts` | Self-registering `DroverPush` module. Permission is explicit. Unconfigured builds stay disabled. Typed actions live on the shared transport. See [Push/README.md](Push/README.md). |
 
 Keep standalone test executables in subdirectories so the app links only one main function.
 

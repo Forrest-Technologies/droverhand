@@ -6,6 +6,7 @@ import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
 import type { Activity, Params, Request, Signal } from './client.ts'
 import { createDroverClient, type DroverClientOptions } from './api.ts'
+import { isPushAction, pushActions } from './pushHandlers.ts'
 
 /** Pilot actions this transport speaks. Every other inventory name stays on the pilot gateway. */
 export const implementedActions = [
@@ -25,9 +26,15 @@ export const implementedActions = [
     'login',
     'logout',
     'open',
+    'openNotification',
     'parts',
     'preview',
+    'disableNotifications',
+    'enableNotifications',
+    'notifications',
     'resume',
+    'rotateNotifications',
+    'syncNotifications',
     'saveDraft',
     'saveParts',
     'seen',
@@ -75,6 +82,7 @@ async function dispatch(
         return client.restore()
     }
     if (action === 'logout') return client.signOut()
+    if (isPushAction(action)) return dispatchPush(client, action, args)
     if (action === 'unwatch') {
         const subscription = args.subscription
         if (typeof subscription === 'number') client.cancel(subscription)
@@ -135,6 +143,22 @@ async function dispatch(
         return undefined
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+}
+
+async function dispatchPush(
+    client: ReturnType<typeof createDroverClient>,
+    action: (typeof pushActions)[number],
+    args: Params,
+): Promise<unknown> {
+    if (action === 'notifications') return client.notificationState()
+    if (action === 'enableNotifications') return client.enableNotifications()
+    if (action === 'disableNotifications') return client.disableNotifications()
+    if (action === 'syncNotifications') return client.syncNotifications()
+    if (action === 'rotateNotifications') return client.rotateNotifications()
+    if (typeof args.account === 'string' && typeof args.space === 'string') {
+        client.useSpace(args.account, args.space)
+    }
+    return client.openNotification(args.data)
 }
 
 function scope(client: ReturnType<typeof createDroverClient>, args: Params) {

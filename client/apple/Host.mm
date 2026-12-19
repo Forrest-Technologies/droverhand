@@ -3,6 +3,7 @@
 #import <React_RCTAppDelegate/RCTDependencyProvider.h>
 #import <React_RCTAppDelegate/RCTReactNativeFactory.h>
 #import <UIKit/UIKit.h>
+#import <UserNotifications/UserNotifications.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -75,6 +76,12 @@ void DroverSendComposerReturn(NSString *text);
 @end
 @implementation DroverScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+  (void)scene;
+  (void)session;
+  UNNotificationResponse *response = options.notificationResponse;
+  if (response != nil) {
+    DroverPushDidReceive(response.notification.request.content.userInfo);
+  }
   self.window = [[DroverWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
   self.delegate = [DroverDelegate new];
   self.delegate.dependencyProvider = [DroverProviders new];
@@ -92,6 +99,12 @@ configurationForConnectingSceneSession:(UISceneSession *)session
   UISceneConfiguration *configuration = [[UISceneConfiguration alloc] initWithName:@"Drover" sessionRole:session.role];
   configuration.delegateClass = [DroverScene class];
   return configuration;
+}
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+  (void)application;
+  (void)launchOptions;
+  DroverPushInstallNotificationDelegate();
+  return YES;
 }
 - (void)application:(UIApplication *)application didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
   (void)application;
