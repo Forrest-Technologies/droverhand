@@ -1,22 +1,24 @@
 # Running the Python server
 
 ```sh
-docker compose -f compose.python.yaml up --build
+docker compose up --build
 ```
 
-This builds the Python server from `backend/` and starts it at http://localhost:8080, with nothing to edit and no secret to type, as `docker compose up --build` does for the .NET server. Open the address and enter the setup code from the log (`docker compose -f compose.python.yaml logs drover`).
+This builds the Python server from `backend/` and starts it at http://localhost:8080, with nothing to edit and no secret to type. Open the address and enter the setup code from the log (`docker compose logs drover`).
 
-## Why a separate compose file
-
-`compose.yaml` still runs the .NET server. It is the reference the Python port is checked against until the port is verified (see [HANDOFF.md](HANDOFF.md)), so it is left unchanged. `compose.python.yaml` is its own compose project, `drover-python`, with its own database and volumes. Replacing the services in `compose.yaml` would remove the reference and make an existing .NET database start under a server whose keys cannot read it.
-
-Both files read the same `.env`, and the optional settings read the same variables (`DROVER_PUBLIC_URL`, `DROVER_GITHUB_*`, `DROVER_MEMORY_PROVIDER`, `DROVER_HONCHO_*`, `DROVER_CLAUDE_RUNNER_URL`, `DROVER_CLAUDE_CODE_VERSION`, `DROVER_CLAUDE_RUNNER_MEMORY`, `DOCKER_SOCKET`). HTTPS in front works the same way:
+HTTPS in front works as before:
 
 ```sh
-DROVER_DOMAIN=drover.example.org docker compose -f compose.python.yaml -f compose.proxy.yaml up --build
+DROVER_DOMAIN=drover.example.org docker compose -f compose.yaml -f compose.proxy.yaml up --build
 ```
 
-To run both projects on one machine for comparison, set `DROVER_PYTHON_PORT` (for example `8090`) and give at most one of them sandboxes. Both use the same Docker sandbox names, networks and subnet, so two servers on one engine would act on each other's sandboxes. Set `Drover__Sandbox__Provider=none` on one.
+The optional settings read the same `.env` variables the .NET server's compose file read (`DROVER_PUBLIC_URL`, `E2B_API_KEY`, `DROVER_GITHUB_*`, `DROVER_MEMORY_PROVIDER`, `DROVER_HONCHO_*`, `DROVER_CLAUDE_RUNNER_URL`, `DROVER_CLAUDE_CODE_VERSION`, `DROVER_CLAUDE_RUNNER_MEMORY`, `DOCKER_SOCKET`).
+
+## Upgrading from the .NET server
+
+`compose.yaml` used to run the .NET server. Pulling and running `docker compose up --build` again moves an existing install to this server on the same volumes. It backs up the .NET data first and converts the stored secrets and the Web Push key. [upgrade.md](upgrade.md) describes what happens, where the backup is and how to restore it.
+
+`compose.dotnet.yaml` still starts the .NET server, for CI only, as a separate project (`drover-dotnet`) with its own volumes. It never touches an install's data.
 
 ## Services
 
@@ -24,17 +26,19 @@ To run both projects on one machine for comparison, set `DROVER_PYTHON_PORT` (fo
 | --- | --- | --- |
 | `init` | PostgreSQL image | Runs once. Creates the database passwords, the server's three key files and the Claude runner secret if they are missing. A later start keeps them. |
 | `db` | PostgreSQL with pgvector | The database. See [database connections](#database-connections). |
+| `upgrade-backup` | PostgreSQL image | Runs at every start. Does nothing unless the database holds .NET data not yet upgraded; then backs it up to `drover-upgrade-backup` and proves the backup restores. See [upgrade.md](upgrade.md). |
+| `upgrade` | `worker` | Runs at every start. Does nothing unless `upgrade-backup` has just backed up .NET data; then converts the stored secrets and the Web Push key in one transaction. |
 | `database-init` | `worker` | Runs once. Creates the roles and applies migrations with the superuser and owner passwords, which no serving process holds. |
-| `drover` | `api` | The API, live calls, and the sandbox egress proxy. Named `drover` as in `compose.yaml`. It is the only image with the avatar media stack. |
+| `drover` | `api` | The API, live calls, and the sandbox egress proxy. Named `drover`, as the .NET server was, so `compose.proxy.yaml` applies unchanged. It is the only image with the avatar media stack. |
 | `worker` | `worker` | Claims and runs runs, and runs schedules, renewals, push and clean-up. `--scale worker=2` adds workers. Raise `max_connections` first. |
-| `claude-runner` | `claude-runner` | The Claude plan sidecar, on its own networks as in `compose.yaml`. |
-| `engine-gate` | `engine-gate` | Reads every Docker request body and forwards only the sandbox adapter's requests. It answers `drover` and `worker` only. |
-| `docker-proxy` | socket-proxy | The only service that mounts the Docker socket. It answers `engine-gate` only. |
-| `sandbox-image`, `sandbox-desktop-image` | `sandbox-images/` | Run once. Build the sandbox images. They use the same tags as `compose.yaml`. |
+| `claude-runner` | `claude-runner` | The Claude plan sidecar, on its own networks, with no way to the database. |
+| `docker-gate` | `engine-gate` | Reads every Docker request body and forwards only the sandbox adapter's requests. It answers `drover` and `worker` only. |
+| `docker-proxy` | socket-proxy | The only service that mounts the Docker socket. It answers `docker-gate` only. |
+| `sandbox-image`, `sandbox-desktop-image` | `sandbox-images/` | Run once. Build the sandbox images. |
 
-The API and the worker share the `drover-python-run` volume at `/run/drover` (owner 1654, mode 0700). It holds the sockets `cellular.sock` (phone relay) and `pictures.sock` (screen pictures). No other service mounts it. Both processes also mount the keys volume, because each reads the vault and either may write the push key on first start.
+The API and the worker share the `drover-run` volume at `/run/drover` (owner 1654, mode 0700). It holds the sockets `cellular.sock` (phone relay) and `pictures.sock` (screen pictures). No other service mounts it. Both processes also mount the keys volume, because each reads the vault and either may write the push key on first start.
 
-The key files on `drover-python-keys` are `tickets` (sign-in tickets), `vault` (stored secrets) and `egress` (sandbox egress tokens). Each holds one 256-bit key per line, owned by uid 1654 with mode 0400. Back up this volume with the database: without `vault`, stored secrets cannot be read.
+The key files on `drover-keys` are `tickets` (sign-in tickets), `vault` (stored secrets) and `egress` (sandbox egress tokens). Each holds one 256-bit key per line, owned by uid 1654 with mode 0400. Back up this volume with the database: without `vault`, stored secrets cannot be read.
 
 ## Database connections
 
@@ -46,11 +50,11 @@ Each process has its own pool. Sandbox command locks use a separate pool of up t
 | Worker | 2 × `Runs__Workers` + 8 (24 at the default of 8) | 24 | 48 |
 | PostgreSQL reserve (`superuser_reserved_connections`) | | | 3 |
 
-`Database__MaxPoolSize` replaces a process's pool size, but not its 24 command lock sessions. One API and one worker need 85. PostgreSQL's default is 100, so a second worker exceeds it. `compose.python.yaml` sets `max_connections=200` (`DROVER_POSTGRES_MAX_CONNECTIONS` in `.env` changes it). That covers one API and three workers at the default `Runs__Workers`. On your own PostgreSQL, set `max_connections` to at least the sum of the totals for every process plus the reserve, and include anything else that connects.
+`Database__MaxPoolSize` replaces a process's pool size, but not its 24 command lock sessions. One API and one worker need 85. PostgreSQL's default is 100, so a second worker exceeds it. `compose.yaml` sets `max_connections=200` (`DROVER_POSTGRES_MAX_CONNECTIONS` in `.env` changes it). That covers one API and three workers at the default `Runs__Workers`. On your own PostgreSQL, set `max_connections` to at least the sum of the totals for every process plus the reserve, and include anything else that connects.
 
 ## Git for bots
 
-The worker gives the GitHub App's credentials to sandbox git commands, and the API uses them to sign in. Both need the app's settings. Compose passes the same `.env` variables to both as `compose.yaml` does (`DROVER_GITHUB_CLIENT_ID`, `DROVER_GITHUB_APP_SLUG`, `DROVER_GITHUB_PRIVATE_KEY`). They are optional. Leave them empty and Git for bots stays off. To use a key file instead, mount it into both services and set `DROVER__GIT__GITHUB__PRIVATEKEYFILE`.
+The worker gives the GitHub App's credentials to sandbox git commands, and the API uses them to sign in. Both need the app's settings. Compose passes the same `.env` variables to both (`DROVER_GITHUB_CLIENT_ID`, `DROVER_GITHUB_APP_SLUG`, `DROVER_GITHUB_PRIVATE_KEY`). They are optional. Leave them empty and Git for bots stays off. To use a key file instead, mount it into both services and set `DROVER__GIT__GITHUB__PRIVATEKEYFILE`.
 
 ## Setting names
 
@@ -117,4 +121,4 @@ These names are the same in both servers and are read in any letter case: `DROVE
 
 - If `DROVER_ENGINE_GATE_URL` is set and the engine does not answer, the API and the worker stop at start. Compose restarts them. The .NET server starts without Docker and reports it on its status page.
 - The engine gate learns the addresses of `drover` and `worker` on its first request and keeps them for 30 seconds. For this reason the two services do not depend on each other and start together.
-- The API's container is named `drover-python-api` (`DROVER_SERVER_CONTAINER`), so the sandbox networks can be joined to it. Only one API runs.
+- The API's container is named `drover-api` (`DROVER_SERVER_CONTAINER`), so the sandbox networks can be joined to it. Only one API runs.

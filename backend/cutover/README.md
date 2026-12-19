@@ -1,5 +1,7 @@
 # Offline vault rehearsal
 
+A compose install does not need this directory: `docker compose up` backs up and converts a .NET install by itself ([docs/python-backend/upgrade.md](../../docs/python-backend/upgrade.md)). These tools are for rehearsing the conversion on a copy, and for installs that do not run compose.
+
 This directory belongs to the source-side migration rehearsal. Exclude it from all serving images. Use generated data and a private copy of the corresponding key ring. Never run these commands against a shared deployment. Drain all application writers before starting. Retain the original encrypted backup, ring, certificate and previous vault keys until rollback has been retired.
 
 The PowerShell helper calls ASP.NET Core Data Protection with the original Drover application name and purposes. Use an installed ASP.NET Core shared framework matching the runtime of PowerShell. The tested combination used PowerShell 7.6 and ASP.NET Core 10. A separate .NET 11 process successfully opened the restored synthetic vault value. Do not load .NET 11 assemblies directly into a .NET 10 PowerShell process.

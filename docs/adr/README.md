@@ -69,3 +69,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0052](0052-a-decision-model-may-choose-which-screen-lines-go-back-to-the-bot.md) | A decision model may choose which screen lines go back to the bot | Proposed in its pull request; amends 0050 |
 | [0053](0053-the-server-is-written-in-python.md) | The server is written in Python, on the same wire contract, schema and agent framework | Proposed in its pull request; supersedes 0013 for the server and part of 0001 and 0024 |
 | [0054](0054-the-python-server-writes-its-own-sql-in-the-tenant-scope.md) | The Python server writes its own SQL in the tenant scope, on the schema Drover.Data made | Proposed in its pull request; supersedes 0011 for the Python server and part of 0002 |
+| [0055](0055-compose-runs-the-python-server-and-upgrades-dotnet-installs.md) | compose.yaml runs the Python server and upgrades a .NET install in place | Proposed in its pull request; supersedes part of 0053 |

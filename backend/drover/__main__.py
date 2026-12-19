@@ -43,6 +43,7 @@ from drover.startup import (
     unused_migration_settings,
 )
 from drover.throttle import RateLimits
+from drover.upgrade.state import problem as upgrade_problem
 from drover.vault import Vault
 from drover.vault_protection import KeyProtectionError
 from drover.websearch.searxng import SearchSettingError
@@ -96,6 +97,10 @@ async def run() -> int:
     try:
         async with pool.acquire() as connection:
             require_safe_runtime_role(await inspect_database_role(connection))
+            # Never serve .NET data that is not converted: its secrets would not open.
+            if refusal := await upgrade_problem(connection):
+                sys.stderr.write(refusal + "\n")
+                return 1
             try:
                 state = await read_migration_state(
                     connection, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS

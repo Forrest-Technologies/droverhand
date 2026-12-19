@@ -9,6 +9,7 @@ from pathlib import Path
 import asyncpg
 
 from drover.config import Database
+from drover.upgrade.state import MARKER_SQL, classify, record
 
 _ROOT = Path(__file__).parent
 _LOCK = 0x44524F5645520001
@@ -124,10 +125,16 @@ async def migrate(owner: asyncpg.Connection) -> None:
         raise PermissionError("A dedicated migration owner connection is required")
     await owner.execute("SELECT pg_advisory_lock($1)", _LOCK)
     try:
+        # Read before anything below makes the tables it looks at: a database the .NET server
+        # made is marked pending, and the server refuses it until drover.upgrade converts it.
+        initial = await classify(owner)
         await owner.execute(_INTRO)
         async with owner.transaction():
             await owner.execute(_PYTHON_HISTORY)
             await owner.execute(_MOVE_PYTHON_ROWS, list(PYTHON_MIGRATIONS))
+            await owner.execute(MARKER_SQL)
+            if initial is not None:
+                await record(owner, initial)
         rows = await owner.fetch(
             'SELECT migration_id FROM "__EFMigrationsHistory" ORDER BY migration_id COLLATE "C"'
         )

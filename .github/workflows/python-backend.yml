@@ -2,10 +2,10 @@ name: Python backend
 
 on:
   pull_request:
-    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose.python.yaml"]
+    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose.yaml", "compose.proxy.yaml"]
   push:
     branches: [feature/python-backend-implementation, feature/python-backend, develop, main]
-    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose.python.yaml"]
+    paths: ["backend/**", ".github/workflows/python-backend.yml", "docs/python-backend/**", "compose.yaml", "compose.proxy.yaml"]
 
 permissions: {}
 
@@ -144,8 +144,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-    env:
-      COMPOSE_FILE: compose.python.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,13 +153,20 @@ jobs:
           DROVER_DOMAIN: drover.example.org
         run: |
           docker compose config --quiet
-          docker compose -f compose.python.yaml -f compose.proxy.yaml config --quiet
+          docker compose -f compose.yaml -f compose.proxy.yaml config --quiet
       - name: Build and start, and wait for health
         run: |
           docker compose build
           docker compose up -d --wait --wait-timeout 300 --no-build
           curl --fail --silent --show-error http://localhost:8080/health/live
           curl --fail --silent --show-error http://localhost:8080/health/ready
+      - name: A new install backs nothing up and converts nothing
+        run: |
+          for service in upgrade-backup upgrade; do
+            test "$(docker compose ps --all --format '{{.ExitCode}}' "$service")" = 0
+          done
+          docker compose logs --no-color upgrade-backup upgrade | grep --quiet 'there is no earlier data to back up'
+          test "$(docker compose exec -T db psql -U postgres -tAc 'select state from sys.dotnet_upgrade')" = fresh
       - name: The worker stays up beside the API and shares the socket volume
         run: |
           # Longer than the engine gate remembers its callers' addresses, so a worker that cannot reach it has failed.
@@ -192,7 +197,7 @@ jobs:
 
           expected = {"/_ping": 200, "/containers/json": 200, "/images/json": 403, "/volumes": 403, "/info": 403}
           for path, status in expected.items():
-              connection = http.client.HTTPConnection("engine-gate", 2375, timeout=10)
+              connection = http.client.HTTPConnection("docker-gate", 2375, timeout=10)
               connection.request("GET", path)
               answer = connection.getresponse().status
               print(path, answer)

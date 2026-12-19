@@ -305,6 +305,10 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    # The .NET server's own stack, under its own project name. compose.yaml is the Python server, which
+    # python-backend.yml starts and upgrades to.
+    env:
+      COMPOSE_FILE: compose.dotnet.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -323,7 +327,7 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose --profile push config --quiet
-          docker compose -f compose.yaml -f compose.proxy.yaml config --quiet
+          docker compose -f compose.dotnet.yaml -f compose.proxy.yaml config --quiet
       # These images build beside the DroverHand image, on the default builder, so they do not wait for it. The budget
       # below is measured on its own builder, so they do not count against it.
       - name: Start the sandbox, desktop, engine gate and Claude runner images

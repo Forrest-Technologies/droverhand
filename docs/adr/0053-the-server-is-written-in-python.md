@@ -18,7 +18,7 @@ The owner authorized porting the backend from .NET to Python while keeping Micro
 - A provider is a module of the package, reviewed and shipped with the server. The server loads no provider code at run time. The kinds it offers are described in `drover/catalog/kinds.json` and filtered by the deployment policy; every outbound address is checked at connect time in `providers/transport.py`.
 - Only licenses on the allowlist in AGENTS.md ship. `backend/checks/licenses.py` checks every locked wheel and each compiled part a wheel carries, by exact version. MPL ships nowhere; certifi and pathspec are allowed in the development environment only, and the check refuses them in a serving image. Live avatar video is decoded with OpenH264 2.6.0 (BSD-2-Clause), built from a pinned commit by `backend/build-openh264.sh`, in the API image only.
 - Performance comes first. Both servers are measured on the same hardware, data and load ([engineering.md](../python-backend/engineering.md)). A CPU hotspot carries a `# Rust candidate` comment naming the operation, the benchmark and the invariant to keep. Code moves to Rust only when profiling meets the rule in engineering.md, and the Python function stays as the oracle.
-- The .NET server stays the reference until the port is verified. `compose.yaml` runs it unchanged; `compose.python.yaml` runs the Python server as its own compose project, with its own database and volumes. Retiring the .NET backend is a later step, after independent security and parity review.
+- The .NET server stays the reference until the port is verified. `compose.yaml` runs it unchanged; `compose.python.yaml` runs the Python server as its own compose project, with its own database and volumes. Retiring the .NET backend is a later step, after independent security and parity review. Superseded by [0055](0055-compose-runs-the-python-server-and-upgrades-dotnet-installs.md): `compose.yaml` now runs the Python server and upgrades a .NET install in place.
 
 ## Alternatives considered
 
@@ -31,7 +31,7 @@ The owner authorized porting the backend from .NET to Python while keeping Micro
 ## Consequences
 
 - Until the .NET backend is retired, two servers exist, and server changes on `develop` must be carried into the port.
-- Existing sign-ins do not carry over. The owner chose reauthentication and re-pairing for browser cookies and for native and connector refresh, to be announced before cutover. Stored secrets and the Web Push key are converted offline (`backend/cutover`), because the Python server cannot read the .NET key ring.
+- Existing sign-ins do not carry over. The owner chose reauthentication and re-pairing for browser cookies and for native and connector refresh, to be announced before cutover. Stored secrets and the Web Push key are converted offline, because the Python server cannot read the .NET key ring: for compose installs by the `upgrade` service ([0055](0055-compose-runs-the-python-server-and-upgrades-dotnet-installs.md)), and for rehearsals by `backend/cutover`.
 - The C# tooling does not cover `backend/`: the build, the analyzers, `Directory.Packages.props`, the NuGet license check, and `scripts/check-ai-releases.py`, which checks NuGet only. `backend/tests` has no shared adapter conformance suite like `Drover.Adapters.Conformance`. The 2 GB image build budget of [0009](0009-build-from-source-no-images.md) is enforced in `ci.yml` for the .NET image only.
 - What the superseded records still hold:
   - 0013 still holds for the clients and for the .NET reference server.
