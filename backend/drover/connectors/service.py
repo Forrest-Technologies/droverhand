@@ -439,10 +439,16 @@ class Connectors:
     @staticmethod
     def _summary(row: asyncpg.Record) -> ConnectorSummary:
         get = row.__getitem__
-        folders = [ConnectorFolder.model_validate(item) for item in json.loads(get("folders_text"))]
+        folders = [
+            ConnectorFolder.model_validate(item, strict=False, extra="ignore")
+            for item in json.loads(get("folders_text"))
+        ]
         agents = json.loads(get("agents_text"))
         screen_text = get("screen_text")
-        chosen = [ConnectorBot.model_validate(item) for item in json.loads(get("chosen"))]
+        chosen = [
+            ConnectorBot.model_validate(item, strict=False, extra="ignore")
+            for item in json.loads(get("chosen"))
+        ]
         last_seen = get("last_seen_at")
         return ConnectorSummary(
             id=get("id"),
@@ -456,7 +462,13 @@ class Connectors:
             connected=last_seen is not None and datetime.now(UTC) - last_seen <= CONNECTED_WINDOW,
             lastSeenAt=last_seen,
             pairedAt=get("paired_at"),
-            screen=ConnectorScreen.model_validate(json.loads(screen_text)) if screen_text else None,
+            screen=(
+                ConnectorScreen.model_validate(
+                    json.loads(screen_text), strict=False, extra="ignore"
+                )
+                if screen_text
+                else None
+            ),
             onlyChosenBots=get("only_chosen_bots"),
             chosenBots=chosen,
         )

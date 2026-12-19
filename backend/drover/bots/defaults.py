@@ -50,7 +50,7 @@ class Defaults(WireModel):
             value = values.get(key)
             if type(value) is int and 0 <= value < len(choices):
                 values[key] = choices[value]
-        return cls.model_validate(values)
+        return cls.model_validate(values, strict=False, extra="ignore")
 
     def stored(self) -> str:
         values = self.model_dump(mode="json")
@@ -194,7 +194,11 @@ def _change(
                 options["screenReader"] = None
             patch.update(mode=mode, sandbox=_stored(options))
     if setting == "voice":
-        voice = BotVoiceBody.model_validate(_api_json(row["voice"], {})) if row["voice"] else None
+        voice = (
+            BotVoiceBody.model_validate(_api_json(row["voice"], {}), strict=False, extra="ignore")
+            if row["voice"]
+            else None
+        )
         if voice != d.voice:
             now.append(_voice(voice))
             after.append(_voice(d.voice))

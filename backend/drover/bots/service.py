@@ -135,7 +135,9 @@ def _summary(row: asyncpg.Record) -> BotSummary:
         status=row["status"],
         parentBotId=row["parent_bot_id"],
         madeByBotId=row["created_by_bot_id"],
-        avatar=BotAvatarBody.model_validate(_avatar(row["avatar_text"])),
+        avatar=BotAvatarBody.model_validate(
+            _avatar(row["avatar_text"]), strict=False, extra="ignore"
+        ),
     )
 
 
@@ -159,7 +161,9 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                     "fallbacks": [],
                     "useSpaceFallbacks": True,
                 },
-            )
+            ),
+            strict=False,
+            extra="ignore",
         ),
         memorySettings=MemorySettingsBody.model_validate(
             _api_json(
@@ -173,7 +177,9 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                     "maxNotesCharacters": None,
                     "compactAtPercent": None,
                 },
-            )
+            ),
+            strict=False,
+            extra="ignore",
         ),
         sandboxPolicy=row["sandbox_policy"],
         sandboxSettings=SandboxSettingsBody.model_validate(
@@ -189,12 +195,16 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                     "cpu": None,
                     "memoryMb": None,
                 },
-            )
+            ),
+            strict=False,
+            extra="ignore",
         ),
         sandboxSharedWith=shares,
         depth=row["depth"],
         buildLimits=BuildLimitsBody.model_validate(
-            _api_json(row["build_limits_text"], {"maxChildren": None, "maxDepthBelow": None})
+            _api_json(row["build_limits_text"], {"maxChildren": None, "maxDepthBelow": None}),
+            strict=False,
+            extra="ignore",
         ),
         runLimits=RunLimitsBody.model_validate(
             _api_json(
@@ -205,7 +215,9 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
                     "maxDelegations": None,
                     "maxJudgedChecks": None,
                 },
-            )
+            ),
+            strict=False,
+            extra="ignore",
         ),
         createdByUserId=row["created_by_user_id"],
         createdByBotId=row["created_by_bot_id"],
@@ -214,7 +226,9 @@ def _detail(row: asyncpg.Record, shares: list[UUID]) -> BotDetail:
         suggestRules=row["suggest_rules"],
         initiativeAllowed=row["initiative_allowed"],
         voice=(
-            BotVoiceBody.model_validate(_api_json(row["voice_text"], {}))
+            BotVoiceBody.model_validate(
+                _api_json(row["voice_text"], {}), strict=False, extra="ignore"
+            )
             if row["voice_text"] is not None
             else None
         ),
