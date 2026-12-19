@@ -2,6 +2,7 @@ package com.forresttechnologies.drover.react
 
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -64,6 +65,8 @@ class MainActivity : ReactActivity() {
         }
         super.onCreate(savedInstanceState)
         attachWindowInsetHandling()
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        updateSystemBarContrast(night != Configuration.UI_MODE_NIGHT_YES)
     }
 
     override fun onStart() {
@@ -142,6 +145,11 @@ class MainActivity : ReactActivity() {
         val controller = WindowInsetsControllerCompat(currentWindow, currentWindow.decorView)
         controller.isAppearanceLightStatusBars = isLight
         controller.isAppearanceLightNavigationBars = isLight
+        // Host padding exposes the window behind the React surface. Match Daybreak's
+        // base so the system-bar and IME inset strips follow the current light/dark mode.
+        val insetBackground = if (isLight) Color.WHITE else getColor(R.color.droverhand_background)
+        currentWindow.decorView.setBackgroundColor(insetBackground)
+        findViewById<View>(android.R.id.content)?.setBackgroundColor(insetBackground)
     }
 
     fun updateBackHandlingEnabled(enabled: Boolean) {
@@ -255,9 +263,19 @@ class MainActivity : ReactActivity() {
                 imeBottom = ime.bottom,
                 imeVisible = imeVisible,
             )
-            val imePadding = WindowInsetCalculator.computeHostImePaddingPx(latestRawInsets)
-            if (view.paddingBottom != imePadding) {
-                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, imePadding)
+            val hostPadding = WindowInsetCalculator.computeHostPaddingPx(latestRawInsets)
+            if (
+                view.paddingLeft != hostPadding.left ||
+                view.paddingTop != hostPadding.top ||
+                view.paddingRight != hostPadding.right ||
+                view.paddingBottom != hostPadding.bottom
+            ) {
+                view.setPadding(
+                    hostPadding.left,
+                    hostPadding.top,
+                    hostPadding.right,
+                    hostPadding.bottom,
+                )
             }
             publishWindowMetrics(view)
             windowInsets
