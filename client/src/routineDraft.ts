@@ -143,7 +143,7 @@ export function gateOf(actor: RoutineActor, routine: BotRoutine | null, options?
         canRewrite,
         canTurnOff: canChange && !!routine?.enabled,
         canTurnOn: canRewrite && !!routine && !routine.enabled,
-        canReplaceSecret: canChange && called && options?.allowCalls !== false,
+        canReplaceSecret: canRewrite && called && options?.allowCalls === true,
         canRunOnce: canChange && !!routine,
         canRemove: canChange && !!routine,
         onlyTheMaker: canChange && routine != null && !owner ? onlyTheMaker : null,
@@ -200,7 +200,7 @@ export function changeDraft(draft: RoutineDraft, fields: Partial<RoutineDraftFie
             clearMaxCallsPerDay: undefined,
         }
     }
-    if (next.fields.threadMode === 'daily_review') {
+    if (fields.threadMode === 'daily_review') {
         next.fields = { ...next.fields, trigger: 'time' }
     }
     return next
@@ -352,6 +352,7 @@ export function askReplaceSecret(
     const gate = gateOf(actor, routine, options)
     if (!gate.canChange) throw new RoutineProblem('Owners and admins of this space add routines.')
     if (routine.trigger !== 'call') throw new RoutineProblem('Only a routine started by a call has a secret.')
+    if (!gate.canRewrite) throw new RoutineProblem('Only the creator can replace the secret.')
     if (!gate.canReplaceSecret) throw new RoutineProblem(callsOff)
     if (hold.revealed) throw new RoutineProblem('Copy or close the secret that is showing.')
     return { ...hold, confirmingReplace: routine.id }

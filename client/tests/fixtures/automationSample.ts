@@ -9,6 +9,7 @@ export type Scenario = {
     longContent?: boolean
     failCheck?: boolean
     noZones?: boolean
+    calls?: 'off' | 'loading' | 'failure' | 'other' | 'signed' | 'noSecret'
     loadingAutomation?: boolean
 }
 
@@ -17,6 +18,10 @@ export function automationSample(bot: string, scenario: Scenario) {
     const next = () => '11111111-2222-4333-8444-' + String(++sequence).padStart(12, '0')
     let fail = scenario.failAutomation
     let check = scenario.failCheck
+    let failOptions = scenario.calls === 'failure'
+    const reveal = (row: BotRoutine) => scenario.calls === 'noSecret' ? row : {
+        ...row, callSecret: 'sample-' + next(),
+    }
     const base: BotRule = {
         id: next(),
         botId: null,
@@ -104,12 +109,15 @@ export function automationSample(bot: string, scenario: Scenario) {
                   cron: '',
                   timeZone: '',
                   prompt: 'Review the weather alert',
+                  ownerUserId: scenario.calls === 'other' ? 'guest' : 'observer',
+                  callPath: '/api/calls/' + next(),
+                  callAuth: scenario.calls === 'signed' ? { scheme: 'hmac' } : undefined,
               },
           ]
     return (action: string, args: Params) => {
         const rule = rules.find((item) => item.id === (args.ruleId ?? args.rule))
         const routine = routines.find((item) => item.id === args.routine)
-        if (fail && ['createRule', 'updateRule', 'createRoutine', 'updateRoutine'].includes(action)) {
+        if (fail && ['createRule', 'updateRule', 'createRoutine', 'updateRoutine', 'replaceRoutineSecret'].includes(action)) {
             fail = false
             throw new Error('Sample save failed. Your draft is here. Try saving again.')
         }
@@ -182,7 +190,16 @@ export function automationSample(bot: string, scenario: Scenario) {
             case 'myRoutines':
                 return routines.filter((item) => item.ownerUserId === 'observer')
             case 'routineOptions':
-                return { allowCalls: true }
+                if (scenario.calls === 'loading') return new Promise(() => {})
+                if (failOptions) {
+                    failOptions = false
+                    throw new Error('Sample call settings unavailable.')
+                }
+                return { allowCalls: scenario.calls !== 'off', callsADayCap: 20 }
+            case 'replaceRoutineSecret':
+                if (!routine || routine.trigger !== 'call' || routine.ownerUserId !== 'observer')
+                    throw new Error('Only the creator can replace the secret.')
+                return reveal(routine)
             case 'timeZones':
                 if (scenario.noZones) throw new Error('Sample zones unavailable.')
                 return [
@@ -208,18 +225,20 @@ export function automationSample(bot: string, scenario: Scenario) {
             case 'createRoutine': {
                 if (routine && !args.reviewed) throw new Error('Review this schedule first.')
                 const body = writeOf(args, routine)
-                if (!routine && (body.enabled || body.trigger !== 'time'))
-                    throw new Error('Start with an off schedule.')
+                if (!routine && body.enabled) throw new Error('Start with an off routine.')
+                if (body.trigger === 'call' && (body.cron || body.timeZone || scenario.calls === 'off'))
+                    throw new Error('Check the incoming call settings.')
                 const updated = {
                     ...(routine ?? { ...moon, id: next() }),
                     ...body,
+                    ...(!routine && body.trigger === 'call' && { callPath: '/api/calls/' + next() }),
                     cron: body.cron ?? '',
                     timeZone: body.timeZone ?? '',
                 }
                 routines = routine
                     ? routines.map((item) => (item === routine ? updated : item))
                     : [...routines, updated]
-                return updated
+                return !routine && body.trigger === 'call' ? reveal(updated) : updated
             }
             case 'removeRoutine':
                 routines = routines.filter((item) => item !== routine)

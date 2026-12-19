@@ -1,3 +1,4 @@
+import { groupOptions, toolGroups } from '../src/toolGroups.ts'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -500,4 +501,102 @@ test('toolChange refuses missing or mismatched connection details without exposi
             error => error instanceof ApiError && error.status === 409 && !error.review,
         )
     }
+})
+
+test('group choices isolate connections, computers and missing tools and respect both ceilings', () => {
+    const linked = childTools()[2]
+    const rows = readBotTools([
+        ...childTools(),
+        tool({ toolId: ids.missing, state: 'missing' }),
+        tool({ toolId: ids.bot, name: 'local.list_files' }),
+        tool({ toolId: ids.child, name: 'local.run', sensitivity: 'critical' }),
+        { ...linked, toolId: ids.space, connectionId: ids.otherSpace },
+        { ...linked, toolId: ids.otherSpace, connectionId: null },
+        { ...linked, toolId: ids.connection, name: 'notes.write', sensitivity: 'write' },
+    ])
+    const groups = toolGroups(rows)
+    assert.deepEqual(groups.map(({ tools }) => tools.length), [3, 2, 2, 1, 1])
+    const [builtins, connection, computers, other, unknown] = groups
+    assert.equal(connection.id, ids.connection)
+    assert.notEqual(connection.name, other.name)
+    assert.equal(computers.name, 'Your computers')
+    assert.deepEqual(groupOptions(other), [])
+    assert.deepEqual(groupOptions(unknown), [])
+    assert.deepEqual(groupOptions({ ...builtins, tools: builtins.tools.slice(1) }), [])
+    const [off, read, ask, allow] = groupOptions(builtins)
+    assert.deepEqual(off.changes.map(({ tool }) => tool.toolId), [ids.builtin, ids.always])
+    assert.deepEqual(read.changes.map(({ tool, grant }) => [tool.toolId, grant]), [[ids.always, 'off']])
+    assert.equal(ask.active, true)
+    assert.equal(allow.disabled, true)
+    assert.equal(groupOptions(connection)[1].disabled, true)
+    assert.deepEqual(groupOptions(computers)[1].changes.map(({ grant }) => grant), ['allow', 'off'])
+    const blocked = toolGroups(readBotTools([tool({ ceiling: 'off', grant: 'off' }), childTools()[1]]))[0]
+    assert.equal(groupOptions(blocked)[1].disabled, true)
+    assert.equal(groupOptions(blocked)[2].active, true)
+})
+
+test('the selected bot gets one atomic PUT with only reviewed changes and no implicit retries', async () => {
+    const scope = { account: 'owner@example.com', space: ids.space, bot: ids.child }
+    const writes = []
+    const rows = [
+        ...childTools().map((row) => ({ ...row, grant: 'off' })),
+        tool({ toolId: ids.missing, state: 'missing' }),
+        tool({ toolId: ids.bot, name: 'memory.list', grant: 'off' }),
+    ]
+    let refuse = true
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession())
+        assert.equal(path, `/api/spaces/${ids.space}/bots/${ids.child}/tools`)
+        if (init.method === 'GET') return Response.json(rows)
+        assert.equal(init.method, 'PUT')
+        const body = JSON.parse(init.body)
+        writes.push(body)
+        if (refuse) return Response.json({}, { status: 409 })
+        return Response.json(body.grants.map((edit) => ({
+            ...rows.find((row) => row.toolId === edit.toolId), ...edit,
+        })))
+    })
+    const listed = await request('tools', scope)
+    const reviewed = toolGroups(listed)[0].tools
+    const args = { ...scope, group: 'builtin', reviewed, choice: 'allow' }
+    await assert.rejects(request('grantGroup', { ...args, choice: 'invalid' }), GrantProblem)
+    await assert.rejects(request('grantGroup', { ...args, reviewed: listed }), /tools changed/)
+    rows[0].ceiling = 'off'
+    await assert.rejects(request('grantGroup', args), /tools changed/)
+    assert.equal(writes.length, 0)
+    rows[0].ceiling = 'ask'
+    await assert.rejects(request('grantGroup', args), (error) => error.status === 409)
+    assert.equal(writes.length, 1)
+    assert.deepEqual(writes[0], { grants: [
+        { toolId: ids.builtin, grant: 'ask' },
+        { toolId: ids.always, grant: 'ask' },
+        { toolId: ids.bot, grant: 'allow' },
+    ] })
+    refuse = false
+    const result = await request('grantGroup', args)
+    assert.equal(writes.length, 2)
+    assert.deepEqual(result.map((tool) => tool.grant), ['ask', 'ask', 'allow'])
+})
+
+test('bulk changes reject duplicate targets and missing or unexpected acknowledgments', async () => {
+    const linked = childTools()[2]
+    const second = { ...linked, toolId: ids.bot, name: 'notes.write' }
+    let rows = [linked, linked]
+    let response = []
+    const http = {
+        spaceId: ids.space,
+        request: async (method) => ({ status: 200, value: method === 'GET' ? rows : response }),
+    }
+    const save = () => handleBotToolGrant(http, 'grantGroup', {
+        bot: ids.child, group: ids.connection, reviewed: readBotTools(rows), choice: 'ask',
+    })
+    await assert.rejects(save(), /listed once/)
+    rows = [linked, second]
+    await assert.rejects(save(), /could not be verified/)
+    response = [{ ...linked, grant: 'ask' }, { ...second, grant: 'allow' }]
+    await assert.rejects(save(), /Unexpected access/)
+    response = [response[0], response[0]]
+    await assert.rejects(save(), /Unexpected access/)
 })

@@ -1,3 +1,4 @@
+import { groupOptions, toolGroups } from './toolGroups.ts'
 import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
 import { readApprovals } from './botEditor.ts'
@@ -20,11 +21,33 @@ import {
     toolIdOf,
 } from './botToolGrants.ts'
 
-export const botToolGrantActions = ['tools', 'grant', 'setApprovals', 'toolChange', 'acceptToolChange'] as const
+export const botToolGrantActions = ['tools', 'grant', 'grantGroup', 'setApprovals', 'toolChange', 'acceptToolChange'] as const
 
 export async function handleBotToolGrant(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
     if (action === 'tools') {
         return readBotTools(await call(http, 'GET', botPath(http, botIdOf(args), '/tools')))
+    }
+    if (action === 'grantGroup') {
+        const path = botPath(http, botIdOf(args), '/tools')
+        const listed = readBotTools(await call(http, 'GET', path))
+        const group = toolGroups(listed).find((item) => item.id === args.group)
+        if (!group || JSON.stringify(group.tools) !== JSON.stringify(args.reviewed)) {
+            throw new ApiError(409, 'The tools changed. Reload them and review access again.')
+        }
+        const plan = groupOptions(group).find((option) => option.choice === args.choice)
+        if (!plan || plan.disabled || !plan.changes.length) throw new GrantProblem('Choose a different access level.')
+        const grants = plan.changes.map(({ tool, grant }) => ({ toolId: toolIdOf(tool), grant }))
+        const expected = new Map(grants.map(({ toolId, grant }) => [toolId, grant]))
+        if (expected.size !== grants.length) throw new GrantProblem('Each tool must be listed once.')
+        const saved = readBotTools(await call(http, 'PUT', path, { grants }))
+        for (const tool of saved) {
+            if (expected.get(tool.toolId) !== tool.grant || tool.groupId !== group.id) {
+                throw new GrantProblem('Unexpected access returned. Reload tools to check the result.')
+            }
+            expected.delete(tool.toolId)
+        }
+        if (expected.size) throw new GrantProblem('Some changes could not be verified. Reload tools to check the result.')
+        return saved
     }
     if (action === 'grant') {
         const botId = botIdOf(args)

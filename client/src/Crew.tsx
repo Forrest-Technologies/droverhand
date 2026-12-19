@@ -51,6 +51,8 @@ type Props = {
     manage: boolean
     configuring?: Bot
     space: string
+    role: string
+    origin: string
     bots: Bot[]
     request: Request
     open: (bot: Bot) => void
@@ -67,6 +69,8 @@ export default function Crew({
     manage,
     configuring,
     space,
+    role,
+    origin,
     bots,
     request,
     open,
@@ -89,7 +93,7 @@ export default function Crew({
         return (
             <Profile
                 key={panel.view === 'create' ? 'new' : panel.bot.id}
-                {...{ beforeLeave, panel, request, bots, back, connections, space }}
+                {...{ beforeLeave, panel, request, bots, back, connections, space, role, origin }}
                 saved={(copy) => {
                     if (copy) setPanel({ view: 'edit', bot: copy, copied: true })
                     else back()
@@ -290,6 +294,8 @@ export default function Crew({
 
 function Profile({
     space,
+    role,
+    origin,
     beforeLeave,
     panel,
     request,
@@ -300,6 +306,8 @@ function Profile({
 }: {
     beforeLeave: Guard
     space: string
+    role: string
+    origin: string
     panel: Panel
     request: Request
     bots: Bot[]
@@ -1336,6 +1344,8 @@ function Profile({
                             key={key}
                             section={key}
                             guard={automationGuard}
+                            role={role}
+                            origin={origin}
                             paused={original.status === 'paused'}
                             name={original.name}
                             request={request}
