@@ -175,6 +175,78 @@ class RunRequest:
     secrets: Sequence[str] = field(default=(), repr=False)
     # Told each model call's estimated input and whether it was shortened, before the call.
     estimated: Callable[[int, bool], None] | None = None
+    # The calls of a held round already settled when the run resumes (refused before anyone was
+    # asked, or declined), by model call id: each result as its row keeps it, and whether it
+    # failed. Every model call is given these, whatever the framework made for them.
+    settled: Mapping[str, tuple[JsonValue, bool]] = field(default_factory=dict)
+
+
+class SettledResults(ChatMiddleware):
+    """PostgresChatHistoryProvider.ProvideChatHistoryAsync with ToolCallLedger.PreferRows: each
+    model call is given the result a settled call's row says, in place of whatever the framework
+    made for it, and the call is answered from its row when the framework made nothing. The
+    originals are put back afterwards; the run stores its results from the rows itself."""
+
+    def __init__(self, settled: Mapping[str, tuple[JsonValue, bool]]) -> None:
+        self._settled = settled
+
+    async def process(self, context: ChatContext, call_next: Callable[[], Awaitable[None]]) -> None:
+        original = context.messages
+        context.messages = self._preferred(original)
+        try:
+            await call_next()
+        finally:
+            context.messages = original
+
+    def _result(self, call_id: str) -> Content:
+        value, is_error = self._settled[call_id]
+        return Content.from_function_result(
+            call_id,
+            result=model_text(value),
+            additional_properties={ERROR_PROPERTY: is_error},
+        )
+
+    def _preferred(self, messages: Sequence[Message]) -> list[Message]:
+        answered = {
+            content.call_id
+            for message in messages
+            for content in message.contents
+            if content.type == "function_result"
+        }
+        shown: list[Message] = []
+        for message in messages:
+            contents = [
+                self._result(content.call_id)
+                if content.type == "function_result"
+                and content.call_id is not None
+                and content.call_id in self._settled
+                else content
+                for content in message.contents
+            ]
+            missing = [
+                content.call_id
+                for content in message.contents
+                if content.type == "function_call"
+                and content.call_id is not None
+                and content.call_id in self._settled
+                and content.call_id not in answered
+            ]
+            shown.append(
+                message
+                if all(a is b for a, b in zip(contents, message.contents, strict=True))
+                else Message(
+                    role=message.role,
+                    contents=contents,
+                    author_name=message.author_name,
+                    message_id=message.message_id,
+                    additional_properties=dict(message.additional_properties or {}),
+                )
+            )
+            if missing:
+                shown.append(
+                    Message(role="tool", contents=[self._result(call) for call in missing])
+                )
+        return shown
 
 
 def lookup_tools(
@@ -285,6 +357,7 @@ class AgentRuntime:
             tools=[*tools, *(m.tool for m in meta)],
             middleware=[
                 *(_BeforeInference(check) for check in request.checks),
+                *([SettledResults(request.settled)] if request.settled else []),
                 # Inside the sanitizer: stream hooks run innermost first (the framework applies
                 # them in reverse), so a tools_use call becomes the real call before the gate
                 # prepares it, and every event names the real tool (ToolLookupChatClient sits

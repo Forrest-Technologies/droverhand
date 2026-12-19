@@ -40,27 +40,49 @@ async def counters(work: TenantWork, claim: Claim) -> dict[str, int]:
     return {"tokens": record["tokens"], "tool_calls": record["calls"]}
 
 
-async def safe_text(
+def fired(outcome: RuleDecision, checkpoint: Checkpoint) -> dict[str, object]:
+    """RunRules.Record: a rule that applied, as the run's log keeps it, without what matched."""
+    return {
+        "ruleId": outcome.rule_id,
+        "ruleName": outcome.rule_name,
+        "checkpoint": checkpoint,
+        "effect": outcome.effect,
+        "why": outcome.why,
+        "toolCallId": None,
+    }
+
+
+async def rule_on_reply(
     rules: RuleSet,
     text: str,
     counts: dict[str, int],
-    *,
-    incoming: bool = False,
+    claim: Claim,
     service: Decisions | None = None,
 ) -> str:
+    """RunGovernor.RuleOnReply: a reply's words (or its reasoning) as the rules leave them.
+
+    A rule that applies is kept for the run's log (``claim.calls.fired``). A redaction leaves
+    the text without what matched; a block or a stop puts the sentence that names the rule in
+    its place, and a stop also ends the run by the rule (``claim.calls.ended``; RunSession.
+    EndByRule keeps the first).
+    """
     subject = RuleSubject(
-        "message_arrives" if incoming else "before_reply",
-        text=text,
-        tool_calls=counts["tool_calls"],
-        tokens=counts["tokens"],
+        "before_reply", text=text, tool_calls=counts["tool_calls"], tokens=counts["tokens"]
     )
     scores = await judgments(service, rules, subject) if service else None
     outcome = await rules.check(subject, scores)
     if outcome is None:
         return text
-    if outcome.effect == "redact" and outcome.redacted_text is not None:
-        return outcome.redacted_text
-    raise RuleEnforcementError("Message stopped by a rule")
+    claim.calls.fired.append(fired(outcome, "before_reply"))
+    if outcome.effect == "redact":
+        return outcome.redacted_text if outcome.redacted_text is not None else text
+    if outcome.effect == "stop" and claim.calls.ended is None:
+        claim.calls.ended = Refused(
+            STOPPED_BY_RULE,
+            f'Stopped by the rule "{outcome.rule_name}": {outcome.why}.',
+            is_reason=True,
+        )
+    return f'[This reply was withheld by the rule "{outcome.rule_name}": {outcome.why}.]'
 
 
 async def arrived_at_start(work: TenantWork, claim: Claim) -> list[tuple[UUID, str]]:
@@ -133,19 +155,7 @@ async def check_arrivals(
     async with claim.begin(pool) as work:
         await claim.lock(work)
         for message, outcome in refused:
-            await append(
-                work,
-                claim,
-                "rule.fired",
-                {
-                    "ruleId": outcome.rule_id,
-                    "ruleName": outcome.rule_name,
-                    "checkpoint": "message_arrives",
-                    "effect": outcome.effect,
-                    "why": outcome.why,
-                    "toolCallId": None,
-                },
-            )
+            await append(work, claim, "rule.fired", fired(outcome, "message_arrives"))
             await work.connection.execute("UPDATE messages SET withheld=true WHERE id=$1", message)
         await work.commit()
     first = refused[0][1]

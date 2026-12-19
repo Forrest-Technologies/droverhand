@@ -54,7 +54,7 @@ from drover.worker.guardrails import (
     check_arrivals,
     counters,
     enabled,
-    safe_text,
+    rule_on_reply,
 )
 from drover.worker.ledger import Claim
 from drover.worker.mentions import Mentions, mention_sources
@@ -184,8 +184,7 @@ class Replies:
     """Where each model call's reply goes when the call returns: to the runner, which stores it
     (PostgresChatHistoryProvider.StoreChatHistoryAsync). The calls keep their arguments without
     the run's secrets (WithRedactedArguments). A bot with a rule before it replies has the words
-    of each call held and ruled before they are stored and shown (ReplyRules); its reasoning is
-    not kept."""
+    and reasoning of each call held and ruled before they are stored and shown (ReplyRules)."""
 
     def __init__(
         self,
@@ -218,15 +217,32 @@ class Replies:
             if part["type"] == "tool_call":
                 part["arguments"] = redact_json(part["arguments"], self.secrets)
         if self.rules is not None:
-            text = "".join(str(p["text"]) for p in parts if p["type"] == "text")
-            parts = [p for p in parts if p["type"] not in {"text", "reasoning"}]
-            if text:
-                async with self.claim.begin(self.pool) as work:
-                    await self.claim.lock(work)
-                    counts = await counters(work, self.claim)
-                text = await safe_text(self.rules, text, counts, service=self.service)
-                parts.insert(0, {"type": "text", "text": text})
+            parts = await self._ruled(self.rules, parts)
         await store(parts)
+
+    async def _ruled(
+        self, rules: RuleSet, parts: list[dict[str, object]]
+    ) -> list[dict[str, object]]:
+        """ReplyRules.RuleSaid: the reasoning, then the words, each ruled as one whole, before
+        what is not said (its calls), in their order."""
+        said = {
+            kind: "".join(str(p["text"]) for p in parts if p["type"] == kind)
+            for kind in ("reasoning", "text")
+        }
+        if not any(said.values()):
+            return parts
+        async with self.claim.begin(self.pool) as work:
+            await self.claim.lock(work)
+            counts = await counters(work, self.claim)
+        ruled: list[dict[str, object]] = [
+            {
+                "type": kind,
+                "text": await rule_on_reply(rules, text, counts, self.claim, self.service),
+            }
+            for kind, text in said.items()
+            if text
+        ]
+        return ruled + [p for p in parts if p["type"] not in {"text", "reasoning"}]
 
 
 class Runtime:
@@ -523,6 +539,7 @@ class Runtime:
             too_long=lambda message: Refused("context_too_long", message),
             refusals=(ProviderTooLong,),
             secrets=secrets,
+            settled=governor.settled,
         )
         lookups = LookupCalls(
             self.pool, claim, governor, frozenset(tool.name for tool in tools), secrets

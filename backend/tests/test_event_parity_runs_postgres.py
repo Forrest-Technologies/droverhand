@@ -531,6 +531,10 @@ async def test_a_declined_call_is_answered_in_the_thread_with_what_its_row_says(
         assert decided.status_code == 200, decided.text
         assert await Runner(world.pool, Runtime(world.pool, world.vault).execute).run_one()
         assert (await world.status(run))["status"] == "completed"
+        # The model is given the row's result too (ProvideChatHistoryAsync: PreferRows).
+        assert [m["content"] for m in world.called[-1]["messages"] if m["role"] == "tool"] == [
+            '{"error":"The person declined this call. They said: Not now"}'
+        ]
 
         rows = await database.fetch(
             "SELECT role,parts FROM messages WHERE thread_id=$1 ORDER BY position", UUID(thread)
@@ -972,3 +976,361 @@ async def test_a_worker_lost_after_a_call_returned_keeps_its_reply_and_answers_i
         assert row["status"] == "completed"
         assert stored[2][1][0]["result"] == json.loads(row["result"])
         assert stored[3][1] == [{"type": "text", "text": "It is late."}]
+
+
+_WORD = "tangerine-41"
+
+
+def _stream(*deltas: dict[str, Any], finish: str = "stop") -> web.Response:
+    """A provider's answer in several chunks, as a stream splits it."""
+    chunks: list[dict[str, Any]] = [
+        {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in deltas
+    ]
+    chunks[-1]["choices"][0]["finish_reason"] = finish
+    chunks.append(
+        {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11}}
+    )
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    return web.Response(text=body, content_type="text/event-stream")
+
+
+async def _reply_rule(world: Any, name: str, effect: str) -> UUID:
+    rule = uuid4()
+    await world.database.execute(
+        """INSERT INTO bot_rules(id,space_id,bot_id,name,enabled,position,checkpoint,effect,
+             conditions)
+           VALUES($1,$2,$3,$4,true,0,'before_reply',$5,$6::jsonb)""",
+        rule,
+        world.space,
+        UUID(world.bot),
+        name,
+        effect,
+        json.dumps([{"kind": "text_contains", "entries": [_WORD]}]),
+    )
+    return rule
+
+
+def _fired(log: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    return [data for kind, data in log if kind == "rule.fired"]
+
+
+async def test_a_redacted_streamed_reply_never_puts_the_matched_text_on_the_wire_or_in_the_thread(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunRuleTests.A_redacted_streamed_reply_never_puts_the_matched_text_on_the_wire_or_in_the_
+    thread: the word split across two chunks is still found (ReplyRules holds the whole answer),
+    the reply is stored and streamed as the rule leaves it, and the rule is written to the log
+    (RunRules.Check: rule.fired) when the call returns, before its words are shown."""
+    async with _world(database, app_pool) as world:
+        rule = await _reply_rule(world, "Never say the word", "redact")
+        world.reply[0] = lambda body: _stream(
+            {"role": "assistant", "content": "The word is tange"},
+            {"content": "rine-41, keep it safe."},
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What is the word?")
+        assert (await world.status(run))["status"] == "completed"
+
+        expected = "The word is [redacted], keep it safe."
+        log = await _log(database, run)
+        assert all("tange" not in json.dumps(data) for _, data in log)
+        assert "".join(data["text"] for kind, data in log if kind == "message.delta") == expected
+        assert [kind for kind, _ in log] == [
+            "run.queued",
+            "run.started",
+            "step.started",
+            "rule.fired",
+            "message.delta",
+            "usage.recorded",
+            "message.completed",
+            "run.completed",
+        ]
+        assert _fired(log) == [
+            {
+                "ruleId": str(rule),
+                "ruleName": "Never say the word",
+                "checkpoint": "before_reply",
+                "effect": "redact",
+                "why": _fired(log)[0]["why"],
+                "toolCallId": None,
+            }
+        ]
+        assert _fired(log)[0]["why"]
+        assert await _stored(database, thread) == [
+            ("user", [{"type": "text", "text": "What is the word?"}]),
+            ("assistant", [{"type": "text", "text": expected}]),
+        ]
+
+
+async def test_a_blocked_reply_is_replaced_by_a_sentence_that_names_the_rule(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunRuleTests.A_blocked_reply_is_replaced_by_a_sentence_that_names_the_rule: RunGovernor.
+    RuleOnReply answers a block with the sentence that names the rule and why, which is stored
+    and shown in the reply's place, and the run goes on to complete."""
+    async with _world(database, app_pool) as world:
+        await _reply_rule(world, "Never say the word", "block")
+        world.reply[0] = lambda body: _stream(
+            {"role": "assistant", "content": "The word is tange"}, {"content": "rine-41."}
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What is the word?")
+        status = await world.status(run)
+        assert status["status"] == "completed"
+
+        log = await _log(database, run)
+        assert all("tange" not in json.dumps(data) for _, data in log)
+        [fired] = _fired(log)
+        assert (fired["checkpoint"], fired["effect"]) == ("before_reply", "block")
+        withheld = f'[This reply was withheld by the rule "Never say the word": {fired["why"]}.]'
+        assert [kind for kind, _ in log] == [
+            "run.queued",
+            "run.started",
+            "step.started",
+            "rule.fired",
+            "message.delta",
+            "usage.recorded",
+            "message.completed",
+            "run.completed",
+        ]
+        assert [data["text"] for kind, data in log if kind == "message.delta"] == [withheld]
+        stored = await _stored(database, thread)
+        assert stored[-1] == ("assistant", [{"type": "text", "text": withheld}])
+        completed = next(data for kind, data in log if kind == "message.completed")
+        assert completed["message"]["parts"][0]["text"] == withheld
+
+
+async def test_a_stop_rule_on_a_reply_ends_the_run_and_keeps_the_reply_out(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunRuleTests.A_stop_rule_on_a_reply_ends_the_run_and_keeps_the_reply_out: a stop ends the
+    run by the rule (RunSession.EndByRule): it fails with stopped_by_rule and the sentence that
+    names the rule (RunExecutor.WhyItStopped), the reply is not stored, its step is discarded
+    (CloseOpenWork), and no call the reply asked for runs."""
+    async with _world(database, app_pool) as world:
+        await _reply_rule(world, "Stop at the word", "stop")
+        world.reply[0] = _then_done(
+            _stream(
+                {"role": "assistant", "content": f"The word is {_WORD}."},
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "c1",
+                            "type": "function",
+                            "function": {"name": "time_now", "arguments": "{}"},
+                        }
+                    ]
+                },
+                finish="tool_calls",
+            )
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What is the word?")
+
+        log = await _log(database, run)
+        assert all(_WORD not in json.dumps(data) for _, data in log)
+        [fired] = _fired(log)
+        assert (fired["checkpoint"], fired["effect"]) == ("before_reply", "stop")
+        stopped = f'Stopped by the rule "Stop at the word": {fired["why"]}.'
+        row = await database.fetchrow(
+            "SELECT status,status_reason,error FROM runs WHERE id=$1", run
+        )
+        assert row is not None
+        assert (row["status"], row["status_reason"]) == ("failed", "stopped_by_rule")
+        assert json.loads(row["error"]) == {"code": "stopped_by_rule", "message": stopped}
+        kinds = [kind for kind, _ in log if kind != "message.delta"]
+        assert kinds == [
+            "run.queued",
+            "run.started",
+            "step.started",
+            "rule.fired",
+            "tool.requested",
+            "usage.recorded",
+            "step.discarded",
+            "run.failed",
+        ]
+        assert log[-1][1]["error"] == {"kind": "stopped_by_rule", "message": stopped}
+        assert len(world.called) == 1
+        assert not await database.fetchval(
+            "SELECT count(*) FROM tool_calls WHERE run_id=$1 AND started_at IS NOT NULL", run
+        )
+        assert await _stored(database, thread) == [
+            ("user", [{"type": "text", "text": "What is the word?"}])
+        ]
+
+
+async def test_the_reasoning_of_a_bot_with_a_rule_on_replies_is_kept_as_the_rule_leaves_it(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """ReplyRules.RuleSaid: the reasoning and the words of a reply are each ruled on as one
+    whole, the reasoning first, and both are kept as the rules leave them, reasoning then
+    words then calls (MessageParts.ToMessage). Each that a rule applies to is written to the
+    log (RunRules.Check)."""
+    async with _world(database, app_pool) as world:
+        await _reply_rule(world, "Never say the word", "redact")
+        world.reply[0] = lambda body: _stream(
+            {"role": "assistant", "reasoning_content": "The word is tange"},
+            {"reasoning_content": "rine-41, so I say it."},
+            {"content": f"It is {_WORD}."},
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What is the word?")
+        assert (await world.status(run))["status"] == "completed"
+
+        log = await _log(database, run)
+        assert all("tange" not in json.dumps(data) for _, data in log)
+        assert [data["effect"] for data in _fired(log)] == ["redact", "redact"]
+        assert [(data["kind"], data["text"]) for kind, data in log if kind == "message.delta"] == [
+            ("reasoning", "The word is [redacted], so I say it."),
+            ("text", "It is [redacted]."),
+        ]
+        assert (await _stored(database, thread))[-1] == (
+            "assistant",
+            [
+                {"type": "reasoning", "text": "The word is [redacted], so I say it."},
+                {"type": "text", "text": "It is [redacted]."},
+            ],
+        )
+
+
+async def test_a_ruled_reply_is_shown_before_the_calls_it_asked_for(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """ReplyRules yields the ruled words as one update ahead of the held ones that carry the
+    calls, so AgentEventTranslator writes rule.fired, then the words, then tool.requested, then
+    the call's usage (UsageContent), all after step.started; the reply is announced before its
+    call starts (RunGovernor.Decide)."""
+    async with _world(database, app_pool) as world:
+        await _reply_rule(world, "Never say the word", "redact")
+        world.reply[0] = _then_done(
+            _stream(
+                {"role": "assistant", "content": f"Checking {_WORD}."},
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "c1",
+                            "type": "function",
+                            "function": {"name": "time_now", "arguments": "{}"},
+                        }
+                    ]
+                },
+                finish="tool_calls",
+            )
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What is the word?")
+        assert (await world.status(run))["status"] == "completed"
+
+        log = await _log(database, run)
+        assert [kind for kind, _ in log] == [
+            "run.queued",
+            "run.started",
+            "step.started",
+            "rule.fired",
+            "message.delta",
+            "tool.requested",
+            "usage.recorded",
+            "message.completed",
+            "tool.started",
+            "tool.completed",
+            "step.started",
+            "message.delta",
+            "usage.recorded",
+            "message.completed",
+            "run.completed",
+        ]
+        assert (await _stored(database, thread))[1][1][0] == {
+            "type": "text",
+            "text": "Checking [redacted].",
+        }
+
+
+async def test_a_resumed_round_hands_the_model_each_settled_call_as_its_row_says(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """A round of two held calls: the rules refuse one before anyone is asked (ToolCallLedger.
+    RefuseHeld settles its row), and a person is asked about the other. Its answer is handed
+    over alone (RunExecutor: ToAnswers reads the asked calls only), and whatever the framework
+    made for the call that was refused, every model call is given the result its row says
+    (PostgresChatHistoryProvider.ProvideChatHistoryAsync: ToolCallLedger.PreferRows). The round's
+    results are stored once, from the rows, before the reply."""
+    async with _world(database, app_pool) as world:
+        bot = UUID(world.bot)
+        await database.execute(
+            """UPDATE tool_grants SET effect='ask' WHERE bot_id=$1
+               AND tool_id IN (SELECT id FROM tools WHERE name='time.now')""",
+            bot,
+        )
+        await database.execute(
+            """INSERT INTO bot_rules(id,space_id,bot_id,name,enabled,position,checkpoint,effect,
+                 conditions)
+               VALUES(gen_random_uuid(),$1,$2,'No Mars',true,0,'before_tool','block',$3::jsonb)""",
+            world.space,
+            bot,
+            json.dumps([{"kind": "text_contains", "entries": ["Mars"]}]),
+        )
+        world.reply[0] = _then_done(
+            _calls(
+                ("held", "time_now", {"time_zone": "UTC"}),
+                ("refused", "time_now", {"time_zone": "Mars"}),
+            )
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What time is it?")
+        assert (await world.status(run))["status"] == "waiting"
+        refused = await database.fetchrow(
+            "SELECT status,result FROM tool_calls WHERE run_id=$1 AND model_call_id='refused'", run
+        )
+        assert refused is not None
+        assert refused["status"] == "failed"
+        said = json.loads(refused["result"])
+
+        held = _tool_call_id(run, "held")
+        decided = await world.client.post(
+            f"{world.prefix}/tool-calls/{held}/decision", json={"approved": True}
+        )
+        assert decided.status_code == 200, decided.text
+        assert await Runner(world.pool, Runtime(world.pool, world.vault).execute).run_one()
+        assert (await world.status(run))["status"] == "completed"
+        assert len(world.called) == 2
+
+        sent = [m for m in world.called[-1]["messages"] if m["role"] != "system"]
+        assert [m["role"] for m in sent] == ["user", "assistant", "tool", "tool"]
+        assert [c["id"] for c in sent[1]["tool_calls"]] == ["held", "refused"]
+        answers = {m["tool_call_id"]: m["content"] for m in sent[2:]}
+        row = await database.fetchval(
+            "SELECT result FROM tool_calls WHERE run_id=$1 AND model_call_id='held'", run
+        )
+        assert json.loads(answers["held"]) == json.loads(row)
+        assert answers["refused"] == json.dumps(said, separators=(",", ":"))
+
+        stored = await _stored(database, thread)
+        assert [(role, [p["type"] for p in parts]) for role, parts in stored] == [
+            ("user", ["text"]),
+            ("assistant", ["tool_call", "tool_call"]),
+            ("tool", ["tool_result", "tool_result"]),
+            ("assistant", ["text"]),
+        ]
+        assert [(p["call_id"], p["is_error"], p["result"]) for p in stored[2][1]] == [
+            ("held", False, json.loads(row)),
+            ("refused", True, said),
+        ]
+        log = await _log(database, run)
+        assert [c for k, c in _tools(log) if k == "tool.completed"] == [
+            str(_tool_call_id(run, "refused")),
+            str(held),
+        ]

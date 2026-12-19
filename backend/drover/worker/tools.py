@@ -159,6 +159,17 @@ WHERE c.run_id=$1 AND c.approval_request_id IS NOT NULL
       jsonb_build_object('type','tool_result','tool_call_id',a.id::text)))
 ORDER BY a.seq"""
 
+# The run's held calls that are settled with a result its thread does not hold yet: refused
+# before anyone was asked, or declined. A run resuming with answers gives the model each as its
+# row says (ToolCallLedger.PreferRows), whatever the framework made for it.
+_SETTLED = """
+SELECT c.model_call_id,c.result::text AS result,c.is_error FROM tool_calls c
+WHERE c.run_id=$1 AND c.approval_request_id IS NOT NULL AND c.model_call_id IS NOT NULL
+  AND c.result IS NOT NULL
+  AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=$2 AND m.run_id=$1
+    AND m.role='tool' AND m.position IS NOT NULL AND m.parts @> jsonb_build_array(
+      jsonb_build_object('type','tool_result','tool_call_id',c.id::text)))"""
+
 
 def preview(value: JsonValue, secrets: Sequence[str], model_name: str | None = None) -> str:
     """RunSession.Preview: a string as it is, anything else as its JSON as System.Text.Json
@@ -226,6 +237,8 @@ class Governor:
         self.policy = policy
         # The tool servers' tools this execution does not list: their calls come through tools_use.
         self.unlisted: frozenset[str] = frozenset()
+        # Settled calls of the held round the run resumes, by model call id (prepare).
+        self.settled: dict[str, tuple[JsonValue, bool]] = {}
         # Calls whose output went to the log as it came, so it is not written again at the end.
         self.streamed: set[UUID] = set()
         # The run's own model key or sign-in tokens, removed from every result before it is
@@ -406,6 +419,14 @@ class Governor:
             grants = await self.grants(work)
             self.offered = grants
             decisions = await work.connection.fetch(_ANSWERS, self.claim.run, self.claim.thread)
+            if decisions:
+                # Read in the same transaction, only when the run resumes with answers.
+                self.settled = {
+                    row["model_call_id"]: (json.loads(row["result"]), row["is_error"])
+                    for row in await work.connection.fetch(
+                        _SETTLED, self.claim.run, self.claim.thread
+                    )
+                }
             tools = [
                 ToolDefinition(
                     str(g.id),

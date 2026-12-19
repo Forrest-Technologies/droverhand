@@ -540,3 +540,40 @@ async def test_a_token_renewed_during_the_run_is_removed_from_the_calls_after_it
     assert governor.invoked[0].arguments == {"query": "[redacted]"}
     finished = next(event for event in events if isinstance(event, ToolCallFinished))
     assert renewed not in finished.result
+
+
+async def test_a_settled_call_is_given_as_its_row_says_and_answered_when_nothing_answered_it() -> (
+    None
+):
+    """ToolCallLedger.PreferRows: a settled call's result is its row's, whatever was made for it,
+    and a call of the round left with no result is answered from its row, after its call."""
+    from agent_framework import ChatContext, Content, Message
+
+    from drover.agents.governance import ERROR_PROPERTY
+    from drover.agents.runtime import SettledResults
+
+    settled = SettledResults({"a": ({"error": "Stopped."}, True), "b": ({"ok": 1}, False)})
+    asked = Message(
+        role="assistant",
+        contents=[
+            Content.from_function_call("a", "x", arguments={}),
+            Content.from_function_call("b", "x", arguments={}),
+        ],
+    )
+    made = Message(role="tool", contents=[Content.from_function_result("a", result="rejected")])
+    original = [Message(role="user", contents=[Content.from_text("Hi")]), asked, made]
+    context = ChatContext(client=None, messages=original, options={})  # type: ignore[arg-type]
+    seen: list[Message] = []
+
+    async def call() -> None:
+        seen.extend(context.messages)
+
+    await settled.process(context, call)
+
+    assert context.messages is original
+    assert [m.role for m in seen] == ["user", "assistant", "tool", "tool"]
+    assert [(c.call_id, c.result) for c in seen[2].contents + seen[3].contents] == [
+        ("b", '{"ok":1}'),
+        ("a", '{"error":"Stopped."}'),
+    ]
+    assert seen[3].contents[0].additional_properties == {ERROR_PROPERTY: True}

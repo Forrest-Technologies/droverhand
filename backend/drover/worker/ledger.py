@@ -71,6 +71,12 @@ class CallLog:
     estimated: Callable[[int, bool], None] | None = None
     # Stores a model call's reply, as message parts, when the call returns.
     store: Callable[[list[dict[str, object]]], Awaitable[None]] | None = None
+    # The rule.fired events of the rules about replies that applied to the reply being stored,
+    # written before its words are shown (ReplyRules: RunRules.Check).
+    fired: list[dict[str, object]] = field(default_factory=list)
+    # The run's end when a rule about replies stopped it (RunSession.EndByRule): the reply is
+    # shown as the rule left it and not stored. The first rule to end it is the one reported.
+    ended: Exception | None = None
 
 
 @dataclass(frozen=True, slots=True)

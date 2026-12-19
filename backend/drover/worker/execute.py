@@ -50,6 +50,7 @@ from drover.worker.ledger import (
     claim_next,
     notify,
     roll_up_usage,
+    write_event,
 )
 from drover.worker.meter import (
     BOT_UNAVAILABLE,
@@ -668,18 +669,28 @@ class Runner:
             and claim.stream is not None
             and any(part["type"] in {"text", "reasoning"} for part in reply)
         )
+        fired, ended = claim.calls.fired, claim.calls.ended
+        claim.calls.fired, claim.calls.ended = [], None
+        if (held and (fired or not step.begun)) or (fired and ended):
+            # ReplyRules: the rules about replies are written when the call returns, then its
+            # words are shown as they leave them, then the calls it asked for are requested
+            # (in the store's transaction), all after step.started.
+            async with claim.begin(self.pool) as work:
+                await begin_step(work, claim)
+                for data in fired:
+                    await write_event(work, claim, "rule.fired", data)
+                await work.commit()
+            fired = []
         if held and claim.stream is not None:
-            # Words held for a rule before replying are shown once ruled, after step.started.
-            if not step.begun:
-                async with claim.begin(self.pool) as work:
-                    await carry(work, claim)
-                    await begin_step(work, claim)
-                    await work.commit()
             for index, part in enumerate(reply):
                 if part["type"] in {"text", "reasoning"}:
                     await claim.stream.delta(
                         claim, step.id, index, str(part["type"]), str(part["text"])
                     )
+        if ended is not None:
+            # RunSession.EndByRule: the run ends; the reply is not stored, so the step is
+            # discarded when the run finishes, and no call it asked for runs.
+            raise ended
         results, steers = claim.calls.results, claim.calls.steers
         async with claim.begin(self.pool) as work:
             db = work.connection
@@ -693,8 +704,11 @@ class Runner:
                     is_reason=True,
                     status="cancelled",
                 )
-            await carry(work, claim)
             await begin_step(work, claim)
+            for data in fired:
+                # A silent step's rules, with nothing shown before them.
+                await write_event(work, claim, "rule.fired", data)
+            await carry(work, claim)
             await self._record_usage(work, claim, step, run)
             claim.calls.results, claim.calls.steers = [], []
             if steers:
