@@ -55,7 +55,7 @@ from drover.worker.meter import (
 )
 from drover.worker.options import LEASE_SECONDS, RunOptions
 from drover.worker.replies import selected_quote
-from drover.worker.routines import is_quiet, settle_end
+from drover.worker.routines import is_quiet, is_silent_reply, settle_end
 from drover.worker.stream import RunStream, Sleep
 from drover.worker.tools import Governor, preview
 
@@ -120,29 +120,54 @@ _INTERRUPTED = {
 }
 
 
-async def settle_unsettled(work: TenantWork, claim: Claim) -> None:
-    """RunExecutor.RecoveryEvents: a call the log saw requested and never saw finish is closed
-    with what its row says, or as interrupted. A call still waiting for a person, a mention and a
-    running delegation (resume_children asks it again) are left open. A read-only call that was
-    running is closed as interrupted too: unlike the reference runtime, nothing here runs it
-    again, so leaving it open would leave it running in every client for good.
+async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
+    """RunExecutor.RecoveryEvents: what an earlier execution left open is closed, after run.started.
+
+    A step whose model call was cut off is completed when its message reached the thread, and
+    discarded otherwise. A call the log saw requested and never saw finish is closed with what its
+    row says, or as interrupted. A call still waiting for a person, a mention and a running
+    delegation (resume_children asks it again) are left open. A read-only call that was running
+    is closed as interrupted too: unlike the reference runtime, nothing here runs it again, so
+    leaving it open would leave it running in every client for good.
+
+    Every call the log holds tool.requested for is noted on the claim, so this execution does not
+    request it again (RunExecutor.ExecuteSession: session.MarkRequested). Answers how many steps
+    began. One statement reads the run's log once for all of it.
     """
-    rows = await work.connection.fetch(
-        """WITH tool AS (
-             SELECT seq,type,data->>'toolCallId' AS call FROM run_events
-             WHERE root_run_id=$2 AND run_id=$1 AND space_id=$3
-               AND type IN ('tool.requested','tool.completed'))
-           SELECT asked.call,tc.status,tc.tool_name,tc.result::text AS result,tc.is_error,
-                  coalesce((extract(epoch FROM tc.finished_at-tc.started_at)*1000)::bigint,0) AS ms
-           FROM tool asked LEFT JOIN tool_calls tc ON tc.id=asked.call::uuid
-           WHERE asked.type='tool.requested' AND NOT EXISTS(
-             SELECT 1 FROM tool done WHERE done.type='tool.completed' AND done.call=asked.call)
-           ORDER BY asked.seq""",
+    state = await work.connection.fetchrow(
+        """WITH e AS MATERIALIZED (
+             SELECT seq,type,data FROM run_events
+             WHERE root_run_id=$2 AND run_id=$1 AND space_id=$3 AND type IN ('step.started',
+               'step.discarded','message.completed','tool.requested','tool.completed')),
+           tool AS (
+             SELECT seq,type,data->>'toolCallId' AS call FROM e
+             WHERE type IN ('tool.requested','tool.completed')),
+           open AS (
+             SELECT asked.seq,asked.call FROM tool asked WHERE asked.type='tool.requested'
+             AND NOT EXISTS(SELECT 1 FROM tool done
+               WHERE done.type='tool.completed' AND done.call=asked.call)),
+           last AS (
+             SELECT type,data FROM e
+             WHERE type IN ('step.started','step.discarded','message.completed')
+             ORDER BY seq DESC LIMIT 1)
+           SELECT (SELECT type FROM last) AS last_type,(SELECT data::text FROM last) AS last_data,
+             (SELECT count(*) FROM e WHERE type='step.started') AS steps,
+             (SELECT array_agg(call) FROM tool WHERE type='tool.requested') AS requested,
+             (SELECT json_agg(json_build_object('call',o.call,'status',tc.status,
+                'tool_name',tc.tool_name,'result',tc.result,'is_error',tc.is_error,
+                'ms',coalesce((extract(epoch FROM tc.finished_at-tc.started_at)*1000)::bigint,0))
+                ORDER BY o.seq)
+              FROM open o LEFT JOIN tool_calls tc ON tc.id=o.call::uuid)::text AS open""",
         claim.run,
         claim.root or claim.run,
         claim.space,
     )
-    for row in rows:
+    if state is None:
+        raise LeaseLost()
+    if state["last_type"] == "step.started":
+        await _close_step(work, claim, json.loads(state["last_data"]), quiet=quiet)
+    claim.calls.before = frozenset(UUID(call) for call in state["requested"] or () if call)
+    for row in json.loads(state["open"] or "[]"):
         status = row["status"]
         if (
             status in {"pending_approval", "claimed", "approved"}
@@ -155,15 +180,31 @@ async def settle_unsettled(work: TenantWork, claim: Claim) -> None:
             {
                 "outcome": status,
                 "isError": bool(row["is_error"]),
-                "preview": preview(
-                    json.loads(row["result"]), (), str(row["tool_name"]).replace(".", "_")
-                ),
+                "preview": preview(row["result"], (), str(row["tool_name"]).replace(".", "_")),
                 "durationMs": row["ms"],
             }
             if row["result"] is not None and status != "running"
             else _INTERRUPTED
         )
         await append(work, claim, "tool.completed", {"toolCallId": row["call"], **settled})
+    return int(state["steps"])
+
+
+async def _close_step(
+    work: TenantWork, claim: Claim, started: dict[str, object], *, quiet: bool
+) -> None:
+    """RunExecutor.RecoveryEvents: a step an earlier execution left open is completed when its
+    message reached the thread, and discarded otherwise. A quiet routine's silent reply is not
+    announced (QuietRoutine.IsSilentReply)."""
+    stored = await work.connection.fetchrow(
+        "SELECT * FROM messages WHERE id=$1", UUID(str(started["messageId"]))
+    )
+    if stored is None or (quiet and is_silent_reply(json.loads(stored["parts"]))):
+        await append(work, claim, "step.discarded", started)
+        return
+    message = message_view(stored)
+    message["runPrincipalUserId"] = claim.user
+    await append(work, claim, "message.completed", {"message": jsonable_encoder(message)})
 
 
 async def close_open_calls(work: TenantWork, claim: Claim) -> None:
@@ -352,12 +393,13 @@ class Runner:
             active = await work.connection.fetchval(
                 "SELECT status='active' FROM bots WHERE id=$1", claim.bot
             )
-            step.silent = row["trigger"] == "initiative" or is_quiet(
+            quiet = is_quiet(
                 row["trigger"],
                 await work.connection.fetchval(
                     "SELECT origin FROM threads WHERE id=$1", claim.thread
                 ),
             )
+            step.silent = row["trigger"] == "initiative" or quiet
             await append(
                 work,
                 claim,
@@ -370,19 +412,10 @@ class Runner:
                     "usage": None,
                 },
             )
-            previous = await work.connection.fetchrow(
-                """SELECT type,data FROM run_events WHERE root_run_id=$2 AND run_id=$1
-                   AND type IN ('step.started','step.discarded','message.completed')
-                   ORDER BY seq DESC LIMIT 1""",
-                claim.run,
-                claim.root or claim.run,
-            )
-            if previous and previous["type"] == "step.started":
-                await append(work, claim, "step.discarded", json.loads(previous["data"]))
-            await settle_unsettled(work, claim)
-            step.number = 1 + await work.connection.fetchval(
-                "SELECT count(*) FROM run_events WHERE run_id=$1 AND type='step.started'", claim.run
-            )
+            # A root whose log holds nothing but its queueing and the messages just placed has
+            # never run: there is nothing to close and no step begun, and nothing is read.
+            fresh = not claim.root and row["last_event_seq"] - len(placed) <= 1
+            step.number = 1 + (0 if fresh else await recover(work, claim, quiet=quiet))
             await work.commit()
         if step.number > 1:
             claim = replace(claim, placed=placed)

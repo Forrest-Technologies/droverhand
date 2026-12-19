@@ -20,6 +20,7 @@ from drover.agents import (
 )
 from drover.agents.events import ApprovalRule
 from drover.agents.governance import ChildWaiting, JsonValue
+from drover.agents.history import _tool_call_id
 from drover.agents.lookup import VIA
 from drover.approvals import bot_limit, effect
 from drover.catalog import Builtin, builtins
@@ -204,6 +205,9 @@ class Governor:
         # The run's own model key or sign-in tokens, removed from every result before it is
         # stored (Runtime sets it to the run's redaction.Secrets, which a renewed token joins).
         self.secrets: Sequence[str] = ()
+        # The tools the run was offered when it was prepared (RunSession's tools), which name a
+        # call in tool.requested even once its grant is gone.
+        self.offered: dict[str, Grant] = {}
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
@@ -366,6 +370,7 @@ class Governor:
     async def prepare(self) -> tuple[list[ToolDefinition], list[ApprovalResponse]]:
         async with self.claim.begin(self.pool) as work:
             grants = await self.grants(work)
+            self.offered = grants
             decisions = await work.connection.fetch(
                 """SELECT approval_request_id,status FROM tool_calls WHERE run_id=$1
                    AND approval_request_id IS NOT NULL AND (status IN ('approved','denied')
@@ -398,7 +403,7 @@ class Governor:
         async with self.claim.begin(self.pool) as work:
             grant = (await self.grants(work)).get(request.tool_name)
             if not grant or str(grant.id) != request.tool_id:
-                return denied
+                return self._asked(request, denied)
             rules = await RuleRuntime(self.policy).load(work, self.claim.bot)
             subject = RuleSubject(
                 "before_tool",
@@ -408,14 +413,16 @@ class Governor:
             )
             if not self.service or not rules.judgments_due(subject):
                 decision = await tool_rule(work, self.claim, rules, grant.tool, args)
-                return await self._resolve(work, grant, request, decision)
+                return self._asked(
+                    request, await self._resolve(work, grant, request, decision), grant
+                )
         scores = await judgments(self.service, rules, subject)
         async with self.claim.begin(self.pool) as work:
             if (await self.grants(work)).get(request.tool_name) != grant:
-                return denied
+                return self._asked(request, denied, grant)
             live = await RuleRuntime(self.policy).load(work, self.claim.bot)
             if live.rules != rules.rules:
-                return denied
+                return self._asked(request, denied, grant)
             decision = await tool_rule(work, self.claim, rules, grant.tool, args, scores=scores)
             verdict = await self._resolve(work, grant, request, decision)
             if verdict.verdict == "run":
@@ -425,7 +432,80 @@ class Governor:
                     allow_nan=False,
                 )
                 self.scores[request.call_id] = (grant.model_name, encoded, live.rules, scores)
-            return verdict
+            return self._asked(request, verdict, grant)
+
+    def _asked(
+        self, request: ToolCallRequest, decision: ToolCallDecision, grant: Grant | None = None
+    ) -> ToolCallDecision:
+        """The model asked for this call: its tool.requested waits for the run's next write.
+
+        A call a person approved was asked for when it was held, so it is not asked again.
+        """
+        if not request.approved:
+            arguments = request.arguments
+            if decision.verdict == "run" and decision.arguments is not None:
+                arguments = decision.arguments
+            self._ask(request.call_id, request.tool_name, arguments, grant)
+        return decision
+
+    def _ask(
+        self,
+        call: str,
+        model_name: str,
+        arguments: object,
+        grant: Grant | None = None,
+        via: str | None = None,
+    ) -> None:
+        """RunSession.RequestTool: once a call, and not for a call an earlier execution asked."""
+        if call in self.claim.calls.requested:
+            return
+        self.claim.calls.requested.add(call)
+        row = _tool_call_id(self.claim.run, call)
+        if row in self.claim.calls.before:
+            return
+        tool = grant or self.offered.get(model_name)
+        self.claim.calls.asked.append(
+            {
+                "toolCallId": row,
+                "toolName": tool.tool.name if tool else model_name,
+                "title": tool.tool.title if tool else model_name,
+                # RunSession.RequestTool: redactor.Redact(arguments).GetRawText().
+                "arguments": dotnet_json(redact_json(arguments, self.secrets)),
+                "effect": tool.effect if tool else "deny",
+                "via": via or (VIA if model_name in self.unlisted else None),
+            }
+        )
+
+    async def _say_asked(self, work: TenantWork) -> None:
+        """Writes the tool.requested events waiting, in the order the calls were asked for."""
+        asked, self.claim.calls.asked = self.claim.calls.asked, []
+        for data in asked:
+            await append(work, self.claim, "tool.requested", data)
+
+    async def refused(self, call: str, model_name: str, reason: str, *, held: bool) -> None:
+        """RunSession.CompleteTool for a call the gate refused (MarkRefused): "refused", with the
+        refusal as its result and no time, since it never started. A held call refused before a
+        person is asked (RefusesBeforeAsking) ends as "failed", as the engine reports it."""
+        self._ask(call, model_name, {})
+        if call in self.claim.calls.completed:
+            return
+        self.claim.calls.completed.add(call)
+        c = self.claim
+        async with c.begin(self.pool) as work:
+            await self._say_asked(work)
+            await append(
+                work,
+                c,
+                "tool.completed",
+                {
+                    "toolCallId": _tool_call_id(c.run, call),
+                    "outcome": "failed" if held else "refused",
+                    "isError": True,
+                    "preview": preview({"error": reason}, self.secrets, model_name),
+                    "durationMs": 0,
+                },
+            )
+            await work.commit()
 
     async def _resolve(
         self,
@@ -489,11 +569,17 @@ class Governor:
             or (approval is not None and not 0 < len(approval) <= 200)
         ):
             raise ValueError("Invalid tool request")
+        # The model may not have been asked through the gate's first look (a call a person
+        # approves, or one invoked directly): it is requested here, before its row is used.
+        self._ask(call, grant.model_name, json.loads(args) if value is None else value, grant, via)
+        await self._say_asked(work)
         row = await work.connection.fetchrow(
             """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
                arguments,status,is_error,model_call_id,approval_request_id,tool_definition_hash)
                VALUES($1,$2,$3,$4,$5,$6,$12,$7,$8,false,$9,$10,$11) RETURNING *""",
-            uuid7(),
+            # ToolCallIds.For: derived from the run and the model's call id, so every part of the
+            # run, and every execution of it, finds the same row.
+            _tool_call_id(c.run, call),
             c.space,
             c.audience,
             c.run,
@@ -508,22 +594,6 @@ class Governor:
         )
         if not row:
             raise RuntimeError("Tool request was not recorded")
-        await append(
-            work,
-            c,
-            "tool.requested",
-            {
-                "toolCallId": row["id"],
-                "toolName": grant.tool.name,
-                "title": grant.tool.title,
-                # RunSession.RequestTool: redactor.Redact(arguments).GetRawText().
-                "arguments": dotnet_json(
-                    redact_json(json.loads(args) if value is None else value, self.secrets)
-                ),
-                "effect": grant.effect,
-                "via": via or (VIA if grant.model_name in self.unlisted else None),
-            },
-        )
         return row
 
     async def wait(self, event: ApprovalRequested) -> None:
@@ -604,7 +674,7 @@ class Governor:
             )
             grant = (await self.grants(work)).get(request.tool_name)
             if not grant or str(grant.id) != request.tool_id:
-                return refused
+                return await self._unauthorized(work, request, refused)
             db = work.connection
             rules = await RuleRuntime(self.policy).load(work, c.bot)
             stamp = self.scores.pop(request.call_id, None)
@@ -625,7 +695,7 @@ class Governor:
                     and decision.redacted_json == dict(request.arguments)
                 )
             ):
-                return refused
+                return await self._unauthorized(work, request, refused)
             local = not grant.remote_name and consent.scope_of(grant.tool.name) is not None
             if local:
                 target = await consent.resolve(work, c.run, grant.tool.name, request.arguments)
@@ -634,7 +704,7 @@ class Governor:
                     or not target.allowed
                     or request.arguments.get("computer") != target.name
                 ):
-                    return refused
+                    return await self._unauthorized(work, request, refused)
             args = json.dumps(dict(request.arguments), allow_nan=False)
             row = await db.fetchrow(
                 """SELECT *,arguments=$3::jsonb AS same_args FROM tool_calls
@@ -679,7 +749,8 @@ class Governor:
                     work, grant, request.call_id, args, None, value=dict(request.arguments)
                 )
             else:
-                return refused
+                return await self._unauthorized(work, request, refused)
+            await self._say_asked(work)
             await append(work, c, "tool.started", {"toolCallId": row["id"]})
             source = await self._message(
                 work,
@@ -805,6 +876,33 @@ class Governor:
                     return refused
                 result = ToolOutcome(cast("JsonValue", outcome.redacted_json), result.is_error)
             return await self._complete(work, row["id"], request, result)
+
+    async def _unauthorized(
+        self, work: TenantWork, request: ToolCallRequest, refused: ToolOutcome
+    ) -> ToolOutcome:
+        """RunGovernor.InvokeTool: the call started, and what it hands back is the refusal, so the
+        log ends it as failed (RunSession.StartTool and CompleteTool). It never had a row."""
+        c = self.claim
+        self._ask(request.call_id, request.tool_name, request.arguments)
+        await self._say_asked(work)
+        if request.call_id not in self.claim.calls.completed:
+            self.claim.calls.completed.add(request.call_id)
+            call = _tool_call_id(c.run, request.call_id)
+            await append(work, c, "tool.started", {"toolCallId": call})
+            await append(
+                work,
+                c,
+                "tool.completed",
+                {
+                    "toolCallId": call,
+                    "outcome": "failed",
+                    "isError": True,
+                    "preview": preview(refused.result, self.secrets, request.tool_name),
+                    "durationMs": 0,
+                },
+            )
+        await work.commit()
+        return refused
 
     async def report(
         self, grant: Grant, request: ToolCallRequest, call: UUID, child: Claim
@@ -1032,6 +1130,7 @@ class Governor:
             encoded,
             result.is_error,
         )
+        self.claim.calls.completed.add(request.call_id)
         await append(
             work,
             c,

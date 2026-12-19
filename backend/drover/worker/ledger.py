@@ -33,6 +33,21 @@ class Claimed:
     user: UUID
 
 
+@dataclass(slots=True)
+class CallLog:
+    """RunSession's tool call states for one execution of a run, shared by everything that
+    writes the run's tool events, so each event is said once and in the order it happened."""
+
+    # RunExecutor.ExecuteSession: the calls an earlier execution's log holds tool.requested for,
+    # by tool_calls id (RunSession.MarkRequested).
+    before: frozenset[UUID] = frozenset()
+    # tool.requested events of calls the model asked for, waiting for the run's next write.
+    asked: list[dict[str, object]] = field(default_factory=list)
+    # Model call ids requested, and completed, by this execution (TryMarkRequested/Completed).
+    requested: set[str] = field(default_factory=set)
+    completed: set[str] = field(default_factory=set)
+
+
 @dataclass(frozen=True, slots=True)
 class Claim:
     run: UUID
@@ -49,6 +64,8 @@ class Claim:
     # RunExecutor.Arrived: once the run has taken a step, only the messages this execution
     # placed are new, so only they are checked on arrival. None until the first step.
     placed: tuple[UUID, ...] | None = field(default=None, compare=False, repr=False)
+    # What this execution's log says about the run's tool calls (RunSession's call states).
+    calls: CallLog = field(default_factory=CallLog, compare=False, repr=False)
 
     def scope(self, pool: DatabasePool) -> TenantScope:
         context = TenantContext(self.space, self.user)

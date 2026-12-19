@@ -258,6 +258,13 @@ class AgentRuntime:
                         decision = gate.prepared_decision(event.call_id)
                         if decision is not None and decision.verdict == "refuse":
                             automatic.append(ApprovalResponse(event.request_id, False))
+                            # A held call refused before anyone is asked (RefusesBeforeAsking).
+                            await gate.refused(
+                                event.call_id,
+                                event.tool_name,
+                                decision.reason or "Refused.",
+                                held=True,
+                            )
                             continue
                         if decision is not None and decision.reuse_consent:
                             automatic.append(ApprovalResponse(event.request_id, True))

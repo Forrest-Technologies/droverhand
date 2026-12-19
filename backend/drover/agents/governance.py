@@ -3,7 +3,7 @@
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol, cast
+from typing import Literal, Protocol, cast, runtime_checkable
 
 from agent_framework import (
     ChatContext,
@@ -71,6 +71,13 @@ class ToolGovernor(Protocol):
     async def invoke(self, request: ToolCallRequest) -> ToolOutcome: ...
 
 
+@runtime_checkable
+class RefusalRecorder(Protocol):
+    """A governor that writes the end of a call the gate refused (RunSession.CompleteTool)."""
+
+    async def refused(self, call: str, model_name: str, reason: str, *, held: bool) -> None: ...
+
+
 class ToolGate(FunctionMiddleware):
     """Fail-closed middleware applied to every tool exposed by this runtime."""
 
@@ -102,6 +109,10 @@ class ToolGate(FunctionMiddleware):
     def prepared_decision(self, call_id: str) -> ToolCallDecision | None:
         prepared = self._prepared.get(call_id)
         return None if prepared is None else prepared[1]
+
+    async def refused(self, call_id: str, tool_name: str, reason: str, *, held: bool) -> None:
+        if isinstance(self._governor, RefusalRecorder):
+            await self._governor.refused(call_id, tool_name, reason, held=held)
 
     async def prepare(self, call_id: str, tool_name: str, arguments: object) -> None:
         definition = self._definitions.get(tool_name)
@@ -151,6 +162,8 @@ class ToolGate(FunctionMiddleware):
         if decision.verdict != "run":
             self._effective_requests[call_id] = request
             context.result = _error(decision.reason or "Refused.")
+            # RunGovernor.Decide marks the call refused, and its end says so.
+            await self.refused(call_id, definition.name, decision.reason or "Refused.", held=False)
             return
 
         if decision.arguments is not None:

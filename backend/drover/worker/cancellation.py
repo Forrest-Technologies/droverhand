@@ -85,34 +85,67 @@ async def finish_cancelled(
     ended = await db.fetch(
         """WITH changed AS (
              UPDATE runs SET status='cancelled',finished_at=now(),lease_expires_at=NULL,
-                lease_owner=NULL,waiting_since=NULL,cancel_requested_at=coalesce(cancel_requested_at,now()),
-                status_reason=CASE WHEN id=$1 THEN 'cancelled_by_user' ELSE 'cancelled_by_parent' END
-             WHERE id=ANY($2::uuid[]) RETURNING *
+                lease_owner=NULL,waiting_since=NULL,cancel_requested_at=coalesce(runs.cancel_requested_at,now()),
+                status_reason=CASE WHEN runs.id=$1 THEN 'cancelled_by_user' ELSE 'cancelled_by_parent' END
+             FROM runs was WHERE runs.id=ANY($2::uuid[]) AND was.id=runs.id
+             RETURNING runs.*,was.status AS was
            )
-           SELECT c.id,c.thread_id,c.bot_id,c.principal_user_id,c.attempt,t.audience_user_id
+           SELECT c.id,c.thread_id,c.bot_id,c.principal_user_id,c.attempt,c.was,t.audience_user_id
            FROM changed c JOIN threads t ON t.id=c.thread_id ORDER BY c.depth DESC,c.id""",
         root,
         ids,
     )
+    # A run that was running stopped where it was, as its own Finish would close it
+    # (RunSession.CloseOpenWork): its open step is discarded and every call that started and
+    # never returned is cancelled, before its run.cancelled. A queued or waiting run has nothing
+    # open (ThreadLine.EndOpenDescendants). The order is EndOpenDescendants': the run asked to
+    # stop first, then the runs beneath it, deepest first. One statement for the whole tree.
     await db.execute(
         """WITH visible AS (
-             SELECT r.*,t.audience_user_id,row_number() OVER (ORDER BY r.depth,r.id) AS n
-             FROM runs r JOIN threads t ON t.id=r.thread_id WHERE r.id=ANY($2::uuid[])
-           ), seq AS (
-             UPDATE runs SET last_event_seq=last_event_seq+(SELECT count(*) FROM visible)
-             WHERE id=$1 RETURNING last_event_seq-(SELECT count(*) FROM visible) AS base
-           )
-           INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
-           SELECT space_id,$1,seq.base+n,id,thread_id,audience_user_id,'run.cancelled',
-              jsonb_build_object('status','cancelled','reason',status_reason,'error',NULL,
+             SELECT r.*,t.audience_user_id FROM runs r JOIN threads t ON t.id=r.thread_id
+             WHERE r.id=ANY($2::uuid[])
+           ), step AS (
+             SELECT DISTINCT ON (run_id) run_id,type,data FROM run_events
+             WHERE root_run_id=$1 AND run_id=ANY($3::uuid[])
+               AND type IN ('step.started','step.discarded','message.completed')
+             ORDER BY run_id,seq DESC
+           ), tool AS (
+             SELECT run_id,seq,type,data->>'toolCallId' AS call FROM run_events
+             WHERE root_run_id=$1 AND run_id=ANY($3::uuid[])
+               AND type IN ('tool.started','tool.completed')
+           ), closing AS (
+             SELECT run_id,0 AS part,0::bigint AS at,'step.discarded'::text AS type,data
+             FROM step WHERE type='step.started'
+             UNION ALL
+             SELECT run_id,1,seq,'tool.completed',jsonb_build_object('toolCallId',call,
+               'outcome','cancelled','isError',true,'preview','','durationMs',0)
+             FROM tool s WHERE type='tool.started' AND NOT EXISTS(SELECT 1 FROM tool d
+               WHERE d.type='tool.completed' AND d.run_id=s.run_id AND d.call=s.call)
+           ), written AS (
+             SELECT v.space_id,v.id,v.thread_id,v.audience_user_id,v.depth,c.part,c.at,c.type,c.data
+             FROM closing c JOIN visible v ON v.id=c.run_id
+             UNION ALL
+             SELECT space_id,id,thread_id,audience_user_id,depth,2,0,'run.cancelled',
+               jsonb_build_object('status','cancelled','reason',status_reason,'error',NULL,
                 'attempt',attempt,'usage',jsonb_build_object(
                   'input',coalesce(usage->'input_tokens','0'::jsonb),
                   'output',coalesce(usage->'output_tokens','0'::jsonb),
                   'cached',coalesce(usage->'cached_tokens','0'::jsonb),
                   'cost',coalesce(usage->'cost','0'::jsonb)))
-           FROM visible CROSS JOIN seq""",
+             FROM visible
+           ), numbered AS (
+             SELECT *,row_number() OVER (ORDER BY id=$1 DESC,depth DESC,id,part,at) AS n
+             FROM written
+           ), seq AS (
+             UPDATE runs SET last_event_seq=last_event_seq+(SELECT count(*) FROM numbered)
+             WHERE id=$1 RETURNING last_event_seq-(SELECT count(*) FROM numbered) AS base
+           )
+           INSERT INTO run_events(space_id,root_run_id,seq,run_id,thread_id,audience_user_id,type,data)
+           SELECT space_id,$1,seq.base+n,id,thread_id,audience_user_id,type,data
+           FROM numbered CROSS JOIN seq""",
         root,
         ids,
+        [item["id"] for item in ended if item["was"] == "running"],
     )
     for item in ended:
         # Only identity fields are used by the post-run helpers. There is no worker lease.
