@@ -33,6 +33,7 @@ from drover.sandboxes import SandboxBroker
 from drover.schedules.dispatch import push_outreach
 from drover.threads.handoff import append_note
 from drover.threads.service import message_view
+from drover.worker import delegation
 from drover.worker.cancellation import expire, finish_cancelled, place_trigger
 from drover.worker.delivery import place, queue_next
 from drover.worker.feed import MemoryFeed
@@ -56,7 +57,7 @@ from drover.worker.options import LEASE_SECONDS, RunOptions
 from drover.worker.replies import selected_quote
 from drover.worker.routines import is_quiet, settle_end
 from drover.worker.stream import RunStream, Sleep
-from drover.worker.tools import Governor
+from drover.worker.tools import Governor, preview
 
 type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
 type AfterComplete = Callable[[Claim], Awaitable[None]]
@@ -109,6 +110,93 @@ class Step:
             "estimatedInputTokens": self.estimated,
             "shortened": self.shortened,
         }
+
+
+_INTERRUPTED = {
+    "outcome": "interrupted",
+    "isError": True,
+    "preview": "interrupted, outcome unknown",
+    "durationMs": 0,
+}
+
+
+async def settle_unsettled(work: TenantWork, claim: Claim) -> None:
+    """RunExecutor.RecoveryEvents: a call the log saw requested and never saw finish is closed
+    with what its row says, or as interrupted. A call still waiting for a person, a mention and a
+    running delegation (resume_children asks it again) are left open. A read-only call that was
+    running is closed as interrupted too: unlike the reference runtime, nothing here runs it
+    again, so leaving it open would leave it running in every client for good.
+    """
+    rows = await work.connection.fetch(
+        """WITH tool AS (
+             SELECT seq,type,data->>'toolCallId' AS call FROM run_events
+             WHERE root_run_id=$2 AND run_id=$1 AND space_id=$3
+               AND type IN ('tool.requested','tool.completed'))
+           SELECT asked.call,tc.status,tc.tool_name,tc.result::text AS result,tc.is_error,
+                  coalesce((extract(epoch FROM tc.finished_at-tc.started_at)*1000)::bigint,0) AS ms
+           FROM tool asked LEFT JOIN tool_calls tc ON tc.id=asked.call::uuid
+           WHERE asked.type='tool.requested' AND NOT EXISTS(
+             SELECT 1 FROM tool done WHERE done.type='tool.completed' AND done.call=asked.call)
+           ORDER BY asked.seq""",
+        claim.run,
+        claim.root or claim.run,
+        claim.space,
+    )
+    for row in rows:
+        status = row["status"]
+        if (
+            status in {"pending_approval", "claimed", "approved"}
+            or row["tool_name"] == "bot_mention"
+        ):
+            continue
+        if status == "running" and row["tool_name"] in delegation.NAMES:
+            continue
+        settled: dict[str, object] = (
+            {
+                "outcome": status,
+                "isError": bool(row["is_error"]),
+                "preview": preview(
+                    json.loads(row["result"]), (), str(row["tool_name"]).replace(".", "_")
+                ),
+                "durationMs": row["ms"],
+            }
+            if row["result"] is not None and status != "running"
+            else _INTERRUPTED
+        )
+        await append(work, claim, "tool.completed", {"toolCallId": row["call"], **settled})
+
+
+async def close_open_calls(work: TenantWork, claim: Claim) -> None:
+    """RunSession.CloseOpenWork: a call that started and never returned is reported as cancelled,
+    unless it is a delegation whose child waits for a person."""
+    rows = await work.connection.fetch(
+        """WITH tool AS (
+             SELECT seq,type,data->>'toolCallId' AS call FROM run_events
+             WHERE root_run_id=$2 AND run_id=$1 AND space_id=$3
+               AND type IN ('tool.started','tool.completed'))
+           SELECT started.call FROM tool started
+           WHERE started.type='tool.started' AND NOT EXISTS(
+             SELECT 1 FROM tool done WHERE done.type='tool.completed' AND done.call=started.call)
+           AND NOT EXISTS(SELECT 1 FROM tool_calls tc JOIN runs child ON child.id=tc.child_run_id
+             WHERE tc.id=started.call::uuid AND child.status='waiting')
+           ORDER BY started.seq""",
+        claim.run,
+        claim.root or claim.run,
+        claim.space,
+    )
+    for row in rows:
+        await append(
+            work,
+            claim,
+            "tool.completed",
+            {
+                "toolCallId": row["call"],
+                "outcome": "cancelled",
+                "isError": True,
+                "preview": "",
+                "durationMs": 0,
+            },
+        )
 
 
 async def _stop(task: asyncio.Task[None]) -> None:
@@ -291,6 +379,7 @@ class Runner:
             )
             if previous and previous["type"] == "step.started":
                 await append(work, claim, "step.discarded", json.loads(previous["data"]))
+            await settle_unsettled(work, claim)
             step.number = 1 + await work.connection.fetchval(
                 "SELECT count(*) FROM run_events WHERE run_id=$1 AND type='step.started'", claim.run
             )
@@ -498,6 +587,10 @@ class Runner:
                     await self._persist(work, claim, step)
                 else:
                     await append(work, claim, "step.discarded", step.data)
+            if status in {"failed", "cancelled"}:
+                # A completed run's calls have all returned, and a waiting one's open calls are
+                # delegations waiting on a person: only an ending that cut work off has any.
+                await close_open_calls(work, claim)
             usage = json.loads(row["usage"])
             if status != "failed":
                 error = None

@@ -1058,6 +1058,11 @@ class SandboxRuntime:
                     self._user,
                 )
                 await work.commit()
+            # SecretInputService.TypeSecret: a refusal or a cancelled request still finishes the
+            # call, as not typed with the reason, and writes its events; the person is answered
+            # as for a typed value.
+            result: dict[str, object] = _TYPED
+            cancelled: asyncio.CancelledError | None = None
             try:
                 await self._call(
                     self._provider_required().secret_input(
@@ -1065,33 +1070,54 @@ class SandboxRuntime:
                         SecretPayload(value, x, y, bool(arguments["submit"])),
                     )
                 )
+            except SandboxRefusal as refused:
+                result = {"typed": False, "note": str(refused)}
+            except asyncio.CancelledError as stopped:
+                result, cancelled = _NOT_CONFIRMED, stopped
             except BaseException:
                 await self._expire_secret(tool_call_id)
                 raise
-            async with self._scope().begin() as work:
-                current = await work.connection.fetchrow(
-                    "SELECT * FROM tool_calls WHERE id=$1 FOR UPDATE", tool_call_id
-                )
-                if current is None or current["status"] != "claimed":
-                    raise SandboxRefusal(409, "This secret request is no longer waiting.")
-                await work.connection.execute(
-                    """UPDATE tool_calls SET status='completed',result=$2::jsonb,is_error=false,
-                    finished_at=now() WHERE id=$1""",
-                    tool_call_id,
-                    json.dumps(_TYPED),
-                )
-                await _append_secret_events(work, current, self._user, _TYPED)
-                await _audit(
-                    work,
-                    self._space,
-                    self._user,
-                    "sandbox.secret_input",
-                    bot_id,
-                    {"tool_call_id": str(tool_call_id), "outcome": "typed"},
-                    target_kind="bot",
-                )
-                await work.connection.execute("SELECT pg_notify('drover_runs','')")
-                await work.commit()
+            try:
+                async with asyncio.timeout(_FINISH_TIMEOUT):
+                    await self._finish_secret(bot_id, tool_call_id, result)
+            except SandboxRefusal:
+                raise
+            except Exception:
+                await self._expire_secret(tool_call_id)
+                raise
+            if cancelled is not None:
+                raise cancelled
+
+    async def _finish_secret(
+        self, bot_id: UUID, tool_call_id: UUID, result: dict[str, object]
+    ) -> None:
+        async with self._scope().begin() as work:
+            current = await work.connection.fetchrow(
+                "SELECT * FROM tool_calls WHERE id=$1 FOR UPDATE", tool_call_id
+            )
+            if current is None or current["status"] != "claimed":
+                raise SandboxRefusal(409, "This secret request is no longer waiting.")
+            await work.connection.execute(
+                """UPDATE tool_calls SET status='completed',result=$2::jsonb,is_error=false,
+                finished_at=now() WHERE id=$1""",
+                tool_call_id,
+                json.dumps(result),
+            )
+            await _append_secret_events(work, current, self._user, result)
+            await _audit(
+                work,
+                self._space,
+                self._user,
+                "sandbox.secret_input",
+                bot_id,
+                {
+                    "tool_call_id": str(tool_call_id),
+                    "outcome": "typed" if result is _TYPED else "refused",
+                },
+                target_kind="bot",
+            )
+            await work.connection.execute("SELECT pg_notify('drover_runs','')")
+            await work.commit()
 
     async def _expire_secret(self, tool_call_id: UUID) -> None:
         async with self._scope().begin() as work:
@@ -1099,7 +1125,7 @@ class SandboxRuntime:
                 """UPDATE tool_calls SET status='completed',result=$2::jsonb,is_error=false,
                 finished_at=now() WHERE id=$1 AND status='claimed'""",
                 tool_call_id,
-                json.dumps({"typed": False, "note": "The value was not confirmed typed."}),
+                json.dumps(_NOT_CONFIRMED),
             )
             await work.commit()
 
@@ -1756,6 +1782,9 @@ def _secret_arguments(raw: str) -> dict[str, object]:
 
 
 _TYPED: dict[str, object] = {"typed": True}
+_NOT_CONFIRMED: dict[str, object] = {"typed": False, "note": "The value was not confirmed typed."}
+# SecretInputService: the call is finished within 30 seconds of the typing ending.
+_FINISH_TIMEOUT = 30
 
 
 async def _append_secret_events(

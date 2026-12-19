@@ -480,6 +480,7 @@ class Governor:
         args: str,
         approval: str | None,
         via: str | None = None,
+        value: object = None,
     ) -> asyncpg.Record:
         c = self.claim
         if (
@@ -515,7 +516,10 @@ class Governor:
                 "toolCallId": row["id"],
                 "toolName": grant.tool.name,
                 "title": grant.tool.title,
-                "arguments": args,
+                # RunSession.RequestTool: redactor.Redact(arguments).GetRawText().
+                "arguments": dotnet_json(
+                    redact_json(json.loads(args) if value is None else value, self.secrets)
+                ),
                 "effect": grant.effect,
                 "via": via or (VIA if grant.model_name in self.unlisted else None),
             },
@@ -671,7 +675,9 @@ class Governor:
                 not request.approved
                 or ((local or grant.later) and not (decision and decision.effect == "ask"))
             ):
-                row = await self._record(work, grant, request.call_id, args, None)
+                row = await self._record(
+                    work, grant, request.call_id, args, None, value=dict(request.arguments)
+                )
             else:
                 return refused
             await append(work, c, "tool.started", {"toolCallId": row["id"]})
@@ -683,7 +689,9 @@ class Governor:
                     "tool_call_id": str(row["id"]),
                     "call_id": request.call_id,
                     "tool_name": grant.model_name,
-                    "arguments": dict(request.arguments),
+                    # The history keeps the call with its arguments redacted
+                    # (PostgresChatHistoryProvider.WithRedactedArguments).
+                    "arguments": redact_json(dict(request.arguments), self.secrets),
                 },
             )
             if not grant.remote_name and grant.tool.name in delegation.NAMES:
@@ -1015,9 +1023,11 @@ class Governor:
         if request.tool_name in _SANDBOX_MODEL_NAMES and call not in self.streamed:
             await _output(work, c, call, result.result)
         encoded = json.dumps(result.result)
-        await db.execute(
+        # RunSession.CompleteTool: "failed" for an error, and the time since the call started.
+        duration = await db.fetchval(
             """UPDATE tool_calls SET status='completed',started_at=coalesce(started_at,now()),
-            finished_at=clock_timestamp(),result=$2,is_error=$3 WHERE id=$1""",
+            finished_at=clock_timestamp(),result=$2,is_error=$3 WHERE id=$1
+            RETURNING (extract(epoch FROM finished_at-started_at)*1000)::bigint""",
             call,
             encoded,
             result.is_error,
@@ -1028,10 +1038,10 @@ class Governor:
             "tool.completed",
             {
                 "toolCallId": call,
-                "outcome": "completed",
+                "outcome": "failed" if result.is_error else "completed",
                 "isError": result.is_error,
                 "preview": preview(result.result, self.secrets, request.tool_name),
-                "durationMs": 0,
+                "durationMs": max(0, duration or 0),
             },
         )
         await work.commit()

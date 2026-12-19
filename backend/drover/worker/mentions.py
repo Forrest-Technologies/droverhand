@@ -24,7 +24,7 @@ from drover.ids import uuid7
 from drover.limits import _lower
 from drover.policy import Policy
 from drover.redaction import redact
-from drover.threads.handoff import append_note, dotnet_json_string, reference_text
+from drover.threads.handoff import append_note, dotnet_json, dotnet_json_string, reference_text
 from drover.threads.parts import _reading
 from drover.worker.delivery import append_in_place
 from drover.worker.ledger import Claim, append
@@ -307,7 +307,7 @@ class Mentions:
                     "toolCallId": row_id,
                     "toolName": MESSAGE_BOT,
                     "title": f"Ask {target['name']}",
-                    "arguments": json.dumps(arguments),
+                    "arguments": dotnet_json(arguments),
                     "effect": "allow",
                     "via": None,
                 },
@@ -393,7 +393,7 @@ class Mentions:
                 "toolCallId": row_id,
                 "toolName": MESSAGE_BOT,
                 "title": f"Ask {name}",
-                "arguments": json.dumps(arguments),
+                "arguments": dotnet_json(arguments),
                 "effect": "allow",
                 "via": None,
             },

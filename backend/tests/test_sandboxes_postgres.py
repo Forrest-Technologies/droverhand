@@ -59,6 +59,7 @@ class SyntheticProvider:
         self.token = "synthetic-access-token"  # noqa: S105 - inert test credential
         self.secret_submissions: list[tuple[int, int, bool]] = []
         self.block_secret = False
+        self.secret_failure: Exception | None = None
         self.secret_started = asyncio.Event()
         self.secret_release = asyncio.Event()
         self.run_started = asyncio.Event()
@@ -136,6 +137,8 @@ class SyntheticProvider:
         self.secret_started.set()
         if self.block_secret:
             await self.secret_release.wait()
+        if self.secret_failure is not None:
+            raise self.secret_failure
         self.secret_submissions.append((payload.x, payload.y, payload.submit))
 
     # The file calls and keep-alive of the provider protocol; nothing here uses them.
@@ -503,6 +506,112 @@ async def test_sandbox_lifecycle_uses_synthetic_provider_and_hides_capabilities(
     assert not await database.fetchval(
         "SELECT EXISTS(SELECT 1 FROM run_events WHERE data::text LIKE '%one-time-value%')"
     )
+
+
+async def _secret_request(
+    database: asyncpg.Connection[Any], owner: Identity, space: UUID, bot: UUID
+) -> tuple[UUID, UUID]:
+    """A run waiting on one secret input in the bot's running sandbox."""
+    sandbox_id = await database.fetchval(
+        "SELECT id FROM sandboxes WHERE owner_bot_id=$1 AND state='running'", bot
+    )
+    thread, run, tool, call = uuid4(), uuid4(), uuid4(), uuid4()
+    await database.execute(
+        """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin)
+        VALUES($1,$2,$3,$4,$3,'chat')""",
+        thread,
+        space,
+        owner.user_id,
+        bot,
+    )
+    await database.execute(
+        """INSERT INTO runs(id,space_id,thread_id,bot_id,principal_user_id,trigger,root_run_id,
+         depth,status,status_reason,tainted,attempt,last_event_seq)
+        VALUES($1,$2,$3,$4,$5,'message',$1,0,'waiting','awaiting_takeover',false,0,0)""",
+        run,
+        space,
+        thread,
+        bot,
+        owner.user_id,
+    )
+    tool = await database.fetchval(
+        """INSERT INTO tools(id,space_id,source_kind,name,title,description,input_schema,
+         definition_hash,sensitivity,state,first_seen_at,last_seen_at)
+        VALUES($1,$2,'builtin','computer.ask_secret','Secret','Secret','{}','ask-secret',
+         'write','available',now(),now())
+        ON CONFLICT (space_id,tool_connection_id,name) DO UPDATE SET name=EXCLUDED.name
+        RETURNING id""",
+        tool,
+        space,
+    )
+    await database.execute(
+        """INSERT INTO tool_calls(id,space_id,audience_user_id,run_id,thread_id,tool_id,tool_name,
+         arguments,status,is_error,sandbox_id,secret_window_id,secret_window_title,secret_origin)
+        VALUES($1,$2,$3,$4,$5,$6,'computer.ask_secret',$7::jsonb,'pending_approval',false,$8,
+         'window-1','Sign in','https://example.test')""",
+        call,
+        space,
+        owner.user_id,
+        run,
+        thread,
+        tool,
+        '{"label":"API key","x":20,"y":30,"submit":true}',
+        sandbox_id,
+    )
+    return run, call
+
+
+async def test_a_refused_or_cancelled_secret_input_finishes_the_call_as_not_typed(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    """SecretInputService.TypeSecret: a refusal or a cancelled request finishes the call as
+    {typed:false, note} and writes tool.approved and tool.completed, as a typed value does."""
+    owner, _, space, bot = await _seed(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    provider = SyntheticProvider()
+    app = _app(app_pool, tickets, Vault([os.urandom(32)]), provider)
+    path = f"/api/spaces/{space}/bots/{bot}/sandbox"
+    async with _client(app, tickets, owner) as client:
+        assert (await client.post(path + "/commands", json={"command": "true"})).status_code == 200
+        body = {"value": "one-time-value", "x": 21, "y": 31}
+
+        async def finished(run: UUID, call: UUID, note: str) -> None:
+            saved = await database.fetchrow(
+                "SELECT status,result::text result FROM tool_calls WHERE id=$1", call
+            )
+            assert saved is not None and saved["status"] == "completed"
+            assert json.loads(saved["result"]) == {"typed": False, "note": note}
+            found = await database.fetch(
+                "SELECT type,data::text data FROM run_events WHERE run_id=$1 ORDER BY seq", run
+            )
+            assert [row["type"] for row in found] == ["tool.approved", "tool.completed"]
+            assert json.loads(found[1]["data"]) == {
+                "toolCallId": str(call),
+                "outcome": "completed",
+                "isError": False,
+                "preview": '{"typed":false,"note":"' + note + '"}',
+                "durationMs": 0,
+            }
+
+        run, call = await _secret_request(database, owner, space, bot)
+        provider.secret_failure = RuntimeError("the screen went away")
+        refused = await client.post(path + "/secret-input", json={"toolCallId": str(call), **body})
+        assert refused.status_code == 204, refused.text
+        await finished(run, call, "The sandbox provider could not complete the request.")
+
+        run, call = await _secret_request(database, owner, space, bot)
+        provider.secret_failure = None
+        provider.block_secret = True
+        provider.secret_started.clear()
+        provider.secret_release.clear()
+        typing = asyncio.create_task(
+            client.post(path + "/secret-input", json={"toolCallId": str(call), **body})
+        )
+        await asyncio.wait_for(provider.secret_started.wait(), timeout=5)
+        typing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await typing
+        await finished(run, call, "The value was not confirmed typed.")
 
 
 async def test_successful_provider_create_is_compensated_when_vault_store_fails(
