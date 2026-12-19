@@ -2,7 +2,7 @@
 
 This directory owns the opt-in Apple development host for [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850). It hosts the shared React screens from `client/src/` with React Native 0.88.2 and Hermes. There is no .NET runtime.
 
-The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Simulator builds embed the development Keychain group in the Mach-O sections `__TEXT,__entitlements` and `__TEXT,__ents_der`. Keep the ad-hoc host signature free of restricted entitlements or macOS refuses to launch the simulator app. Device builds stay unsigned. Mac Catalyst builds keep the toolchain linker signature and no Keychain entitlements. There is no Apple account, certificate, provisioning profile, or distribution step.
+The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Simulator builds embed the development Keychain group in the Mach-O sections `__TEXT,__entitlements` and `__TEXT,__ents_der`. Keep the ad-hoc host signature free of restricted entitlements or macOS refuses to launch the simulator app. Device builds stay unsigned. Mac Catalyst builds keep the toolchain linker signature and no Keychain entitlements. These development builds use no Apple account, certificate, provisioning profile, or distribution step.
 
 ## Current mode
 
@@ -70,6 +70,8 @@ python3 tools/preflight-distribution.py --app build/testflight/DroverHand.app --
 ```
 
 Or `./tools/check-testflight.sh` to run the packaging tests, the upgrade-session check, the staging build, and the fail-closed preflight.
+
+To sign that app and prepare an IPA, use the opt-in `tools/release-testflight.sh` described in [RELEASE.md](RELEASE.md#sign-and-prepare-an-ipa). The Mac has the same kind of path in [CATALYST.md](CATALYST.md#release-from-a-maintainers-mac). Both stay closed while a license gate is open.
 
 The staging app is `client/apple/build/testflight/DroverHand.app`. Version and build are required inputs. The payload includes the brand-kit icon, privacy manifest, usage descriptions, embedded React and Hermes frameworks, and `THIRD-PARTY-NOTICES.txt`. Default packaging leaves `DroverExpoProjectId` and production `aps-environment` unset. Opt in with the Expo project UUID and `DROVER_APPLE_APS_ENVIRONMENT=production` as described in [RELEASE.md](RELEASE.md). A partial or mismatched set fails closed. Distribution preflight is expected to fail while [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) reviews and the signing, profile, and Keychain entitlement gates remain.
 

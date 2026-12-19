@@ -1,7 +1,6 @@
 """Shared helpers for the unsigned Mac Catalyst release candidate."""
 from __future__ import annotations
 
-import json
 import os
 import plistlib
 import re
@@ -35,30 +34,13 @@ IOS_RELEASE_IDENTITY = "ai.droverhand.client"
 MINIMUM_SYSTEM_VERSION = "14.0"
 MINIMUM_OS_VERSION = "17.0"
 CATALYST_SLICE = "ios-arm64_x86_64-maccatalyst"
-HANDOFF_NAME = "catalyst-handoff.json"
-ARCHIVE_NAME = "catalyst-app.tar.gz"
 ENTITLEMENTS_NAME = "Catalyst.entitlements"
-APP_NAME = "DroverHand.app"
 ICON_NAME = "DroverHand.icns"
 VERSION_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(-preview\.([0-9]+))?$")
 FORBIDDEN_ENTITLEMENTS = (
     "com.apple.security.cs.allow-jit",
     "com.apple.security.cs.allow-unsigned-executable-memory",
     "com.apple.security.cs.disable-library-validation",
-)
-SIGNING_ORDER = (
-    "nested-framework-macho",
-    "framework-bundles",
-    "main-executable",
-    "app-bundle",
-    "disk-image",
-)
-MAC_SECRETS = (
-    "MACOS_CERTIFICATE_BASE64",
-    "MACOS_CERTIFICATE_PASSWORD",
-    "APPLE_NOTARY_KEY_BASE64",
-    "APPLE_NOTARY_KEY_ID",
-    "APPLE_NOTARY_ISSUER_ID",
 )
 REQUIRED_USAGE = {
     "NSMicrophoneUsageDescription": "Use the microphone to talk to a bot on a call.",
@@ -100,14 +82,6 @@ def planned_entitlements() -> dict:
     }
 
 
-def signing_entitlements(prefix: str) -> dict:
-    if not re.fullmatch(r"[A-Z0-9]{10}", prefix):
-        raise ValueError("Provide the verified ten-character Mac App ID prefix without a trailing dot")
-    resolved = planned_entitlements()
-    resolved["keychain-access-groups"] = [f"{prefix}.{MAC_IDENTITY}"]
-    return resolved
-
-
 def write_entitlements(path: Path) -> None:
     payload = planned_entitlements()
     unexpected = [key for key in FORBIDDEN_ENTITLEMENTS if key in payload]
@@ -143,60 +117,11 @@ def write_info_plist(path: Path, version: str) -> dict[str, str]:
 
 def dmg_name(version: str, status: str = "unsigned", architecture: str = "arm64") -> str:
     parse_macos_version(version)
-    if status not in {"unsigned", "signed-notarized"}:
+    if status not in {"unsigned", "signed", "signed-notarized"}:
         fail(f"Unsupported DMG status {status}")
     if architecture not in {"arm64", "x64"}:
         fail(f"Unsupported Mac architecture {architecture}")
     return f"drover-macos-{architecture}-{version}-{status}.dmg"
-
-
-def handoff_document(version: str, architecture: str = "arm64") -> dict:
-    parsed = parse_macos_version(version)
-    return {
-        "optIn": True,
-        "defaultPipeline": "dotnet-desktop-dmg",
-        "identity": MAC_IDENTITY,
-        "executable": EXECUTABLE,
-        "app": APP_NAME,
-        "archive": ARCHIVE_NAME,
-        "entitlements": ENTITLEMENTS_NAME,
-        "handoff": HANDOFF_NAME,
-        "dmg": dmg_name(version, "unsigned", architecture),
-        "status": "unsigned",
-        "version": parsed["version"],
-        "shortVersion": parsed["shortVersion"],
-        "bundleVersion": parsed["bundleVersion"],
-        "hardenedRuntime": True,
-        "allowJit": False,
-        "signingOrder": list(SIGNING_ORDER),
-        "catalystSlice": CATALYST_SLICE,
-        "hermesSource": SDK_SLICES["hermesvm.framework"],
-        "replacesWhenOptedIn": {
-            "macosBuildPublish": "dotnet publish src/Drover.Native ... -r osx-arm64",
-            "macosBuildPackage": 'scripts/package-desktop-macos.sh artifacts/publish artifacts/package "$VERSION"',
-            "macosFinalizeUnpack": "tar -xzf unsigned/publish.tar.gz -C publish",
-            "macosFinalizePackage": 'scripts/package-desktop-macos.sh publish release "$VERSION" [signed-notarized "$identity"]',
-        },
-        "preserves": {
-            "identity": MAC_IDENTITY,
-            "dmgName": "drover-macos-$architecture-$version-$status.dmg",
-            "secrets": list(MAC_SECRETS),
-            "notarize": "xcrun notarytool submit",
-            "staple": "xcrun stapler staple",
-        },
-        "laterSigner": "client/apple/tools/sign-catalyst.sh",
-        "forbidden": [
-            "scripts/package-desktop-macos.sh",
-            "com.apple.security.cs.allow-jit",
-            "scripts/check-macos-app.sh",
-        ],
-    }
-
-
-def write_handoff(path: Path, version: str, architecture: str = "arm64") -> dict:
-    document = handoff_document(version, architecture)
-    path.write_text(json.dumps(document, indent=2) + "\n")
-    return document
 
 
 def apple_sdk() -> Path:

@@ -1,86 +1,52 @@
 #!/bin/bash
-# Later macos-finalize signer for the Catalyst candidate. This change never runs it.
-# Signs inside out with hardened runtime. Does not notarize, staple, or upload.
+# Sign the packaged Mac Catalyst candidate with the hardened runtime and write a signed DMG.
+# Opt-in: no default build calls this. It does not notarize, staple, or upload.
+# codesign asks Apple's timestamp server for a timestamp, which notarization requires.
+# The candidate stays unsigned; only a temporary copy is signed.
 set -euo pipefail
 apple_root=$(cd "$(dirname "$0")/.." && pwd)
 
-app=${1:-}
-entitlements=${2:-}
-identity=${3:-}
-if [[ -z $app || -z $entitlements || -z $identity ]]; then
-  echo "Usage: sign-catalyst.sh <DroverHand.app> <Catalyst.entitlements> <identity>" >&2
+if [[ $# -ne 6 ]]; then
+  echo "Usage: sign-catalyst.sh <version> <candidate-dir> <developer-id-profile> <identity-sha1> <keychain> <output-dir>" >&2
   exit 1
 fi
-if [[ $identity == "-" ]]; then
-  echo "Catalyst distribution signing requires a Developer ID identity." >&2
-  exit 1
-fi
-if [[ ! -d $app || ! -f $entitlements ]]; then
-  echo "Missing Catalyst app or entitlements." >&2
-  exit 1
-fi
+version=$1
+candidate=$2
+profile=$3
+identity=$4
+keychain=$5
+output=$6
 
-prefix=${DROVER_MAC_APP_ID_PREFIX:?Set the verified Mac App ID prefix before signing}
+tool="$apple_root/tools/catalyst_signing.py"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-python3 -c '
-import plistlib
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from catalyst_release import FORBIDDEN_ENTITLEMENTS, MAC_IDENTITY, inspect_layout, load_plist, planned_entitlements, signing_entitlements
-app = Path(sys.argv[2])
-entitlements = Path(sys.argv[3])
-info = load_plist(inspect_layout(app)["info"])
-if info.get("CFBundleIdentifier") != MAC_IDENTITY:
-    raise SystemExit(f"Catalyst signer requires {MAC_IDENTITY}")
-planned = load_plist(entitlements)
-if planned != planned_entitlements():
-    raise SystemExit("Catalyst signer requires the planned Catalyst.entitlements")
-for key in FORBIDDEN_ENTITLEMENTS:
-    if key in planned:
-        raise SystemExit(f"Catalyst signer refuses {key}")
-Path(sys.argv[5]).write_bytes(plistlib.dumps(signing_entitlements(sys.argv[4])))
-' "$apple_root/tools" "$app" "$entitlements" "$prefix" "$scratch/resolved.plist"
-entitlements="$scratch/resolved.plist"
 
-sign=(--force --options runtime --timestamp --sign "$identity")
-frameworks="$app/Contents/Frameworks"
-executable="$app/Contents/MacOS/DroverHand"
+python3 "$tool" prepare --version "$version" --app "$candidate/DroverHand.app" \
+  --planned "$candidate/Catalyst.entitlements" --profile "$profile" --identity "$identity" \
+  --keychain "$keychain" --entitlements-out "$scratch/signing.plist"
 
-# Nested Mach-O files first, deepest path first. Then each framework bundle.
-while IFS= read -r macho; do
-  codesign "${sign[@]}" "$macho"
-done < <(python3 -c '
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from catalyst_release import nested_macho_files
-for path in nested_macho_files(Path(sys.argv[2])):
-    print(path)
-' "$apple_root/tools" "$frameworks")
+app="$scratch/DroverHand.app"
+ditto --norsrc --noextattr "$candidate/DroverHand.app" "$app"
+# macOS refuses to start an app that claims a Keychain group unless an embedded profile authorizes it.
+install -m 0644 "$profile" "$app/Contents/embedded.provisionprofile"
 
-for framework in "$frameworks"/*.framework; do
-  codesign "${sign[@]}" "$framework"
+# Inside out: prepare has refused any code outside the app and its frameworks.
+sign=(codesign --force --timestamp --keychain "$keychain" --sign "$identity")
+for framework in "$app/Contents/Frameworks"/*.framework; do
+  "${sign[@]}" --options runtime "$framework"
 done
+"${sign[@]}" --options runtime --entitlements "$scratch/signing.plist" "$app"
+# A caller's private umask must not reach the installed app. Modes are not signed.
+chmod -R u+rwX,go+rX "$app"
+python3 "$tool" check "$app" --version "$version"
 
-codesign "${sign[@]}" --entitlements "$entitlements" "$executable"
-codesign "${sign[@]}" --entitlements "$entitlements" "$app"
-codesign --verify --deep --strict --verbose=2 "$app"
+name=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from catalyst_release import dmg_name; print(dmg_name(sys.argv[2], "signed"))' \
+  "$apple_root/tools" "$version")
+"$apple_root/tools/create-catalyst-dmg.sh" "$app" "$scratch/$name"
+"${sign[@]}" "$scratch/$name"
+codesign --verify --strict "$scratch/$name"
 
-python3 -c '
-import plistlib, subprocess, sys
-from pathlib import Path
-app = Path(sys.argv[1])
-result = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(app)], capture_output=True, check=False)
-if result.returncode != 0 or not result.stdout.strip():
-    raise SystemExit("Signed Catalyst app is missing entitlements")
-signed = plistlib.loads(result.stdout)
-expected = plistlib.loads(Path(sys.argv[2]).read_bytes())
-if signed.get("keychain-access-groups") != expected["keychain-access-groups"]:
-    raise SystemExit("Signed Catalyst Keychain group mismatch")
-if signed.get("com.apple.security.device.audio-input") is not True:
-    raise SystemExit("Signed Catalyst app must keep microphone input")
-if "com.apple.security.cs.allow-jit" in signed:
-    raise SystemExit("Signed Catalyst app must not carry allow-jit")
-' "$app" "$entitlements"
+# Only a disk image whose app passed the final check reaches the output directory.
+mkdir -p "$output"
+mv "$scratch/$name" "$output/$name"
+echo "Signed $output/$name. It is not notarized, and nothing was uploaded."
