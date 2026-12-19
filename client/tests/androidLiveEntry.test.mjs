@@ -113,9 +113,12 @@ test('the Android live entry wires files and binary attachment HTTP', async () =
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const entry = readFileSync(resolve(import.meta.dirname, '../index.android.js'), 'utf8')
-    assert.match(entry, /attachmentFetch: live \? createAndroidAttachmentFetch\(androidHttpNative\(\)\)/)
+    assert.match(entry, /attachmentFetch: live \? createAndroidAttachmentFetch\(http\)/)
     assert.match(entry, /files: live \? createAndroidFileOperations\(androidFilesNative\(\)\)/)
+    assert.match(entry, /push: live \? androidPushOptions\(pushNative, createAndroidExpoFetch\(http\)\)/)
+    assert.match(entry, /startAndroidPush/)
     assert.doesNotMatch(entry, /pilotRequest/)
+    assert.doesNotMatch(entry, /enableNotifications/)
 })
 
 test('session-only secure storage is not treated as a saved secret', async () => {
