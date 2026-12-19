@@ -235,8 +235,10 @@ class PostgresCanonicalHistory:
         answer), and "interrupted, outcome unknown" when the row is missing, has no result, or
         is still running after its run ended; a running row is then marked interrupted too. A
         call still waiting for a person is left alone, and so is one whose run has not ended (a
-        delegation it still waits on gets its result from that run), and this run's own, which
-        the run settles itself (recover, and the framework's answers). Nothing more is read
+        delegation it still waits on gets its result from that run). This run's own calls are
+        repaired the same way (an execution stopped after a call ended and before the next
+        reply stored its result), unless one of them still waits for a person: the framework
+        answers that round as the run resumes. Nothing more is read
         unless a call is unanswered."""
         answered = {
             p.get("tool_call_id")
@@ -247,7 +249,7 @@ class PostgresCanonicalHistory:
         unanswered = {
             p["tool_call_id"]: (str(row["run_id"]), p)
             for row, parts in decoded
-            if row["role"] == "assistant" and row["run_id"] != self._run_id
+            if row["role"] == "assistant"
             for p in parts
             if isinstance(p, dict)
             and p.get("type") == "tool_call"
@@ -266,10 +268,20 @@ class PostgresCanonicalHistory:
                 [_uuid(call) for call in unanswered if _uuid(call) is not None],
             )
         }
+        own = str(self._run_id)
+        # This run's round still waiting for a person is the framework's to answer, whole.
+        held = any(
+            run == own
+            and (row := rows.get(call)) is not None
+            and row["status"] in _OPEN - {"running"}
+            for call, (run, _) in unanswered.items()
+        )
         results: dict[tuple[str, str], ToolResultPart] = {}
         parts: list[dict[str, object]] = []
         cut: list[UUID] = []
         for call, (run, part) in unanswered.items():
+            if run == own and held:
+                continue
             row = rows.get(call)
             result: JsonValue
             if row is not None and row["status"] in _OPEN - {"running"}:
@@ -521,7 +533,11 @@ def _from_framework(
                 ToolCallPart(
                     content.call_id,
                     content.name,
-                    _mapping(content.arguments),
+                    _mapping(
+                        json.loads(content.arguments or "{}")
+                        if isinstance(content.arguments, str)
+                        else content.arguments
+                    ),
                 )
             )
         elif content.type == "function_result" and content.call_id:

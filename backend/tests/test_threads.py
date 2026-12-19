@@ -134,6 +134,7 @@ async def test_durable_send(
         )
         from drover.worker.execute import Runner
         from drover.worker.ledger import Claim
+        from drover.worker.runtime import Replies
 
         model = _ScriptedChatClient([[Content.from_text("Reply")]])
 
@@ -145,6 +146,7 @@ async def test_durable_send(
                 model,
                 _Governor(),
                 PostgresSessionStore(app_pool),
+                Replies(app_pool, claim, (), None, None),
             ):
                 yield event
 
@@ -193,6 +195,7 @@ async def test_durable_send(
                 model,
                 governor,
                 PostgresSessionStore(app_pool),
+                Replies(app_pool, claim, (), None, None),
             ):
                 yield event
 

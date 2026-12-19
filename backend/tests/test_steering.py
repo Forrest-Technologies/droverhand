@@ -105,8 +105,10 @@ async def test_a_message_sent_while_the_bot_works_steers_the_run_at_its_next_ste
                 "SELECT type FROM run_events WHERE run_id=$1 ORDER BY seq", run
             )
         ]
-        assert len(order) - order[::-1].index("message.delivered") - 1 < order.index(
-            "message.completed"
+        # RunSession.AnnounceStoredMessage: the steering message is delivered before the
+        # reply of the model call that read it is announced.
+        assert len(order) - order[::-1].index("message.delivered") - 1 < (
+            len(order) - order[::-1].index("message.completed") - 1
         )
 
 

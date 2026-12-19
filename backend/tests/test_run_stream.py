@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
+from stored_replies import stores_replies
 
 from drover.agents.events import (
     AgentEvent,
@@ -164,7 +165,7 @@ def scripted(*steps: AgentEvent) -> Callable[[Claim], AsyncIterator[AgentEvent]]
         for step in steps:
             yield step
 
-    return execute
+    return stores_replies(execute)
 
 
 def test_utf16_units_count_like_the_reference() -> None:
@@ -252,7 +253,7 @@ async def test_a_chunk_is_written_when_the_flush_interval_passes(
         yield TextDelta(" there", None)
         yield RunFinished("completed")
 
-    assert await Runner(app_pool, execute, sleep=timers.sleep).run_one()
+    assert await Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
 
     assert deltas(await events(database, seed.runs[0])) == ["Hello", " there"]
 
@@ -275,7 +276,7 @@ async def test_buffered_text_is_written_before_any_other_event_and_a_new_kind_st
         yield TextDelta(".", None)
         yield RunFinished("completed")
 
-    assert await Runner(app_pool, execute, sleep=Timers().sleep).run_one()
+    assert await Runner(app_pool, stores_replies(execute), sleep=Timers().sleep).run_one()
 
     found = await events(database, seed.runs[0])
     assert [
@@ -289,9 +290,10 @@ async def test_buffered_text_is_written_before_any_other_event_and_a_new_kind_st
         ("message.delta", "reasoning", 0, "Thinking"),
         ("message.delta", "text", 1, "It is "),
         "tool.requested",
-        ("message.delta", "text", 1, "42"),
+        # A call's usage is recorded with its reply when the call returns, as the reference's
+        # order has it (step.started, tool.requested, usage.recorded, message.completed).
+        ("message.delta", "text", 1, "42."),
         "usage.recorded",
-        ("message.delta", "text", 1, "."),
         "message.completed",
         "run.completed",
     ]
@@ -311,7 +313,9 @@ async def test_cancelling_a_streaming_run_writes_the_buffered_text_before_run_ca
         await asyncio.Event().wait()
         yield RunFinished("completed")
 
-    running = asyncio.create_task(Runner(app_pool, execute, sleep=timers.sleep).run_one())
+    running = asyncio.create_task(
+        Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
+    )
     await streaming.wait()
     timers.fire(1.0)
     assert await running
@@ -340,7 +344,7 @@ async def test_a_failing_model_keeps_the_text_it_streamed_before_the_step_is_dis
         yield TextDelta("Partial", None)
         raise RuntimeError("synthetic provider failure")
 
-    assert await Runner(app_pool, execute, sleep=Timers().sleep).run_one()
+    assert await Runner(app_pool, stores_replies(execute), sleep=Timers().sleep).run_one()
 
     found = await events(database, seed.runs[0])
     assert [kind for kind, _ in found] == [
@@ -369,7 +373,9 @@ async def test_a_run_taken_over_writes_nothing_more(
         await asyncio.Event().wait()
         yield RunFinished("completed")
 
-    running = asyncio.create_task(Runner(app_pool, execute, sleep=timers.sleep).run_one())
+    running = asyncio.create_task(
+        Runner(app_pool, stores_replies(execute), sleep=timers.sleep).run_one()
+    )
     await streaming.wait()
     timers.fire(0.1)
     timers.fire(1.0)

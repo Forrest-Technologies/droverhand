@@ -914,8 +914,8 @@ async def test_a_result_is_redacted_of_shapes_and_the_runs_key_before_it_is_stor
         "stderr": "",
     }
     stored = [
+        # The thread keeps the row's result, stored with the next reply (ToolCallLedger.PreferRows).
         await database.fetchval("SELECT result::text FROM tool_calls WHERE id=$1", seed.call),
-        await database.fetchval("SELECT parts::text FROM messages WHERE run_id=$1", seed.run),
         *[
             row["data"]
             for row in await database.fetch(

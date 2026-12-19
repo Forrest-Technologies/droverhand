@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
+import pytest
 from aiohttp import web
 from test_run_shaping_postgres import _chunks, _world
 from test_run_stream import scripted, seed_runs
@@ -25,7 +26,8 @@ from drover.agents.history import _tool_call_id
 from drover.data import DatabasePool
 from drover.worker.cancellation import request_cancel
 from drover.worker.execute import Runner
-from drover.worker.ledger import Claim
+from drover.worker.ledger import Claim, LeaseLost
+from drover.worker.options import RunOptions
 from drover.worker.runtime import Runtime
 
 
@@ -780,7 +782,18 @@ async def test_a_run_stopped_between_model_calls_keeps_what_the_calls_said(
         thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
             "id"
         ]
-        run = await world.run(thread, "What time is it?")
+        # The stop is seen where the second call returns (RunSession.EndStep), never by the
+        # lease watch's timing: the watch is not due during the run.
+        sent = await world.client.post(
+            f"{world.prefix}/threads/{thread}/messages", json={"text": "What time is it?"}
+        )
+        assert sent.status_code == 202, sent.text
+        run = UUID(sent.headers["location"].rsplit("/", 1)[1])
+        assert await Runner(
+            world.pool,
+            Runtime(world.pool, world.vault).execute,
+            options=RunOptions(watch_interval=3600),
+        ).run_one()
         assert (await world.status(run))["status"] == "cancelled"
 
         log = await _log(database, run)
@@ -795,6 +808,7 @@ async def test_a_run_stopped_between_model_calls_keeps_what_the_calls_said(
             "tool.started",
             "tool.completed",
             "step.started",
+            "tool.requested",
             "usage.recorded",
             "step.discarded",
             "run.cancelled",
@@ -816,3 +830,145 @@ async def test_a_run_stopped_between_model_calls_keeps_what_the_calls_said(
         assert not await database.fetchval(
             "SELECT count(*) FROM messages WHERE id=$1", UUID(steps[1]["messageId"])
         )
+
+
+async def _stored(database: asyncpg.Connection, thread: str) -> list[tuple[str, list[Any]]]:
+    rows = await database.fetch(
+        "SELECT role,parts FROM messages WHERE thread_id=$1::uuid ORDER BY position", thread
+    )
+    return [(row["role"], json.loads(row["parts"])) for row in rows]
+
+
+async def test_each_model_call_is_a_step_whose_reply_is_stored_when_the_call_returns(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunEngineTests.A_run_completes_and_its_messages_tool_calls_usage_and_events_are_stored:
+    each model call is a step (MeteredModelClient, RunSession.BeginStep), its reply is stored
+    when the call returns under the step's message id, its words then its calls
+    (PostgresChatHistoryProvider.StoreChatHistoryAsync, MessageParts.ToMessage), and announced
+    before its call is decided (RunGovernor.Decide, RunSession.AnnounceStoredMessage). The
+    round's results are one tool message, stored with the next reply."""
+    async with _world(database, app_pool) as world:
+        world.reply[0] = _then_done(
+            _said_and_calls("Let me see.", ("c1", "time_now"), ("c2", "time_now"))
+        )
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        run = await world.run(thread, "What time is it?")
+        assert (await world.status(run))["status"] == "completed"
+
+        log = await _log(database, run)
+        assert [kind for kind, _ in log if kind != "message.delta"] == [
+            "run.queued",
+            "run.started",
+            "step.started",
+            "tool.requested",
+            "tool.requested",
+            "usage.recorded",
+            "message.completed",
+            "tool.started",
+            "tool.completed",
+            "tool.started",
+            "tool.completed",
+            "step.started",
+            "usage.recorded",
+            "message.completed",
+            "run.completed",
+        ]
+        steps = [data for kind, data in log if kind == "step.started"]
+        assert [step["step"] for step in steps] == [1, 2]
+        completed = [data["message"] for kind, data in log if kind == "message.completed"]
+        assert [m["id"] for m in completed] == [step["messageId"] for step in steps]
+        deltas = [
+            (data["messageId"], data["text"]) for kind, data in log if kind == "message.delta"
+        ]
+        assert deltas == [(steps[0]["messageId"], "Let me see."), (steps[1]["messageId"], "Done")]
+        usage = [data["step"] for kind, data in log if kind == "usage.recorded"]
+        assert usage == [1, 2]
+
+        stored = await _stored(database, thread)
+        assert [(role, [p["type"] for p in parts]) for role, parts in stored] == [
+            ("user", ["text"]),
+            ("assistant", ["text", "tool_call", "tool_call"]),
+            ("tool", ["tool_result", "tool_result"]),
+            ("assistant", ["text"]),
+        ]
+        assert stored[1][1][0] == {"type": "text", "text": "Let me see."}
+        assert [p["call_id"] for p in stored[1][1][1:]] == ["c1", "c2"]
+        assert [p["call_id"] for p in stored[2][1]] == ["c1", "c2"]
+        rows = {
+            str(r["id"]): json.loads(r["result"])
+            for r in await database.fetch("SELECT id,result FROM tool_calls WHERE run_id=$1", run)
+        }
+        assert all(p["result"] == rows[p["tool_call_id"]] for p in stored[2][1])
+        assert stored[3][1] == [{"type": "text", "text": "Done"}]
+        ids = await database.fetch(
+            "SELECT id FROM messages WHERE run_id=$1 AND role='assistant' ORDER BY position", run
+        )
+        assert [str(r["id"]) for r in ids] == [step["messageId"] for step in steps]
+
+        # The second call read the reply once and both results in one tool message.
+        sent = [m for m in world.called[-1]["messages"] if m["role"] != "system"]
+        assert [m["role"] for m in sent] == ["user", "assistant", "tool", "tool"]
+        assert [c["id"] for c in sent[1]["tool_calls"]] == ["c1", "c2"]
+
+
+async def test_a_worker_lost_after_a_call_returned_keeps_its_reply_and_answers_it_from_the_row(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    """RunEngineTests.Killing_during_a_side_effecting_tool...: the reply of a model call that
+    returned is stored already, so the next execution discards no step for it. A call whose row
+    settled before the worker was lost is answered from its row when the history loads
+    (PostgresChatHistoryProvider.LoadAndRepair, ToolCallLedger.SettledOutcome), this run's own
+    included, and the call does not run again."""
+    async with _world(database, app_pool) as world:
+        answered: list[int] = []
+
+        async def answer(body: dict[str, Any]) -> web.Response:
+            answered.append(1)
+            if len(answered) == 1:
+                return _said_and_calls("Let me look.", ("c1", "time_now"))
+            if len(answered) == 2:
+                # The worker loses the run while its second call answers.
+                await database.execute(
+                    "UPDATE runs SET lease_owner='another' WHERE status='running'"
+                )
+                return _chunks({"role": "assistant", "content": "Lost"}, "stop")
+            return _chunks({"role": "assistant", "content": "It is late."}, "stop")
+
+        world.reply[0] = answer
+        thread = (await world.client.put(f"{world.prefix}/bots/{world.bot}/main-thread")).json()[
+            "id"
+        ]
+        with pytest.raises(LeaseLost):
+            await world.run(thread, "What time is it?")
+        run = UUID(
+            await database.fetchval("SELECT id::text FROM runs WHERE thread_id=$1::uuid", thread)
+        )
+        await database.execute(
+            "UPDATE runs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", run
+        )
+        assert await Runner(world.pool, Runtime(world.pool, world.vault).execute).run_one()
+        assert (await world.status(run))["status"] == "completed"
+
+        log = await _log(database, run)
+        kinds = [kind for kind, _ in log if kind != "message.delta"]
+        assert "step.discarded" not in kinds
+        assert kinds.count("tool.started") == 1
+        steps = [data for kind, data in log if kind == "step.started"]
+        completed = [data["message"]["id"] for kind, data in log if kind == "message.completed"]
+        assert completed == [steps[0]["messageId"], steps[-1]["messageId"]]
+
+        stored = await _stored(database, thread)
+        assert [(role, [p["type"] for p in parts]) for role, parts in stored] == [
+            ("user", ["text"]),
+            ("assistant", ["text", "tool_call"]),
+            ("tool", ["tool_result"]),
+            ("assistant", ["text"]),
+        ]
+        row = await database.fetchrow("SELECT status,result FROM tool_calls WHERE run_id=$1", run)
+        assert row is not None
+        assert row["status"] == "completed"
+        assert stored[2][1][0]["result"] == json.loads(row["result"])
+        assert stored[3][1] == [{"type": "text", "text": "It is late."}]

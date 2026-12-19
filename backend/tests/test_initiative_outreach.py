@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 import pytest
+from stored_replies import stores_replies
 from test_schedules_postgres import _seed
 
 from drover.agents.events import AgentEvent, RunFinished, TextDelta
@@ -870,7 +871,7 @@ def _replying(text: str) -> Any:
         yield TextDelta(text, None)
         yield RunFinished("completed")
 
-    return execute
+    return stores_replies(execute)
 
 
 async def test_a_quiet_routine_with_nothing_to_report_stays_archived_and_stores_no_reply(

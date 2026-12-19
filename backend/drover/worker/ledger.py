@@ -1,7 +1,7 @@
 """Durable run ownership. Every write is fenced by worker and attempt."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -51,16 +51,26 @@ class CallLog:
     # tool_calls ids, for the governor to run again before the model's turn
     # (PostgresChatHistoryProvider.LoadAndRepair: FindToolToRunAgain).
     rerun: list[UUID] = field(default_factory=list)
-    # Calls an earlier execution's log left open that their row settles (a person declined),
-    # by model call id: the framework answers them as the run resumes, and the thread keeps
-    # the row's result (PostgresChatHistoryProvider.StoreChatHistoryAsync, PreferRows).
-    settled: dict[str, UUID] = field(default_factory=dict)
+    # The results the framework handed the model since its last call returned, in order, as
+    # message parts: stored with the next call's reply (StoreChatHistoryAsync stores the
+    # request's tool results, the row's preferred: ToolCallLedger.PreferRows).
+    results: list[dict[str, object]] = field(default_factory=list)
+    # The steering messages the model call in flight read, placed when it returns, between the
+    # round's results and the reply (StoreChatHistoryAsync).
+    steers: list[UUID] = field(default_factory=list)
+    # The stored reply that holds each call the model asked for, by model call id.
+    stored: dict[str, UUID] = field(default_factory=dict)
+    # The stored reply's message.completed (or step.discarded), written before the next thing
+    # the run does (RunSession.AnnounceStoredMessage): a call's decision, the next step, or the end.
+    announce: tuple[str, dict[str, object]] | None = None
     # The execution's step while its step.started is not in the log: answers that event once
     # (RunSession.BeginStep writes it before the model call, so it comes before anything the
     # call writes). None when there is no step to begin.
     begin_step: Callable[[], dict[str, object] | None] | None = None
     # Told each model call's estimate before the call, for that step.started.
     estimated: Callable[[int, bool], None] | None = None
+    # Stores a model call's reply, as message parts, when the call returns.
+    store: Callable[[list[dict[str, object]]], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,7 +249,18 @@ async def begin_step(work: TenantWork, claim: Claim) -> None:
     begin = claim.calls.begin_step
     started = begin() if begin is not None else None
     if started is not None:
+        await announce(work, claim)
         await write_event(work, claim, "step.started", started)
+
+
+async def announce(work: TenantWork, claim: Claim) -> None:
+    """RunSession.AnnounceStoredMessage: the reply the last model call stored is announced
+    once, before the next thing the run does."""
+    pending, claim.calls.announce = claim.calls.announce, None
+    if pending is not None:
+        if claim.stream is not None:
+            await claim.stream.carry(work, claim)
+        await write_event(work, claim, *pending)
 
 
 async def write_event(work: TenantWork, claim: Claim, kind: str, data: dict[str, object]) -> None:

@@ -21,6 +21,7 @@ from aiohttp.test_utils import TestServer
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from starlette.types import Message, Scope
+from stored_replies import stores_replies
 from test_files_postgres import _client, _seed
 
 from drover.accounts.credentials import Tickets
@@ -149,7 +150,7 @@ class _Call:
         async def claim() -> bool:
             async with asyncio.timeout(PATIENCE):
                 while True:
-                    if await Runner(self.pool, script).run_one():
+                    if await Runner(self.pool, stores_replies(script)).run_one():
                         return True
                     await asyncio.sleep(0.02)
 

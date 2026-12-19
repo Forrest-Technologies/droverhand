@@ -16,10 +16,9 @@ from drover.agents.governance import JsonValue
 from drover.agents.history import _tool_call_id
 from drover.agents.lookup import LOOKUP_NAMES, preferred, split
 from drover.data import DatabasePool, TenantWork
-from drover.ids import uuid7
 from drover.redaction import redact_json
 from drover.worker.feed import spoken
-from drover.worker.ledger import Claim, append
+from drover.worker.ledger import Claim, announce, append, carry
 from drover.worker.tools import Governor, preview
 
 # RunOptions.cs and RunExecutor.cs.
@@ -189,9 +188,9 @@ class LookupCalls:
 
     They have no tool_calls row. Their tool.requested is noted as the model asks for them
     (CallRecorder: "allow" for a lookup tool, "deny" for any other name, as RunSession.Effect
-    says), so it is written in order with the run's other calls. When the result arrives, the
-    call and its result are kept as messages like any other tool's, and tool.completed is
-    written, in one transaction. The run's secrets are removed from the kept call (the
+    says), so it is written in order with the run's other calls. When the result arrives,
+    tool.completed is written; the call is kept in its reply and the result with the next reply,
+    as any other tool's. The run's secrets are removed from the kept call (the
     history's WithRedactedArguments) and from the preview (RunSession.Preview).
     """
 
@@ -231,60 +230,23 @@ class LookupCalls:
         # RunSession.CompleteTool: once a call.
         completed = call_id not in c.calls.completed
         c.calls.completed.add(call_id)
+        if not completed:
+            return True
         async with c.begin(self.pool) as work:
             await c.lock(work)
-            for role, part in (
-                (
-                    "assistant",
-                    {
-                        "type": "tool_call",
-                        "tool_call_id": str(tool_call),
-                        "call_id": call_id,
-                        "tool_name": name,
-                        "arguments": redacted,
-                    },
-                ),
-                (
-                    "tool",
-                    {
-                        "type": "tool_result",
-                        "tool_call_id": str(tool_call),
-                        "call_id": call_id,
-                        "is_error": is_error,
-                        "result": value,
-                    },
-                ),
-            ):
-                await _message(work, c, role, part)
-            if completed:
-                await append(
-                    work,
-                    c,
-                    "tool.completed",
-                    {
-                        "toolCallId": tool_call,
-                        "outcome": "failed" if is_error else "completed",
-                        "isError": is_error,
-                        "preview": preview(value, self.secrets, name),
-                        "durationMs": 0,
-                    },
-                )
+            await carry(work, c)
+            await announce(work, c)
+            await append(
+                work,
+                c,
+                "tool.completed",
+                {
+                    "toolCallId": tool_call,
+                    "outcome": "failed" if is_error else "completed",
+                    "isError": is_error,
+                    "preview": preview(value, self.secrets, name),
+                    "durationMs": 0,
+                },
+            )
             await work.commit()
         return True
-
-
-async def _message(work: TenantWork, c: Claim, role: str, part: dict[str, object]) -> None:
-    await work.connection.execute(
-        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,author_bot_id,run_id,parts,parent_id)
-        SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,$5,$6,$7,$8,last.id FROM (SELECT 1) seed
-        LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$4 AND position IS NOT NULL
-            AND shelved_at IS NULL ORDER BY position DESC LIMIT 1) last ON true""",
-        uuid7(),
-        c.space,
-        c.audience,
-        c.thread,
-        role,
-        c.bot,
-        c.run,
-        json.dumps([part]),
-    )

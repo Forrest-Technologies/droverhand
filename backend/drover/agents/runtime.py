@@ -120,6 +120,37 @@ class _BeforeInference(ChatMiddleware):
                 await stored()
 
 
+class _AskedHistory:
+    """The history each model call's reply is stored through, with each call the reply asks for
+    as the gate let it run: the real tool behind a lookup, its arguments as decided
+    (PostgresChatHistoryProvider stores the reply as the function loop received it)."""
+
+    def __init__(self, history: CanonicalHistory, gate: ToolGate) -> None:
+        self._history = history
+        self._gate = gate
+
+    async def load(self) -> Sequence[CanonicalMessage]:
+        return await self._history.load()
+
+    async def append(self, messages: Sequence[CanonicalMessage]) -> None:
+        await self._history.append([self._asked(message) for message in messages])
+
+    def _asked(self, message: CanonicalMessage) -> CanonicalMessage:
+        if not any(isinstance(part, ToolCallPart) for part in message.parts):
+            return message
+        parts = []
+        for part in message.parts:
+            effective = (
+                self._gate.effective_request(part.call_id)
+                if isinstance(part, ToolCallPart)
+                else None
+            )
+            if isinstance(part, ToolCallPart) and effective is not None:
+                part = replace(part, arguments=effective.arguments)
+            parts.append(part)
+        return replace(message, parts=parts)
+
+
 @dataclass(frozen=True, slots=True)
 class RunRequest:
     run_id: str
@@ -266,7 +297,7 @@ class AgentRuntime:
             context_providers=[
                 # Loads, so the framework adds no history of its own to the session.
                 run_history,
-                FrameworkHistoryProvider(canonical, outcomes),
+                FrameworkHistoryProvider(_AskedHistory(canonical, gate), outcomes),
                 *([ShaperProvider(shaper)] if shaper is not None else []),
             ],
             require_per_service_call_history_persistence=True,

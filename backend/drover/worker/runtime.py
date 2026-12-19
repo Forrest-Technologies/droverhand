@@ -1,7 +1,7 @@
 """Compose the production model, framework checkpoint and durable tool governor."""
 
 import json
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from dataclasses import replace
 from uuid import UUID
 
@@ -24,6 +24,7 @@ from drover.agents.events import (
     ToolCallRequested,
     UsageRecorded,
 )
+from drover.agents.history import _parts_json
 from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user_images
 from drover.data import DatabasePool, TenantWork
 from drover.decisions.service import Decisions
@@ -35,8 +36,8 @@ from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderClientFactory
 from drover.providers.openai_compatible import ProviderTooLong
 from drover.push.jobs import PushQueue
-from drover.redaction import Secrets
-from drover.rules.runtime import RuleRuntime
+from drover.redaction import Secrets, redact_json
+from drover.rules.runtime import RuleRuntime, RuleSet
 from drover.rules.suggestions import RuleSuggestions
 from drover.sandboxes import SandboxBroker
 from drover.signins import load_signed_in_provider
@@ -177,6 +178,55 @@ def screens(claim: Claim) -> bool:
     or a reclaimed lease) was screened then, so it costs no second model call.
     """
     return claim.placed is None
+
+
+class Replies:
+    """Where each model call's reply goes when the call returns: to the runner, which stores it
+    (PostgresChatHistoryProvider.StoreChatHistoryAsync). The calls keep their arguments without
+    the run's secrets (WithRedactedArguments). A bot with a rule before it replies has the words
+    of each call held and ruled before they are stored and shown (ReplyRules); its reasoning is
+    not kept."""
+
+    def __init__(
+        self,
+        pool: DatabasePool,
+        claim: Claim,
+        secrets: Sequence[str],
+        rules: RuleSet | None,
+        service: Decisions | None,
+    ) -> None:
+        self.pool = pool
+        self.claim = claim
+        self.secrets = secrets
+        self.rules = rules
+        self.service = service
+
+    async def load(self) -> list[CanonicalMessage]:
+        return []
+
+    async def append(self, messages: Sequence[CanonicalMessage]) -> None:
+        store = self.claim.calls.store
+        if store is None:
+            return
+        parts = [
+            part
+            for message in messages
+            if message.role == "assistant"
+            for part in _parts_json(message.parts, self.claim.run)
+        ]
+        for part in parts:
+            if part["type"] == "tool_call":
+                part["arguments"] = redact_json(part["arguments"], self.secrets)
+        if self.rules is not None:
+            text = "".join(str(p["text"]) for p in parts if p["type"] == "text")
+            parts = [p for p in parts if p["type"] not in {"text", "reasoning"}]
+            if text:
+                async with self.claim.begin(self.pool) as work:
+                    await self.claim.lock(work)
+                    counts = await counters(work, self.claim)
+                text = await safe_text(self.rules, text, counts, service=self.service)
+                parts.insert(0, {"type": "text", "text": text})
+        await store(parts)
 
 
 class Runtime:
@@ -496,34 +546,28 @@ class Runtime:
         )
         sessions = StagedSession(self.pool, fence=claim.lock)
         guarded = enabled(rules, "before_reply")
-        buffered: list[str] = []
+        replies = Replies(self.pool, claim, secrets, rules if guarded else None, service)
         size = 0
         async with provider as client:
             async for event in signed_in_events(
-                AgentRuntime().execute(request, client, governor, sessions), row["name"]
+                AgentRuntime().execute(request, client, governor, sessions, replies),
+                row["name"],
             ):
                 if isinstance(event, ToolCallRequested) and lookups.requested(
                     event.call_id, event.tool_name, event.arguments
                 ):
                     continue
-                if isinstance(event, ToolCallFinished) and await lookups.finished(
-                    event.call_id, event.is_error, event.result
-                ):
-                    continue
+                if isinstance(event, ToolCallFinished):
+                    # The runner keeps every result for the next reply's store.
+                    await lookups.finished(event.call_id, event.is_error, event.result)
                 if guarded and isinstance(event, (ReasoningDelta, TextDelta)):
+                    # The words are held until their model call returns, and stored and shown
+                    # as the rules leave them (Replies).
                     if isinstance(event, TextDelta):
                         size += len(event.text)
                         if size > 4_000_000:
                             raise ValueError("Output limit exceeded")
-                        buffered.append(event.text)
                     continue
-                if buffered and isinstance(event, RunFinished):
-                    async with claim.begin(self.pool) as work:
-                        await claim.lock(work)
-                        counts = await counters(work, claim)
-                    yield TextDelta(
-                        await safe_text(rules, "".join(buffered), counts, service=service), None
-                    )
                 if isinstance(event, UsageRecorded):
                     yield MeteredUsage(
                         event.input_tokens,

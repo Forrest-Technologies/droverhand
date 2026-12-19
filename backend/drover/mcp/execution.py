@@ -120,7 +120,10 @@ class GovernedMcp:
                   AND r.bot_id=$2 AND r.space_id=$9 AND r.principal_user_id=$10
                   AND r.status='running' AND r.lease_owner=$11 AND r.attempt=$12
                   AND r.lease_expires_at>clock_timestamp() AND r.cancel_requested_at IS NULL
-                FOR UPDATE OF tc,r,root""",
+                -- The governor's transaction holds the root and the run already, locked in
+                -- that order before the call (Governor.grants: Claim.lock), as a decision
+                -- and a cancel take them: this waits on no lock in another order.
+                FOR UPDATE OF root,r,tc""",
             stamp.tool_call_id,
             context.bot_id,
             context.run_id,

@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
+from stored_replies import stores_replies
 from test_mcp_postgres import _seed_execution
 
 from drover.agents import PostgresCanonicalHistory, SessionKey, TextPart
@@ -102,7 +103,7 @@ class _World:
 
         async def run_child(c: Claim) -> None:
             self.children.append(c)
-            await Runner(self.pool, scripted).run(c)
+            await Runner(self.pool, stores_replies(scripted)).run(c)
 
         return run_child
 

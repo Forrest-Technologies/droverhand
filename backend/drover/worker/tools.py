@@ -55,7 +55,7 @@ from drover.worker import delegation
 from drover.worker.conversations import conversation
 from drover.worker.crew import crew_change
 from drover.worker.guardrails import enabled, tool_rule
-from drover.worker.ledger import Claim, append
+from drover.worker.ledger import Claim, announce, append
 from drover.worker.notes import NAMES, notes
 from drover.worker.plans import crew, plan
 from drover.worker.publication import PendingFile
@@ -857,6 +857,8 @@ class Governor:
             else:
                 return await self._unauthorized(work, request, refused)
             await self._say_asked(work)
+            # RunGovernor.Decide: the reply that asked is announced before its call starts.
+            await announce(work, c)
             await append(work, c, "tool.started", {"toolCallId": row["id"]})
             asked: dict[str, object] = {
                 "type": "tool_call",
@@ -867,14 +869,11 @@ class Governor:
                 # (PostgresChatHistoryProvider.WithRedactedArguments).
                 "arguments": redact_json(dict(request.arguments), self.secrets),
             }
-            # A call run again, or one a person was asked about, is in the history already, in
-            # the reply that asked for it (StoreChatHistoryAsync). One statement finds it, or
-            # keeps the call when no reply holds it (a run that waited under an earlier version).
-            source = (
-                await _store_once(work, c, asked)
-                if request.call_id in self.again or request.approved
-                else await self._message(work, "assistant", asked)
-            )
+            # The call is in the history already, in the reply that asked for it, stored when
+            # its model call returned (StoreChatHistoryAsync). One statement finds the reply of
+            # a call an earlier execution asked for, or keeps the call when no reply holds it
+            # (a run that waited under an earlier version).
+            source = c.calls.stored.get(request.call_id) or await _store_once(work, c, asked)
             if not grant.remote_name and grant.tool.name in delegation.NAMES:
                 if not self.run_child:
                     return refused
@@ -998,6 +997,7 @@ class Governor:
         c = self.claim
         self._ask(request.call_id, request.tool_name, request.arguments)
         await self._say_asked(work)
+        await announce(work, c)
         if request.call_id not in self.claim.calls.completed:
             self.claim.calls.completed.add(request.call_id)
             call = _tool_call_id(c.run, request.call_id)
@@ -1100,6 +1100,8 @@ class Governor:
                     json.loads(rec["arguments"]),
                     bool(rec["decided_at"]),
                 )
+                # Resumed outside the model's turn: its result is stored by itself.
+                self.again.add(request.call_id)
                 if (
                     not grant
                     or grant.id != rec["tool_id"]
@@ -1277,17 +1279,21 @@ class Governor:
         result = ToolOutcome(
             cast("JsonValue", redact_json(result.result, self.secrets)), result.is_error
         )
-        await self._message(
-            work,
-            "tool",
-            {
-                "type": "tool_result",
-                "tool_call_id": str(call),
-                "call_id": request.call_id,
-                "is_error": result.is_error,
-                "result": result.result,
-            },
-        )
+        if request.call_id in self.again:
+            # A call run outside the model's turn (run again, or a delegation resumed) has its
+            # result stored by itself (PostgresChatHistoryProvider.RunAgain). The framework hands
+            # every other result to the model, and the next reply's store keeps it.
+            await self._message(
+                work,
+                "tool",
+                {
+                    "type": "tool_result",
+                    "tool_call_id": str(call),
+                    "call_id": request.call_id,
+                    "is_error": result.is_error,
+                    "result": result.result,
+                },
+            )
         if request.tool_name in _SANDBOX_MODEL_NAMES and call not in self.streamed:
             await _output(work, c, call, result.result)
         encoded = json.dumps(result.result)
@@ -1370,44 +1376,6 @@ async def _store(work: TenantWork, c: Claim, role: str, parts: list[dict[str, ob
         json.dumps(parts),
     )
     return message
-
-
-async def keep_answer(pool: DatabasePool, c: Claim, call: UUID) -> None:
-    """The result a settled call's row holds, kept in the thread once, as the framework answers
-    the call on resume (StoreChatHistoryAsync stores the request's results, the row's preferred:
-    ToolCallLedger.PreferRows). Only a call the thread holds: a run that waited under an earlier
-    version kept no call, and a result alone would answer nothing."""
-    async with c.begin(pool) as work:
-        await work.connection.fetchval(
-            "SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread
-        )
-        await work.connection.execute(
-            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
-                 author_bot_id,run_id,parts,parent_id)
-               SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,'tool',$5,$6,
-                 jsonb_build_array(jsonb_build_object('type','tool_result',
-                   'tool_call_id',tc.id::text,'call_id',tc.model_call_id,
-                   'is_error',tc.is_error,'result',tc.result)),last.id
-               FROM tool_calls tc
-               LEFT JOIN LATERAL (SELECT position,id FROM messages WHERE thread_id=$4
-                 AND position IS NOT NULL AND shelved_at IS NULL ORDER BY position DESC LIMIT 1)
-                 last ON true
-               WHERE tc.id=$7 AND tc.run_id=$6 AND tc.result IS NOT NULL
-                 AND EXISTS(SELECT 1 FROM messages WHERE space_id=$2 AND run_id=$6
-                   AND role='assistant' AND parts @> $8::jsonb)
-                 AND NOT EXISTS(SELECT 1 FROM messages WHERE space_id=$2 AND run_id=$6
-                   AND role='tool' AND parts @> $9::jsonb)""",
-            uuid7(),
-            c.space,
-            c.audience,
-            c.thread,
-            c.bot,
-            c.run,
-            call,
-            json.dumps([{"type": "tool_call", "tool_call_id": str(call)}]),
-            json.dumps([{"type": "tool_result", "tool_call_id": str(call)}]),
-        )
-        await work.commit()
 
 
 INTERRUPTED = "interrupted, outcome unknown"

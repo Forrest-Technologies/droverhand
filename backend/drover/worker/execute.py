@@ -23,8 +23,10 @@ from drover.agents.events import (
     UsageRecorded,
 )
 from drover.agents.governance import ChildWaiting
+from drover.agents.history import _tool_call_id
 from drover.agents.sessions import PostgresSessionStore, SessionKey
 from drover.data import DatabasePool, TenantWork
+from drover.ids import uuid7
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
 from drover.providers.failures import ProviderFailure
@@ -35,12 +37,13 @@ from drover.threads.handoff import append_note
 from drover.threads.service import message_view
 from drover.worker import delegation
 from drover.worker.cancellation import expire, finish_cancelled, place_trigger
-from drover.worker.delivery import place, queue_next
+from drover.worker.delivery import append_in_place, place, queue_next
 from drover.worker.feed import MemoryFeed
 from drover.worker.ledger import (
     Claim,
     LeaseLost,
     LeaseState,
+    announce,
     append,
     begin_step,
     carry,
@@ -64,7 +67,6 @@ from drover.worker.tools import (
     RUNS_AGAIN,
     Governor,
     interrupt,
-    keep_answer,
     preview,
 )
 
@@ -96,28 +98,29 @@ class Terminal(RunFinished):
 
 @dataclass(slots=True)
 class Step:
-    id: UUID = field(default_factory=uuid4)
+    """The run's step: one model call (RunSession.BeginStep). Its reply is stored with this id
+    when the call returns, and the next call is the next step."""
+
+    id: UUID = field(default_factory=uuid7)
     number: int = 1
-    # Pieces are joined once, when the message is stored: appending to one growing string
-    # copies it for every model piece.
+    # Pieces are joined once, when needed: appending to one growing string copies it for every
+    # model piece.
     parts: list[tuple[str, list[str]]] = field(default_factory=list)
     length: int = 0
-    # What the step's first model call was estimated to read, and whether it was shortened.
+    # What the step's model call was estimated to read, and whether it was shortened.
     estimated: int | None = None
     shortened: bool = False
     # A quiet routine or planning pass publishes complete replies only (RunSession.Delta).
     silent: bool = False
-    # The calls this step asked for that wait for a person, as the reply keeps them.
-    held: list[dict[str, object]] = field(default_factory=list)
-    # Whether step.started is in the log: written at the step's first words, or with its first
-    # held call when it said none.
+    # A quiet routine: its silent reply is not announced (QuietRoutine.IsSilentReply).
+    quiet: bool = False
+    # Whether step.started is in the log: written at the step's first words, its usage, the
+    # first call it asked for, or its stored reply.
     begun: bool = False
-    # How much of ``parts`` was said by model calls that returned (parts, pieces of the last),
-    # as anything but words follows a call's words only once the call is over.
-    returned: tuple[int, int] = (0, 0)
-
-    def message_parts(self) -> list[dict[str, str]]:
-        return [{"type": kind, "text": "".join(pieces)} for kind, pieces in self.parts]
+    # The run's last stored reply, and its parts, for the run's end.
+    last: tuple[UUID, list[dict[str, object]]] | None = None
+    # The model call's usage, recorded with its reply.
+    usage: UsageRecorded | None = None
 
     def begin(self) -> dict[str, object] | None:
         """The step's step.started, the first time it is asked for."""
@@ -131,26 +134,10 @@ class Step:
         if not self.begun:
             self.estimated, self.shortened = tokens, shortened
 
-    def mark_returned(self) -> None:
-        self.returned = (len(self.parts), len(self.parts[-1][1]) if self.parts else 0)
-
-    def reply(self, *, returned_only: bool = False) -> list[dict[str, object]]:
-        """The step's message as MessageParts.ToMessage stores a model's reply: its words, then
-        its calls, in the order the model gave them. ``returned_only`` keeps the words of the
-        model calls that returned, which the reference has stored by then
-        (StoreChatHistoryAsync), and leaves the words of a call a stop cut off."""
-        parts = self.parts
-        if returned_only:
-            count, pieces = self.returned
-            parts = (
-                [*parts[: count - 1], (parts[count - 1][0], parts[count - 1][1][:pieces])]
-                if count
-                else []
-            )
-        words: list[dict[str, object]] = [
-            {"type": kind, "text": "".join(pieces)} for kind, pieces in parts
-        ]
-        return [*words, *self.held]
+    def next(self) -> None:
+        """The next model call's step (RunSession.EndStep, then BeginStep)."""
+        self.id, self.number = uuid7(), self.number + 1
+        self.parts, self.estimated, self.shortened, self.begun = [], None, False, False
 
     @property
     def data(self) -> dict[str, object]:
@@ -231,8 +218,6 @@ async def recover(work: TenantWork, claim: Claim, *, quiet: bool) -> int:
             continue
         if status == "running":
             cut.append((UUID(row["call"]), row["model_call"]))
-        elif row["result"] is not None and row["model_call"]:
-            claim.calls.settled[row["model_call"]] = UUID(row["call"])
         settled: dict[str, object] = (
             {
                 "outcome": status,
@@ -476,6 +461,7 @@ class Runner:
                 ),
             )
             step.silent = row["trigger"] == "initiative" or quiet
+            step.quiet = quiet
             await append(
                 work,
                 claim,
@@ -510,10 +496,13 @@ class Runner:
         # RunSession.BeginStep: the step begins before its model call, so whatever the call
         # writes first (its words, a call it asks for, its usage) comes after step.started.
         claim.calls.begin_step, claim.calls.estimated = step.begin, step.estimate
+
+        async def store(reply: list[dict[str, object]]) -> None:
+            await self._store(claim, step, reply)
+
+        claim.calls.store = store
         try:
             async for event in self.execute(claim):
-                if not isinstance(event, (TextDelta, ReasoningDelta, UsageRecorded)):
-                    step.mark_returned()
                 match event:
                     case TextDelta() | ReasoningDelta():
                         await self._delta(claim, step, event)
@@ -529,18 +518,25 @@ class Runner:
                         )
                         return
                     case ApprovalRequested():
-                        step.held.append(
-                            await Governor(
-                                self.pool, claim, self.policy, sandbox=self.sandbox
-                            ).wait(event)
+                        await Governor(self.pool, claim, self.policy, sandbox=self.sandbox).wait(
+                            event
                         )
                     case StepEstimated(estimated_input_tokens=tokens, shortened=shortened):
                         # step.started is written once, before the first thing the step writes.
                         step.estimate(tokens, shortened)
-                    case ToolCallFinished(call_id=call) if call in claim.calls.settled:
-                        await keep_answer(self.pool, claim, claim.calls.settled.pop(call))
-                    case ToolCallRequested() | ToolCallFinished():
-                        # The governor commits these events in the transaction that handles the call.
+                    case ToolCallFinished():
+                        # The governor commits its events in the transaction that handles the
+                        # call; the result the model is handed is stored with the next reply.
+                        claim.calls.results.append(
+                            {
+                                "type": "tool_result",
+                                "tool_call_id": str(_tool_call_id(claim.run, event.call_id)),
+                                "call_id": event.call_id,
+                                "is_error": event.is_error,
+                                "result": json.loads(event.result),
+                            }
+                        )
+                    case ToolCallRequested():
                         continue
             raise RuntimeError("Runtime ended without a terminal event")
         except LeaseLost:
@@ -578,98 +574,225 @@ class Runner:
             await claim.stream.delta(claim, step.id, len(step.parts) - 1, kind, event.text)
 
     async def _usage(self, claim: Claim, step: Step, event: UsageRecorded) -> None:
+        """A model call's usage is recorded with its reply, in the transaction that stores it
+        (the call's usage comes as it ends). Usage no reply follows is recorded on its own."""
+        if step.usage is not None:
+            await self._flush_usage(claim, step)
+        step.usage = event
+
+    async def _flush_usage(self, claim: Claim, step: Step) -> None:
+        if step.usage is None:
+            return
         async with claim.begin(self.pool) as work:
-            run = await claim.lock(work)
-            db = work.connection
-            if isinstance(event, MeteredUsage):
-                selected = event.selected
-            else:
-                row = await db.fetchrow(
-                    "SELECT model_connection_id,model FROM bots WHERE id=$1", claim.bot
-                )
-                if row is None:
-                    raise LeaseLost()
-                selected = Selection.create(row["model_connection_id"], row["model"], {})
-            cost = selected.cost(event)
-            await db.execute(
-                """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,
-                      model,input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
-                uuid4(),
-                claim.space,
-                claim.run,
-                run["root_run_id"],
-                claim.bot,
-                selected.connection,
-                selected.model,
-                event.input_tokens,
-                event.output_tokens,
-                event.cached_input_tokens,
-                cost,
-                selected.currency,
-                claim.user,
-            )
-            await db.execute(
-                """UPDATE runs SET usage=usage||jsonb_build_object(
-                'input_tokens',coalesce((usage->>'input_tokens')::bigint,0)+$2::bigint,
-                'output_tokens',coalesce((usage->>'output_tokens')::bigint,0)+$3::bigint,
-                'cached_tokens',coalesce((usage->>'cached_tokens')::bigint,0)+$4::bigint,
-                'cost',coalesce((usage->>'cost')::numeric,0)+coalesce($5::numeric,0),
-                'metered_calls',coalesce((usage->>'metered_calls')::int,0)+CASE WHEN $2>0 OR $3>0 THEN 1 ELSE 0 END)
-                WHERE id=$1""",
-                claim.run,
-                event.input_tokens,
-                event.output_tokens,
-                event.cached_input_tokens,
-                cost,
-            )
-            # The model call that used this began the step (RunSession.BeginStep).
-            await begin_step(work, claim)
-            await append(
-                work,
-                claim,
-                "usage.recorded",
-                {
-                    "step": step.number,
-                    "input": event.input_tokens,
-                    "output": event.output_tokens,
-                    "cached": event.cached_input_tokens,
-                    "cost": float(cost) if cost is not None else None,
-                    "currency": selected.currency,
-                },
-            )
+            await self._record_usage(work, claim, step, await claim.lock(work))
             await work.commit()
 
-    async def _persist(
-        self,
+    @staticmethod
+    async def _record_usage(
+        work: TenantWork, claim: Claim, step: Step, run: asyncpg.Record
+    ) -> None:
+        event, step.usage = step.usage, None
+        if event is None:
+            return
+        db = work.connection
+        if isinstance(event, MeteredUsage):
+            selected = event.selected
+        else:
+            row = await db.fetchrow(
+                "SELECT model_connection_id,model FROM bots WHERE id=$1", claim.bot
+            )
+            if row is None:
+                raise LeaseLost()
+            selected = Selection.create(row["model_connection_id"], row["model"], {})
+        cost = selected.cost(event)
+        await db.execute(
+            """INSERT INTO usage_records(id,space_id,run_id,root_run_id,bot_id,model_connection_id,
+                  model,input_tokens,output_tokens,cached_tokens,cost,currency,principal_user_id)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
+            uuid4(),
+            claim.space,
+            claim.run,
+            run["root_run_id"],
+            claim.bot,
+            selected.connection,
+            selected.model,
+            event.input_tokens,
+            event.output_tokens,
+            event.cached_input_tokens,
+            cost,
+            selected.currency,
+            claim.user,
+        )
+        await db.execute(
+            """UPDATE runs SET usage=usage||jsonb_build_object(
+            'input_tokens',coalesce((usage->>'input_tokens')::bigint,0)+$2::bigint,
+            'output_tokens',coalesce((usage->>'output_tokens')::bigint,0)+$3::bigint,
+            'cached_tokens',coalesce((usage->>'cached_tokens')::bigint,0)+$4::bigint,
+            'cost',coalesce((usage->>'cost')::numeric,0)+coalesce($5::numeric,0),
+            'metered_calls',coalesce((usage->>'metered_calls')::int,0)+CASE WHEN $2>0 OR $3>0 THEN 1 ELSE 0 END)
+            WHERE id=$1""",
+            claim.run,
+            event.input_tokens,
+            event.output_tokens,
+            event.cached_input_tokens,
+            cost,
+        )
+        # The model call that used this began the step (RunSession.BeginStep).
+        await begin_step(work, claim)
+        await append(
+            work,
+            claim,
+            "usage.recorded",
+            {
+                "step": step.number,
+                "input": event.input_tokens,
+                "output": event.output_tokens,
+                "cached": event.cached_input_tokens,
+                "cost": float(cost) if cost is not None else None,
+                "currency": selected.currency,
+            },
+        )
+
+    async def _store(self, claim: Claim, step: Step, reply: list[dict[str, object]]) -> None:
+        """PostgresChatHistoryProvider.StoreChatHistoryAsync, when a model call returns: the
+        round's tool results (the row's result preferred, ToolCallLedger.PreferRows; one the
+        thread holds already is not stored again), the steering messages the call read, then
+        the reply, with the step's id, in one transaction. A stop requested meanwhile stores
+        nothing, and the step stays open (RunSession.EndStep). The reply is announced before
+        the run's next act (RunSession.AnnounceStoredMessage), and the next call is the next step.
+        """
+        reply = _joined(reply)
+        held = (
+            not step.parts
+            and not step.silent
+            and claim.stream is not None
+            and any(part["type"] in {"text", "reasoning"} for part in reply)
+        )
+        if held and claim.stream is not None:
+            # Words held for a rule before replying are shown once ruled, after step.started.
+            if not step.begun:
+                async with claim.begin(self.pool) as work:
+                    await carry(work, claim)
+                    await begin_step(work, claim)
+                    await work.commit()
+            for index, part in enumerate(reply):
+                if part["type"] in {"text", "reasoning"}:
+                    await claim.stream.delta(
+                        claim, step.id, index, str(part["type"]), str(part["text"])
+                    )
+        results, steers = claim.calls.results, claim.calls.steers
+        async with claim.begin(self.pool) as work:
+            db = work.connection
+            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", claim.thread)
+            run = await claim.lock(work)
+            if run["cancel_requested_at"] is not None:
+                # RunSession.EndStep: RequireNotStopping. No call it asked for runs.
+                raise Refused(
+                    "cancelled_by_user",
+                    "The run was cancelled.",
+                    is_reason=True,
+                    status="cancelled",
+                )
+            await carry(work, claim)
+            await begin_step(work, claim)
+            await self._record_usage(work, claim, step, run)
+            claim.calls.results, claim.calls.steers = [], []
+            if steers:
+                await self._insert(work, claim, step, results, [])
+                # A message placed meanwhile (by its mention) or changed into a non-steering one
+                # is left.
+                still = await db.fetch(
+                    """SELECT id FROM messages WHERE id=ANY($1::uuid[]) AND thread_id=$2
+                       AND position IS NULL AND shelved_at IS NULL AND steers AND NOT withheld
+                       ORDER BY created_at,id FOR UPDATE""",
+                    steers,
+                    claim.thread,
+                )
+                await append_in_place(work, claim, [row["id"] for row in still])
+                results = []
+            stored = await self._insert(work, claim, step, results, reply)
+            await work.commit()
+        if stored is None or (step.quiet and is_silent_reply(reply)):
+            claim.calls.announce = ("step.discarded", step.data)
+        else:
+            message = message_view(stored)
+            message["runPrincipalUserId"] = claim.user
+            claim.calls.announce = ("message.completed", {"message": jsonable_encoder(message)})
+        if stored is not None:
+            step.last = (step.id, reply)
+            for part in reply:
+                if part["type"] == "tool_call":
+                    claim.calls.stored[str(part["call_id"])] = step.id
+        step.next()
+
+    @staticmethod
+    async def _insert(
         work: TenantWork,
         claim: Claim,
         step: Step,
-        *,
-        quote: bool = True,
-        reply: list[dict[str, object]] | None = None,
-    ) -> None:
-        """The step's reply at the end of the thread, and message.completed. The quote a
-        reply_to call chose joins a finished run's reply only (RunExecutor.ApplyReplyQuote)."""
-        row = await work.connection.fetchrow(
-            """INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
-                     author_bot_id,run_id,parts,parent_id,model)
-               SELECT $1,$2,$3,$4,coalesce(last.position,0)+1,'assistant',$5,$6,$7,last.id,coalesce(t.model,b.model)
-               FROM bots b JOIN threads t ON t.id=$4 AND t.bot_id=b.id LEFT JOIN LATERAL (SELECT position,id FROM messages
-                 WHERE thread_id=$4 AND position IS NOT NULL AND shelved_at IS NULL
-                 ORDER BY position DESC LIMIT 1) last ON true WHERE b.id=$5 RETURNING *""",
+        results: list[dict[str, object]],
+        reply: list[dict[str, object]],
+    ) -> asyncpg.Record | None:
+        """The round's results and the reply at the thread's end, in one statement. Answers the
+        stored reply's row."""
+        if not results and not reply:
+            return None
+        rows = await work.connection.fetch(
+            """WITH given AS (
+                 SELECT g.value AS part,g.ordinality AS k FROM jsonb_array_elements($7::jsonb)
+                   WITH ORDINALITY g),
+               results AS (
+                 SELECT coalesce(jsonb_agg(CASE WHEN tc.id IS NULL THEN g.part ELSE
+                     g.part||jsonb_build_object('is_error',tc.is_error,'result',tc.result) END
+                   ORDER BY g.k),'[]'::jsonb) AS parts
+                 FROM given g LEFT JOIN tool_calls tc ON tc.id=(g.part->>'tool_call_id')::uuid
+                   AND tc.run_id=$6 AND tc.result IS NOT NULL
+                 WHERE NOT EXISTS(SELECT 1 FROM messages m WHERE m.space_id=$2 AND m.run_id=$6
+                   AND m.role='tool' AND m.parts @> jsonb_build_array(
+                     jsonb_build_object('tool_call_id',g.part->>'tool_call_id')))),
+               kept AS (
+                 SELECT $9::uuid AS id,'tool' AS role,parts,NULL::text AS model,1 AS k
+                 FROM results WHERE parts<>'[]'::jsonb
+                 UNION ALL
+                 SELECT $1,'assistant',$8::jsonb,coalesce(t.model,b.model),2
+                 FROM threads t JOIN bots b ON b.id=t.bot_id
+                 WHERE t.id=$4 AND b.id=$5 AND $8::jsonb<>'[]'::jsonb),
+               last AS (
+                 SELECT position,id FROM messages WHERE thread_id=$4 AND position IS NOT NULL
+                   AND shelved_at IS NULL ORDER BY position DESC LIMIT 1)
+               INSERT INTO messages(id,space_id,audience_user_id,thread_id,position,role,
+                 author_bot_id,run_id,parts,parent_id,model)
+               SELECT kept.id,$2,$3,$4,coalesce((SELECT position FROM last),0)
+                   +row_number() OVER (ORDER BY kept.k),kept.role,$5,$6,kept.parts,
+                 coalesce(lag(kept.id) OVER (ORDER BY kept.k),(SELECT id FROM last)),kept.model
+               FROM kept RETURNING *""",
             step.id,
             claim.space,
             claim.audience,
             claim.thread,
             claim.bot,
             claim.run,
-            json.dumps(
-                [
-                    *(await selected_quote(work, claim) if quote else []),
-                    *(step.reply() if reply is None else reply),
-                ]
-            ),
+            json.dumps(results),
+            json.dumps(reply),
+            uuid7(),
+        )
+        return next((row for row in rows if row["role"] == "assistant"), None)
+
+    @staticmethod
+    async def _quote(
+        work: TenantWork, claim: Claim, last: tuple[UUID, list[dict[str, object]]]
+    ) -> None:
+        """RunExecutor.ApplyReplyQuote: the message a reply_to call chose is quoted at the top
+        of the run's last reply with words, which is announced again."""
+        if not any(part["type"] == "text" and str(part["text"]).strip() for part in last[1]):
+            return
+        quote = await selected_quote(work, claim)
+        if not quote:
+            return
+        row = await work.connection.fetchrow(
+            "UPDATE messages SET parts=$2::jsonb||parts WHERE id=$1 RETURNING *",
+            last[0],
+            json.dumps(quote),
         )
         if row is None:
             raise LeaseLost()
@@ -699,7 +822,10 @@ class Runner:
             # What the run said and has not logged is written first: a call the model asked
             # for begins its step. Nothing after this begins one.
             await carry(work, claim)
-            claim.calls.begin_step = claim.calls.estimated = None
+            if step is not None:
+                # Usage of a call whose reply was not stored (a stop cut it off).
+                await self._record_usage(work, claim, step, row)
+            claim.calls.begin_step = claim.calls.estimated = claim.calls.store = None
             if row["cancel_requested_at"]:
                 status, reason = "cancelled", "cancelled_by_user"
             elif checkpoint and status in {"waiting", "completed"}:
@@ -715,13 +841,9 @@ class Runner:
                 reason = "awaiting_takeover"
             if status != "waiting":
                 await _end_reruns(work, claim)
+            last = step.last if step else None
             ending = await settle_end(
-                work,
-                self.policy,
-                row,
-                claim.thread,
-                status,
-                step.reply() if step and (step.parts or step.held) else None,
+                work, self.policy, row, claim.thread, status, last[1] if last else None
             )
             swept: list[UUID] = []
             if status in {"failed", "cancelled"} and not claim.root:
@@ -740,27 +862,16 @@ class Runner:
                 if running:
                     await carry(work, claim)
                     await finish_cancelled(self.pool, work, row, running)
-            if step and status == "waiting" and step.held:
-                # PostgresChatHistoryProvider.StoreChatHistoryAsync stored the reply that asked
-                # when its model call returned, and RunExecutor.Finish announces it before the
-                # run waits: the run that resumes reads it from the thread, words and calls.
-                await self._persist(work, claim, step, quote=False)
-            elif step and step.begun:
-                kept = step.reply(returned_only=True)
-                if status == "completed" and step.parts and not ending.discard_reply:
-                    await self._persist(work, claim, step)
-                elif (
-                    status in {"failed", "cancelled"}
-                    and kept
-                    and not step.silent
-                    and not ending.discard_reply
-                ):
-                    # StoreChatHistoryAsync stored what the model calls that returned said
-                    # before the run stopped: it stays, and is announced. Only words a stop cut
-                    # off mid-call are lost (RunSession.CloseOpenWork).
-                    await self._persist(work, claim, step, quote=False, reply=kept)
-                else:
-                    await append(work, claim, "step.discarded", step.data)
+            # RunExecutor.Finish: the last stored reply is announced, and a step whose model
+            # call a stop cut off is discarded with the words it said (RunSession.CloseOpenWork).
+            await announce(work, claim)
+            if step and step.begun:
+                await append(work, claim, "step.discarded", step.data)
+            if last and ending.discard_reply:
+                # FinishQuietRoutine: a quiet routine's silent reply is removed.
+                await work.connection.execute("DELETE FROM messages WHERE id=$1", last[0])
+            elif last and status == "completed" and not claim.root:
+                await self._quote(work, claim, last)
             if status in {"failed", "cancelled"}:
                 # A completed run's calls have all returned, and a waiting one's open calls are
                 # delegations waiting on a person: only an ending that cut work off has any.
@@ -817,6 +928,19 @@ class Runner:
         if self.push and not row["parent_run_id"] and row["trigger"] != "initiative":
             # The queue outlives the run, so it gets the claim without the run's stream.
             self.push.submit(replace(claim, stream=None), status)
+
+
+def _joined(parts: list[dict[str, object]]) -> list[dict[str, object]]:
+    """A reply's parts as MessageParts.ToMessage keeps them: the words of one kind that follow
+    each other as one part."""
+    joined: list[dict[str, object]] = []
+    for part in parts:
+        kind = part["type"]
+        if kind in {"text", "reasoning"} and joined and joined[-1]["type"] == kind:
+            joined[-1] = {**joined[-1], "text": str(joined[-1]["text"]) + str(part["text"])}
+        elif kind not in {"text", "reasoning"} or part["text"]:
+            joined.append(part)
+    return joined
 
 
 def _refusal(error: BaseException) -> Refused:

@@ -9,6 +9,7 @@ import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI
+from stored_replies import stores_replies
 from test_bots_postgres import FixedAuthentication
 from test_mcp_postgres import _seed_execution
 
@@ -82,7 +83,7 @@ async def test_child_run(
     async def run_child(c: Claim) -> None:
         if interrupt:
             raise LeaseLost()
-        await Runner(app_pool, scripted).run(c)
+        await Runner(app_pool, stores_replies(scripted)).run(c)
 
     governor = Governor(app_pool, parent, run_child=run_child)
     offered = {t.name: t for t in (await governor.prepare())[0]}
@@ -97,7 +98,9 @@ async def test_child_run(
     if approval:
         with pytest.raises(ChildWaiting):
             await governor.invoke(request)
-        await Runner(app_pool, scripted)._finish(parent, None, "waiting", "awaiting_approval")
+        await Runner(app_pool, stores_replies(scripted))._finish(
+            parent, None, "waiting", "awaiting_approval"
+        )
         assert await claim_next(app_pool) is None
         call = await database.fetchval(
             "SELECT id FROM tool_calls WHERE approval_request_id='request-one'"
@@ -194,7 +197,7 @@ async def test_a_delegation_redacts_the_parents_key_from_the_task_title_and_summ
         yield RunFinished("completed")
 
     async def run_child(c: Claim) -> None:
-        await Runner(app_pool, scripted).run(c)
+        await Runner(app_pool, stores_replies(scripted)).run(c)
 
     governor = Governor(app_pool, parent, run_child=run_child)
     governor.secrets = (key,)

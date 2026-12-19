@@ -16,6 +16,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 from conftest import connect_test_database
+from stored_replies import stores_replies
 from test_run_stream import Timers, deltas, events, queue_run, seed_runs, until
 
 from drover.agents.events import AgentEvent, RunFinished, TextDelta
@@ -118,7 +119,7 @@ async def test_the_dispatcher_runs_at_most_its_workers_at_once_and_refills_free_
         yield RunFinished("completed")
 
     options = RunOptions(workers=3, poll_interval=3600)
-    dispatcher = Dispatcher(app_pool, Runner(app_pool, execute, options=options))
+    dispatcher = Dispatcher(app_pool, Runner(app_pool, stores_replies(execute), options=options))
     task = asyncio.create_task(dispatcher.run())
     async with asyncio.timeout(DEADLINE):
         await three_running.wait()
@@ -150,7 +151,7 @@ async def test_a_queued_run_wakes_an_idle_dispatcher_through_the_notification(
 
     # The poll would find it in an hour, so only the notification can.
     options = RunOptions(poll_interval=3600)
-    dispatcher = Dispatcher(app_pool, Runner(app_pool, execute, options=options))
+    dispatcher = Dispatcher(app_pool, Runner(app_pool, stores_replies(execute), options=options))
     task = asyncio.create_task(dispatcher.run())
     try:
 
@@ -183,7 +184,7 @@ async def test_the_poll_finds_a_run_whose_notification_was_lost(
 
     options = RunOptions(poll_interval=0.02)
     task = asyncio.create_task(
-        Dispatcher(app_pool, Runner(app_pool, execute, options=options)).run()
+        Dispatcher(app_pool, Runner(app_pool, stores_replies(execute), options=options)).run()
     )
     try:
         await queue_run(database, seed, notify=False)
@@ -207,8 +208,8 @@ async def test_two_workers_on_one_database_never_run_the_same_run(
         yield RunFinished("completed")
 
     options = RunOptions(workers=3, poll_interval=0.02)
-    first = Dispatcher(app_pool, Runner(app_pool, execute, options=options))
-    second = Dispatcher(other, Runner(other, execute, options=options))
+    first = Dispatcher(app_pool, Runner(app_pool, stores_replies(execute), options=options))
+    second = Dispatcher(other, Runner(other, stores_replies(execute), options=options))
     assert first.worker_id != second.worker_id
     tasks = [asyncio.create_task(first.run()), asyncio.create_task(second.run())]
     try:
@@ -258,7 +259,9 @@ async def test_events_are_gapless_with_several_runs_writing_at_once(
             yield TextDelta(piece, None)
         yield RunFinished("completed")
 
-    runner = Runner(app_pool, execute, options=RunOptions(workers=6), sleep=Timers().sleep)
+    runner = Runner(
+        app_pool, stores_replies(execute), options=RunOptions(workers=6), sleep=Timers().sleep
+    )
     task = asyncio.create_task(Dispatcher(app_pool, runner).run())
     try:
 
@@ -310,7 +313,9 @@ async def test_a_worker_that_stops_releases_its_run_and_the_next_one_takes_it_ov
 
     options = RunOptions(poll_interval=3600)
     task = asyncio.create_task(
-        Dispatcher(app_pool, Runner(app_pool, first, options=options, sleep=timers.sleep)).run()
+        Dispatcher(
+            app_pool, Runner(app_pool, stores_replies(first), options=options, sleep=timers.sleep)
+        ).run()
     )
     async with asyncio.timeout(DEADLINE):
         await paused.wait()
@@ -332,7 +337,10 @@ async def test_a_worker_that_stops_releases_its_run_and_the_next_one_takes_it_ov
         yield RunFinished("completed")
 
     task = asyncio.create_task(
-        Dispatcher(app_pool, Runner(app_pool, second, options=options, sleep=Timers().sleep)).run()
+        Dispatcher(
+            app_pool,
+            Runner(app_pool, stores_replies(second), options=options, sleep=Timers().sleep),
+        ).run()
     )
     try:
 
@@ -388,7 +396,7 @@ async def test_a_failed_claim_is_logged_and_retried_after_the_retry_delay(
         ran.set()
         yield RunFinished("completed")
 
-    runner = Runner(app_pool, execute, options=RunOptions(poll_interval=0.02))
+    runner = Runner(app_pool, stores_replies(execute), options=RunOptions(poll_interval=0.02))
     with caplog.at_level(logging.DEBUG):
         task = asyncio.create_task(Dispatcher(app_pool, runner, sleep=timers.sleep).run())
         try:
@@ -413,7 +421,9 @@ async def test_a_run_that_fails_unexpectedly_does_not_end_the_dispatcher(
             raise KeyError("token=synthetic-secret")
         yield RunFinished("completed")
 
-    runner = Runner(app_pool, execute, options=RunOptions(workers=1, poll_interval=3600))
+    runner = Runner(
+        app_pool, stores_replies(execute), options=RunOptions(workers=1, poll_interval=3600)
+    )
     with caplog.at_level(logging.DEBUG):
         task = asyncio.create_task(Dispatcher(app_pool, runner).run())
         try:

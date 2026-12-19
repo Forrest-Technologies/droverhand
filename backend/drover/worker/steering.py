@@ -4,8 +4,8 @@ Port of the steering half of PostgresChatHistoryProvider (ListSteering, RuleOnAr
 AddMentionResults, OpenFiles and StoreChatHistoryAsync). The meter's read before each call says whether any
 waits, so a call with none costs no read of its own. A waiting message passes the bot's arrival rules, runs its
 bot mentions, has its files opened, and joins the model call with their quoted answers. It is given its place,
-after the run's stored tool results, only once that call returns: a call that fails leaves it waiting, as .NET
-does. The function loop keeps it for every later call of the run.
+after the round's tool results, only once that call returns (the runner stores it with the reply): a call that
+fails leaves it waiting, as .NET does. The function loop keeps it for every later call of the run.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from drover.agents.history import CanonicalMessage, TextPart, _parts, untrusted_
 from drover.data import DatabasePool
 from drover.decisions.service import Decisions
 from drover.rules.runtime import RuleSet
-from drover.worker.delivery import append_in_place
 from drover.worker.guardrails import arrival_text, check_arrivals, counters, enabled
 from drover.worker.ledger import Claim
 from drover.worker.mentions import Mentions
@@ -48,8 +47,6 @@ class Steering:
         self.rules = rules
         self.service = service
         self.open_files = open_files
-        # The messages handed to the call in flight, placed when it returns.
-        self.taken: list[UUID] = []
 
     async def before_inference(self) -> Sequence[CanonicalMessage] | None:
         if not self.meter.steering:
@@ -96,31 +93,10 @@ class Steering:
         if self.open_files is not None:
             # OpenFiles: with no transaction open; a message with no files costs no read.
             joined = await self.open_files(joined)
-        self.taken = [row["id"] for row, _ in kept]
+        # The runner places them when the call returns, after the round's results and before
+        # the reply (StoreChatHistoryAsync); a call that fails leaves them waiting.
+        self.claim.calls.steers = [row["id"] for row, _ in kept]
         return joined
-
-    async def after_inference(self) -> None:
-        """StoreChatHistoryAsync: the call returned, so the messages it read take their place."""
-        taken, self.taken = self.taken, []
-        if not taken:
-            return
-        c = self.claim
-        async with c.begin(self.pool) as work:
-            db = work.connection
-            await db.fetchval("SELECT id FROM threads WHERE id=$1 FOR NO KEY UPDATE", c.thread)
-            run = await c.lock(work)
-            if run["cancel_requested_at"] is not None:
-                return
-            # A message placed meanwhile (by its mention) or changed into a non-steering one is left.
-            still = await db.fetch(
-                """SELECT id FROM messages WHERE id=ANY($1::uuid[]) AND thread_id=$2
-                   AND position IS NULL AND shelved_at IS NULL AND steers AND NOT withheld
-                   ORDER BY created_at,id FOR UPDATE""",
-                taken,
-                c.thread,
-            )
-            await append_in_place(work, c, [row["id"] for row in still])
-            await work.commit()
 
     async def _waiting(
         self,
