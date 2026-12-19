@@ -10,6 +10,7 @@ from agent_framework import (
     ChatContext,
     ChatMiddleware,
     ChatResponseUpdate,
+    Content,
     FunctionInvocationContext,
     FunctionMiddleware,
     FunctionTool,
@@ -65,6 +66,79 @@ class ToolOutcome:
     is_error: bool = False
 
 
+# The model is sent a tool's result itself, and a failure as {"error": reason} (ToolGate.cs,
+# Finish; ToolCallLedger.Error). Whether a result is a failure never travels in the text: the gate
+# records it for the run (RunContext.RecordOutcome, WasError), and a result DroverHand builds for
+# the model itself (stored history, a kept session) carries it in this content property, as the
+# reference server's MessageParts.ToolResult carries it in FunctionResultContent.Exception.
+ERROR_PROPERTY = "drover_is_error"
+
+
+class ToolOutcomes:
+    """Whether each of this run's tool results is a failure, by call id (RunContext.WasError)."""
+
+    __slots__ = ("_errors",)
+
+    def __init__(self) -> None:
+        self._errors: dict[str, bool] = {}
+
+    def record(self, call_id: str, is_error: bool) -> None:
+        self._errors[call_id] = is_error
+
+    def known(self, call_id: str | None) -> bool | None:
+        return None if call_id is None else self._errors.get(call_id)
+
+
+def model_text(value: JsonValue) -> str:
+    """A tool's result as the model is sent it: compact JSON, as the reference server's
+    providers serialize the result element."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def tool_result(content: Content, outcomes: ToolOutcomes | None = None) -> tuple[object, bool]:
+    """A function result's value and whether it is a failure.
+
+    The flag comes from the content's own property, or from the run's record. A result with
+    neither was made before results were sent as themselves: ``{"is_error":..,"value":..}``
+    (kept sessions written by earlier versions), or is the framework's own plain-text error.
+    """
+    value = _decoded(content.result)
+    marked = (content.additional_properties or {}).get(ERROR_PROPERTY)
+    flag = marked if isinstance(marked, bool) else None
+    if flag is None and outcomes is not None:
+        flag = outcomes.known(content.call_id)
+    if flag is not None:
+        return value, flag
+    return legacy_result(value)
+
+
+def legacy_result(value: object) -> tuple[object, bool]:
+    """The value and flag of a result in the wrapper earlier versions sent the model."""
+    if isinstance(value, dict) and "value" in value and isinstance(value.get("is_error"), bool):
+        return value["value"], value["is_error"]
+    return value, False
+
+
+def _decoded(result: object) -> object:
+    if not isinstance(result, str):
+        return result
+    try:
+        return json.loads(result)
+    except json.JSONDecodeError:
+        return result
+
+
+type MetaCall = Callable[[Mapping[str, JsonValue]], Awaitable[ToolOutcome]]
+
+
+@dataclass(frozen=True, slots=True)
+class MetaTool:
+    """A lookup tool and what answers it. Only the gate calls it, so its outcome is recorded."""
+
+    tool: FunctionTool
+    call: MetaCall
+
+
 class ChildWaiting(RuntimeError):
     """A delegated agent must resume from its approved checkpoint."""
 
@@ -101,8 +175,9 @@ class ToolGate(FunctionMiddleware):
         run_id: str,
         definitions: Sequence[ToolDefinition],
         governor: ToolGovernor,
-        meta: Sequence[FunctionTool] = (),
+        meta: Sequence[MetaTool] = (),
         secrets: Sequence[str] = (),
+        outcomes: ToolOutcomes | None = None,
     ) -> None:
         self._run_id = run_id
         # The run's own model key, removed wherever it shows, as the session's Redactor removes
@@ -115,7 +190,8 @@ class ToolGate(FunctionMiddleware):
         # Lookup tools: they read only this run's own granted tools or its own stored results
         # and call nothing, so they pass without a grant (ToolGate.cs, MetaFunction). Known by
         # the function object itself, never by name.
-        self._meta = frozenset(id(tool) for tool in meta)
+        self._meta = {id(found.tool): found.call for found in meta}
+        self.outcomes = outcomes if outcomes is not None else ToolOutcomes()
         self._effective_requests: dict[str, ToolCallRequest] = {}
         self._prepared: dict[str, tuple[ToolCallRequest, ToolCallDecision]] = {}
         self._writes: list[asyncio.Future[None]] = []
@@ -168,7 +244,7 @@ class ToolGate(FunctionMiddleware):
     ) -> None:
         definition = self._definitions.get(context.function.name)
         if definition is not None and definition.read_only:
-            await self._gate(context, call_next)
+            await self._gate(context)
             return
         # The framework runs a batch's calls at once. A call that can change something waits
         # for every earlier such call of the run to finish, so writes happen in the order the
@@ -180,23 +256,24 @@ class ToolGate(FunctionMiddleware):
         try:
             if earlier:
                 await asyncio.wait(earlier)
-            await self._gate(context, call_next)
+            await self._gate(context)
         finally:
             mine.set_result(None)
             self._writes.remove(mine)
 
-    async def _gate(
-        self,
-        context: FunctionInvocationContext,
-        call_next: Callable[[], Awaitable[None]],
-    ) -> None:
-        if id(context.function) in self._meta:
-            await call_next()
+    async def _gate(self, context: FunctionInvocationContext) -> None:
+        # Nothing here calls the framework's function: a catalog tool runs through the governor,
+        # and a lookup tool through what answers it, so every outcome is recorded.
+        call_id = context.metadata.get("call_id")
+        if not isinstance(call_id, str) or not call_id:
+            call_id = None
+        meta = self._meta.get(id(context.function))
+        if meta is not None:
+            self._finish(context, call_id, await meta(_arguments(context.arguments)))
             return
         definition = self._definitions.get(context.function.name)
-        call_id = context.metadata.get("call_id")
-        if definition is None or not isinstance(call_id, str) or not call_id:
-            context.result = _error("The tool is not available to this run.")
+        if definition is None or call_id is None:
+            self._finish(context, call_id, _failure("The tool is not available to this run."))
             return
 
         prepared = self._prepared.pop(call_id, None)
@@ -214,7 +291,7 @@ class ToolGate(FunctionMiddleware):
             request, decision = prepared
         if decision.verdict != "run":
             self._effective_requests[call_id] = request
-            context.result = _error(decision.reason or "Refused.")
+            self._finish(context, call_id, _failure(decision.reason or "Refused."))
             # RunGovernor.Decide marks the call refused, and its end says so.
             await self.refused(call_id, definition.name, decision.reason or "Refused.", held=None)
             return
@@ -227,15 +304,25 @@ class ToolGate(FunctionMiddleware):
         except ChildWaiting:
             raise
         except Exception:  # noqa: BLE001 -- the provider boundary must redact unknown failures.
-            context.result = _error("The tool failed.")
+            self._finish(context, call_id, _failure("The tool failed."))
             return
         # The seatbelt the reference server wears at the same place: whatever a tool answers,
         # nothing shaped like a credential is stored, emitted or shown to the model.
-        context.result = _result(
+        self._finish(
+            context,
+            call_id,
             ToolOutcome(
                 cast("JsonValue", redact_json(outcome.result, self._secrets)), outcome.is_error
-            )
+            ),
         )
+
+    def _finish(
+        self, context: FunctionInvocationContext, call_id: str | None, outcome: ToolOutcome
+    ) -> None:
+        """The model is sent the result; whether it failed is recorded beside it (Finish)."""
+        if call_id is not None:
+            self.outcomes.record(call_id, outcome.is_error)
+        context.result = model_text(outcome.result)
 
 
 class ToolCallSanitizer(ChatMiddleware):
@@ -323,18 +410,5 @@ def _with_arguments(
     )
 
 
-def encode_outcome(outcome: ToolOutcome) -> str:
-    """A tool's outcome as the framework carries it to the model and back to the runtime."""
-    return _result(outcome)
-
-
-def _result(outcome: ToolOutcome) -> str:
-    return json.dumps(
-        {"value": outcome.result, "is_error": outcome.is_error},
-        separators=(",", ":"),
-        sort_keys=True,
-    )
-
-
-def _error(reason: str) -> str:
-    return _result(ToolOutcome({"error": reason}, is_error=True))
+def _failure(reason: str) -> ToolOutcome:
+    return ToolOutcome({"error": reason}, is_error=True)

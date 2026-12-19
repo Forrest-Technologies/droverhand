@@ -36,6 +36,7 @@ from agent_runtime_suite import (
     PauseOutput,
     Rig,
     Run,
+    ScriptedGovernor,
     ScriptedModel,
     SeenMessage,
     TextOutput,
@@ -44,7 +45,9 @@ from agent_runtime_suite import (
 )
 
 from drover.agents import AgentRuntime, MemoryCanonicalHistory, SessionKey
-from drover.agents.history import CanonicalMessage, TextPart
+from drover.agents.events import AgentEvent
+from drover.agents.governance import ToolCallDecision, ToolCallRequest, ToolOutcome
+from drover.agents.history import CanonicalHistory, CanonicalMessage, TextPart, ToolResultPart
 
 
 class _StoredSessions:
@@ -137,6 +140,45 @@ async def _forever() -> None:
     await asyncio.Event().wait()
 
 
+class _StoringGovernor:
+    """The scripted governor, storing a result the way the Python worker's governor does.
+
+    The reference server's history provider writes a tool's result message from the call's
+    ledger row (PostgresChatHistoryProvider). Here the runtime's history provider stores only
+    what the model says, and the governor writes the result as it completes the call
+    (drover.worker.tools.Governor._complete), so the rig's governor does the same.
+    """
+
+    def __init__(self, governor: ScriptedGovernor, history: CanonicalHistory) -> None:
+        self._governor = governor
+        self._history = history
+
+    async def decide(self, request: ToolCallRequest) -> ToolCallDecision:
+        return await self._governor.decide(request)
+
+    async def invoke(self, request: ToolCallRequest) -> ToolOutcome:
+        outcome = await self._governor.invoke(request)
+        await self._history.append(
+            [
+                CanonicalMessage(
+                    "tool", [ToolResultPart(request.call_id, outcome.result, outcome.is_error)]
+                )
+            ]
+        )
+        return outcome
+
+
+class _Host(Host):
+    def execute(self, run: Run, governor: ScriptedGovernor) -> AsyncIterator[AgentEvent]:
+        return self.runtime.execute(
+            run.request,
+            self.client,  # type: ignore[arg-type]
+            _StoringGovernor(governor, run.history),
+            run.sessions,
+            run.history,
+        )
+
+
 def _rig() -> Rig:
     async def new_run(text: str, tools: Sequence[ToolSpec]) -> Run:
         key = SessionKey(str(uuid4()), str(uuid4()), str(uuid4()), str(uuid4()))
@@ -144,7 +186,7 @@ def _rig() -> Rig:
         return Run(first_request(str(uuid4()), key, text, tools), _StoredSessions(), history)
 
     def start_host(model: ScriptedModel) -> Host:
-        return Host(AgentRuntime(), _ScriptedClient(model))
+        return _Host(AgentRuntime(), _ScriptedClient(model))
 
     return Rig(new_run, start_host)
 

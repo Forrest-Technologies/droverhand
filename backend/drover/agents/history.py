@@ -11,7 +11,13 @@ from uuid import UUID, uuid4
 from agent_framework import Content, HistoryProvider, Message
 
 from drover.agents.fitting import REFERENCE_PROPERTY, RUN_PROPERTY
-from drover.agents.governance import JsonValue
+from drover.agents.governance import (
+    ERROR_PROPERTY,
+    JsonValue,
+    ToolOutcomes,
+    model_text,
+    tool_result,
+)
 from drover.agents.sessions import SessionKey
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.threads.handoff import reference_text
@@ -263,7 +269,7 @@ class PostgresCanonicalHistory:
 class FrameworkHistoryProvider(HistoryProvider):
     """Keep framework types inside this adapter and canonical rows outside it."""
 
-    def __init__(self, history: CanonicalHistory) -> None:
+    def __init__(self, history: CanonicalHistory, outcomes: ToolOutcomes | None = None) -> None:
         super().__init__(
             "drover_messages",
             load_messages=False,
@@ -271,6 +277,8 @@ class FrameworkHistoryProvider(HistoryProvider):
             store_outputs=True,
         )
         self._history = history
+        # Whether each of the run's results failed, as its gate recorded it.
+        self._outcomes = outcomes
 
     async def get_messages(
         self,
@@ -295,7 +303,7 @@ class FrameworkHistoryProvider(HistoryProvider):
             [
                 converted
                 for message in messages
-                if (converted := _from_framework(message)) is not None
+                if (converted := _from_framework(message, self._outcomes)) is not None
             ]
         )
 
@@ -327,10 +335,13 @@ def _to_framework(message: CanonicalMessage) -> Message:
                 )
             )
         elif isinstance(part, ToolResultPart):
+            # The model reads the result itself; whether it failed rides beside it
+            # (MessageParts.ToolResult).
             contents.append(
                 Content.from_function_result(
                     part.call_id,
-                    result={"value": part.result, "is_error": part.is_error},
+                    result=model_text(part.result),
+                    additional_properties={ERROR_PROPERTY: part.is_error},
                 )
             )
     properties: dict[str, object] = {}
@@ -350,7 +361,9 @@ def to_framework_messages(messages: Sequence[CanonicalMessage]) -> list[Message]
     return [_to_framework(message) for message in messages]
 
 
-def _from_framework(message: Message) -> CanonicalMessage | None:
+def _from_framework(
+    message: Message, outcomes: ToolOutcomes | None = None
+) -> CanonicalMessage | None:
     parts: list[CanonicalPart] = []
     for content in message.contents:
         if content.type == "text" and content.text:
@@ -366,8 +379,8 @@ def _from_framework(message: Message) -> CanonicalMessage | None:
                 )
             )
         elif content.type == "function_result" and content.call_id:
-            result, is_error = _result(content.result)
-            parts.append(ToolResultPart(content.call_id, result, is_error))
+            result, is_error = tool_result(content, outcomes)
+            parts.append(ToolResultPart(content.call_id, cast("JsonValue", result), is_error))
     if not parts:
         return None
     role = message.role if message.role in ("system", "user", "assistant", "tool") else "assistant"
@@ -533,18 +546,6 @@ def _parts_json(parts: Sequence[CanonicalPart], run_id: UUID) -> list[dict[str, 
 
 def _mapping(value: object) -> Mapping[str, JsonValue]:
     return cast("Mapping[str, JsonValue]", value if isinstance(value, Mapping) else {})
-
-
-def _result(value: object) -> tuple[JsonValue, bool]:
-    decoded = value
-    if isinstance(value, str):
-        try:
-            decoded = json.loads(value)
-        except json.JSONDecodeError:
-            return value, False
-    if isinstance(decoded, dict) and "value" in decoded:
-        return cast("JsonValue", decoded["value"]), decoded.get("is_error") is True
-    return cast("JsonValue", decoded), False
 
 
 def _message_uuid(value: str | None) -> UUID:

@@ -38,6 +38,7 @@ from agent_framework import (
     SupportsAgentRun,
 )
 
+from drover.agents.governance import ToolOutcomes, tool_result
 from drover.agents.lookup import READ_RESULT_NAME, USE_NAME, ToolLookup, result_text
 
 # How much of a long result's opening and end the model reads at once (ToolResultSpill.cs).
@@ -152,19 +153,6 @@ def calibration(measured: int, raw: int) -> float:
 # --------------------------------------------------------------------------- results
 
 
-def _value(result: object) -> tuple[object, bool]:
-    """A framework result as the run's tools return it: the value and its error flag."""
-    decoded = result
-    if isinstance(result, str):
-        try:
-            decoded = json.loads(result)
-        except json.JSONDecodeError:
-            return result, False
-    if isinstance(decoded, Mapping) and "value" in decoded:
-        return decoded["value"], decoded.get("is_error") is True
-    return decoded, False
-
-
 def spill_note(call_id: str, text: str, limit: int) -> str:
     head = min(SPILL_HEAD, limit * 3 // 4)
     tail = min(SPILL_TAIL, limit // 4)
@@ -213,15 +201,20 @@ def _copy(message: Message, contents: list[Content]) -> Message:
 
 
 def _result(content: Content, text: str) -> Content:
-    return Content.from_function_result(content.call_id or "", result=text)
+    # Whether the result failed stays with its shortened copy.
+    return Content.from_function_result(
+        content.call_id or "",
+        result=text,
+        additional_properties=dict(content.additional_properties or {}) or None,
+    )
 
 
-def spill(message: Message, limit: int) -> Message:
+def spill(message: Message, limit: int, outcomes: ToolOutcomes | None = None) -> Message:
     if limit <= 0:
         return message
 
     def change(content: Content) -> Content | None:
-        text = result_text(_value(content.result)[0])
+        text = result_text(tool_result(content, outcomes)[0])
         if len(text) <= limit:
             return None
         return _result(content, spill_note(content.call_id or "", text, limit))
@@ -229,12 +222,12 @@ def spill(message: Message, limit: int) -> Message:
     return _results(message, change)
 
 
-def shorten_earlier(message: Message, limit: int) -> Message:
+def shorten_earlier(message: Message, limit: int, outcomes: ToolOutcomes | None = None) -> Message:
     if limit <= 0:
         return message
 
     def change(content: Content) -> Content | None:
-        text = result_text(_value(content.result)[0])
+        text = result_text(tool_result(content, outcomes)[0])
         if len(text) <= limit:
             return None
         return _result(content, earlier_note(text, min(limit, EARLIER_KEPT)))
@@ -245,11 +238,11 @@ def shorten_earlier(message: Message, limit: int) -> Message:
 # ------------------------------------------------------------------------------ fold
 
 
-def _single_result(message: Message) -> Content | None:
+def _single_result(message: Message, outcomes: ToolOutcomes | None) -> Content | None:
     if message.role != "tool" or len(message.contents) != 1:
         return None
     content = message.contents[0]
-    if content.type != "function_result" or _value(content.result)[1]:
+    if content.type != "function_result" or tool_result(content, outcomes)[1]:
         return None
     return content
 
@@ -272,28 +265,30 @@ def _arguments_text(call: Content) -> str:
     return arguments if isinstance(arguments, str) else result_text(arguments)
 
 
-def fold_repeats(messages: list[Message], keep_recent: int) -> list[Message]:
+def fold_repeats(
+    messages: list[Message], keep_recent: int, outcomes: ToolOutcomes | None = None
+) -> list[Message]:
     """RepeatedToolResults.Fold: only adjacent, unambiguous repeats, outside the recent window."""
     keep_from = len(messages) - max(1, keep_recent)
     copy: list[Message] | None = None
     for i in range(1, len(messages)):
         if not (i < keep_from and i + 2 < len(messages)):
             break
-        result = _single_result(messages[i])
+        result = _single_result(messages[i], outcomes)
         if result is None:
             continue
         call = _single_call(messages[i - 1], result)
-        output = _single_result(messages[i + 2])
+        output = _single_result(messages[i + 2], outcomes)
         if call is None or output is None:
             continue
         following = _single_call(messages[i + 1], output)
         if following is None or following.call_id == call.call_id or following.name != call.name:
             continue
-        text = result_text(_value(result.result)[0])
+        text = result_text(tool_result(result, outcomes)[0])
         if (
             len(text.encode()) < _REPEAT_MINIMUM
             or _arguments_text(call) != _arguments_text(following)
-            or text != result_text(_value(output.result)[0])
+            or text != result_text(tool_result(output, outcomes)[0])
         ):
             continue
         if copy is None:
@@ -437,8 +432,11 @@ class RequestShaper(ChatMiddleware):
         lookup: ToolLookup | None = None,
         too_long: Callable[[str], Exception] | None = None,
         refusals: tuple[type[BaseException], ...] = (),
+        outcomes: ToolOutcomes | None = None,
     ) -> None:
         self.options = options
+        # Whether each of the run's own results failed, as its gate recorded it.
+        self.outcomes = outcomes
         # What the provider raises when it says a request is longer than the model reads.
         self.refusals = refusals
         self.model = model
@@ -468,7 +466,7 @@ class RequestShaper(ChatMiddleware):
             context.options = options
         shaped = list(context.messages)
         messages = (
-            fold_repeats(shaped, self.options.keep_recent)
+            fold_repeats(shaped, self.options.keep_recent, self.outcomes)
             if self.cache_observed is False
             else shaped
         )
@@ -591,9 +589,9 @@ class RequestShaper(ChatMiddleware):
         properties = message.additional_properties or {}
         run = properties.get(RUN_PROPERTY)
         shaped = (
-            spill(message, self.options.spill_characters)
+            spill(message, self.options.spill_characters, self.outcomes)
             if run is None or run == self.options.run_id
-            else shorten_earlier(message, self.options.earlier_characters)
+            else shorten_earlier(message, self.options.earlier_characters, self.outcomes)
         )
         if self.lookup is not None and any(
             c.type == "function_call" and self.lookup.holds(c.name) for c in shaped.contents
