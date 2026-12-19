@@ -1,6 +1,7 @@
 package com.forresttechnologies.drover.companion.cellular;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Application;
@@ -43,7 +44,15 @@ import org.json.JSONObject;
 import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuProvider;
 
-/** The ordinary dialer keeps its UI. Only one explicitly placed call may enter the media bridge. */
+/**
+ * The ordinary dialer keeps its UI. Only one explicitly placed call may enter the media bridge.
+ *
+ * <p>Lint's NewApi and MissingPermission checks stop at this class boundary: {@link #enable}
+ * refuses every build below Android 16 (API 36), so the Telecom and subscription methods added in
+ * API 31 are always present, and every telephony call follows {@code permissions()}, which checks
+ * CALL_PHONE, READ_PHONE_STATE and POST_NOTIFICATIONS before this class acts.
+ */
+@SuppressLint({"NewApi", "MissingPermission"})
 public final class CellularCalls extends InCallService {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final String EXTRA = "com.forresttechnologies.drover.companion.CALL_NONCE";

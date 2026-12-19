@@ -1,5 +1,6 @@
 package com.forresttechnologies.drover.companion.cellular;
 
+import android.annotation.SuppressLint;
 import android.app.AppOpsManager;
 import android.content.AttributionSource;
 import android.content.Context;
@@ -31,7 +32,13 @@ import java.util.concurrent.TimeUnit;
 /**
  * Shizuku UserService that exposes fixed-size call PCM and scoped Telecom setup to this Companion package.
  * The service runs as shell, refuses every other caller, and cannot execute arbitrary commands.
+ *
+ * <p>Lint's NewApi and MissingPermission checks stop at this class boundary: the service starts
+ * only from {@code CellularCalls.enable}, which refuses every build below Android 16 (API 36),
+ * and it records audio as the shell identity, which holds RECORD_AUDIO even though this package
+ * deliberately does not request it.
  */
+@SuppressLint({"NewApi", "MissingPermission"})
 public final class CallAudio extends Binder {
     public static final String DESCRIPTOR = "com.forresttechnologies.drover.companion.cellular.CallAudio";
 
