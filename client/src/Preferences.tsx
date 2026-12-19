@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Keyboard, Modal, SafeAreaView, ScrollView, Vi
 import { failure, type Request } from './client'
 import { changes, moveBlock, type Block, type Rules } from './instructions'
 import { initial, editable, type Choice, type Policy } from './approvals'
+import Notifications from './Notifications'
 import { useTheme } from './theme'
 import { SettingSwitch, Button, Input, Problem, Row, T, s } from './ui'
 type Personal = { style: string; presets: { name: string; text: string }[]; limit: number }
@@ -55,6 +56,7 @@ export default function Preferences(props: Props) {
                 detail="Listening, read aloud and calls"
                 press={() => open('voiceOptions')}
             />
+            <Notifications request={props.request} />
             {panel && <Editor {...props} panel={panel} close={() => open(undefined)} />}
         </>
     )

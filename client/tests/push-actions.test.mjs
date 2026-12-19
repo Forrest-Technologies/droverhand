@@ -424,3 +424,69 @@ test('a live wake invalidates the active inbox without passing payload targets t
         await server.close()
     }
 })
+
+test('notification preferences reject stale account and space requests before device or server access', async () => {
+    const server = await servePush()
+    try {
+        const push = hostPush()
+        const request = transport(memoryStore(), push)
+        await request('login', { address: server.origin, email: user.email, password })
+        const scope = { account: user.email, space: 'space-a' }
+        assert.equal((await request('notifications', scope)).status, 'off')
+        for (const action of ['notifications', 'enableNotifications', 'disableNotifications']) {
+            await assert.rejects(request(action, { ...scope, account: other.email }), /another account/)
+            await assert.rejects(request(action, { ...scope, space: 'space-b' }), /another space/)
+            await assert.rejects(request(action, { space: scope.space }), /account and a space/)
+        }
+        assert.equal(push.state.prompts, 0)
+        assert.equal(push.state.reads, 0)
+        assert.equal(server.seen.some((item) => item.path.startsWith('/api/push/')), false)
+        assert.equal((await request('enableNotifications', scope)).status, 'on')
+        assert.equal((await request('disableNotifications', scope)).status, 'off')
+        assert.equal(server.registrations.size, 0)
+    } finally {
+        await server.close()
+    }
+})
+
+test('a delayed device status cannot cross an account change', async () => {
+    const server = await servePush()
+    const started = Promise.withResolvers()
+    const status = Promise.withResolvers()
+    try {
+        const push = hostPush()
+        push.readNativeStatus = () => {
+            started.resolve()
+            return status.promise
+        }
+        const request = transport(memoryStore(), push)
+        await request('login', { address: server.origin, email: user.email, password })
+        const pending = request('notifications', { account: user.email, space: 'space-a' })
+        await started.promise
+        await request('login', { address: server.origin, email: other.email, password })
+        status.resolve({ available: true, permission: 'granted' })
+        await assert.rejects(pending, /session changed/)
+        assert.equal(push.state.prompts, 0)
+    } finally {
+        status.resolve()
+        await server.close()
+    }
+})
+
+test('a server with mobile notifications disabled never appears registered in Preferences', async () => {
+    const server = await servePush({ unconfigured: true })
+    try {
+        const push = hostPush()
+        const request = transport(memoryStore(), push)
+        await request('login', { address: server.origin, email: user.email, password })
+        const scope = { account: user.email, space: 'space-a' }
+        await assert.rejects(request('enableNotifications', scope), /This app cannot turn notifications on yet/)
+        const state = await request('notifications', scope)
+        assert.equal(state.status, 'off')
+        assert.equal(state.permission, 'granted')
+        assert.equal(push.state.prompts, 1)
+        assert.equal(server.registrations.size, 0)
+    } finally {
+        await server.close()
+    }
+})

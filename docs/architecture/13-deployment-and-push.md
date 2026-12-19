@@ -333,7 +333,7 @@ Expo is not Web Push. It is off until the operator sets `AllowExpoPush` ([ADR 00
 
 The server posts only to `https://exp.host/--/api/v2/push/send` and reads receipts from `https://exp.host/--/api/v2/push/getReceipts`. Delivery is token-only. The visible alert is generic, and the data is only `{ "kind": "wake" }`. After a wake the app asks the person's own server what to show. Tickets are kept and receipts are read after Expo has had time to write them. `DeviceNotRegistered` deletes the registration.
 
-The shared TypeScript transport can register, restore-sync, rotate, and treat a tapped wake as an authenticated inbox refresh. Screens do not yet show a Notifications control. There is no live device check. Hosted stays off. Android Expo registration is still a separate slice.
+The shared TypeScript transport can register, restore-sync, rotate, and treat a tapped wake as an authenticated inbox refresh. In Settings → Notifications, the shared React client reads the account’s choice on this device across spaces on the current server. The control distinguishes device permission from saved consent. Only **Turn on notifications** requests permission. Opening the dialog and checking again after a failure only read status. An unavailable build offers no opt-in. This control leaves Web Push alone. There is no live device check. Hosted stays off. Android Expo registration is still a separate slice.
 
 ### Client registration
 

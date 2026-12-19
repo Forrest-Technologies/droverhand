@@ -1,6 +1,6 @@
 import type { ExpoPushState } from './push/index.ts'
 
-/** Typed notification actions for the shared device transport. Screens are not wired yet. */
+/** Typed notification actions for the shared device transport. */
 export const pushActions = [
     'notifications',
     'enableNotifications',

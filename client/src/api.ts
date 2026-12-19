@@ -271,7 +271,7 @@ export function createDroverClient(options: DroverClientOptions) {
         chosenSpace: () => session.spaceId,
         async notificationState(): Promise<NotificationState> {
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
-            return withNative(await push.state())
+            return withNative(push.state())
         },
         async enableNotifications(): Promise<NotificationState> {
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
@@ -285,15 +285,16 @@ export function createDroverClient(options: DroverClientOptions) {
             try {
                 await options.push.requestPermission()
             } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 const problem = error instanceof Error ? error.message : pushPermissionNeeded
-                return withNative({ ...(await push.state()), problem })
+                return withNative({ ...current, problem })
             }
             if (session.generation !== generation) throw new Error('The session changed. Try again.')
-            return withNative(await push.enable())
+            return withNative(push.enable())
         },
         async disableNotifications(): Promise<NotificationState> {
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
-            return withNative(await push.disable())
+            return withNative(push.disable())
         },
         async syncNotifications(): Promise<NotificationState> {
             if (!push) return { status: 'unconfigured', problem: pushUnconfigured }
@@ -524,14 +525,13 @@ export function createDroverClient(options: DroverClientOptions) {
         },
     }
 
-    async function withNative(state: ExpoPushState): Promise<NotificationState> {
-        if (!options.push?.readNativeStatus) return state
-        try {
-            const native = await options.push.readNativeStatus()
-            return { ...state, available: native.available, permission: native.permission }
-        } catch {
-            return state
-        }
+    async function withNative(result: ExpoPushState | Promise<ExpoPushState>): Promise<NotificationState> {
+        const generation = session.generation
+        const state = await result
+        if (session.generation !== generation) throw new Error('The session changed. Try again.')
+        const native = await options.push?.readNativeStatus?.().catch(() => undefined)
+        if (session.generation !== generation) throw new Error('The session changed. Try again.')
+        return native ? { ...state, available: native.available, permission: native.permission } : state
     }
 
     async function thisListThreads() {

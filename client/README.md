@@ -44,7 +44,7 @@ The opt-in static web build for the shared App is also separate: see [browser/RE
 | #1843 | Contract drift CI and SSE compatibility | Coordinate wire changes with #1839 |
 | #1844 | Apple and browser host replacement | Default native bundles use the live entries. `index.js` stays as rollback. The [opt-in static web build](browser/README.md) mounts the shared app with pinned scratch dependencies. Production hosting remains open |
 | #1850 | Apple development host without a managed runtime | Shared client; live HTTP from #1851 |
-| #1856 | Apple Expo push registration and typed notification actions | [Apple push](apple/Push/README.md); unconfigured builds stay disabled; screens are not wired yet |
+| #1856 | Apple Expo push registration and typed notification actions | Settings → Notifications checks [mobile push](apple/Push/README.md) availability before offering opt-in |
 | #1845 | Editor design, navigation and shared tokens | Consult #1841 before finalizing controls |
 | #1849 | Shared chat attachments on the v1 file API | [attachments.md](attachments.md); uses `session.authorize` from #1839 |
 
