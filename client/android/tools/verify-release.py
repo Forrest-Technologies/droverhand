@@ -11,6 +11,10 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import android_push_config
+
 
 RELEASE_APPLICATION_ID = "ai.droverhand.client"
 DEBUG_APPLICATION_ID = "com.forresttechnologies.drover.client.dev"
@@ -258,6 +262,16 @@ def inspect_build_config(build_config: Path) -> None:
         fail("Release BuildConfig used the debug applicationId.")
 
 
+def inspect_push_build_config(build_config: Path) -> bool:
+    """Release push is all-or-nothing. Returns whether the build opted in; never prints a value."""
+    text = build_config.read_text()
+    fields = dict(re.findall(r'public static final String (PUSH_[A-Z_]+) = "([^"]*)";', text))
+    problem = android_push_config.release_build_config_problem(fields)
+    if problem is not None:
+        fail(problem)
+    return any(fields.values())
+
+
 def find_release_build_config(app_build: Path) -> Path:
     matches = list(app_build.glob("generated/source/buildConfig/release/**/BuildConfig.java"))
     if not matches:
@@ -292,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
         build_config = find_release_build_config(args.app_build)
     if build_config is not None:
         inspect_build_config(build_config)
+        report["pushConfigured"] = str(inspect_push_build_config(build_config)).lower()
         report["liveTransport"] = "true"
         report["metro"] = "false"
         report["fixture"] = "false"

@@ -7,8 +7,8 @@ This directory owns the Android native host for [#1840](https://github.com/Forre
 `client/index.android.js` selects the transport once, at startup:
 
 - **Debug default (labeled sample).** `drover.liveTransport=false`. The debug APK registers `createAndroidFixtureTransport` from `client/src/androidFixtureTransport.ts`. Sample data stays labeled as sample data, and this build does not open a server connection.
-- **Debug opt-in live entry.** Pass `-Pdrover.liveTransport=true`. The same bundle registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Android secure-storage store, `createAndroidStreamingFetch`, `createAndroidAttachmentFetch`, `createAndroidFileOperations`, and the Android push ports from `client/src/androidPush.ts`. If the streaming adapter or attachment HTTP is missing, startup throws. It does not fall back to the sample fixture. Push stays unconfigured until the host supplies an Expo project UUID.
-- **Release.** A release APK or app bundle always sets live transport. Metro stays off. The sample fixture is not compiled into the release `BuildConfig`. Startup still fails closed when the streaming adapter is missing. Push uses the same live ports and stays unconfigured without an Expo project UUID.
+- **Debug opt-in live entry.** Pass `-Pdrover.liveTransport=true`. The same bundle registers `createApiTransport` from `client/src/actions.ts` with `mode: 'device'`, the Android secure-storage store, `createAndroidStreamingFetch`, `createAndroidAttachmentFetch`, `createAndroidFileOperations`, and the Android push ports from `client/src/androidPush.ts`. If the streaming adapter or attachment HTTP is missing, startup throws. It does not fall back to the sample fixture. Push stays unconfigured: a debug build never reads the push configuration.
+- **Release.** A release APK or app bundle always sets live transport. Metro stays off. The sample fixture is not compiled into the release `BuildConfig`. Startup still fails closed when the streaming adapter is missing. Push uses the same live ports and stays unconfigured unless the build supplies the complete [release push configuration](#release-push-configuration).
 
 Secure storage (`AndroidKeyStore` AES-256-GCM, fail-closed to `sessionOnly` in-memory mode), Storage Access Framework file picking (`ACTION_OPEN_DOCUMENT`), hardware keyboard shortcuts (`Ctrl/Meta+Enter`, `Escape`), back navigation (`BackHandler` LIFO stack + predictive back), system bar contrast, and foldable `WindowInfoTracker` posture tracking run against real Android APIs in both modes. The shared React Native `SafeAreaView` is a plain `View` on Android, so this host pads system bars, display cutouts, and the IME. Bottom padding is the larger of the navigation bar and the keyboard, which keeps the composer clear without stacking those insets. The sample transport still owns sample `attach`. The live transport turns a scoped picker result into a file handle, reads staged bytes in 64 KiB chunks, and sends upload bytes as Base64 so a UTF-8 body cannot rewrite them. A portrait pick asks for PNG, JPEG, or WebP.
 
@@ -29,7 +29,7 @@ Debug application ID is `com.forresttechnologies.drover.client.dev` so debug ins
 
 - Gradle wrapper: `9.4.1` (SHA-256 verified in `gradle/wrapper/gradle-wrapper.properties`).
 - Android Gradle Plugin: `9.2.1` (`gradle/libs.versions.toml`).
-- Runtime Maven artifacts: `com.facebook.react:react-android:0.88.2`, `com.facebook.hermes:hermes-android:260318099.0.5`, `androidx.activity:activity-ktx:1.10.1`, `androidx.appcompat:appcompat:1.7.0`, `androidx.core:core-ktx:1.16.0`, `androidx.window:window:1.5.1`, `com.squareup.okhttp3:okhttp:4.9.2` (Apache-2.0; same version `react-android` already resolves).
+- Runtime Maven artifacts: `com.facebook.react:react-android:0.88.2`, `com.facebook.hermes:hermes-android:260318099.0.5`, `androidx.activity:activity-ktx:1.10.1`, `androidx.appcompat:appcompat:1.7.0`, `androidx.core:core-ktx:1.16.0`, `androidx.window:window:1.5.1`, `com.squareup.okhttp3:okhttp:4.9.2` (Apache-2.0; same version `react-android` already resolves), `com.google.firebase:firebase-messaging:26.0.3` (Apache-2.0; opt-in Expo push, see [Push/README.md](Push/README.md). Its Google Play services dependencies declare the Android Software Development Kit License and are pending maintainer review under #1856).
 - Unit test runner: `org.testng:testng:7.11.0` (Apache-2.0).
 - Every build bundles `client/index.android.js` through `client/bundle.cjs`, checking reachable JS packages against `licenses/allowed.json`.
 - `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved Maven POM licenses (walking parent POMs) against `licenses/allowed.json`.
@@ -43,6 +43,7 @@ From `client/`:
 npm ci --ignore-scripts --no-audit --no-fund
 npm run check
 python3 android/tools/test-packaging.py
+python3 android/tools/test-push-config.py
 python3 android/tools/test-notices.py
 ```
 
@@ -61,6 +62,20 @@ To build the debug opt-in live entry instead of the labeled sample:
 ```sh
 ./gradlew :app:assembleDebug -Pdrover.liveTransport=true
 ```
+
+## Release push configuration
+
+Expo push is opt-in and applies to the release build type only. Supply all five values, or none, as environment variables or in the gitignored `client/android/push.properties`:
+
+| Environment variable | `push.properties` key |
+| --- | --- |
+| `DROVER_ANDROID_PUSH_EXPO_PROJECT_ID` | `expoProjectId` |
+| `DROVER_ANDROID_PUSH_FIREBASE_APP_ID` | `firebaseAppId` |
+| `DROVER_ANDROID_PUSH_FIREBASE_API_KEY` | `firebaseApiKey` |
+| `DROVER_ANDROID_PUSH_FIREBASE_PROJECT_ID` | `firebaseProjectId` |
+| `DROVER_ANDROID_PUSH_FIREBASE_SENDER_ID` | `firebaseSenderId` |
+
+A partial or malformed set fails the build. With none, the build is unchanged and push reports unavailable. The rules, formats, and the `FirebaseApp` setup are in [Push/README.md](Push/README.md). No `google-services.json` is used.
 
 ## Private Google Play internal testing
 
@@ -139,7 +154,7 @@ The shared client maps sign-in, account appearance, inbox, live signals, opening
 4. **Session-only storage.** When secure storage reports `sessionOnly`, the device store's `set` fails so the shared session marks the refresh token volatile. The value is not written.
 5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.
 6. **Device and emulator verification**: Install a debug or internal-testing build on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
-7. **Android Expo push / Firebase.** The live entry can register through the shared lifecycle when a host supplies an Expo project UUID and an FCM token port. This development host has neither. Remaining native Firebase needs are in [Push/README.md](Push/README.md). Do not add `google-services.json`, a Firebase package, or a live project UUID to this tree until that review lands.
+7. **Android Expo push / Firebase.** The native `DroverPush` module, the messaging service, and the opt-in release configuration are in place. Push on a device is not verified: it needs a signed build with real Firebase and Expo values, which are not in this tree. The Google Play services licenses behind `firebase-messaging` need maintainer review, and the release audit inventory needs regenerating. See [Push/README.md](Push/README.md). Do not add `google-services.json` or a live project UUID to this tree.
 8. **Maintainer license review (#1836)**: Complete Android-target notice and native library inspection for `react-android` and `hermes-android` before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
 9. **Play Console**: Create the `ai.droverhand.client` app, enroll Play App Signing, and upload the first signed bundle to Internal testing. This packaging change does not perform that upload.
 

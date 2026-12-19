@@ -18,6 +18,10 @@ androidxWindow = "1.5.1"
 # Same OkHttp version already resolved by react-android 0.88.2. Direct so the host can stream.
 okhttp = "4.9.2"
 
+# Firebase Cloud Messaging for opt-in Expo push (#1856). Exact version, no BoM, no google-services plugin.
+# Apache-2.0 itself; its Google Play services dependencies need maintainer review (docs/architecture/05-dependencies.md).
+firebaseMessaging = "26.0.3"
+
 # JVM unit test libraries (Apache-2.0 / MIT only)
 testng = "7.11.0"
 
@@ -29,6 +33,7 @@ androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "a
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
 androidx-window = { module = "androidx.window:window", version.ref = "androidxWindow" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 testng = { module = "org.testng:testng", version.ref = "testng" }
 
 [plugins]

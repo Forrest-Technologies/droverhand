@@ -109,6 +109,62 @@ fun resolveUploadSigning(): UploadSigning? {
 
 val uploadSigning = resolveUploadSigning()
 
+val pushConfigEnvironmentPrefix = "DROVER_ANDROID_PUSH_"
+val pushConfigFields = listOf(
+    "expoProjectId" to "PUSH_EXPO_PROJECT_ID",
+    "firebaseAppId" to "PUSH_FIREBASE_APP_ID",
+    "firebaseApiKey" to "PUSH_FIREBASE_API_KEY",
+    "firebaseProjectId" to "PUSH_FIREBASE_PROJECT_ID",
+    "firebaseSenderId" to "PUSH_FIREBASE_SENDER_ID",
+)
+
+/**
+ * Release push is opt-in. The rules live in tools/android_push_config.py, which is
+ * the only reader of DROVER_ANDROID_PUSH_* and the gitignored push.properties file.
+ * It is not run when neither exists, so a default build needs no extra tooling.
+ * Returns null when push stays unconfigured; a partial or malformed set fails the build.
+ */
+fun resolvePushConfig(): Map<String, String>? {
+    val supplied = rootProject.file("push.properties").isFile ||
+        System.getenv().keys.any { it.startsWith(pushConfigEnvironmentPrefix) }
+    if (!supplied) {
+        return null
+    }
+    val pythonBinary = System.getenv("PYTHON_BINARY")?.takeIf { it.isNotBlank() } ?: "python3"
+    val process = try {
+        ProcessBuilder(
+            pythonBinary,
+            File(rootProject.projectDir, "tools/android_push_config.py").absolutePath,
+            "--gradle",
+        ).directory(rootProject.projectDir).start()
+    } catch (ex: java.io.IOException) {
+        throw GradleException(
+            "Android release push configuration was supplied, but $pythonBinary could not run. " +
+                "Install Python 3 or set PYTHON_BINARY.",
+            ex,
+        )
+    }
+    val output = process.inputStream.bufferedReader().readText()
+    val errors = process.errorStream.bufferedReader().readText()
+    if (process.waitFor() != 0) {
+        throw GradleException("Android release push configuration is invalid. ${errors.trim()}")
+    }
+    val values = output.lineSequence()
+        .filter { "=" in it }
+        .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
+    if (values["configured"] != "true") {
+        return null
+    }
+    return pushConfigFields.associate { (key, _) ->
+        key to (values[key] ?: throw GradleException("Android push configuration tool omitted $key."))
+    }
+}
+
+val releasePushConfig = resolvePushConfig()
+logger.lifecycle(
+    "Android release push is " + if (releasePushConfig != null) "configured." else "not configured.",
+)
+
 abstract class BundleAndroidJsTask @Inject constructor(
     private val execOperations: ExecOperations,
 ) : DefaultTask() {
@@ -244,6 +300,8 @@ android {
         buildConfigField("boolean", "USE_METRO_DEV_SERVER", useMetroDevServer.get().toString())
         buildConfigField("boolean", "LIVE_TRANSPORT", liveTransport.get().toString())
         buildConfigField("boolean", "FIXTURE_TRANSPORT_ENABLED", (!liveTransport.get()).toString())
+        // Push stays unconfigured unless the release build type opts in below.
+        pushConfigFields.forEach { (_, name) -> buildConfigField("String", name, "\"\"") }
 
         externalNativeBuild {
             cmake {
@@ -293,6 +351,12 @@ android {
             buildConfigField("boolean", "USE_METRO_DEV_SERVER", "false")
             buildConfigField("boolean", "LIVE_TRANSPORT", "true")
             buildConfigField("boolean", "FIXTURE_TRANSPORT_ENABLED", "false")
+            // Opt-in release push values. Debug never receives them.
+            releasePushConfig?.let { config ->
+                pushConfigFields.forEach { (key, name) ->
+                    buildConfigField("String", name, "\"${config.getValue(key)}\"")
+                }
+            }
             // AGP signs release with the debug key unless this is set. Unsigned
             // checks stay unsigned; a configured upload key is the only other path.
             signingConfig = if (uploadSigning != null) {
@@ -425,6 +489,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.window)
     implementation(libs.okhttp)
+    implementation(libs.firebase.messaging)
 
     testImplementation(libs.testng)
 }
@@ -447,6 +512,12 @@ tasks.register("verifyAndroidDependencyLicenses") {
         val pendingIssue1836Review = mapOf(
             "com.parse.bolts:bolts-tasks:1.4.0" to "BSD-3-Clause + Facebook PATENTS v2 (transitive via Fresco in react-android; pending #1836 review)",
         )
+
+        // firebase-messaging is Apache-2.0, but its Google Play services and two Firebase interop
+        // dependencies declare the Android Software Development Kit License, which is not on
+        // licenses/allowed.json. Recorded for maintainer review under #1856; never added to the allowlist.
+        val pendingIssue1856License = "Android Software Development Kit License"
+        val pendingIssue1856Groups = listOf("com.google.android.gms:", "com.google.firebase:")
 
         fun normalizeLicense(raw: String): String? {
             val value = raw.trim().lowercase()
@@ -541,6 +612,12 @@ tasks.register("verifyAndroidDependencyLicenses") {
                     .filterIsInstance<org.gradle.api.artifacts.result.ResolvedArtifactResult>()
                     .map { it.file }
                 val licensesFound = pomFiles.flatMap { extractLicensesWithParents(it) }
+                if (licensesFound.contains(pendingIssue1856License) && pendingIssue1856Groups.any { id.startsWith(it) }) {
+                    val reason = "$pendingIssue1856License (Google Play services dependency of firebase-messaging; pending #1856 review)"
+                    inspected[id] = reason
+                    pendingReview.add("$id -> $reason")
+                    continue
+                }
                 val normalized = licensesFound.mapNotNull(::normalizeLicense).filter { it in allowedLicenses }
                 if (normalized.isNotEmpty()) {
                     inspected[id] = normalized.distinct().joinToString(", ")
@@ -555,7 +632,7 @@ tasks.register("verifyAndroidDependencyLicenses") {
         logger.lifecycle("Checked ${inspected.size} resolved Android Maven artifacts against ${allowedFile.name}.")
         if (pendingReview.isNotEmpty()) {
             logger.warn(
-                "Pending maintainer license review (#1836):\n" + pendingReview.joinToString("\n") { " - $it" },
+                "Pending maintainer license review (#1836, #1856):\n" + pendingReview.joinToString("\n") { " - $it" },
             )
         }
         if (unapproved.isNotEmpty() || (strictMode && pendingReview.isNotEmpty())) {

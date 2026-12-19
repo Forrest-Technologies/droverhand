@@ -9,12 +9,14 @@ import com.facebook.react.module.model.ReactModuleInfoProvider
 class DroverPackage(
     private val secureStorage: SecureStorageStore,
     private val heldFiles: AndroidHeldFiles,
+    private val pushConfig: PushConfig?,
 ) : BaseReactPackage() {
 
     override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
         when (name) {
             DroverModule.NAME -> DroverModule(reactContext, secureStorage, heldFiles)
             DroverHttpModule.NAME -> DroverHttpModule(reactContext)
+            DroverPushModule.NAME -> DroverPushModule(reactContext, pushConfig, PushWakeHub.shared)
             else -> null
         }
 
@@ -31,6 +33,14 @@ class DroverPackage(
             DroverHttpModule.NAME to ReactModuleInfo(
                 name = DroverHttpModule.NAME,
                 className = DroverHttpModule::class.java.name,
+                canOverrideExistingModule = false,
+                needsEagerInit = false,
+                isCxxModule = false,
+                isTurboModule = false,
+            ),
+            DroverPushModule.NAME to ReactModuleInfo(
+                name = DroverPushModule.NAME,
+                className = DroverPushModule::class.java.name,
                 canOverrideExistingModule = false,
                 needsEagerInit = false,
                 isCxxModule = false,

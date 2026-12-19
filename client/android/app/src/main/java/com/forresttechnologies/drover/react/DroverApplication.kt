@@ -18,12 +18,23 @@ class DroverApplication : Application(), ReactApplication {
     lateinit var heldFiles: AndroidHeldFiles
         private set
 
+    // Null on every build that did not opt in to release push, which keeps push unavailable.
+    private val pushConfig: PushConfig? by lazy {
+        PushConfig.fromValues(
+            expoProjectId = BuildConfig.PUSH_EXPO_PROJECT_ID,
+            firebaseAppId = BuildConfig.PUSH_FIREBASE_APP_ID,
+            firebaseApiKey = BuildConfig.PUSH_FIREBASE_API_KEY,
+            firebaseProjectId = BuildConfig.PUSH_FIREBASE_PROJECT_ID,
+            firebaseSenderId = BuildConfig.PUSH_FIREBASE_SENDER_ID,
+        )
+    }
+
     override val reactHost: ReactHost by lazy {
         getDefaultReactHost(
             context = applicationContext,
             packageList = listOf(
                 MainReactPackage(),
-                DroverPackage(secureStorage, heldFiles),
+                DroverPackage(secureStorage, heldFiles, pushConfig),
             ),
             jsMainModulePath = "index.android",
             jsBundleAssetPath = "index.android.bundle",
@@ -39,6 +50,8 @@ class DroverApplication : Application(), ReactApplication {
             savedDir = File(cacheDir, AndroidHeldFiles.SAVED_DIR_NAME),
         )
         secureStorage = AndroidSecureStorageFactory.create(this)
+        // Creates the FirebaseApp only when push is configured. It never asks for a token or a permission.
+        PushFirebase.initialize(this, pushConfig)
         SoLoader.init(this, OpenSourceMergedSoMapping)
         DefaultNewArchitectureEntryPoint.load()
         setEdgeToEdgeFeatureFlagOn()

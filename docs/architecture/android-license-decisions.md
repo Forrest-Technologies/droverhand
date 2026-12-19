@@ -183,6 +183,24 @@ The proposed process prefers removal of unused code, then an allowed license whe
 
 `libimagepipeline.so` and `libnative-filters.so` did not show libpng, giflib, or libwebp strings in the earlier inspection. Absence of those strings is not a full codec inventory. Fresco 3.7.0 still pins libpng 1.6.37, giflib 5.2.1, and libwebp 1.3.2 as native dependency versions. Recheck those libraries if a later inspection finds them in the shipped `.so` files.
 
+## Firebase Cloud Messaging (#1856)
+
+Opt-in Expo push adds `com.google.firebase:firebase-messaging` 26.0.3 (Apache-2.0). Its Maven dependency closure was read from the published POMs on 2026-12-19. Seven artifacts declare the Android Software Development Kit License (`https://developer.android.com/studio/terms.html`) instead of an allowlisted license:
+
+| Artifact | Version in the 26.0.3 closure |
+| --- | --- |
+| `com.google.android.gms:play-services-base` | 18.9.0 |
+| `com.google.android.gms:play-services-basement` | 18.9.0 |
+| `com.google.android.gms:play-services-cloud-messaging` | 17.4.0 |
+| `com.google.android.gms:play-services-stats` | 17.0.2 |
+| `com.google.android.gms:play-services-tasks` | 18.4.1 |
+| `com.google.firebase:firebase-iid-interop` | 17.1.0 |
+| `com.google.firebase:firebase-measurement-connector` | 19.0.0 |
+
+The rest of the closure (Firebase libraries, `transport-*`, AndroidX, `kotlinx-coroutines-play-services`, `error_prone_annotations`, Kotlin) declares Apache-2.0 terms. FCM cannot hand out a registration token without Google Play services, so the artifacts cannot be dropped while the Expo channel uses FCM.
+
+This change records the seven artifacts as pending under #1856 and does not edit `licenses/allowed.json`: `verifyAndroidDependencyLicenses` lists them as pending (and fails under `-Pdrover.strictLicenses=true`), and `client/android/notices/pending-reviews.json` keeps distribution preflight closed. A maintainer other than the author has to decide whether those terms are acceptable for the published client, or whether Android push waits for another path. The release audit inventory has to be regenerated from a real Gradle resolution before that decision is final.
+
 ## Notices
 
 The [Android packaging process](../../client/android/README.md) now embeds third-party notices in the APK and Play bundle and generates a separate CycloneDX inventory. Check both packages against the final dependency set after any substitution. The pending reviews remain open.

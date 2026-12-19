@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- DroverHand Android host for the shared React client (#1840).
      No cloud/device backup takes credentials or drafts, cleartext HTTP is disabled,
-     and only system certificate authorities are trusted. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     and only system certificate authorities are trusted.
+     Push (#1856) is opt-in: the Firebase auto-initialising provider is removed, FCM token
+     generation and analytics collection are off, and DroverApplication creates the
+     FirebaseApp only when the build carries a complete release push configuration. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Declared, never requested at launch. Only DroverPush.requestPermission asks, after the person
+         turns notifications on. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".DroverApplication"
@@ -32,6 +39,28 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Firebase would otherwise start itself from google-services resources at process start. -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="firebase_analytics_collection_enabled"
+            android:value="false" />
+
+        <!-- Token rotation and generic wake messages. Not exported: only FCM binds it. -->
+        <service
+            android:name=".DroverMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"
