@@ -3,8 +3,12 @@
 Each stream is decoded on its own, so a character split across two pieces is kept whole, and
 scrubbed of the secrets the command was given and the sandbox's access token. A secret split
 across two pieces is caught too: the end of the text that could start one (the longest secret
-less one character) is held back until more arrives or the command ends. PostgreSQL's JSON
-cannot store U+0000, so it is shown as U+FFFD.
+less one character) is held back until more arrives or the command ends. So is a credential
+split by shape (redaction.shown_until): the text from the start of a token, key or bearer value
+that the next piece could still complete is held back until it is complete, provably not a
+credential, longer than redaction.SHAPE_HOLD_LIMIT, or the command ends. What is handed on can
+then be redacted by shape piece by piece (tool_output.LiveToolOutput). Text that ends in no
+such start is not held at all. PostgreSQL's JSON cannot store U+0000, so it is shown as U+FFFD.
 
 The kept result is built from the raw bytes as before (runtime.execute and execution._scrubbed),
 so what the model reads does not change; this is only what the run's log shows while it runs.
@@ -15,7 +19,7 @@ from __future__ import annotations
 import codecs
 from collections.abc import Awaitable, Callable, Iterable
 
-from drover.redaction import MARK
+from drover.redaction import MARK, shown_until
 
 TOKEN_MARK = "[secret]"  # noqa: S105 - the placeholder shown in place of the token
 """What the sandbox's access token is replaced with, in the kept result too (runtime.execute)."""
@@ -74,7 +78,7 @@ class _Stream:
 
     def add(self, data: bytes) -> str:
         text = self._scrub(self._held + self._decoder.decode(data))
-        wait = min(len(text), self._hold)
+        wait = len(text) - shown_until(text, self._hold)
         if wait:
             self._held = text[-wait:]
             text = text[:-wait]
@@ -88,9 +92,13 @@ class _Stream:
         return text.replace("\0", "\ufffd")
 
     def _scrub(self, text: str) -> str:
-        # Rust candidate: benchmark one multi-pattern scan against this replace per secret on
-        # 1 MiB of command output with many secrets (a 1 MiB bench of runtime.execute).
-        # Preserve longest-first replacement and the held-back tail across any split point.
+        # Rust candidate: benchmark one multi-pattern scan against this replace per secret, and
+        # redaction.shown_until after it, on 1 MiB of command output with many secrets (a 1 MiB
+        # bench of runtime.execute). Preserve longest-first replacement and the held-back tail
+        # (exact and by shape) across any split point. Measured with shown_until and the
+        # per-piece redact, 1 MiB in 512-byte pieces: ordinary text 17 ms (11 ms before the
+        # shape hold), one unbroken run of token characters 20 ms (10 ms); 64 KiB pieces add
+        # under 10%. Only the first 200k characters of a call are decoded (tool_output).
         for secret, mark in self._secrets:
             if secret in text:
                 text = text.replace(secret, mark)

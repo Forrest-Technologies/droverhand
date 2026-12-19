@@ -118,6 +118,8 @@ class Remote:
         # Whether a command's output may go to the log as it comes, and whether it did.
         self.live = False
         self.streamed = False
+        # The run's own model key, held back and removed from the live output like the command's.
+        self.secrets: tuple[str, ...] = ()
         self.pool = pool
         self.policy = policy
         self.vault = vault
@@ -183,7 +185,7 @@ class Remote:
                 if self.live and tool.name == "sandbox.run":
                     output = LiveToolOutput(self.pool, c, call)
                     try:
-                        answer = await executor.invoke(job, output.take)
+                        answer = await executor.invoke(job, output.take, self.secrets)
                     except BaseException:
                         output.cancel()
                         raise

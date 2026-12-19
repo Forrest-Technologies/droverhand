@@ -80,8 +80,12 @@ class ToolGate(FunctionMiddleware):
         definitions: Sequence[ToolDefinition],
         governor: ToolGovernor,
         meta: Sequence[FunctionTool] = (),
+        secrets: Sequence[str] = (),
     ) -> None:
         self._run_id = run_id
+        # The run's own model key, removed wherever it shows, as the session's Redactor removes
+        # it (RunExecutor: new Redactor([loaded.Credential.Value])).
+        self._secrets = tuple(secrets)
         self._definitions = {definition.name: definition for definition in definitions}
         self._governor = governor
         # Lookup tools: they read only this run's own granted tools or its own stored results
@@ -107,7 +111,7 @@ class ToolGate(FunctionMiddleware):
             call_id=call_id,
             tool_id=definition.tool_id,
             tool_name=definition.name,
-            arguments=_without_credentials(_arguments_object(arguments)),
+            arguments=_without_credentials(_arguments_object(arguments), self._secrets),
             approved=False,
         )
         decision = await self._governor.decide(request)
@@ -137,7 +141,7 @@ class ToolGate(FunctionMiddleware):
                 call_id=call_id,
                 tool_id=definition.tool_id,
                 tool_name=definition.name,
-                arguments=_without_credentials(_arguments(context.arguments)),
+                arguments=_without_credentials(_arguments(context.arguments), self._secrets),
                 approved=definition.requires_approval,
             )
             decision = await self._governor.decide(request)
@@ -161,7 +165,9 @@ class ToolGate(FunctionMiddleware):
         # The seatbelt the reference server wears at the same place: whatever a tool answers,
         # nothing shaped like a credential is stored, emitted or shown to the model.
         context.result = _result(
-            ToolOutcome(cast("JsonValue", redact_json(outcome.result)), outcome.is_error)
+            ToolOutcome(
+                cast("JsonValue", redact_json(outcome.result, self._secrets)), outcome.is_error
+            )
         )
 
 
@@ -221,11 +227,13 @@ def _arguments(value: BaseModel | Mapping[str, object]) -> Mapping[str, JsonValu
     return cast("Mapping[str, JsonValue]", raw)
 
 
-def _without_credentials(arguments: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
+def _without_credentials(
+    arguments: Mapping[str, JsonValue], secrets: Sequence[str] = ()
+) -> Mapping[str, JsonValue]:
     """Arguments as they are decided on, run, stored and shown: with nothing shaped like a
     credential in a key or a value. A secret reaches a tool by its own path, never by the
     model writing it into a call."""
-    return cast("Mapping[str, JsonValue]", redact_json(arguments))
+    return cast("Mapping[str, JsonValue]", redact_json(arguments, secrets))
 
 
 def _arguments_object(value: object) -> Mapping[str, JsonValue]:

@@ -31,6 +31,7 @@ from drover.decisions.service import Decisions
 from drover.ids import uuid7
 from drover.mcp import McpAuthorizationError
 from drover.policy import DEFAULT, Policy
+from drover.redaction import redact_json
 from drover.rules.runtime import RuleRuntime
 from drover.rules.store import RuleStore
 from drover.rules.tools import RULE_TOOL_NAMES, RuleToolHandlers
@@ -179,6 +180,8 @@ class Governor:
         self.unlisted: frozenset[str] = frozenset()
         # Calls whose output went to the log as it came, so it is not written again at the end.
         self.streamed: set[UUID] = set()
+        # The run's own model key, removed from every result before it is stored (Runtime sets it).
+        self.secrets: tuple[str, ...] = ()
 
     async def grants(self, work: TenantWork) -> dict[str, Grant]:
         c = self.claim
@@ -682,6 +685,7 @@ class Governor:
                 remote.live = not any(
                     rule.enabled and rule.checkpoint == "after_tool" for rule in rules.rules
                 )
+                remote.secrets = self.secrets
 
                 # The MCP bridge verifies the approval state before marking it dispatched.
                 async def running() -> None:
@@ -968,6 +972,11 @@ class Governor:
     ) -> ToolOutcome:
         c = self.claim
         db = work.connection
+        # RunGovernor.Run and CallServer: a result is redacted, by shape and of the run's key,
+        # before it is stored, shown or handed back (session.Redactor.Redact).
+        result = ToolOutcome(
+            cast("JsonValue", redact_json(result.result, self.secrets)), result.is_error
+        )
         await self._message(
             work,
             "tool",

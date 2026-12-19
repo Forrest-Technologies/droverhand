@@ -2,12 +2,15 @@
 tool.output writer (RunEventWriter.Output, RunSession.ToolOutput)."""
 
 import asyncio
+import random
+import secrets
+import string
 from typing import Any, Self
 from uuid import uuid4
 
 import pytest
 
-from drover.redaction import MARK
+from drover.redaction import MARK, SHAPE_HOLD_LIMIT, redact
 from drover.sandboxes.transcript import TOKEN_MARK, LiveTranscript
 from drover.worker import tool_output
 from drover.worker.tool_output import LiveToolOutput, cut_note
@@ -215,3 +218,125 @@ async def test_the_writer_says_when_the_call_has_shown_all_it_may(
     assert not await output.take("stdout", "456")
     assert not await output.take("stdout", "789")
     await output.close()
+
+
+def _random(alphabet: str, size: int) -> str:
+    # Made up at run time: no credential is written down in a test.
+    return "".join(secrets.choice(alphabet) for _ in range(size))
+
+
+_B64URL = string.ascii_letters + string.digits + "_-"
+
+
+def _shaped() -> dict[str, str]:
+    body = "\n".join(_random(string.ascii_letters + string.digits + "+/", 64) for _ in range(3))
+    return {
+        "github": "ghp_" + _random(string.ascii_letters + string.digits, 36),
+        "key": "sk-" + _random(_B64URL, 40),
+        "web token": ".".join(
+            ("eyJ" + _random(_B64URL, 17), _random(_B64URL, 24), _random(_B64URL, 22))
+        ),
+        "private key": f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----",
+    }
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("kind", ["github", "key", "web token", "private key"])
+async def test_a_shaped_credential_split_anywhere_across_two_pieces_is_never_stored(
+    kind: str, named: bool, written: list[object]
+) -> None:
+    # The live path as it runs: the transcript hands its text to the writer, which redacts each
+    # piece by shape (RunSession.ToolOutput) before it is stored.
+    secret = _shaped()[kind]
+    data = f"before {secret} after\n".encode()
+    named_secrets = [_random(string.ascii_letters, 20)] if named else []
+    for split in range(1, len(data)):
+        written.clear()
+        output = _output(written)
+        await _through(
+            # A named secret holds back its own tail; that must not cut a shape in two either.
+            LiveTranscript(named_secrets, output.take),
+            ("stdout", data[:split]),
+            ("stdout", data[split:]),
+        )
+        await output.close()
+        texts = [text for item in written if isinstance(item, tuple) for text in item[1:]]
+        assert "".join(texts) == f"before {MARK} after\n", split
+        assert not any(secret[-12:] in text or secret[:12] in text for text in texts), split
+
+
+async def test_ordinary_text_is_shown_as_it_comes_with_nothing_held_back() -> None:
+    shown = Shown()
+    transcript = LiveTranscript([], shown)
+    lines = (b"compiling 12 files\n", b"warning: unused import os\n", b"progress 50%", b"hello wor")
+    for line in lines:
+        await transcript.take("stdout", line)
+    assert [text.encode() for _, text in shown.pieces] == list(lines)
+
+
+async def test_a_shape_held_back_is_shown_as_soon_as_it_cannot_be_a_credential() -> None:
+    shown = Shown()
+    transcript = LiveTranscript([], shown)
+    await transcript.take("stdout", b"see sk-ab")
+    assert shown.text("stdout") == "see "
+    await transcript.take("stdout", b"c. ok\n")
+    assert shown.text("stdout") == "see sk-abc. ok\n"
+
+
+async def test_a_shape_that_never_ends_is_let_go_at_the_limit_and_redacted() -> None:
+    shown = Shown()
+    transcript = LiveTranscript([], shown)
+    await transcript.take("stdout", b"sk-")
+    for _ in range(SHAPE_HOLD_LIMIT // 1024 + 1):
+        await transcript.take("stdout", b"a" * 1024)
+    # Shown before the command ends, so a long run of token characters cannot stall the log.
+    assert shown.text("stdout").startswith("sk-")
+    assert redact(shown.pieces[0][1]) == MARK
+
+
+@pytest.mark.parametrize("split", range(1, 40))
+async def test_the_runs_own_model_key_split_anywhere_is_never_shown(split: int) -> None:
+    # A key of no known shape: only the exact value finds it (RunExecutor's Redactor).
+    key = "AIza" + _random(_B64URL, 35)
+    data = f"env MODEL_KEY={key} done\n".encode()
+    shown = Shown()
+    await _through(LiveTranscript([key], shown), ("stdout", data[:split]), ("stdout", data[split:]))
+    assert shown.text("stdout") == f"env MODEL_KEY={MARK} done\n"
+    assert all(key[:8] not in text and key[-8:] not in text for _, text in shown.pieces)
+
+
+@pytest.mark.parametrize("seed", range(60))
+async def test_output_in_any_pieces_is_shown_as_the_whole_output_redacted(seed: int) -> None:
+    # Seeded, so a failure repeats: any run of pieces, with or without a named secret holding
+    # its own tail back, shows exactly what redacting the whole output at once shows.
+    chosen = random.Random(seed)  # noqa: S311 - a fixed seed on purpose; the values are made up
+
+    def made(alphabet: str, size: int) -> str:
+        return "".join(chosen.choice(alphabet) for _ in range(size))
+
+    body = "\n".join(made(string.ascii_letters + string.digits + "+/", 64) for _ in range(3))
+    words = [
+        "ghp_" + made(string.ascii_letters + string.digits, 36),
+        "sk-" + made(_B64URL, 40),
+        ".".join(("eyJ" + made(_B64URL, 17), made(_B64URL, 24), made(_B64URL, 22))),
+        f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----",
+        "Bearer " + made(_B64URL, 30),
+        "AKIA" + made("ABC123", 16),
+        *("plain", "words", "sk-", "e", "-----", "ghp", "x=", "\n", " ", "eyJ.", "Bearer"),
+    ]
+    text = "".join(chosen.choice(words) + chosen.choice(("", " ", "\n", "=")) for _ in range(60))
+    named = [made(string.ascii_letters, 24)] if seed % 2 else []
+    data = text.encode()
+    cuts = sorted(chosen.sample(range(1, len(data)), chosen.choice((2, 12, 60))))
+    shown: list[str] = []
+
+    async def show(stream: str, piece: str) -> bool:
+        del stream
+        shown.append(redact(piece))
+        return True
+
+    transcript = LiveTranscript(named, show)
+    for start, end in zip([0, *cuts], [*cuts, len(data)], strict=True):
+        await transcript.take("stdout", data[start:end])
+    await transcript.finish()
+    assert "".join(shown) == redact(text)

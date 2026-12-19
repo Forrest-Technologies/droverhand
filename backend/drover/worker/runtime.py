@@ -220,6 +220,8 @@ class Runtime:
                     work, claim.space, row, self.vault, row["chosen_model"], self.policy
                 )
             )
+            # RunExecutor: the session's Redactor removes the run's own key wherever it shows.
+            governor.secrets = (config.api_key,) if config and config.api_key else ()
             instructions = await load_instructions(work, claim.space)
             catalog = await db.fetchrow(
                 "SELECT * FROM model_catalog WHERE model_connection_id=$1 AND model=$2",
@@ -416,6 +418,7 @@ class Runtime:
             read_result=result_loader(self.pool, claim),
             too_long=lambda message: Refused("context_too_long", message),
             refusals=(ProviderTooLong,),
+            secrets=governor.secrets,
         )
         lookups = LookupCalls(self.pool, claim)
         provider = (

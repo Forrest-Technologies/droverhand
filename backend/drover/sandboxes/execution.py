@@ -295,10 +295,14 @@ class GovernedSandbox:
         )
 
     async def invoke(
-        self, prepared: PreparedSandboxInvocation, on_output: OnOutput | None = None
+        self,
+        prepared: PreparedSandboxInvocation,
+        on_output: OnOutput | None = None,
+        secrets: Sequence[str] = (),
     ) -> SandboxInvocationResult:
         """Run the prepared call. A command's output is also handed to ``on_output`` as it comes,
-        scrubbed (transcript.py); no other tool streams."""
+        scrubbed (transcript.py) of the git credentials and of ``secrets`` (the run's model
+        key); no other tool streams."""
         runtime = self._broker.for_run(prepared.context.space_id, prepared.context.user_id)
         name, arguments = prepared.tool.name, prepared.arguments
         max_file_bytes = sandbox_file_bytes(self._broker.policy)
@@ -326,7 +330,7 @@ class GovernedSandbox:
                             environment=access.environment,
                         ),
                         on_output=on_output,
-                        secrets=delivered,
+                        secrets=(*delivered, *secrets),
                     ),
                     delivered,
                 )

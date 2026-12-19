@@ -1,7 +1,9 @@
 """Offline proofs for the real Microsoft Agent Framework runtime."""
 
 import json
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -487,3 +489,26 @@ async def test_reused_consent_keeps_other_calls_waiting_for_a_person() -> None:
         history,
     )
     assert sorted(call.call_id for call in governor.invoked) == ["private", "reusable"]
+
+
+async def test_the_runs_model_key_is_removed_from_tool_arguments_and_results() -> None:
+    # RunExecutor's session Redactor holds the run's own key; a key of no known shape is found
+    # only by its exact value (RunGovernor redacts results, RunSession redacts arguments).
+    key = "AIza" + secrets.token_urlsafe(26)
+    client = _ScriptedChatClient(
+        [
+            [Content.from_function_call("call-1", "lookup", arguments={"query": key})],
+            [Content.from_text("Done.")],
+        ]
+    )
+    governor = _Governor(outcomes={"lookup": ToolOutcome({"echo": f"key={key}"})})
+    request = replace(_request(tools=[_tool()]), secrets=(key,))
+
+    events = await _collect(AgentRuntime(), request, client, governor, MemorySessionStore())
+
+    assert governor.invoked[0].arguments == {"query": "[redacted]"}
+    finished = next(event for event in events if isinstance(event, ToolCallFinished))
+    assert key not in finished.result
+    assert "key=[redacted]" in finished.result
+    assert all(key not in str(message) for request in client.requests for message in request)
+    assert key not in repr(request)

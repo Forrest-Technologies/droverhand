@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, cast, runtime_checkable
 
 from agent_framework import (
@@ -129,6 +129,8 @@ class RunRequest:
     too_long: Callable[[str], Exception] | None = None
     # What the provider raises when it says the request is too long; retried once, shorter.
     refusals: tuple[type[BaseException], ...] = ()
+    # The run's own model key: removed from tool arguments and results wherever it shows.
+    secrets: tuple[str, ...] = field(default=(), repr=False)
 
 
 def lookup_tools(
@@ -210,7 +212,7 @@ class AgentRuntime:
         lookup, meta = lookup_tools(request)
         tools = build_tools(request.tools)
         _reject_duplicates([*(t.name for t in tools), *(t.name for t in meta)])
-        gate = ToolGate(request.run_id, request.tools, governor, meta)
+        gate = ToolGate(request.run_id, request.tools, governor, meta, request.secrets)
         shaper = (
             RequestShaper(
                 request.fit or FitOptions(request.run_id, 0, 0),

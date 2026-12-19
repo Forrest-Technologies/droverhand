@@ -790,3 +790,91 @@ async def test_a_streamed_command_is_not_written_to_the_run_log_again_when_it_co
         json.loads(row["data"])["toolCallId"] for row in events if row["type"] == "tool.completed"
     ]
     assert completed == [str(seed.call), str(unstreamed)]
+
+
+def _model_key() -> str:
+    # A key of no known shape, made up here: only its exact value can find it.
+    return "AIza" + secrets.token_urlsafe(26)
+
+
+async def test_the_runs_model_key_split_across_pieces_never_reaches_the_run_log(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # RunExecutor builds the session's Redactor with the run's own key, and RunSession.ToolOutput
+    # applies it to every piece of a command's output.
+    key = _model_key()
+    data = f"MODEL_KEY={key}\n".encode()
+
+    class Split(ScriptedProvider):
+        async def run(self, handle: Handle, command: Command) -> AsyncIterator[Output]:
+            self.commands.append(command)
+            # Every break falls inside the key.
+            for start, end in ((0, 14), (14, 20), (20, 31), (31, len(data))):
+                yield Output("stdout", data[start:end])
+            yield Output("exit", exit_code=0)
+
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), Split(), DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    bridge = GovernedSandbox(broker)
+    context = SandboxRunContext(
+        seed.run, seed.bot, seed.thread, seed.space, seed.user, seed.owner, 1
+    )
+    stamp = SandboxCallStamp(
+        seed.call, seed.tool, "sandbox.run", seed.definition, {"command": "printf worked"}
+    )
+    async with TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user)).begin() as work:
+        prepared = await bridge.prepare(work, context, stamp)
+        await work.commit()
+    claim = Claim(seed.run, seed.space, seed.user, seed.owner, 1, seed.thread, seed.bot, seed.user)
+    live = LiveToolOutput(app_pool, claim, seed.call)
+    await bridge.invoke(prepared, live.take, (key,))
+    await live.close()
+    events = await database.fetch(
+        "SELECT data FROM run_events WHERE run_id=$1 AND type='tool.output' ORDER BY seq",
+        seed.run,
+    )
+    shown = "".join(json.loads(row["data"])["text"] for row in events)
+    assert shown == "MODEL_KEY=[redacted]\n"
+
+
+async def test_a_result_is_redacted_of_shapes_and_the_runs_key_before_it_is_stored(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # RunGovernor.Run and CallServer redact a result (session.Redactor) before it is stored,
+    # shown in the run's log or handed to the model.
+    from drover.agents.governance import ToolCallRequest, ToolOutcome
+    from drover.worker.tools import Governor
+
+    key = _model_key()
+    token = "ghp_" + secrets.token_hex(18)
+    broker = SandboxBroker(app_pool, Vault([os.urandom(32)]), ScriptedProvider(), DEFAULT)
+    seed = await _seed(database, app_pool, broker)
+    claim = Claim(seed.run, seed.space, seed.user, seed.owner, 1, seed.thread, seed.bot, seed.user)
+    governor = Governor(app_pool, claim, sandbox=broker)
+    governor.secrets = (key,)
+    request = ToolCallRequest(
+        str(seed.run), "model-call", str(seed.tool), "sandbox_run", {"command": "x"}, False
+    )
+    printed = f"key {key}\ntoken {token}\n"
+    scope = TenantScope(app_pool.raw_pool, TenantContext(seed.space, seed.user))
+    async with scope.begin() as work:
+        returned = await governor._complete(
+            work, seed.call, request, ToolOutcome({"exit_code": 0, "stdout": printed, "stderr": ""})
+        )
+    assert returned.result == {
+        "exit_code": 0,
+        "stdout": "key [redacted]\ntoken [redacted]\n",
+        "stderr": "",
+    }
+    stored = [
+        await database.fetchval("SELECT result::text FROM tool_calls WHERE id=$1", seed.call),
+        await database.fetchval("SELECT parts::text FROM messages WHERE run_id=$1", seed.run),
+        *[
+            row["data"]
+            for row in await database.fetch(
+                "SELECT data::text FROM run_events WHERE run_id=$1", seed.run
+            )
+        ],
+    ]
+    assert all(key not in text and token not in text for text in stored)
+    assert any("token [redacted]" in text for text in stored)

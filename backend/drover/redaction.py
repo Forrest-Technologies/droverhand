@@ -1,7 +1,8 @@
 """Remove revealed values and recognizable provider credentials before publication.
 
 A seatbelt, not a guarantee: a secret returned in another form (encoded, split) is not
-caught. The primary control is that secrets do not enter tool arguments at all.
+caught. Output that streams in pieces is held back with ``shown_until``, so a shape split
+between two pieces is redacted whole. The primary control is that secrets do not enter tool arguments at all.
 
 The shapes are the reference server's ``Redactor.TokenShapes``, matched with the same result
 as its one alternation: the leftmost match wins, and at one position the earlier shape. That
@@ -12,7 +13,7 @@ The reference bounds a match at two seconds; this reads the text once instead.
 """
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 
 MARK = "[redacted]"
 _SHORTEST_SECRET = 8
@@ -27,6 +28,7 @@ _PLAIN = re.compile(
 # of the pattern lets the search skip to it, and the group is what is replaced.
 _BEARER = re.compile(r"[Bb]earer ([A-Za-z0-9._~+/-]{20,}=*)")
 _BEARER_WORD = len("Bearer ")
+_BEARER_START = re.compile(r"[Bb]earer ")
 # A JSON web token, and the run of characters its first part is made of.
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 _JWT_RUN = re.compile(r"[A-Za-z0-9_-]*")
@@ -37,12 +39,156 @@ _PEM_LAST = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 _HINT = re.compile(r"sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|eyJ|earer |-----BEGIN ")
 _NOWHERE = (-1, -1)
 
+SHAPE_HOLD_LIMIT = 8192
+"""The most text ``open_shape`` keeps back for one unfinished shape: room for a 4096-bit PEM key
+(about 3.3 KB) or a long web token. Past it the text is let go, redacted as it stands."""
+_ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def _table(characters: str) -> bytes:
+    """A byte table that keeps 1 for each of the characters and 0 for every other byte."""
+    return bytes(1 if chr(byte) in characters else 0 for byte in range(256))
+
+
+# Every character a token's run goes on with. Each is ASCII, so the run of them a text ends with
+# is as long in UTF-8 as in characters: it is found with a byte table, which is many times
+# faster than str.rstrip with a set of characters.
+_RUN = frozenset(_ALNUM + "._~+/-=_")
+_RUN_TABLE = _table("".join(_RUN))
+# Each shape that ends where its run of characters ends: what to find, the place the shape
+# starts from it, what confirms it there, its length, and its run's characters. A start is open
+# while its run reaches the end of the text.
+_OPEN_TOKENS = (
+    ("sk-", 0, None, 3, _table(_ALNUM + "_-")),
+    ("gh", 0, re.compile(r"gh[pousr]_"), 4, _table(_ALNUM)),
+    ("github_pat_", 0, None, 11, _table(_ALNUM + "_")),
+    ("xox", 0, re.compile(r"xox[abprs]-"), 5, _table(_ALNUM + "-")),
+    ("AKIA", 0, None, 4, _table(_ALNUM[:26] + _ALNUM[52:])),
+    ("eyJ", 0, None, 3, _table(_ALNUM + "_-.")),
+    ("earer ", 1, re.compile(r"[Bb]earer "), 7, _RUN_TABLE),
+)
+# Beginnings of what starts a shape, whole ones too (a bearer word ends in a space, outside any
+# run). A text that ends in one may be starting a shape.
+_STARTS = (
+    "sk-",
+    *(f"gh{kind}_" for kind in "pousr"),
+    "github_pat_",
+    *(f"xox{kind}-" for kind in "abprs"),
+    "AKIA",
+    "eyJ",
+    "Bearer ",
+    "bearer ",
+    "-----BEGIN ",
+)
+_BEGINNINGS = frozenset(start[:size] for start in _STARTS for size in range(1, len(start) + 1))
+_FIRSTS = frozenset(start[0] for start in _STARTS)
+_LONGEST_BEGINNING = max(len(start) for start in _STARTS)
+_PEM_HEADER_SO_FAR = re.compile(r"-----BEGIN [A-Z ]*-{0,4}")
+# How many times shown_until moves its place back to keep a shape whole.
+_MOVES = 4
+
 
 def redact(text: str, secrets: Iterable[str | None] = ()) -> str:
     """The text without the revealed values and without anything shaped like a credential."""
     for value in sorted({s for s in secrets if s and len(s) >= _SHORTEST_SECRET}, key=len)[::-1]:
         text = text.replace(value, MARK)
     return _shapes(text) if _HINT.search(text) else text
+
+
+def open_shape(text: str) -> int:
+    """Where a shape the text's next piece could still complete starts, or ``len(text)``.
+
+    Text before that place can be redacted and shown now: no shape in it can grow. Only the
+    last ``SHAPE_HOLD_LIMIT`` characters are looked at, so a shape still open past that is let
+    go. A token is looked for only in the run of token characters the text ends with, and a
+    key only when a key's first line is there: text that ends in a line break costs one find.
+    """
+    size = len(text)
+    floor = max(0, size - SHAPE_HOLD_LIMIT)
+    start = size
+    if size and text[-1] in _RUN:
+        window = text[floor:].encode()
+        # Every open token starts in the run of token characters the text ends with, or (a
+        # bearer value) one word before it.
+        low = max(floor, size - _run_back(window, _RUN_TABLE) - _BEARER_WORD)
+        for find, back, confirm, length, table in _OPEN_TOKENS:
+            at = text.find(find, low)
+            if at < 0:
+                continue
+            # Its own run at the end: a start is open when what follows it lies in that run.
+            own = size - _run_back(window, table) - length + back
+            at = text.find(find, max(at, own, back))
+            while 0 <= at < start:
+                if confirm is None or confirm.match(text, at - back):
+                    start = at - back
+                    break
+                at = text.find(find, at + 1)
+    # A text that ends in the beginning of what starts a shape.
+    for length in range(min(_LONGEST_BEGINNING, size - floor), 0, -1):
+        if text[size - length] in _FIRSTS and text[size - length :] in _BEGINNINGS:
+            start = min(start, size - length)
+            break
+    if text.find("-----BEGIN ", floor) >= 0:
+        start = min(start, _open_key(text, floor))
+    return start
+
+
+def _run_back(raw: bytes, table: bytes) -> int:
+    """How many bytes at the end of ``raw`` are in the table's run."""
+    return len(raw) - 1 - raw.translate(table).rfind(0)
+
+
+def _run_on(raw: bytes, table: bytes) -> int:
+    """How many bytes at the start of ``raw`` are in the table's run."""
+    at = raw.translate(table).find(0)
+    return len(raw) if at < 0 else at
+
+
+def shown_until(text: str, hold: int = 0) -> int:
+    """How much of the text can be redacted and shown now, keeping at least ``hold`` characters
+    back: up to where a shape the next piece could complete starts (``open_shape``), and never
+    through the middle of a shape, so each part shown is redacted whole."""
+    size = len(text)
+    cut = min(size - min(hold, size), open_shape(text))
+    # Moving back to the start of one shape can cut another that runs into it; a few moves
+    # settle it, as each one goes back.
+    for _ in range(_MOVES):
+        if cut in (0, size) or (moved := _whole_before(text, cut)) == cut:
+            break
+        cut = moved
+    return cut
+
+
+def _whole_before(text: str, cut: int) -> int:
+    """``cut``, or the start of the shape it would cut in two."""
+    floor = max(0, cut - SHAPE_HOLD_LIMIT)
+    start = cut
+    # A token that runs through the place: it lies in the run of token characters around it,
+    # with a bearer value's word before that run.
+    if text[cut - 1] in _RUN and text[cut] in _RUN:
+        low = max(floor, cut - _run_back(text[floor:cut].encode(), _RUN_TABLE) - _BEARER_WORD)
+        part = text[low : cut + _run_on(text[cut : cut + SHAPE_HOLD_LIMIT].encode(), _RUN_TABLE)]
+        if _HINT.search(part):
+            for begins, ends in _spans(part):
+                if low + begins >= cut:
+                    break
+                if low + ends > cut:
+                    # A bearer value is shown with its word, so the word is held with it.
+                    start = low + begins
+                    if _BEARER_START.match(text, start - _BEARER_WORD, start):
+                        start -= _BEARER_WORD
+                    break
+    # A bearer value's word that the place cuts.
+    word = text.find("earer ", max(floor, cut - _BEARER_WORD), cut + _BEARER_WORD)
+    if word > floor and word <= cut and _BEARER.match(text, word - 1):
+        start = min(start, word - 1)
+    # A private key that runs through the place.
+    first = text.rfind("-----BEGIN ", floor, cut)
+    if first >= 0 and (header := _PEM_FIRST.match(text, first)) is not None:
+        last = _PEM_LAST.search(text, header.end())
+        if last is not None and last.end() > cut:
+            start = min(start, first)
+    return start
 
 
 def redact_json(value: object, secrets: Iterable[str | None] = ()) -> object:
@@ -69,14 +215,24 @@ def redact_json(value: object, secrets: Iterable[str | None] = ()) -> object:
 # output on the run's hot path. A Rust regex set (linear by construction) over the bytes
 # would do all eight shapes in one pass without the bookkeeping below.
 def _shapes(text: str) -> str:
-    size = len(text)
     kept: list[str] = []
-    copied = position = 0
+    copied = 0
+    for start, end in _spans(text):
+        kept.append(text[copied:start])
+        kept.append(MARK)
+        copied = end
+    kept.append(text[copied:])
+    return "".join(kept)
+
+
+def _spans(text: str, position: int = 0) -> Iterator[tuple[int, int]]:
+    """Each shape from ``position`` on, leftmost first, as the reference's alternation finds them."""
+    size = len(text)
+    dead = position
     plain: tuple[int, int] | None = _NOWHERE
     bearer: tuple[int, int] | None = _NOWHERE
     key: tuple[int, int] | None = _NOWHERE
     last = _NOWHERE
-    dead = 0
     while position < size:
         # The next of each shape, found again only once it is behind the place reached.
         if plain is not None and plain[0] < position:
@@ -114,12 +270,8 @@ def _shapes(text: str) -> str:
             if not candidates:
                 break
             token = min(candidates, key=lambda found: found[0])
-        start, end = token
-        kept.append(text[copied:start])
-        kept.append(MARK)
-        copied = position = end
-    kept.append(text[copied:])
-    return "".join(kept)
+        yield token
+        position = token[1]
 
 
 def _key(
@@ -139,3 +291,19 @@ def _key(
             return None, last
         last = found.span()
     return (first.start(), last[1]), last
+
+
+def _open_key(text: str, floor: int) -> int:
+    """Where a private key with no last line yet starts, or a key's first line still being
+    written; ``len(text)`` if neither. Keys are paired first line to the next last line, as
+    ``_key`` pairs them."""
+    position = floor
+    while (first := _PEM_FIRST.search(text, position)) is not None:
+        last = _PEM_LAST.search(text, first.end())
+        if last is None:
+            return first.start()
+        position = last.end()
+    header = text.rfind("-----BEGIN ", floor)
+    if _PEM_HEADER_SO_FAR.fullmatch(text, header):
+        return header
+    return len(text)
