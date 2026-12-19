@@ -88,6 +88,8 @@ export function createSession(options: ClientOptions) {
     let addressLoad = 0
     let authEpoch = 0
     const volatile = new Set<string>()
+    const persist = new Map<string, number>()
+    const writes = new Map<string, Promise<void>>()
     let refreshing: { origin: string; promise: Promise<string | null> } | null = null
 
     function notify() {
@@ -146,29 +148,60 @@ export function createSession(options: ClientOptions) {
         }
     }
 
+    function persistOf(current: string) {
+        return persist.get(current) ?? 0
+    }
+
+    function enqueue(current: string, work: () => Promise<void>) {
+        const previous = writes.get(current) ?? Promise.resolve()
+        const next = previous.then(work, work)
+        writes.set(
+            current,
+            next.then(
+                () => {},
+                () => {},
+            ),
+        )
+        return next
+    }
+
     async function readRefresh(current: string): Promise<string | null> {
         const remembered = memory.get(current)
         if (remembered) return remembered
         return readStore(refreshKey(current), 'The device could not read the saved DroverHand session.')
     }
 
-    async function saveRefresh(current: string, token: string) {
-        memory.set(current, token)
-        if (!options.store) return
-        if (await writeStore(refreshKey(current), token)) volatile.delete(current)
-        else volatile.add(current)
+    async function saveRefresh(current: string, token: string, kept = persistOf(current)): Promise<boolean> {
+        let saved = false
+        await enqueue(current, async () => {
+            if (kept !== persistOf(current)) return
+            memory.set(current, token)
+            if (!options.store) {
+                saved = true
+                return
+            }
+            if (await writeStore(refreshKey(current), token)) volatile.delete(current)
+            else volatile.add(current)
+            saved = true
+        })
+        return saved
     }
 
     async function forget(current: string) {
+        persist.set(current, persistOf(current) + 1)
         memory.delete(current)
         volatile.delete(current)
         if (access?.origin === current) access = null
-        await removeStore(refreshKey(current))
+        await enqueue(current, () => removeStore(refreshKey(current)))
     }
 
-    async function rememberOrigin(current: string) {
-        if (options.mode !== 'device') return
-        await writeStore(originKey(), current)
+    async function rememberOrigin(current: string): Promise<boolean> {
+        if (options.mode !== 'device') return true
+        return writeStore(originKey(), current)
+    }
+
+    function deviceSessionOnly(current: string, originSaved: boolean) {
+        return options.mode === 'device' && (volatile.has(current) || !originSaved)
     }
 
     async function forgetOrigin(current: string) {
@@ -252,20 +285,21 @@ export function createSession(options: ClientOptions) {
 
     async function refresh(current: string): Promise<string | null> {
         const stamp = authEpoch
+        const kept = persistOf(current)
         if (access?.origin === current) access = null
         const refreshToken = await readRefresh(current)
         if (!refreshToken) return null
         try {
             const result = await raw('POST', current, '/api/native/refresh', { refreshToken }, true, true, false, true)
             const issued = readTokens(result.value)
-            await saveRefresh(current, issued.refreshToken)
+            if (!(await saveRefresh(current, issued.refreshToken, kept))) return null
             const next = { origin: current, token: issued.accessToken, expiresAt: now() + issued.expiresIn * 1000 }
             if (origin === current && stamp === authEpoch) access = next
             if (stamp !== authEpoch && origin === current) return null
             return next.token
         } catch (error) {
             if (error instanceof ApiError && error.status === 401) {
-                await forget(current)
+                if (kept === persistOf(current)) await forget(current)
                 return null
             }
             throw error
@@ -274,10 +308,11 @@ export function createSession(options: ClientOptions) {
 
     async function exchange(current: string): Promise<boolean> {
         await forget(current)
+        const kept = persistOf(current)
         try {
             const result = await raw('POST', current, '/api/native/session', undefined, true)
             const issued = readTokens(result.value)
-            await saveRefresh(current, issued.refreshToken)
+            if (!(await saveRefresh(current, issued.refreshToken, kept))) return false
             access = { origin: current, token: issued.accessToken, expiresAt: now() + issued.expiresIn * 1000 }
             return true
         } catch {
@@ -418,15 +453,15 @@ export function createSession(options: ClientOptions) {
             const signed = readSession(result.value)
             let sessionOnly = false
             if (options.mode === 'device') {
+                const originSaved = await rememberOrigin(current)
                 const exchanged = await exchange(current)
                 changed(current)
                 if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
-                sessionOnly = !exchanged || volatile.has(current)
+                sessionOnly = !exchanged || deviceSessionOnly(current, originSaved)
                 if (exchanged) jar.clear(current)
             }
             person = { ...signed, sessionOnly }
             dropScope()
-            await rememberOrigin(current)
             if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
             return person
         },
@@ -438,8 +473,8 @@ export function createSession(options: ClientOptions) {
                 const result = await raw('GET', current, '/api/session', undefined, false)
                 changed(current)
                 if (stamp !== authEpoch) return null
-                person = { ...readSession(result.value), sessionOnly: options.mode === 'device' && volatile.has(current) }
-                await rememberOrigin(current)
+                const originSaved = await rememberOrigin(current)
+                person = { ...readSession(result.value), sessionOnly: deviceSessionOnly(current, originSaved) }
                 if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
                 return person
             } catch (error) {
@@ -452,8 +487,8 @@ export function createSession(options: ClientOptions) {
                             const result = await raw('GET', current, '/api/session', undefined, false)
                             changed(current)
                             if (stamp !== authEpoch) return null
-                            person = { ...readSession(result.value), sessionOnly: volatile.has(current) }
-                            await rememberOrigin(current)
+                            const originSaved = await rememberOrigin(current)
+                            person = { ...readSession(result.value), sessionOnly: deviceSessionOnly(current, originSaved) }
                             if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
                             return person
                         } catch (retry) {
