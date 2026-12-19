@@ -38,11 +38,9 @@ _PUSH_LIMIT = 16384
 # The migrations' advisory lock: the upgrade and a migration never run at once.
 LOCK = 0x44524F5645520001
 
+
 # A direct grant stops the walk up the bot tree, so only a space admin may issue one. Rows that
 # are direct and issued by a bot are reported and never changed here (cutover/checks.py).
-_BOT_DIRECT = "SELECT count(*) FROM tool_grants WHERE is_direct AND granted_by_bot_id IS NOT NULL"
-
-
 class UpgradeRefused(RuntimeError):
     """The upgrade cannot go on. The message says why and what to do; it never holds data."""
 
@@ -50,10 +48,12 @@ class UpgradeRefused(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class Result:
     state: str
-    secrets: int = 0
+    sealed: int = 0
     push: str = "none"
     # True only for the run that converted; a later run finds the database done and changes nothing.
     now: bool = False
+    # Direct tool grants a bot had issued, which the conversion removed.
+    removed_grants: int = 0
 
 
 def verify_backup(root: Path, name: str) -> None:
@@ -170,13 +170,32 @@ def convert_push(path: Path, ring: KeyRing, vault: Vault) -> str:
     return "converted"
 
 
-async def _blocking_grants(db: asyncpg.Connection[asyncpg.Record]) -> int:
+async def remove_bot_direct_grants(db: asyncpg.Connection[asyncpg.Record]) -> int:
+    """Deletes tool grants a bot issued that are marked direct, inside the caller's transaction.
+
+    Only a space admin may issue a direct grant; one a bot issued would keep a tool for a bot
+    whatever an admin later narrows above it. Removing it only narrows access, and the verified
+    backup keeps the rows. The log names the bots that issued them, never grant contents."""
     present = await db.fetchval(
         """SELECT count(*) = 2 FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 'tool_grants'
           AND column_name IN ('is_direct', 'granted_by_bot_id')"""
     )
-    return int(await db.fetchval(_BOT_DIRECT)) if present else 0
+    if not present:
+        return 0
+    issuers = await db.fetch(
+        "DELETE FROM tool_grants WHERE is_direct AND granted_by_bot_id IS NOT NULL "
+        "RETURNING granted_by_bot_id"
+    )
+    if issuers:
+        bots = sorted({str(row["granted_by_bot_id"]) for row in issuers})
+        _LOG.info(
+            "Removed %d direct tool grants issued by a bot, which only a space admin may issue; "
+            "the backup keeps them. Issuing bots: %s.",
+            len(issuers),
+            ", ".join(bots),
+        )
+    return len(issuers)
 
 
 async def convert_secrets(
@@ -186,13 +205,6 @@ async def convert_secrets(
     form must open with its vault; anything else stops the upgrade."""
     await db.execute("SET LOCAL lock_timeout = '10s'")
     await db.execute("LOCK TABLE secrets IN ACCESS EXCLUSIVE MODE")
-    if found := await _blocking_grants(db):
-        raise UpgradeRefused(
-            f"{found} tool grants issued by a bot are marked direct (tool_grants.is_direct with "
-            "granted_by_bot_id set), which only a space admin may issue. Nothing was converted. "
-            "Decide for each whether to clear is_direct or remove it, then start the upgrade again "
-            "(docs/python-backend/upgrade.md)."
-        )
     expected = await db.fetchval("SELECT count(*) FROM secrets")
     count = 0
     async for row in db.cursor(
@@ -242,10 +254,16 @@ async def upgrade(
     *,
     backup_root: Path,
     load: Callable[[], tuple[KeyRing, Vault, Path]],
+    reopen: bool = True,
 ) -> Result:
     """The whole conversion on a superuser connection. ``load`` reads the .NET key ring, this
     server's vault and the push key path; it is called only once the backup is verified, so the
-    caller may drop privileges inside it."""
+    caller may drop privileges inside it.
+
+    After a failure ``reopen`` lets the .NET server's role sign in again, for compose, where the
+    old container may still be serving. The platform image has already replaced the .NET server,
+    so it keeps the role out: nothing can then change the data, and the next start uses the same
+    backup instead of taking one more at every restart (backup.sh)."""
     await db.execute("SELECT pg_advisory_lock($1)", LOCK)
     try:
         state = None
@@ -274,18 +292,20 @@ async def upgrade(
                     "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity "
                     "WHERE usename = 'drover_app' AND datname = current_database()"
                 )
+                removed = await remove_bot_direct_grants(db)
                 count = await convert_secrets(db, ring, vault)
                 push = convert_push(push_path, ring, vault)
                 await db.execute(MARKER_SQL)
                 await record(db, "converted", name)
         except BaseException:
             # Nothing was converted: let the .NET server, if it still runs, sign in again.
-            try:
-                await db.execute("ALTER ROLE drover_app LOGIN")
-            except (asyncpg.PostgresError, OSError):
-                _LOG.warning("Could not let the .NET server sign in again.")
+            if reopen:
+                try:
+                    await db.execute("ALTER ROLE drover_app LOGIN")
+                except (asyncpg.PostgresError, OSError):
+                    _LOG.warning("Could not let the .NET server sign in again.")
             raise
-        return Result("converted", count, push, now=True)
+        return Result("converted", count, push, now=True, removed_grants=removed)
     finally:
         await db.execute("SELECT pg_advisory_unlock($1)", LOCK)
 

@@ -1,18 +1,21 @@
 """Apply the historical SQL exported from Drover.Data without a CLR dependency."""
 
+import asyncio
 import enum
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import asyncpg
 
 from drover.config import Database
-from drover.upgrade.state import MARKER_SQL, classify, record
+from drover.upgrade.state import MARKER_SQL, REFUSAL, UpgradeRequired, classify, record, unconverted
 
 _ROOT = Path(__file__).parent
 _LOCK = 0x44524F5645520001
+_LOCK_POLL_SECONDS = 0.2
 _END = re.compile(
     r"""INSERT INTO "__EFMigrationsHistory" \(migration_id, product_version\)
 VALUES \('(\d{14}_\w+)', '[\d.]+'\);"""
@@ -112,10 +115,30 @@ _PYTHON_STEPS = _python_steps()
 MIGRATION_IDS = tuple(step.name for step in _STEPS)
 
 
+@asynccontextmanager
+async def holding_lock(connection: asyncpg.Connection) -> AsyncIterator[None]:
+    """Holds the migrations' advisory lock, waited for between statements and outside any
+    transaction.
+
+    A migration that builds an index CONCURRENTLY waits for every session whose snapshot is older
+    than its own. A session blocked inside pg_advisory_lock, or waiting inside an open
+    transaction, holds such a snapshot while it waits for that migration's lock, so the two
+    deadlock: this is what several processes starting together did. Between statements and
+    outside a transaction a session holds none, so the build does not wait for it.
+    """
+    while True:
+        if await connection.fetchval("SELECT pg_try_advisory_lock($1)", _LOCK):
+            break
+        await asyncio.sleep(_LOCK_POLL_SECONDS)
+    try:
+        yield
+    finally:
+        await connection.execute("SELECT pg_advisory_unlock($1)", _LOCK)
+
+
 async def configure_database(admin: asyncpg.Connection) -> None:
     """Configure database-local privileges after the cluster roles are provisioned."""
-    async with admin.transaction():
-        await admin.execute("SELECT pg_advisory_xact_lock($1)", _LOCK)
+    async with holding_lock(admin), admin.transaction():
         await admin.execute((_ROOT / "database.sql").read_text(encoding="utf-8"))
 
 
@@ -123,10 +146,12 @@ async def migrate(owner: asyncpg.Connection) -> None:
     """Run only on a dedicated owner connection with no active transaction."""
     if owner.is_in_transaction() or await owner.fetchval("SELECT current_user") != "drover_owner":
         raise PermissionError("A dedicated migration owner connection is required")
-    await owner.execute("SELECT pg_advisory_lock($1)", _LOCK)
-    try:
-        # Read before anything below makes the tables it looks at: a database the .NET server
-        # made is marked pending, and the server refuses it until drover.upgrade converts it.
+    async with holding_lock(owner):
+        # Read before anything below makes the tables it looks at. .NET data is changed only
+        # after it is backed up and converted (drover.upgrade), so a migration never runs on it
+        # first: the backup is of the data as the .NET server left it.
+        if await unconverted(owner):
+            raise UpgradeRequired(REFUSAL)
         initial = await classify(owner)
         await owner.execute(_INTRO)
         async with owner.transaction():
@@ -152,8 +177,6 @@ async def migrate(owner: asyncpg.Connection) -> None:
         for step in _PYTHON_STEPS:
             if step.name not in done:
                 await _run(owner, step)
-    finally:
-        await owner.execute("SELECT pg_advisory_unlock($1)", _LOCK)
 
 
 async def _run(owner: asyncpg.Connection, step: Migration) -> None:
@@ -169,8 +192,10 @@ async def initialize(admin_config: Database, owner_config: Database, app_config:
     """Operator-only bootstrap. Provision cluster roles and migrate as their schema owner."""
     admin = await asyncpg.connect(admin_config.dsn(), timeout=admin_config.timeout)
     try:
-        async with admin.transaction():
-            await admin.execute("SELECT pg_advisory_xact_lock($1)", _LOCK)
+        async with holding_lock(admin), admin.transaction():
+            # roles.sql lets drover_app sign in, which the upgrade's backup has just stopped.
+            if await unconverted(admin):
+                raise UpgradeRequired(REFUSAL)
             await admin.execute((_ROOT / "roles.sql").read_text(encoding="utf-8"))
             for config in (owner_config, app_config):
                 statement = await admin.fetchval(
@@ -229,7 +254,8 @@ def startup_migration(env: Mapping[str, str], *, allowed: bool) -> StartupMigrat
 async def migrate_at_start(mode: StartupMigration) -> None:
     """Apply pending migrations before the first request.
 
-    Safe to repeat and to run from several processes at once: both steps take the advisory lock.
+    Safe to repeat and to run from several processes at once: both steps take the advisory lock
+    (take_lock).
     The passwords are read for the one connection and not kept; the server then serves as
     drover_app as ever.
     """

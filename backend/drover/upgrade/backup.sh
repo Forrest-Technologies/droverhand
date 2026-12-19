@@ -1,17 +1,22 @@
 #!/bin/sh
 # Backs up the .NET server's data before the one-time upgrade to this server, and proves the backup restores.
-# Runs at every `docker compose up` in the PostgreSQL image (compose.yaml, service upgrade-backup) and does nothing
-# unless the database holds .NET data that has not been converted yet. docs/python-backend/upgrade.md has the steps
-# and how to restore.
+# Runs at every `docker compose up` in the PostgreSQL image (compose.yaml, service upgrade-backup), and in the platform
+# image before it converts (drover/upgrade/inplace.py, run by drover.standalone or --initialize-database there). It
+# does nothing unless the database holds .NET data that has not been converted yet. docs/python-backend/upgrade.md
+# has the steps and how to restore.
 #
-# What it writes, under /backup/dotnet-<UTC time>/, owner-only (root, 0700 folders, 0600 files):
+# Settings: Database__Host, __Port, __Database, and the superuser password as Database__PasswordFile or
+# Database__Password. DROVER_UPGRADE_BACKUP is the backup folder (/backup), DROVER_DOTNET_KEY_RING the .NET key ring
+# folder (/dotnet-keys).
+#
+# What it writes, under <backup folder>/dotnet-<UTC time>/, owner-only (0700 folders, 0600 files):
 #   database.dump    pg_dump --format=custom of the whole database
 #   roles.sql        the cluster's roles, without passwords
 #   keys/            a copy of the .NET key ring folder (key-*.xml, web-push-keys): with database.dump it opens every
 #                    stored secret, so the folder is as sensitive as the secrets themselves
 #   row-counts.txt   every table's row count, equal in the live database and in a scratch restore of database.dump
 #   MANIFEST         what was backed up; SHA256SUMS of every file
-# Then it marks the database backed-up with the folder's name. The upgrade service converts nothing without that mark
+# Then it marks the database backed-up with the folder's name. The upgrade step converts nothing without that mark
 # and a folder whose checksums still match.
 set -eu
 umask 077
@@ -19,13 +24,21 @@ umask 077
 database="${Database__Database:-postgres}"
 export PGHOST="${Database__Host:-db}" PGPORT="${Database__Port:-5432}" PGUSER=postgres PGDATABASE="$database"
 export PGCONNECT_TIMEOUT=10 PGAPPNAME=drover-upgrade-backup PGOPTIONS='-c client_min_messages=warning'
-root=/backup
-keys=/dotnet-keys
+root="${DROVER_UPGRADE_BACKUP:-/backup}"
+keys="${DROVER_DOTNET_KEY_RING:-/dotnet-keys}"
+marker="$(dirname "$0")/marker.sql"
 
-# The password goes into a private file on tmpfs, never into the environment, an argument or the log.
+# The password goes into a private file on tmpfs, never into an argument or the log. Its value form is dropped from
+# the environment of every command below.
 PGPASSFILE=$(mktemp /tmp/pgpass.XXXXXXXX)
 export PGPASSFILE
-{ printf '*:*:*:postgres:'; sed 's/[\\:]/\\&/g' "${Database__PasswordFile:?}"; } > "$PGPASSFILE"
+if [ -n "${Database__PasswordFile:-}" ]; then
+  { printf '*:*:*:postgres:'; sed 's/[\\:]/\\&/g' "$Database__PasswordFile"; } > "$PGPASSFILE"
+else
+  { printf '*:*:*:postgres:'; printf '%s\n' "${Database__Password:?Set Database__PasswordFile or Database__Password}" |
+    sed 's/[\\:]/\\&/g'; } > "$PGPASSFILE"
+fi
+unset Database__Password
 
 sql() { psql -X -q -v ON_ERROR_STOP=1 -At -c "$1"; }
 
@@ -56,6 +69,22 @@ if [ "$(sql "SELECT to_regclass('sys.dotnet_upgrade') IS NOT NULL")" = t ]; then
 elif [ "$(sql "SELECT to_regclass('sys.python_migrations') IS NOT NULL")" = t ]; then
   echo "This server made the database: nothing to back up."
   exit 0
+fi
+
+# A verified backup taken by an earlier start whose conversion then stopped. The .NET server's role has not signed in
+# since (it is still NOLOGIN), so the data is as backed up: use it rather than take another at every restart.
+if [ "${state:-}" = backed-up ] && [ "$(sql "SELECT NOT rolcanlogin FROM pg_roles WHERE rolname = 'drover_app'")" = t ]; then
+  previous=$(sql 'SELECT backup FROM sys.dotnet_upgrade')
+  case "$previous" in
+    */* | '') previous= ;;
+    dotnet-*) ;;
+    *) previous= ;;
+  esac
+  if [ -n "$previous" ] && [ -f "$root/$previous/SHA256SUMS" ] &&
+    (cd "$root/$previous" && sha256sum -c --quiet --strict SHA256SUMS > /dev/null 2>&1); then
+    echo "Backed up and verified already: $previous. Nothing has changed since, so it is used again."
+    exit 0
+  fi
 fi
 
 echo "The database holds data from the .NET server. Backing it up before the upgrade."
@@ -157,8 +186,8 @@ sync
 mv "$work" "$root/$name"
 sync
 
-psql -X -q -v ON_ERROR_STOP=1 -f /upgrade/marker.sql > /dev/null
+psql -X -q -v ON_ERROR_STOP=1 -f "$marker" > /dev/null
 sql "INSERT INTO sys.dotnet_upgrade (id, state, backup) VALUES (true, 'backed-up', '$name')
      ON CONFLICT (id) DO UPDATE SET state = 'backed-up', backup = EXCLUDED.backup, changed_at = now()" > /dev/null
 done=yes
-echo "Backed up and verified: $name on the drover-upgrade-backup volume ($(du -sh "$root/$name" | cut -f1))."
+echo "Backed up and verified: $name in $root ($(du -sh "$root/$name" | cut -f1))."

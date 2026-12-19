@@ -19,7 +19,7 @@ _CSP = (
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
     "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
     "connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; "
-    "frame-ancestors 'none'; frame-src 'none'"
+    "frame-ancestors 'none'"
 )
 _ACCOUNT_PATHS = frozenset(
     {
@@ -98,6 +98,9 @@ class Boundary:
         self._max_file_bytes = max_file_bytes
         self._max_call_bytes = min(max_call_bytes, 16 * 1024 * 1024)
         self._preview = urlsplit(preview_origin) if preview_origin else None
+        # The client frames previews from their own site, and nothing else, as the previous server.
+        frames = f"{self._preview.scheme}://{self._preview.netloc}" if self._preview else "'none'"
+        self._policy = f"{_CSP}; frame-src {frames}"
         self.app = app
         # With no proxy named the forwarded headers are never looked at.
         self._proxies = proxies or None
@@ -151,7 +154,7 @@ class Boundary:
         async def respond(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                headers.setdefault("content-security-policy", _CSP)
+                headers.setdefault("content-security-policy", self._policy)
                 headers["x-content-type-options"] = "nosniff"
                 headers["referrer-policy"] = "no-referrer"
                 headers["x-frame-options"] = "DENY"

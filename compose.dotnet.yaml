@@ -82,6 +82,7 @@ services:
   database-init:
     build: &drover-build
       context: .
+      dockerfile: src/Drover.Server/Dockerfile
     image: drover:local
     user: "0:0"
     restart: "no"

@@ -48,7 +48,7 @@ async def run() -> int:
         _LOG.info(
             "Upgraded from the .NET server: %d stored secrets now open with this server's vault; "
             "Web Push key %s. Sign-ins and paired devices start again; everything else is kept.",
-            result.secrets,
+            result.sealed,
             result.push,
         )
     else:

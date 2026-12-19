@@ -2,7 +2,7 @@
 
 import os
 import re
-from collections.abc import Callable, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -49,10 +49,18 @@ def _same(value: str) -> str:
     return value
 
 
+def _origin_of(value: str) -> str:
+    # The reference takes a whole address; this server reads only its scheme and host.
+    parts = urlsplit(value.strip())
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else value
+
+
 # (reference name, this server's name, conversion). The reference reads settings in any letter
 # case; so does this table. docs/python-backend/self-hosting.md lists what is not here.
 _RENAMED: tuple[tuple[str, str, Callable[[str], str]], ...] = (
     ("Files__Path", "Files__Root", _same),
+    ("DROVER_PREVIEW_URL", "Preview__Origin", _origin_of),
+    ("Drover__PreviewUrl", "Preview__Origin", _origin_of),
     ("Drover__Sandbox__Docker__Endpoint", "DROVER_ENGINE_GATE_URL", _engine_endpoint),
     ("Drover__Sandbox__Docker__Image", "DROVER_SANDBOX_IMAGE", _same),
     ("Drover__Sandbox__Docker__DesktopImage", "DROVER_SANDBOX_DESKTOP_IMAGE", _same),
@@ -152,6 +160,9 @@ def accept_reference_names(env: MutableMapping[str, str]) -> None:
     for reference, own, convert in _RENAMED:
         if own not in env and (value := given(reference)) is not None:
             env[own] = convert(value)
+    # The reference frames previews for the application at its public address.
+    if env.get("Preview__Origin") and "App__Origin" not in env and env.get("DROVER_PUBLIC_URL"):
+        env["App__Origin"] = _origin_of(env["DROVER_PUBLIC_URL"])
     # The reference listens for sandbox egress unless told not to. Here the listener also needs
     # DROVER_EGRESS_KEYS_FILE, so it is turned on by a port, never by default.
     port = given("Drover__SecretBroker__Port")
@@ -170,6 +181,28 @@ def accept_reference_names(env: MutableMapping[str, str]) -> None:
         raise ReferenceSettingError(
             "ConnectionStrings__Drover is not read here. Set Database__Host and "
             "Database__AppPassword (or Database__AppPasswordFile) instead."
+        )
+
+
+class MissingSettingError(ValueError):
+    """Settings every server process needs are not set. Names the settings, never a value."""
+
+
+def require_settings(env: Mapping[str, str]) -> None:
+    """Stops the start, naming each missing setting, before anything tries to use one. Run after
+    accept_reference_names, which gives the reference server's names this server's spelling."""
+
+    def given(*names: str) -> bool:
+        return any((env.get(name) or "").strip() for name in names)
+
+    missing = []
+    if not given("Database__Host"):
+        missing.append("Database__Host (the database server's name)")
+    if not given("Database__AppPassword", "Database__AppPasswordFile"):
+        missing.append("Database__AppPassword or Database__AppPasswordFile (drover_app's password)")
+    if missing:
+        raise MissingSettingError(
+            f"Not set: {'; '.join(missing)}. docs/platform-deploy.md lists every setting."
         )
 
 

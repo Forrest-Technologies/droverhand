@@ -23,6 +23,7 @@ Two services run once before the database is migrated. On a new install, and on 
 2. `upgrade` runs only if the database is marked `backed-up` and that folder's checksums still match. It converts the following in one transaction:
    - Every stored secret (model keys, tool server headers and sign-ins, client secrets). The .NET key ring opens each one, it is sealed again with this server's vault key, and the new value is checked.
    - The Web Push identity in `web-push-keys` on the keys volume. The .NET file is kept beside it as `web-push-keys.dotnet`. The public key does not change, so existing push subscriptions keep working.
+   - Tool grants a bot issued that are marked direct (`tool_grants.is_direct` with `granted_by_bot_id` set) are removed. Only a space admin may issue a direct grant; one a bot issued would keep a tool for a bot whatever an admin later narrows above it. Removing it only narrows access. The log gives the number removed and the ids of the bots that issued them, and the backup keeps the rows.
 
    It then marks the database `converted`. A failure rolls everything back and nothing starts. Fix the cause and run `docker compose up` again. It starts over: `upgrade-backup` takes a new backup of the unchanged data, in a new folder beside the first, and `upgrade` converts again.
 3. `database-init` applies the migrations as on any start. Then `drover` and `worker` start.
@@ -33,7 +34,17 @@ Two services run once before the database is migrated. On a new install, and on 
 
 - Everyone signs in again. Browser sessions, app and connector refresh tokens, and tool server proxy credentials issued by the .NET server are not accepted.
 - Paired devices (phones, desktops and the local connector) pair again.
-- Stored secrets, threads, bots, grants, files and settings carry over unchanged.
+- Stored secrets, threads, bots, grants, files and settings carry over unchanged, except direct tool grants a bot issued, which are removed (see step 2).
+
+## Without Compose (CapRover, or one container)
+
+The root `Dockerfile` builds the same server as one image that runs the API and the worker together. It does the upgrade itself on start, with the same backup and conversion code:
+
+1. Mount a persistent directory at `/var/lib/drover/upgrade-backup` (on CapRover: App Configs, Persistent Directories), beside the keys directory the .NET app already had at the path in `DataProtection__KeyPath`.
+2. Set `Database__Password`, the `postgres` superuser's password, for the start that upgrades. The image needs it to back up, convert and stop the .NET server's database access. You can remove it once the log says the upgrade finished.
+3. Deploy. The first container to start takes PostgreSQL's advisory lock, checks that the backup directory is a persistent volume with room for the database, takes and verifies the backup there, and converts. Any other container waits for the lock and then finds nothing to do.
+
+If the backup directory is not a persistent volume, the container stops with "is not a persistent volume … Nothing was changed." and the .NET data stays as it was. If the conversion fails, the `drover_app` role stays unable to sign in, so nothing changes the data; the next start uses the same verified backup instead of taking another. To let the .NET server back in instead, run `ALTER ROLE drover_app LOGIN` as `postgres`.
 
 ## When the upgrade stops
 
@@ -46,7 +57,6 @@ docker compose logs upgrade-backup upgrade
 | Message | What to do |
 | --- | --- |
 | The backup volume has N KiB free and the database takes M KiB | Free disk space on the Docker host, then `docker compose up` again. |
-| tool grants a bot issued that are marked direct | The Python server does not allow a bot to issue a direct grant. Remove those grants with the .NET server, or ask for help on the tracker. Nothing was changed. |
 | The .NET key ring is encrypted to a certificate | The .NET server used `DataProtection__CertificatePath`. Mount the same certificate and key into the `upgrade` service and set `DataProtection__CertificatePath` and `DataProtection__CertificateKeyPath` there. The new vault key must then be protected by the same certificate. Read the certificate section of `backend/cutover/README.md` first. |
 | A stored secret does not open with the .NET key ring | The keys volume is not the one this database was used with. Restore the right `drover-keys` volume. |
 
@@ -158,3 +168,6 @@ This server's own key files on the keys volume (`vault`, `tickets`, `egress`) st
 - A failure part way, or at commit, leaves the .NET data as it was, and the next run finishes.
 - A missing or changed backup stops the upgrade.
 - A new database needs no upgrade.
+- Direct tool grants a bot issued are removed by the conversion and kept when it fails.
+
+`backend/tests/test_standalone_upgrade.py` covers the single-image path: a backup directory that is not a persistent volume or lacks room changes nothing; two containers starting together take one backup and convert once; a failed conversion keeps the .NET server out and reuses its backup; a new database needs no backup; the .NET app's setting names start the image.

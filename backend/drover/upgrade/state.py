@@ -17,9 +17,16 @@ REFUSAL: Final = (
     "server will not serve it: the stored secrets would not open. With Docker Compose, run "
     "`docker compose up --build` from the repository; its upgrade services back the data up and "
     "convert it before the server starts, and their logs say what stopped them "
-    "(`docker compose logs upgrade-backup upgrade`). Elsewhere, follow "
-    "docs/python-backend/upgrade.md. Nothing has been changed."
+    "(`docker compose logs upgrade-backup upgrade`). On a platform that builds the root "
+    "Dockerfile, such as CapRover, give the app Database__Password (the PostgreSQL superuser) and "
+    "a persistent directory at /var/lib/drover/upgrade-backup once, or run its "
+    "--initialize-database step with them; it backs the data up and converts it first. "
+    "docs/python-backend/upgrade.md has both. Nothing has been changed."
 )
+
+
+class UpgradeRequired(RuntimeError):
+    """The database holds .NET data that is not backed up and converted, so nothing may change it."""
 
 
 async def classify(connection: Connection) -> str | None:
@@ -37,6 +44,17 @@ async def classify(connection: Connection) -> str | None:
     if await connection.fetchval("SELECT to_regclass('sys.python_migrations') IS NOT NULL"):
         return "python"
     return "pending"
+
+
+async def unconverted(connection: Connection) -> bool:
+    """Whether the database holds .NET data that the upgrade has not converted yet. Read as the
+    superuser or the migration owner."""
+    if await classify(connection) == "pending":
+        return True
+    if not await connection.fetchval("SELECT to_regclass('sys.dotnet_upgrade') IS NOT NULL"):
+        return False
+    state = await connection.fetchval("SELECT state FROM sys.dotnet_upgrade")
+    return state is not None and state not in DONE
 
 
 async def record(connection: Connection, state: str, backup: str | None = None) -> None:

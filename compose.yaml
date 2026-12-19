@@ -184,7 +184,7 @@ services:
   # file beside it. A failure changes nothing and stops the start; the next `up` tries again.
   upgrade:
     build:
-      context: backend
+      context: .
       target: worker
     image: drover-worker:local
     user: "0:0"
@@ -214,7 +214,7 @@ services:
   # superuser or owner password.
   database-init:
     build:
-      context: backend
+      context: .
       target: worker
     image: drover-worker:local
     user: "0:0"
@@ -243,7 +243,7 @@ services:
   drover:
     <<: *server
     build:
-      context: backend
+      context: .
       target: api
     image: drover-api:local
     # Named, so the sandbox networks can be joined to it (DROVER_SERVER_CONTAINER). Only one API runs.
@@ -284,7 +284,7 @@ services:
   worker:
     <<: *server
     build:
-      context: backend
+      context: .
       target: worker
     image: drover-worker:local
     environment:
@@ -307,8 +307,8 @@ services:
   # no way to the database, and nothing published to the host.
   claude-runner:
     build:
-      context: backend
-      target: claude-runner
+      context: .
+      dockerfile: backend/claude-runner.Dockerfile
     image: drover-runner:local
     user: "1654:1654"
     restart: unless-stopped
@@ -388,8 +388,8 @@ services:
   # docker-gate, as the .NET server's gate was, so `up` replaces that container.
   docker-gate:
     build:
-      context: backend
-      target: engine-gate
+      context: .
+      dockerfile: backend/engine-gate.Dockerfile
     image: drover-engine-gate:local
     restart: unless-stopped
     read_only: true

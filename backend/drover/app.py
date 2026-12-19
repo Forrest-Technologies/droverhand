@@ -72,6 +72,7 @@ from drover.voice.providers import voice_providers_from_environment
 from drover.voice.realtime import realtime_providers
 from drover.voice.relay import CellularRelayServer
 from drover.voice.routes import voice_routes
+from drover.web import ClientFiles
 from drover.worker.commands import command_routes
 
 
@@ -87,8 +88,10 @@ def create_app(
     sandbox_provider: SandboxProvider | None = None,
     proxies: TrustedProxies | None = None,
     limits: RateLimits | None = None,
+    client_files: ClientFiles | None = None,
 ) -> FastAPI:
     limits = limits or RateLimits()
+    client = client_files or ClientFiles.from_environment()
     scheduler = SchedulerStatus()
     previews = ScreenPreviews()
     cellular = CellularQueue(policy)
@@ -173,6 +176,8 @@ def create_app(
         """
         if error.status_code not in {404, 405}:
             return Response(status_code=error.status_code, headers=error.headers)
+        if error.status_code == 404 and (page := client.response(request)) is not None:
+            return page
         path = request.scope["path"]
         if "." in path.rsplit("/", 1)[-1]:
             return Response(status_code=error.status_code, headers=error.headers)
@@ -283,4 +288,5 @@ def create_app(
     app.include_router(signin_routes(auth, pool, vault, policy))
     app.include_router(picker_routes(auth, pool, policy))
     app.include_router(fallback_routes(auth, pool))
+    client.reserve(getattr(route, "path", "") for route in app.routes)
     return app

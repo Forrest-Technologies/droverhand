@@ -16,12 +16,37 @@ FORWARDED_VARIABLES = (
 )
 
 
+def _read(name: str) -> str | None:
+    """A setting by its own name, else by the .NET runner's ClaudeRunner__ name in any letter
+    case, so a runner app configured for the .NET runner keeps working."""
+    if (value := os.environ.get(name)) is not None:
+        return value
+    reference = _REFERENCE_NAMES[name].lower()
+    return next((value for key, value in os.environ.items() if key.lower() == reference), None)
+
+
 def _positive(name: str, default: int) -> int:
     try:
-        value = int(os.environ.get(name, ""), 10)
+        value = int(_read(name) or "", 10)
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+# This runner's names and the .NET runner's (ClaudeRunner:* in its configuration).
+_REFERENCE_NAMES = {
+    "CLAUDE_RUNNER_SECRET": "ClaudeRunner__Secret",
+    "CLAUDE_RUNNER_SECRET_FILE": "ClaudeRunner__SecretFile",
+    "CLAUDE_RUNNER_CLI_PATH": "ClaudeRunner__CliPath",
+    "CLAUDE_RUNNER_INSTALLER_PATH": "ClaudeRunner__InstallerPath",
+    "CLAUDE_RUNNER_INSTALL_HOME": "ClaudeRunner__InstallHome",
+    "CLAUDE_RUNNER_PROFILES_PATH": "ClaudeRunner__ProfilesPath",
+    "CLAUDE_RUNNER_WORK_PATH": "ClaudeRunner__WorkPath",
+    "CLAUDE_RUNNER_MOST_TURNS": "ClaudeRunner__MostTurns",
+    "CLAUDE_RUNNER_MOST_TURNS_PER_PROFILE": "ClaudeRunner__MostTurnsPerProfile",
+    "CLAUDE_RUNNER_MOST_QUEUED_PER_PROFILE": "ClaudeRunner__MostQueuedPerProfile",
+    "CLAUDE_RUNNER_MOST_SIGN_INS": "ClaudeRunner__MostSignIns",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,21 +74,17 @@ class RunnerOptions:
     @classmethod
     def from_environment(cls) -> "RunnerOptions":
         defaults = cls()
-        secret = os.environ.get("CLAUDE_RUNNER_SECRET")
-        secret_file = os.environ.get("CLAUDE_RUNNER_SECRET_FILE")
+        secret = _read("CLAUDE_RUNNER_SECRET")
+        secret_file = _read("CLAUDE_RUNNER_SECRET_FILE")
         if (secret is None or not secret.strip()) and secret_file:
             path = Path(secret_file)
             secret = path.read_text(encoding="utf-8").strip() if path.is_file() else None
         return cls(
-            cli_path=Path(os.environ.get("CLAUDE_RUNNER_CLI_PATH", defaults.cli_path)),
-            installer_path=Path(
-                os.environ.get("CLAUDE_RUNNER_INSTALLER_PATH", defaults.installer_path)
-            ),
-            install_home=Path(os.environ.get("CLAUDE_RUNNER_INSTALL_HOME", defaults.install_home)),
-            profiles_path=Path(
-                os.environ.get("CLAUDE_RUNNER_PROFILES_PATH", defaults.profiles_path)
-            ),
-            work_path=Path(os.environ.get("CLAUDE_RUNNER_WORK_PATH", defaults.work_path)),
+            cli_path=Path(_read("CLAUDE_RUNNER_CLI_PATH") or defaults.cli_path),
+            installer_path=Path(_read("CLAUDE_RUNNER_INSTALLER_PATH") or defaults.installer_path),
+            install_home=Path(_read("CLAUDE_RUNNER_INSTALL_HOME") or defaults.install_home),
+            profiles_path=Path(_read("CLAUDE_RUNNER_PROFILES_PATH") or defaults.profiles_path),
+            work_path=Path(_read("CLAUDE_RUNNER_WORK_PATH") or defaults.work_path),
             secret=secret.strip() if secret and secret.strip() else None,
             most_turns=_positive("CLAUDE_RUNNER_MOST_TURNS", 8),
             most_turns_per_profile=_positive("CLAUDE_RUNNER_MOST_TURNS_PER_PROFILE", 2),

@@ -12,3 +12,13 @@ tests/
 Dockerfile
 .dockerignore
 compose.yaml
+# The Python server's build reads backend/ only; keep local caches and environments out.
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.pytest_cache/
+# The browser client is built inside the image from its sources.
+**/node_modules/
+client/dist/

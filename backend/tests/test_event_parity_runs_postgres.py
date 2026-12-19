@@ -759,9 +759,10 @@ async def test_a_held_call_asked_without_words_begins_its_step_before_it_is_requ
 async def test_a_run_stopped_between_model_calls_keeps_what_the_calls_said(
     database: asyncpg.Connection, app_pool: DatabasePool
 ) -> None:
-    """StoreChatHistoryAsync stores each model call's reply when the call returns, so a run
-    asked to stop before its next call keeps what was said and announces it
-    (message.completed), where it once discarded the step (step.discarded)."""
+    """StoreChatHistoryAsync stores each model call's reply when the call returns, with its step's
+    message id, and RunSession.AnnounceStoredMessage announces it before the next step. A stop
+    asked for while the next call answers stores nothing of that call (RunSession.EndStep):
+    its step is discarded (CloseOpenWork). Each model call is one step (MeteredModelClient)."""
     async with _world(database, app_pool) as world:
         answered: list[int] = []
 
@@ -783,17 +784,35 @@ async def test_a_run_stopped_between_model_calls_keeps_what_the_calls_said(
         assert (await world.status(run))["status"] == "cancelled"
 
         log = await _log(database, run)
-        kinds = [kind for kind, _ in log]
-        assert "step.discarded" not in kinds
-        assert kinds[-2:] == ["message.completed", "run.cancelled"]
-        started = next(data for kind, data in log if kind == "step.started")
-        completed = next(data for kind, data in log if kind == "message.completed")
-        assert completed["message"]["id"] == started["messageId"]
-        said = [{"type": "text", "text": "Let me look. Still looking."}]
-        assert [(p["kind"], p["text"]) for p in completed["message"]["parts"]] == [
-            ("text", "Let me look. Still looking.")
+        kinds = [kind for kind, _ in log if kind != "message.delta"]
+        assert kinds == [
+            "run.queued",
+            "run.started",
+            "step.started",
+            "tool.requested",
+            "usage.recorded",
+            "message.completed",
+            "tool.started",
+            "tool.completed",
+            "step.started",
+            "usage.recorded",
+            "step.discarded",
+            "run.cancelled",
         ]
-        kept = await database.fetchval(
-            "SELECT parts FROM messages WHERE id=$1", UUID(completed["message"]["id"])
+        steps = [data for kind, data in log if kind == "step.started"]
+        assert [step["step"] for step in steps] == [1, 2]
+        completed = next(data for kind, data in log if kind == "message.completed")
+        assert completed["message"]["id"] == steps[0]["messageId"]
+        discarded = next(data for kind, data in log if kind == "step.discarded")
+        assert discarded["messageId"] == steps[1]["messageId"]
+        kept = json.loads(
+            await database.fetchval(
+                "SELECT parts FROM messages WHERE id=$1", UUID(completed["message"]["id"])
+            )
         )
-        assert json.loads(kept) == said
+        assert [p["type"] for p in kept] == ["text", "tool_call"]
+        assert kept[0] == {"type": "text", "text": "Let me look."}
+        assert kept[1]["call_id"] == "c1"
+        assert not await database.fetchval(
+            "SELECT count(*) FROM messages WHERE id=$1", UUID(steps[1]["messageId"])
+        )

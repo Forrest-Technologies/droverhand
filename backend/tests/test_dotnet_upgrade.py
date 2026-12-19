@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -34,7 +35,7 @@ from drover.data import TenantContext, TenantScope
 from drover.push.channel import Channel
 from drover.upgrade.convert import Result, UpgradeRefused, convert_push, upgrade
 from drover.upgrade.dataprotection import PUSH_PURPOSE, KeyRing, KeyRingError
-from drover.upgrade.state import REFUSAL, classify, problem
+from drover.upgrade.state import REFUSAL, UpgradeRequired, classify, problem
 from drover.vault import Vault
 
 _FIXTURE = json.loads(
@@ -340,11 +341,15 @@ async def test_the_server_refuses_a_dotnet_database_until_it_is_converted(
     try:
         async with pool.acquire() as connection:
             assert await problem(connection) == REFUSAL
-        # The one-off database step (this server's migrations) marks it pending; still refused.
+        # The one-off database step (this server's migrations) refuses it and changes nothing:
+        # the backup must be of the data as the .NET server left it.
+        tables = await dotnet.fetchval("SELECT count(*) FROM pg_tables")
         await dotnet.execute("SET ROLE drover_owner")
-        await schema.migrate(dotnet)
+        with pytest.raises(UpgradeRequired, match="has not been converted yet"):
+            await schema.migrate(dotnet)
         await dotnet.execute("RESET ROLE")
-        assert await dotnet.fetchval("SELECT state FROM sys.dotnet_upgrade") == "pending"
+        assert await dotnet.fetchval("SELECT to_regclass('sys.dotnet_upgrade')") is None
+        assert await dotnet.fetchval("SELECT count(*) FROM pg_tables") == tables
         async with pool.acquire() as connection:
             assert await problem(connection) == REFUSAL
     finally:
@@ -486,7 +491,41 @@ async def test_a_backup_that_changed_stops_the_upgrade(
     assert folders.push.read_text(encoding="ascii") == _PUSH["cipher"]
 
 
-async def test_a_direct_grant_a_bot_issued_stops_the_upgrade(
+async def test_the_upgrade_removes_direct_grants_a_bot_issued_and_logs_the_bots(
+    dotnet: asyncpg.Connection[Any], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from test_crew_postgres import _seed as crew_seed
+
+    await _seed(dotnet)
+    crew = await crew_seed(dotnet)
+    await dotnet.execute(
+        """INSERT INTO tool_grants(space_id,bot_id,tool_id,effect,review_state,
+        granted_by_bot_id,is_direct) VALUES($1,$2,$3,'allow','current',$4,true)""",
+        crew.space,
+        crew.sibling,
+        crew.tool,
+        crew.caller,
+    )
+    kept = await dotnet.fetchval(
+        "SELECT count(*) FROM tool_grants WHERE NOT (is_direct AND granted_by_bot_id IS NOT NULL)"
+    )
+    folders = _Folders(tmp_path)
+    await _back_up(dotnet, folders, "dotnet-20261219T000000Z")
+    with caplog.at_level(logging.INFO, logger="drover.upgrade"):
+        result = await upgrade(dotnet, backup_root=folders.backup, load=folders.load)
+    assert (result.state, result.removed_grants) == ("converted", 1)
+    assert (
+        await dotnet.fetchval(
+            "SELECT count(*) FROM tool_grants WHERE is_direct AND granted_by_bot_id IS NOT NULL"
+        )
+        == 0
+    )
+    assert await dotnet.fetchval("SELECT count(*) FROM tool_grants") == kept
+    assert "Removed 1 direct tool grants issued by a bot" in caplog.text
+    assert str(crew.caller) in caplog.text
+
+
+async def test_a_failed_conversion_keeps_the_direct_grants_a_bot_issued(
     dotnet: asyncpg.Connection[Any], tmp_path: Path
 ) -> None:
     from test_crew_postgres import _seed as crew_seed
@@ -503,10 +542,19 @@ async def test_a_direct_grant_a_bot_issued_stops_the_upgrade(
     )
     folders = _Folders(tmp_path)
     await _back_up(dotnet, folders, "dotnet-20261219T000000Z")
-    before = await _ciphertexts(dotnet)
-    with pytest.raises(UpgradeRefused, match="1 tool grants issued by a bot"):
-        await upgrade(dotnet, backup_root=folders.backup, load=folders.load)
-    assert await _ciphertexts(dotnet) == before
+
+    def broken() -> tuple[KeyRing, Vault, Path]:
+        _, vault, push = folders.load()
+        return KeyRing({}), vault, push
+
+    with pytest.raises(UpgradeRefused):
+        await upgrade(dotnet, backup_root=folders.backup, load=broken)
+    assert (
+        await dotnet.fetchval(
+            "SELECT count(*) FROM tool_grants WHERE is_direct AND granted_by_bot_id IS NOT NULL"
+        )
+        == 1
+    )
     assert await dotnet.fetchval("SELECT state FROM sys.dotnet_upgrade") == "backed-up"
 
 

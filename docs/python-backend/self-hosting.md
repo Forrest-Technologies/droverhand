@@ -65,6 +65,7 @@ At start, the API and the worker accept the .NET server's environment names (`ac
 | .NET name | Python name | Notes |
 | --- | --- | --- |
 | `Files__Path` | `Files__Root` | |
+| `DROVER_PREVIEW_URL`, `Drover__PreviewUrl` | `Preview__Origin` | Only the scheme and host are kept. `App__Origin` is then taken from `DROVER_PUBLIC_URL` unless set, and the page may frame only the preview site (`frame-src`), as in .NET. |
 | `Drover__Sandbox__Docker__Endpoint` | `DROVER_ENGINE_GATE_URL` | `tcp://` is read as `http://`. Any other scheme stops the start with an error naming the setting. |
 | `Drover__Sandbox__Docker__Image` | `DROVER_SANDBOX_IMAGE` | |
 | `Drover__Sandbox__Docker__DesktopImage` | `DROVER_SANDBOX_DESKTOP_IMAGE` | Empty means no desktops, as in .NET. |
@@ -89,6 +90,7 @@ At start, the API and the worker accept the .NET server's environment names (`ac
 | `Drover__Voice__Speech__BaseUrl`, `__Model`, `__Voice` | `DROVER_VOICE_SPEECH_BASE_URL`, `_MODEL`, `_VOICE` | |
 | `Drover__Voice__Transcription__BaseUrl`, `__Model` | `DROVER_VOICE_TRANSCRIPTION_BASE_URL`, `_MODEL` | |
 | `Drover__Git__GitHub__*` | `DROVER__GIT__GITHUB__*` | Only the letter case differs. |
+| `ClaudeRunner__Secret`, `__SecretFile`, `__CliPath`, `__InstallerPath`, `__InstallHome`, `__ProfilesPath`, `__WorkPath`, `__MostTurns`, `__MostTurnsPerProfile`, `__MostQueuedPerProfile`, `__MostSignIns` (in the runner) | `CLAUDE_RUNNER_SECRET`, `CLAUDE_RUNNER_SECRET_FILE`, and so on | The runner reads either name, in any letter case; the Python name wins. Its timeouts and output limits are fixed. |
 | `Database__*`, `Files__UnsentUploadDays`, `Runs__*`, `Drover__Memory__*` | the same | Accepted in any letter case. |
 
 These names are the same in both servers and are read in any letter case: `DROVER_PUBLIC_URL`, `DROVER_POLICY`, `Drover__Policy__*`, `Drover__Proxy__TrustedAddresses__N`, the rate limit sections, `Drover__Sandbox__Provider`, `DataProtection__CertificatePath` and `__CertificateKeyPath`, and every `DROVER_GATE_*` name the engine gate reads.
@@ -97,10 +99,9 @@ These names are the same in both servers and are read in any letter case: `DROVE
 
 | .NET name | What to do |
 | --- | --- |
-| `DataProtection__KeyPath` | The .NET key ring cannot be read here. Set `DROVER_VAULT_KEYS_FILE` and `DROVER_TICKET_KEYS_FILE`. Convert stored secrets as `backend/cutover/README.md` describes. If this setting is present and those two are not, the start stops with an error naming them. |
+| `DataProtection__KeyPath` | The .NET key ring cannot be read by the serving processes. Set `DROVER_VAULT_KEYS_FILE` and `DROVER_TICKET_KEYS_FILE`; if this setting is present and those two are not, the start stops with an error naming them. The single image the root `Dockerfile` builds sets them itself, in this folder, and converts the stored secrets at its first start ([platform-deploy.md](../platform-deploy.md#moving-an-app-that-ran-the-net-server)). |
 | `ConnectionStrings__Drover`, `Database__ConnectionString` | Not read. Use `Database__Host` and `Database__AppPassword` or `Database__AppPasswordFile`. `ConnectionStrings__Drover` without `Database__Host` stops the start with an error naming them. |
 | `ASPNETCORE_URLS` | Use `DROVER_BIND` and `DROVER_PORT`. The images set `DROVER_BIND=0.0.0.0` and the port is 8080. |
-| `ClaudeRunner__*` (in the runner) | The Python runner reads `CLAUDE_RUNNER_SECRET`, `CLAUDE_RUNNER_SECRET_FILE`, `CLAUDE_RUNNER_CLI_PATH`, `CLAUDE_RUNNER_INSTALLER_PATH`, `CLAUDE_RUNNER_INSTALL_HOME`, `CLAUDE_RUNNER_PROFILES_PATH`, `CLAUDE_RUNNER_WORK_PATH`, `CLAUDE_RUNNER_MOST_TURNS`, `CLAUDE_RUNNER_MOST_TURNS_PER_PROFILE`, `CLAUDE_RUNNER_MOST_QUEUED_PER_PROFILE` and `CLAUDE_RUNNER_MOST_SIGN_INS`. The runner image does not include the code that translates names. The timeouts and output limits are fixed. |
 | `Drover__Sandbox__E2B__DesktopTemplate` | Read, but a desktop sandbox at E2B is not ported yet: asking for one is refused. `Drover__Sandbox__E2B__ApiKey` (or `ApiKeyFile`), `Domain` and `Template` are read as in the .NET server, and an E2B key is chosen over a Docker gate. |
 | `Drover__Models__ClaudeRunner__Models__N`, `Drover__Models__SignInOff__N`, `Drover__Sandbox__PersonCommandSeconds`, `Drover__Cellular__*`, `Drover__Pilot__*` other than `WatchEvery` and `WatchTimeout`, `Drover__Git__GitHub__ClientSecret` | Not read yet. The defaults apply. |
 

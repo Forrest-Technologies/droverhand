@@ -319,7 +319,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/docker-deps
-          key: docker-deps-v1-${{ runner.arch }}-${{ hashFiles('Dockerfile', '.dockerignore', 'global.json', 'nuget.config', 'Directory.*.props', 'src/**/*.csproj', 'tools/**/*.csproj') }}
+          key: docker-deps-v1-${{ runner.arch }}-${{ hashFiles('src/Drover.Server/Dockerfile', '.dockerignore', 'global.json', 'nuget.config', 'Directory.*.props', 'src/**/*.csproj', 'tools/**/*.csproj') }}
           lookup-only: ${{ github.event_name == 'push' }}
       - name: Validate compose files
         env:
@@ -327,7 +327,8 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose --profile push config --quiet
-          docker compose -f compose.dotnet.yaml -f compose.proxy.yaml config --quiet
+          # compose.proxy.yaml and the other overlays now extend the Python stack in compose.yaml (it adds a worker
+          # service), so python-backend.yml validates them; this stack is the .NET server's alone.
       # These images build beside the DroverHand image, on the default builder, so they do not wait for it. The budget
       # below is measured on its own builder, so they do not count against it.
       - name: Start the sandbox, desktop, engine gate and Claude runner images
@@ -370,7 +371,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ -f "$RUNNER_TEMP/docker-deps/index.json" ]; then
             cache+=(--cache-from "type=local,src=$RUNNER_TEMP/docker-deps" --no-cache-filter "build,runtime")
           fi
-          docker buildx build --builder budget "${cache[@]}" --load -t drover:local .
+          docker buildx build --builder budget "${cache[@]}" --load -t drover:local -f src/Drover.Server/Dockerfile .
           build_seconds=$(( $(date +%s) - start ))
           image_bytes=$(docker image inspect drover:local --format '{{.Size}}')
           peak_bytes=$(cat "$cgroup/memory.peak")
@@ -499,7 +500,7 @@ jobs:
       - name: Export dependency layers after a successful cold build
         if: github.event_name == 'push' && github.ref_protected && steps.layers.outputs.cache-hit != 'true'
         run: |
-          docker buildx build --builder budget --target dependencies \
+          docker buildx build --builder budget --target dependencies -f src/Drover.Server/Dockerfile \
             --cache-to "type=local,dest=$RUNNER_TEMP/docker-deps,mode=min" .
       - name: Share only dependencies with PR builds
         if: github.event_name == 'push' && github.ref_protected && steps.layers.outputs.cache-hit != 'true'

@@ -10,7 +10,14 @@ import uvicorn
 
 from drover.accounts.service import Accounts
 from drover.app import create_app
-from drover.config import Database, ReferenceSettingError, accept_reference_names, ticket_keys
+from drover.config import (
+    Database,
+    MissingSettingError,
+    ReferenceSettingError,
+    accept_reference_names,
+    require_settings,
+    ticket_keys,
+)
 from drover.data import (
     DatabasePool,
     inspect_database_role,
@@ -43,6 +50,7 @@ from drover.startup import (
     unused_migration_settings,
 )
 from drover.throttle import RateLimits
+from drover.upgrade.state import UpgradeRequired
 from drover.upgrade.state import problem as upgrade_problem
 from drover.vault import Vault
 from drover.vault_protection import KeyProtectionError
@@ -71,6 +79,8 @@ async def run() -> int:
         if mode is not StartupMigration.OFF:
             try:
                 await migrate_at_start(mode)
+            except UpgradeRequired:
+                raise
             except (asyncpg.PostgresError, OSError, ValueError, RuntimeError, KeyError) as error:
                 sys.stderr.write(migration_failure(mode, error))
                 return 1
@@ -193,8 +203,13 @@ def main() -> int:
     try:
         # Before anything reads the environment, so a reference server's names are honored.
         accept_reference_names(os.environ)
+        require_settings(os.environ)
         return asyncio.run(run())
+    except UpgradeRequired as refused:
+        sys.stderr.write(f"Drover startup failed. {refused}\n")
+        return 1
     except (
+        MissingSettingError,
         ReferenceSettingError,
         ProxySettingError,
         PolicyError,
