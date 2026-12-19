@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Hold notice packaging, SBOM generation, and fail-closed distribution preflight."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from android_release import (
+    NOTICE_ASSET,
+    NOTICES,
+    load_js_packages,
+    notices_required_markers,
+    read_json,
+    render_notices,
+    render_sbom,
+    resolve_release_artifacts,
+    sha256_bytes,
+    verify_vendored_texts,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGES = {
+    "packages": [
+        "node_modules/react",
+        "node_modules/react-native",
+        "node_modules/scheduler",
+    ]
+}
+
+
+class NoticePackagingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.artifacts = resolve_release_artifacts()
+        cls.packages_file = Path(tempfile.mkdtemp()) / "packages.json"
+        cls.packages_file.write_text(json.dumps(PACKAGES))
+        cls.js_packages = load_js_packages(cls.packages_file)
+
+    def test_vendored_texts_match_the_manifest(self):
+        verified = verify_vendored_texts()
+        self.assertGreaterEqual(len(verified), 30)
+        manifest = read_json(NOTICES / "manifest.json")
+        self.assertIs(manifest["grantsApproval"], False)
+
+    def test_pending_reviews_grant_no_approval(self):
+        pending = read_json(NOTICES / "pending-reviews.json")
+        self.assertIs(pending["grantsApproval"], False)
+        self.assertGreaterEqual(len(pending["items"]), 1)
+        ids = [item["id"] for item in pending["items"]]
+        self.assertIn("bolts-patents-v2", ids)
+        self.assertIn("okhttp-public-suffix-mpl", ids)
+
+    def test_notices_are_reproducible_and_contain_actual_texts(self):
+        first = render_notices(
+            version_name="0.1.0",
+            version_code="1",
+            artifacts=self.artifacts,
+            js_packages=self.js_packages,
+        )
+        second = render_notices(
+            version_name="0.1.0",
+            version_code="1",
+            artifacts=self.artifacts,
+            js_packages=self.js_packages,
+        )
+        self.assertEqual(first, second)
+        for marker in notices_required_markers():
+            self.assertIn(marker, first)
+        self.assertIn("BSD License", first)
+        self.assertIn("Permission is hereby granted, free of charge", first)
+        self.assertIn("Version: 0.1.0 (1)", first)
+        self.assertIn("This file grants no license approval", first)
+
+    def test_sbom_is_reproducible_and_unapproved(self):
+        notices = render_notices(
+            version_name="0.1.0",
+            version_code="1",
+            artifacts=self.artifacts,
+            js_packages=self.js_packages,
+        )
+        digest = sha256_bytes(notices.encode("utf-8"))
+        first = render_sbom(
+            version_name="0.1.0",
+            version_code="1",
+            artifacts=self.artifacts,
+            js_packages=self.js_packages,
+            notices_sha256=digest,
+        )
+        second = render_sbom(
+            version_name="0.1.0",
+            version_code="1",
+            artifacts=self.artifacts,
+            js_packages=self.js_packages,
+            notices_sha256=digest,
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(first["bomFormat"], "CycloneDX")
+        properties = {item["name"]: item["value"] for item in first["metadata"]["properties"]}
+        self.assertEqual(properties["drover:distributionApproved"], "false")
+        self.assertEqual(properties["drover:noticesSha256"], digest)
+        names = {item["name"] for item in first["components"]}
+        self.assertIn("react-android", names)
+        self.assertIn("hermes-android", names)
+        self.assertIn("okhttp", names)
+        self.assertIn("bolts-tasks", names)
+
+    def test_preflight_fails_closed_while_reviews_remain(self):
+        pending = read_json(NOTICES / "pending-reviews.json")
+        self.assertTrue(pending["items"])
+        script = (ROOT / "tools" / "preflight-distribution.py").read_text()
+        self.assertIn("failed closed", script)
+        self.assertIn("grants no waiver", script)
+
+
+class GradleNoticeWiringTest(unittest.TestCase):
+    def test_release_and_debug_package_notices(self):
+        gradle = (ROOT / "app" / "build.gradle.kts").read_text()
+        self.assertIn("PackageAndroidNoticesTask", gradle)
+        self.assertIn("package${variantName}AndroidNotices", gradle)
+        self.assertIn("--packages-out", gradle)
+        self.assertIn("preflightAndroidDistribution", gradle)
+        self.assertIn("outputs/sbom/drover-android-", gradle)
+
+    def test_unsigned_release_stays_unsigned(self):
+        gradle = (ROOT / "app" / "build.gradle.kts").read_text()
+        self.assertIn("signingConfig = if (uploadSigning != null)", gradle)
+        self.assertNotIn("signingConfigs.debug", gradle)
+
+
+if __name__ == "__main__":
+    unittest.main()

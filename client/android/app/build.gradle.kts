@@ -5,7 +5,9 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -124,11 +126,16 @@ abstract class BundleAndroidJsTask @Inject constructor(
     @get:OutputDirectory
     abstract val outputAssetsDir: DirectoryProperty
 
+    @get:OutputFile
+    abstract val packagesFile: org.gradle.api.file.RegularFileProperty
+
     @TaskAction
     fun run() {
         val outDir = outputAssetsDir.get().asFile
         outDir.mkdirs()
         val bundleOut = File(outDir, "index.android.bundle")
+        val packagesOut = packagesFile.get().asFile
+        packagesOut.parentFile.mkdirs()
         val clientDir = bundleScript.get().asFile.parentFile
         val nodeBinary = System.getenv("NODE_BINARY")?.takeIf { it.isNotBlank() } ?: "node"
         execOperations.exec {
@@ -141,7 +148,64 @@ abstract class BundleAndroidJsTask @Inject constructor(
                 entryFile.get(),
                 "--out",
                 bundleOut.absolutePath,
+                "--packages-out",
+                packagesOut.absolutePath,
             )
+        }
+    }
+}
+
+abstract class PackageAndroidNoticesTask @Inject constructor(
+    private val execOperations: ExecOperations,
+) : DefaultTask() {
+    @get:Input
+    abstract val versionName: org.gradle.api.provider.Property<String>
+
+    @get:Input
+    abstract val versionCode: org.gradle.api.provider.Property<Int>
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val packagesFile: org.gradle.api.file.RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val noticeInputs: org.gradle.api.file.ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputAssetsDir: DirectoryProperty
+
+    @get:Optional
+    @get:OutputFile
+    abstract val sbomFile: org.gradle.api.file.RegularFileProperty
+
+    @TaskAction
+    fun run() {
+        val outDir = outputAssetsDir.get().asFile
+        outDir.mkdirs()
+        val androidDir = project.rootProject.projectDir
+        val script = File(androidDir, "tools/package-notices.py")
+        val pythonBinary = System.getenv("PYTHON_BINARY")?.takeIf { it.isNotBlank() } ?: "python3"
+        val command = mutableListOf(
+            pythonBinary,
+            script.absolutePath,
+            "--version-name",
+            versionName.get(),
+            "--version-code",
+            versionCode.get().toString(),
+            "--js-packages",
+            packagesFile.get().asFile.absolutePath,
+            "--assets-dir",
+            outDir.absolutePath,
+        )
+        if (sbomFile.isPresent) {
+            val sbom = sbomFile.get().asFile
+            sbom.parentFile.mkdirs()
+            command += listOf("--sbom-out", sbom.absolutePath)
+        }
+        execOperations.exec {
+            workingDir = androidDir
+            commandLine(command)
         }
     }
 }
@@ -291,12 +355,65 @@ androidComponents {
             bundleScript.set(File(clientRootDir, "bundle.cjs"))
             sourceFiles.from(androidJsSources)
             outputAssetsDir.set(layout.buildDirectory.dir("generated/drover-js-assets/${variant.name}"))
+            packagesFile.set(layout.buildDirectory.file("generated/drover-js-packages/${variant.name}/packages.json"))
         }
         variant.sources.assets?.addGeneratedSourceDirectory(
             bundleTask,
             BundleAndroidJsTask::outputAssetsDir,
         )
+        val noticesTask = tasks.register<PackageAndroidNoticesTask>("package${variantName}AndroidNotices") {
+            group = "drover"
+            description = "Packages third-party notices for the ${variant.name} variant from the audit inventory."
+            dependsOn(bundleTask)
+            versionName.set(droverVersionName)
+            versionCode.set(droverVersionCode)
+            packagesFile.set(bundleTask.flatMap { it.packagesFile })
+            noticeInputs.from(
+                File(rootProject.projectDir, "notices"),
+                File(rootProject.projectDir, "audit"),
+                File(rootProject.projectDir, "tools/package-notices.py"),
+                File(rootProject.projectDir, "tools/android_release.py"),
+            )
+            outputAssetsDir.set(layout.buildDirectory.dir("generated/drover-notices/${variant.name}"))
+            if (variant.buildType == "release") {
+                sbomFile.set(
+                    layout.buildDirectory.file(
+                        "outputs/sbom/drover-android-${droverVersionName.get()}-${droverVersionCode.get()}.cdx.json",
+                    ),
+                )
+            }
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            noticesTask,
+            PackageAndroidNoticesTask::outputAssetsDir,
+        )
     }
+}
+
+tasks.register<Exec>("preflightAndroidDistribution") {
+    group = "verification"
+    description = "Fail-closed distribution preflight. Unsigned local assembleRelease and bundleRelease stay available."
+    dependsOn("assembleRelease", "bundleRelease")
+    val androidDir = rootProject.projectDir
+    val pythonBinary = System.getenv("PYTHON_BINARY")?.takeIf { it.isNotBlank() } ?: "python3"
+    val versionName = droverVersionName.get()
+    val versionCode = droverVersionCode.get().toString()
+    workingDir = androidDir
+    commandLine(
+        pythonBinary,
+        File(androidDir, "tools/preflight-distribution.py").absolutePath,
+        "--apk",
+        File(androidDir, "app/build/outputs/apk/release/app-release-unsigned.apk").absolutePath,
+        "--aab",
+        File(androidDir, "app/build/outputs/bundle/release/app-release.aab").absolutePath,
+        "--sbom",
+        File(androidDir, "app/build/outputs/sbom/drover-android-$versionName-$versionCode.cdx.json").absolutePath,
+        "--version-code",
+        versionCode,
+        "--version-name",
+        versionName,
+        "--require-unsigned",
+    )
 }
 
 dependencies {

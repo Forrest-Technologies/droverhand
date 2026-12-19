@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect a React Android release bundle without installing or publishing it."""
+"""Inspect a React Android release APK or bundle without installing or publishing it."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,17 @@ from pathlib import Path
 RELEASE_APPLICATION_ID = "ai.droverhand.client"
 DEBUG_APPLICATION_ID = "com.forresttechnologies.drover.client.dev"
 BUNDLE_ASSET = "base/assets/index.android.bundle"
-MANIFEST_ENTRY = "base/manifest/AndroidManifest.xml"
+BUNDLE_NOTICE = "base/assets/THIRD-PARTY-NOTICES.txt"
+BUNDLE_MANIFEST = "base/manifest/AndroidManifest.xml"
+APK_ASSET = "assets/index.android.bundle"
+APK_NOTICE = "assets/THIRD-PARTY-NOTICES.txt"
+APK_MANIFEST = "AndroidManifest.xml"
+NOTICE_MARKERS = (
+    "Additional Grant of Patent Rights Version 2",
+    "Mozilla Public License, v. 2.0",
+    "Boost Software License 1.0",
+    "libjpeg-turbo 2.1.5.1",
+)
 
 
 def fail(message: str) -> None:
@@ -48,12 +58,12 @@ def find_aapt2() -> Path:
     raise AssertionError("unreachable")
 
 
-def dump_bundle_manifest(bundle: Path) -> str:
+def dump_manifest(package: Path, manifest_entry: str) -> str:
     with tempfile.TemporaryDirectory() as directory:
         extracted = Path(directory) / "AndroidManifest.xml"
         archive_apk = Path(directory) / "manifest.apk"
-        with zipfile.ZipFile(bundle) as archive:
-            extracted.write_bytes(archive.read(MANIFEST_ENTRY))
+        with zipfile.ZipFile(package) as archive:
+            extracted.write_bytes(archive.read(manifest_entry))
         with zipfile.ZipFile(archive_apk, "w") as packed:
             packed.write(extracted, "AndroidManifest.xml")
         result = subprocess.run(
@@ -63,7 +73,7 @@ def dump_bundle_manifest(bundle: Path) -> str:
             check=False,
         )
     if result.returncode != 0:
-        fail(result.stderr.strip() or result.stdout.strip() or "aapt2 could not dump the bundle manifest")
+        fail(result.stderr.strip() or result.stdout.strip() or "aapt2 could not dump the package manifest")
     return result.stdout
 
 
@@ -75,6 +85,9 @@ def manifest_attribute(dump: str, name: str) -> str | None:
     raw = re.search(rf'{re.escape(name)}(?:\([^)]*\))?=[^\n]*Raw: "([^"]*)"', dump)
     if raw:
         return raw.group(1)
+    unquoted = re.search(rf'(?:android:)?{re.escape(name)}(?:\([^)]*\))?=([^\s"]+)', dump)
+    if unquoted:
+        return unquoted.group(1)
     if name == "package":
         package = re.search(r'package="([^"]+)"', dump)
         if package:
@@ -102,6 +115,91 @@ def debug_certificate(bundle: Path) -> bool:
     return "CN=Android Debug" in output or "Android Debug" in output
 
 
+def inspect_notices(archive: zipfile.ZipFile, entry: str, package_name: str) -> str:
+    names = set(archive.namelist())
+    if entry not in names:
+        fail(f"{package_name} is missing packaged third-party notices at {entry}.")
+    text = archive.read(entry).decode("utf-8")
+    for marker in NOTICE_MARKERS:
+        if marker not in text:
+            fail(f"{package_name} notices are missing {marker!r}.")
+    if "This file grants no license approval" not in text:
+        fail(f"{package_name} notices must state that they grant no license approval.")
+    return text
+
+
+def inspect_package(
+    package: Path,
+    *,
+    version_code: str | None = None,
+    version_name: str | None = None,
+    require_unsigned: bool = False,
+    require_signed: bool = False,
+) -> dict[str, str]:
+    if not package.is_file():
+        fail(f"Release package was not found: {package}")
+    bundle = package.suffix == ".aab"
+    asset = BUNDLE_ASSET if bundle else APK_ASSET
+    notice = BUNDLE_NOTICE if bundle else APK_NOTICE
+    manifest = BUNDLE_MANIFEST if bundle else APK_MANIFEST
+    kind = "bundle" if bundle else "APK"
+    with zipfile.ZipFile(package) as archive:
+        names = set(archive.namelist())
+        if asset not in names:
+            fail(f"Release {kind} is missing the embedded index.android.bundle asset.")
+        if manifest not in names:
+            fail(f"Release {kind} is missing the manifest.")
+        if any(name.endswith(".metro") or "metro-dev" in name.lower() for name in names):
+            fail(f"Release {kind} contains Metro development files.")
+        signed_entries = [name for name in names if name.startswith("META-INF/") and name.endswith((".SF", ".RSA", ".DSA", ".EC"))]
+        if require_unsigned and signed_entries:
+            fail(f"Unsigned release {kind} contains JAR signature files.")
+        notices = inspect_notices(archive, notice, package.name)
+
+    dump = dump_manifest(package, manifest)
+    application_id = manifest_attribute(dump, "package")
+    if application_id != RELEASE_APPLICATION_ID:
+        fail(f"Release applicationId must be {RELEASE_APPLICATION_ID}, found {application_id}.")
+    if application_id == DEBUG_APPLICATION_ID:
+        fail(f"Release {kind} used the debug applicationId.")
+
+    debuggable = manifest_attribute(dump, "debuggable") or "false"
+    if debuggable.lower() == "true":
+        fail(f"Release {kind} must not be debuggable.")
+
+    cleartext = manifest_attribute(dump, "usesCleartextTraffic")
+    if cleartext is not None and cleartext.lower() == "true":
+        fail(f"Release {kind} must not allow cleartext traffic.")
+
+    found_code = manifest_attribute(dump, "versionCode")
+    found_name = manifest_attribute(dump, "versionName")
+    if not found_code or not found_name:
+        fail(f"Release {kind} manifest is missing versionCode or versionName.")
+    if version_code is not None and found_code != version_code:
+        fail(f"Release versionCode must be {version_code}, found {found_code}.")
+    if version_name is not None and found_name != version_name:
+        fail(f"Release versionName must be {version_name}, found {found_name}.")
+    if f"Version: {found_name} ({found_code})" not in notices:
+        fail(f"Release {kind} notices do not match version {found_name} ({found_code}).")
+
+    unsigned = is_unsigned(package)
+    if require_unsigned and not unsigned:
+        fail(f"Expected an unsigned release {kind}.")
+    if require_signed and unsigned:
+        fail(f"Expected a signed release {kind}.")
+    if debug_certificate(package):
+        fail(f"Release {kind} was signed with the debug certificate.")
+
+    return {
+        "applicationId": application_id,
+        "versionCode": found_code,
+        "versionName": found_name,
+        "debuggable": debuggable,
+        "unsigned": "true" if unsigned else "false",
+        "notices": "true",
+    }
+
+
 def inspect_bundle(
     bundle: Path,
     *,
@@ -110,59 +208,37 @@ def inspect_bundle(
     require_unsigned: bool = False,
     require_signed: bool = False,
 ) -> dict[str, str]:
-    if not bundle.is_file():
-        fail(f"Release bundle was not found: {bundle}")
-    with zipfile.ZipFile(bundle) as archive:
-        names = set(archive.namelist())
-        if BUNDLE_ASSET not in names:
-            fail("Release bundle is missing the embedded index.android.bundle asset.")
-        if MANIFEST_ENTRY not in names:
-            fail("Release bundle is missing the base manifest.")
-        if any(name.endswith(".metro") or "metro-dev" in name.lower() for name in names):
-            fail("Release bundle contains Metro development files.")
-        signed_entries = [name for name in names if name.startswith("META-INF/") and name.endswith((".SF", ".RSA", ".DSA", ".EC"))]
-        if require_unsigned and signed_entries:
-            fail("Unsigned release bundle contains JAR signature files.")
+    return inspect_package(
+        bundle,
+        version_code=version_code,
+        version_name=version_name,
+        require_unsigned=require_unsigned,
+        require_signed=require_signed,
+    )
 
-    dump = dump_bundle_manifest(bundle)
-    application_id = manifest_attribute(dump, "package")
-    if application_id != RELEASE_APPLICATION_ID:
-        fail(f"Release applicationId must be {RELEASE_APPLICATION_ID}, found {application_id}.")
-    if application_id == DEBUG_APPLICATION_ID:
-        fail("Release bundle used the debug applicationId.")
 
-    debuggable = manifest_attribute(dump, "debuggable") or "false"
-    if debuggable.lower() == "true":
-        fail("Release bundle must not be debuggable.")
+def inspect_sbom(sbom: Path, version_name: str, version_code: str) -> None:
+    if not sbom.is_file():
+        fail(f"Release SBOM was not found: {sbom}")
+    import json
 
-    cleartext = manifest_attribute(dump, "usesCleartextTraffic")
-    if cleartext is not None and cleartext.lower() == "true":
-        fail("Release bundle must not allow cleartext traffic.")
-
-    found_code = manifest_attribute(dump, "versionCode")
-    found_name = manifest_attribute(dump, "versionName")
-    if not found_code or not found_name:
-        fail("Release bundle manifest is missing versionCode or versionName.")
-    if version_code is not None and found_code != version_code:
-        fail(f"Release versionCode must be {version_code}, found {found_code}.")
-    if version_name is not None and found_name != version_name:
-        fail(f"Release versionName must be {version_name}, found {found_name}.")
-
-    unsigned = is_unsigned(bundle)
-    if require_unsigned and not unsigned:
-        fail("Expected an unsigned release bundle.")
-    if require_signed and unsigned:
-        fail("Expected a signed release bundle.")
-    if debug_certificate(bundle):
-        fail("Release bundle was signed with the debug certificate.")
-
-    return {
-        "applicationId": application_id,
-        "versionCode": found_code,
-        "versionName": found_name,
-        "debuggable": debuggable,
-        "unsigned": "true" if unsigned else "false",
-    }
+    payload = json.loads(sbom.read_text())
+    if payload.get("bomFormat") != "CycloneDX":
+        fail("Release SBOM must be CycloneDX.")
+    component = payload.get("metadata", {}).get("component", {})
+    if component.get("name") != RELEASE_APPLICATION_ID:
+        fail("Release SBOM application id does not match the Play package.")
+    if component.get("version") != version_name:
+        fail(f"Release SBOM version must be {version_name}.")
+    properties = {item["name"]: item["value"] for item in payload.get("metadata", {}).get("properties", [])}
+    if properties.get("drover:versionCode") != str(version_code):
+        fail(f"Release SBOM versionCode must be {version_code}.")
+    if properties.get("drover:distributionApproved") != "false":
+        fail("Release SBOM must not mark distribution as approved.")
+    names = {item.get("name") for item in payload.get("components", [])}
+    for required in ("react-android", "hermes-android", "okhttp", "bolts-tasks"):
+        if required not in names:
+            fail(f"Release SBOM is missing {required}.")
 
 
 def inspect_build_config(build_config: Path) -> None:
@@ -191,22 +267,26 @@ def find_release_build_config(app_build: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("bundle", type=Path)
+    parser.add_argument("package", type=Path)
     parser.add_argument("--version-code")
     parser.add_argument("--version-name")
     parser.add_argument("--require-unsigned", action="store_true")
     parser.add_argument("--require-signed", action="store_true")
     parser.add_argument("--build-config", type=Path)
     parser.add_argument("--app-build", type=Path)
+    parser.add_argument("--sbom", type=Path)
     args = parser.parse_args(argv)
 
-    report = inspect_bundle(
-        args.bundle,
+    report = inspect_package(
+        args.package,
         version_code=args.version_code,
         version_name=args.version_name,
         require_unsigned=args.require_unsigned,
         require_signed=args.require_signed,
     )
+    if args.sbom is not None:
+        inspect_sbom(args.sbom, report["versionName"], report["versionCode"])
+        report["sbom"] = "true"
     build_config = args.build_config
     if build_config is None and args.app_build is not None:
         build_config = find_release_build_config(args.app_build)

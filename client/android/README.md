@@ -43,6 +43,7 @@ From `client/`:
 npm ci --ignore-scripts --no-audit --no-fund
 npm run check
 python3 android/tools/test-packaging.py
+python3 android/tools/test-notices.py
 ```
 
 From `client/android/`:
@@ -65,6 +66,8 @@ To build the debug opt-in live entry instead of the labeled sample:
 
 This packaging path produces a release app bundle for `ai.droverhand.client`. It does not create a Play Console app, upload a bundle, or grant a license exception. The current Play listing for the shipped client remains `com.forresttechnologies.drover.client`. Maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) still has to finish before any distribution.
 
+Every debug and release build packages `THIRD-PARTY-NOTICES.txt` from the audit inventory, the resolved artifact LICENSE and NOTICE files, and the tagged upstream texts in `notices/`. A release build also writes a CycloneDX SBOM under `app/build/outputs/sbom/`. Distribution preflight fails closed while `notices/pending-reviews.json` still lists a review. Unsigned local `assembleRelease` and `bundleRelease` stay available.
+
 Version code and version name come from Gradle properties. Play requires a higher `versionCode` than any bundle already on the track.
 
 ```sh
@@ -83,8 +86,24 @@ python3 tools/verify-release.py \
   --app-build app/build \
   --require-unsigned \
   --version-code 1 \
+  --version-name 0.1.0 \
+  --sbom app/build/outputs/sbom/drover-android-0.1.0-1.cdx.json
+python3 tools/verify-release.py \
+  app/build/outputs/apk/release/app-release-unsigned.apk \
+  --app-build app/build \
+  --require-unsigned \
+  --version-code 1 \
   --version-name 0.1.0
+python3 tools/preflight-distribution.py \
+  --apk app/build/outputs/apk/release/app-release-unsigned.apk \
+  --aab app/build/outputs/bundle/release/app-release.aab \
+  --sbom app/build/outputs/sbom/drover-android-0.1.0-1.cdx.json \
+  --version-code 1 \
+  --version-name 0.1.0 \
+  --require-unsigned
 ```
+
+The preflight command is expected to fail until every pending review is recorded. That failure is the distribution gate.
 
 Upload signing is opt-in and reads only external configuration. Supply every value, or none:
 
@@ -120,5 +139,5 @@ The shared client maps sign-in, account appearance, inbox, live signals, opening
 4. **Session-only storage.** When secure storage reports `sessionOnly`, the device store's `set` fails so the shared session marks the refresh token volatile. The value is not written.
 5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.
 6. **Device and emulator verification**: Install a debug or internal-testing build on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
-7. **Maintainer license review (#1836)**: Complete Android-target notice and native library inspection for `react-android` and `hermes-android` before any distribution or release work. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted.
+7. **Maintainer license review (#1836)**: Complete Android-target notice and native library inspection for `react-android` and `hermes-android` before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
 8. **Play Console**: Create the `ai.droverhand.client` app, enroll Play App Signing, and upload the first signed bundle to Internal testing. This packaging change does not perform that upload.

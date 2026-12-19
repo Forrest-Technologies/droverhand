@@ -8,18 +8,21 @@ function parseArgs(argv) {
     let entry = 'index.js'
     let out
     let appleHost = false
+    let packagesOut
     for (let i = 1; i < argv.length; i++) {
         if (argv[i] === '--entry' && argv[i + 1]) {
             entry = argv[++i]
         } else if (argv[i] === '--out' && argv[i + 1]) {
             out = argv[++i]
+        } else if (argv[i] === '--packages-out' && argv[i + 1]) {
+            packagesOut = argv[++i]
         } else if (argv[i] === '--apple-host') {
             appleHost = true
         } else {
             throw new Error(`Unknown argument: ${argv[i]}`)
         }
     }
-    return { platform, entry, out, appleHost }
+    return { platform, entry, out, appleHost, packagesOut }
 }
 
 function applyAppleHost(config) {
@@ -34,7 +37,7 @@ function applyAppleHost(config) {
     }
 }
 
-async function bundle({ platform, entry, out, appleHost }) {
+async function bundle({ platform, entry, out, appleHost, packagesOut }) {
     if (!['ios', 'android'].includes(platform)) throw new Error('Choose ios or android')
     const config = getDefaultConfig(__dirname)
     config.watchFolders = [__dirname]
@@ -64,6 +67,11 @@ async function bundle({ platform, entry, out, appleHost }) {
     const target = out ? resolve(out) : resolve(__dirname, `dist/${platform}.jsbundle`)
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, code.split('\n//# sourceMappingURL=internal.map')[0])
+    if (packagesOut) {
+        const packagesTarget = resolve(packagesOut)
+        mkdirSync(dirname(packagesTarget), { recursive: true })
+        writeFileSync(packagesTarget, JSON.stringify({ packages: [...inputs].sort() }, null, 2) + '\n')
+    }
 }
 
 bundle(parseArgs(process.argv.slice(2))).catch((error) => {

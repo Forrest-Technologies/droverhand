@@ -166,7 +166,7 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 
 ## Android host for the shared React client
 
-Direct Maven dependencies of `client/android`. Versions are pinned in `client/android/gradle/libs.versions.toml`. `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved POM licenses, including parents, against `licenses/allowed.json`.
+Direct Maven dependencies of `client/android`. Versions are pinned in `client/android/gradle/libs.versions.toml`. `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved POM licenses, including parents, against `licenses/allowed.json`. Release and debug builds package `THIRD-PARTY-NOTICES.txt` from the audit inventory and vendored upstream texts. A release build writes a CycloneDX SBOM for that version. Distribution preflight fails closed while any `#1836` review is still pending. None of that packaging grants a license approval.
 
 | Dependency | License | Maintainer and standing | Use | Wrapped? |
 | --- | --- | --- | --- | --- |

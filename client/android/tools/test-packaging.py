@@ -66,8 +66,19 @@ class PackagingRulesTest(unittest.TestCase):
     def test_generated_js_assets_use_the_agp_generated_source_api(self):
         self.assertIn("addGeneratedSourceDirectory", GRADLE)
         self.assertIn("BundleAndroidJsTask::outputAssetsDir", GRADLE)
+        self.assertIn("PackageAndroidNoticesTask::outputAssetsDir", GRADLE)
         self.assertNotIn("assets.directories.add", GRADLE)
         self.assertNotIn("bundleAndroidFixtureJs", GRADLE)
+
+    def test_release_verifier_requires_packaged_notices(self):
+        verify = load_verify()
+        self.assertTrue(hasattr(verify, "inspect_notices"))
+        self.assertIn("THIRD-PARTY-NOTICES.txt", Path(__file__).with_name("verify-release.py").read_text())
+
+    def test_manifest_parser_reads_unquoted_apk_version_code(self):
+        verify = load_verify()
+        dump = 'A: http://schemas.android.com/apk/res/android:versionCode(0x0101021b)=1\n'
+        self.assertEqual(verify.manifest_attribute(dump, "versionCode"), "1")
 
     def test_release_build_config_inspector_requires_live_transport(self):
         verify = load_verify()
