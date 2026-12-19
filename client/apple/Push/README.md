@@ -57,7 +57,7 @@ These steps need the publisher's accounts. This change does not perform them.
 4. Upload the APNs key to that Expo project so Expo can deliver to Apple. Self-hosted DroverHand servers then send to Expo; they do not hold the Apple key.
 5. A signed device or store build of the published identifier. The current `ai.droverhand.client.dev` unsigned host cannot receive APNs.
 
-Android needs a separate Gradle and FCM slice: a Firebase project, `google-services.json`, an FCM V1 service account uploaded to the same Expo project, and a native `DroverPush` module. This directory does not change Android Gradle files.
+Android has its own native module and opt-in configuration, documented in [client/android/Push/README.md](../../android/Push/README.md). This directory does not change Android files.
 
 ## Verify
 

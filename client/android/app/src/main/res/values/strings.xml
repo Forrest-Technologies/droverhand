@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">DroverHand (React Dev)</string>
+    <string name="drover_push_channel_name">Activity</string>
+    <string name="drover_push_default_title">DroverHand</string>
+    <string name="drover_push_default_text">You have new activity.</string>
 </resources>

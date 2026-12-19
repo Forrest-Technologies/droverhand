@@ -2,6 +2,7 @@ package com.forresttechnologies.drover.react
 
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -64,9 +65,34 @@ class MainActivity : ReactActivity() {
             completeDocumentPick(uri)
         }
         super.onCreate(savedInstanceState)
+        // A recreated activity gets its original intent again; only a fresh launch is a tap.
+        if (savedInstanceState == null) recordPushTap(intent)
         attachWindowInsetHandling()
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         updateSystemBarContrast(night != Configuration.UI_MODE_NIGHT_YES)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        recordPushTap(intent)
+    }
+
+    /**
+     * A tapped push notification carries only a wake `kind`. Everything else in the intent is
+     * ignored, and the extras are removed so a later recreation cannot replay the tap.
+     */
+    private fun recordPushTap(tapped: Intent?) {
+        if (tapped == null || (tapped.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val extras = tapped.extras ?: return
+        val kind = PushWake.kindOf(
+            mapOf(
+                PushWake.KIND to extras.getString(PushWake.KIND),
+                PushWake.EXPO_BODY to extras.getString(PushWake.EXPO_BODY),
+            ).filterValues { it != null },
+        ) ?: return
+        tapped.removeExtra(PushWake.KIND)
+        tapped.removeExtra(PushWake.EXPO_BODY)
+        PushWakeHub.shared.tapped(kind)
     }
 
     override fun onStart() {

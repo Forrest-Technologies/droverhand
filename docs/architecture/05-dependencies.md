@@ -50,3 +50,13 @@ Shared React and React Native client dependencies under [ADR 0053](../adr/0053-s
 | `typescript`, `metro`, `@react-native/metro-config`, `@react-native/babel-preset` | Apache-2.0 / MIT | Development-only typechecking and bundling |
 
 For Android native release classpath license decisions, see [android-license-decisions.md](android-license-decisions.md).
+
+## Android host dependencies (`client/android/gradle/libs.versions.toml`)
+
+Resolved Maven artifacts are checked by `./gradlew :app:verifyAndroidDependencyLicenses`. The React Native, Hermes, and OkHttp rows are in [android-license-decisions.md](android-license-decisions.md).
+
+| Dependency | License | Use |
+| --- | --- | --- |
+| `com.google.firebase:firebase-messaging` 26.0.3 | Apache-2.0 | FCM token and wake messages for opt-in Expo push (#1856, [ADR 0054](../adr/0054-expo-push-is-an-opt-in-channel-for-independent-servers.md)). Pinned exactly. `FirebaseApp` is built from build-time options; no Google Services plugin and no `google-services.json`. |
+
+**Pending approval.** `firebase-messaging` itself is Apache-2.0, but five `com.google.android.gms:play-services-*` artifacts and `com.google.firebase:firebase-iid-interop` and `firebase-measurement-connector` in its dependency closure declare the Android Software Development Kit License, which is not in `licenses/allowed.json`. This change does not approve them and does not edit the allowlist. `verifyAndroidDependencyLicenses` reports them as pending (and fails under `-Pdrover.strictLicenses=true`), `client/android/notices/pending-reviews.json` lists them so distribution preflight stays closed, and approval from a maintainer other than the author is still to be recorded here. Details: [android-license-decisions.md](android-license-decisions.md#firebase-cloud-messaging-1856).
