@@ -239,5 +239,22 @@ class Channel:
                 return 204 if 200 <= result.status < 300 else 503
         except ValueError:
             return 410
-        except (aiohttp.ClientError, OSError):
-            return 503
+        except (aiohttp.ClientError, OSError) as failure:
+            # An address this server's outbound policy refuses will never be delivered to, so
+            # the subscription is gone, as the previous server answered; retrying would only
+            # knock on it again.
+            return 410 if _blocked(failure) else 503
+
+
+def _blocked(failure: BaseException) -> bool:
+    """Whether the outbound policy refused the address, however aiohttp wrapped the refusal."""
+    seen: BaseException | None = failure
+    for _ in range(8):
+        if seen is None:
+            return False
+        if isinstance(seen, OutboundBlockedError) or isinstance(
+            getattr(seen, "os_error", None), OutboundBlockedError
+        ):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False

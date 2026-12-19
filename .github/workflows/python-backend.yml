@@ -57,7 +57,11 @@ jobs:
           docker exec -i python-pg psql -v ON_ERROR_STOP=1 -U postgres < drover/schema/roles.sql
           export DROVER_TEST_POSTGRES="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:15432/postgres"
           export DROVER_WIRE_REPORT="$RUNNER_TEMP/wire.json"
-          python -m pytest -q --tb=short
+          # The sandbox conformance suite runs in the next step, as root.
+          python -m pytest -q --tb=short --ignore=tests/conformance/test_sandbox_conformance.py
+      - name: Sandbox conformance
+        # The Docker engine stand-in makes namespaces and mounts, which needs root.
+        run: sudo --preserve-env=PATH "$PWD/.venv/bin/python" -m pytest -q --tb=short -p no:cacheprovider tests/conformance/test_sandbox_conformance.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-http-coverage

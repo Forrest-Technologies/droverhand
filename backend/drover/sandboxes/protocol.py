@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
@@ -95,6 +96,35 @@ class SecretPayload:
     x: int = 0
     y: int = 0
     submit: bool = False
+
+
+class SandboxFailure(StrEnum):
+    """SandboxFailure.cs: why a provider refused or failed, in terms every adapter shares."""
+
+    INVALID_KEY = "invalid_key"
+    NOT_FOUND = "not_found"
+    HANDLE_MISMATCH = "handle_mismatch"
+    UNAUTHORIZED = "unauthorized"
+    NOT_RUNNING = "not_running"
+    CONFLICT = "conflict"
+    FORBIDDEN = "forbidden"
+    RETRY_LATER = "retry_later"
+    RATE_LIMITED = "rate_limited"
+    QUOTA_EXCEEDED = "quota_exceeded"
+    REJECTED = "rejected"
+    NOT_SUPPORTED = "not_supported"
+    TOO_LARGE = "too_large"
+    TIMED_OUT = "timed_out"
+    UNAVAILABLE = "unavailable"
+
+
+class SandboxProviderError(RuntimeError):
+    """SandboxProviderException: a provider's refusal or failure and its kind. The message is for
+    people and never holds a token."""
+
+    def __init__(self, message: str, failure: SandboxFailure = SandboxFailure.UNAVAILABLE) -> None:
+        super().__init__(message)
+        self.failure = failure
 
 
 class HeldButtonsError(RuntimeError):

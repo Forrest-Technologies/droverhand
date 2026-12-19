@@ -11,7 +11,7 @@ import re
 import secrets
 import struct
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
@@ -38,9 +38,11 @@ from drover.sandboxes.protocol import (
     LetGo,
     Output,
     Picture,
+    SandboxFailure,
     SandboxGoneError,
     SandboxInfo,
     SandboxPathMissingError,
+    SandboxProviderError,
     SecretPayload,
     Spec,
 )
@@ -118,16 +120,43 @@ def _ping_problem(status: int) -> str:
     return f"Docker refused the request (HTTP {status})."
 
 
-class DockerAdapterError(RuntimeError):
+class DockerAdapterError(SandboxProviderError):
     """Fixed adapter failure that never includes an engine body or a credential."""
 
 
 class DockerSandboxGoneError(DockerAdapterError, SandboxGoneError):
     """The engine has no container of that name."""
 
+    def __init__(self, message: str) -> None:
+        super().__init__(message, SandboxFailure.NOT_FOUND)
+
 
 class DockerPathMissingError(DockerAdapterError, SandboxPathMissingError):
     """The container is there, but not the file or folder."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, SandboxFailure.NOT_FOUND)
+
+
+# DockerFailures.cs: the refusals the sandbox suite tells apart by kind.
+def _not_supported(message: str) -> DockerAdapterError:
+    return DockerAdapterError(message, SandboxFailure.NOT_SUPPORTED)
+
+
+def _not_running() -> DockerAdapterError:
+    return DockerAdapterError("The sandbox is not running.", SandboxFailure.NOT_RUNNING)
+
+
+def _handle_mismatch() -> DockerAdapterError:
+    return DockerAdapterError(
+        "The sandbox identity did not match its provider record.", SandboxFailure.HANDLE_MISMATCH
+    )
+
+
+def _unauthorized() -> DockerAdapterError:
+    return DockerAdapterError(
+        "The sandbox refused the access token, so nothing was done.", SandboxFailure.UNAUTHORIZED
+    )
 
 
 # Scripts.cs and SandboxFiles.cs: fixed programs that take the path as an argument, never as
@@ -418,9 +447,9 @@ class DockerSandboxProvider:
 
     async def create(self, spec: Spec) -> Handle:
         if spec.network not in self.capabilities.networks:
-            raise DockerAdapterError("This Docker adapter cannot provide that network setting.")
+            raise _not_supported("This Docker adapter cannot provide that network setting.")
         if spec.desktop and not self._settings.desktop_image:
-            raise DockerAdapterError("This server has no desktop sandbox image.")
+            raise _not_supported("This server has no desktop sandbox image.")
         name = _name(spec.idempotency_key)
         async with self._create_lock:
             network = None
@@ -503,16 +532,13 @@ class DockerSandboxProvider:
         found = await self._inspect(handle.provider_id)
         if found is None:
             return SandboxInfo("gone")
-        if not _matches(found, handle.space_id, handle.group_id, handle.access_token):
-            raise DockerAdapterError("The sandbox identity did not match its provider record.")
+        _check(found, handle)
         return SandboxInfo("running" if _running(found) else "stopped")
 
     async def destroy(self, handle: Handle) -> None:
         found = await self._inspect(handle.provider_id)
-        if found is not None and not _matches(
-            found, handle.space_id, handle.group_id, handle.access_token
-        ):
-            raise DockerAdapterError("The sandbox identity did not match its provider record.")
+        if found is not None:
+            _check(found, handle)
         self._displays.forget(handle.provider_id)
         reply = await self._engine.request(
             "DELETE", f"{_API}/containers/{_segment(handle.provider_id)}?force=true"
@@ -537,9 +563,11 @@ class DockerSandboxProvider:
         allowed_hosts: tuple[str, ...],
     ) -> Handle:
         del allowed_hosts  # The broker reads the current tenant policy on every connection.
-        if network not in self.capabilities.networks:
-            raise DockerAdapterError("This Docker adapter cannot provide that network setting.")
+        # SetNetworkPolicy: the handle is checked first (a read), then the setting, so a foreign
+        # or gone handle is refused as such whatever it asks for.
         found = await self._verified(handle)
+        if network not in self.capabilities.networks:
+            raise _not_supported("This Docker adapter cannot provide that network setting.")
         current = _network_mode(found)
         desired: str | None = None
         if network != "off":
@@ -694,17 +722,24 @@ class DockerSandboxProvider:
             *command.arguments,
         )
         exec_id = await self._create_exec(handle, wrapped, command)
+        # CommandRun.Next: past the time limit the command is killed and the call says so.
+        deadline = (
+            asyncio.get_running_loop().time() + command.timeout_seconds
+            if command.timeout_seconds > 0
+            else None
+        )
         complete = False
         head = bytearray() if handle.for_bot else None
         refused = False
+        frames = _frames(
+            self._engine.hijack(
+                f"{_API}/exec/{exec_id}/start",
+                {"Detach": False, "Tty": False},
+                command.stdin,
+            )
+        )
         try:
-            async for frame in _frames(
-                self._engine.hijack(
-                    f"{_API}/exec/{exec_id}/start",
-                    {"Detach": False, "Tty": False},
-                    command.stdin,
-                )
-            ):
+            while (frame := await _within(deadline, anext(frames, None))) is not None:
                 if head is None or frame.stream != "stdout":
                     yield frame
                     continue
@@ -726,9 +761,14 @@ class DockerSandboxProvider:
             if refused:
                 complete = True
                 raise HeldButtonsError
-            exit_code = await self._exit_code(exec_id)
+            exit_code = await _within(deadline, self._exit_code(exec_id))
             complete = True
             yield Output("exit", exit_code=exit_code)
+        except _PastTheLimit:
+            await frames.aclose()
+            await self._kill_quietly(handle, run_token)
+            complete = True
+            yield Output("exit", timed_out=True)
         finally:
             if not complete:
                 await self._kill_quietly(handle, run_token)
@@ -859,10 +899,9 @@ class DockerSandboxProvider:
         found = await self._inspect(handle.provider_id)
         if found is None:
             raise DockerSandboxGoneError("The sandbox no longer exists.")
-        if not _matches(found, handle.space_id, handle.group_id, handle.access_token):
-            raise DockerAdapterError("The sandbox identity did not match its provider record.")
+        _check(found, handle)
         if running and not _running(found):
-            raise DockerAdapterError("The sandbox is not running.")
+            raise _not_running()
         return found
 
     async def _inspect(self, name: str) -> dict[str, Any] | None:
@@ -1090,7 +1129,23 @@ def _bot_head(head: bytes) -> LetGo | None:
         raise DockerAdapterError(str(failure)) from None
 
 
-async def _frames(source: AsyncIterator[bytes]) -> AsyncIterator[Output]:
+class _PastTheLimit(Exception):
+    """The command was still running at its time limit. Raised and caught inside run()."""
+
+
+async def _within[T](deadline: float | None, step: Awaitable[T]) -> T:
+    """Awaits ``step`` until ``deadline`` (loop time, None for none). Only the deadline's own
+    expiry is _PastTheLimit; any other timeout is the step's failure."""
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await step
+    except TimeoutError:
+        if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+            raise _PastTheLimit from None
+        raise
+
+
+async def _frames(source: AsyncIterator[bytes]) -> AsyncGenerator[Output]:
     # RUST CANDIDATE: extract this byte parser only if profiling shows sustained output is CPU-bound.
     buffer = bytearray()
     async for part in source:
@@ -1140,6 +1195,21 @@ def _matches(container: Mapping[str, Any], space: UUID, group: UUID, token: str)
         and isinstance(found, str)
         and hmac.compare_digest(found, expected)
     )
+
+
+def _check(container: Mapping[str, Any], handle: Handle) -> None:
+    """The record must name the handle's space and group (HandleMismatch), then hold the hash of
+    the handle's token (Unauthorized), as DockerSandboxProvider.Find and FindRunning check."""
+    config = container.get("Config")
+    labels = config.get("Labels") if isinstance(config, dict) else None
+    if not (
+        isinstance(labels, dict)
+        and labels.get("drover.space") == str(handle.space_id)
+        and labels.get("drover.group") == str(handle.group_id)
+    ):
+        raise _handle_mismatch()
+    if not _matches(container, handle.space_id, handle.group_id, handle.access_token):
+        raise _unauthorized()
 
 
 def _running(container: Mapping[str, Any]) -> bool:

@@ -24,7 +24,6 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import quote
@@ -54,9 +53,11 @@ from drover.sandboxes.protocol import (
     Output,
     Picture,
     ProviderState,
+    SandboxFailure,
     SandboxGoneError,
     SandboxInfo,
     SandboxPathMissingError,
+    SandboxProviderError,
     SecretPayload,
     Spec,
 )
@@ -145,25 +146,11 @@ _CONNECT_CODES: Final = frozenset(
 _log = logging.getLogger(__name__)
 
 
-class E2BFailure(StrEnum):
-    INVALID_KEY = "invalid_key"
-    FORBIDDEN = "forbidden"
-    UNAUTHORIZED = "unauthorized"
-    QUOTA_EXCEEDED = "quota_exceeded"
-    RETRY_LATER = "retry_later"
-    CONFLICT = "conflict"
-    NOT_FOUND = "not_found"
-    TOO_LARGE = "too_large"
-    RATE_LIMITED = "rate_limited"
-    REJECTED = "rejected"
-    UNAVAILABLE = "unavailable"
-    TIMED_OUT = "timed_out"
-    HANDLE_MISMATCH = "handle_mismatch"
-    NOT_RUNNING = "not_running"
-    NOT_SUPPORTED = "not_supported"
+# The provider-neutral kinds (SandboxFailure.cs). E2B uses every one of them.
+E2BFailure = SandboxFailure
 
 
-class E2BError(RuntimeError):
+class E2BError(SandboxProviderError):
     """The provider refused or failed. The message is for people and never holds a token."""
 
     def __init__(
@@ -174,8 +161,7 @@ class E2BError(RuntimeError):
         *,
         not_started: bool = False,
     ) -> None:
-        super().__init__(message)
-        self.failure = failure
+        super().__init__(message, failure)
         self.retry_after = retry_after
         self.not_started = not_started
 
