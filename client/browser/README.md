@@ -13,7 +13,7 @@ npm ci --prefix client --ignore-scripts --no-audit --no-fund
 node client/browser/run.mjs
 ```
 
-The script installs `react-native-web@0.21.2` and `react-dom@19.3.0` into a temporary directory after checking those packages and their dependencies against `licenses/allowed.json`. The bundle uses the client's existing `react@19.3.0`. It does not add them to `client/package.json`. It starts its own loopback sample server, uses a generated sample password, and removes the temporary directory when it finishes.
+The script installs `react-native-web@0.21.2` and `react-dom@19.3.0` into a temporary directory and checks their package licenses against `licenses/allowed.json` before bundling. The bundle uses the client's existing `react@19.3.0`. It does not add them to `client/package.json`. It starts its own loopback sample server, generates its sample password and cookie values, and removes the temporary directory when it finishes.
 
 Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Tests` output, or the restored `Microsoft.Playwright` 1.65.1 package. Chromium comes from `PLAYWRIGHT_CHROMIUM_EXECUTABLE` or the matching Playwright cache.
 
@@ -26,25 +26,12 @@ Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Test
 5. Sending `Sample 1844 hello` shows the labeled sample reply.
 
 The sample server is a labeled fixture for this proof. It is not a second product API.
-
-## Integrate with `15336c79`
-
-Keep the native default and rollback changes from `15336c79`. Take these browser files from that commit if they are missing:
-
-- `client/index.browser.js`
-- `client/src/bridge.web.ts`
-- `client/src/browserAntiforgery.ts`
-- `client/src/browserFetch.ts`
-- `client/src/browserFiles.ts`
-- `client/src/browserLiveEntry.ts`
-- `client/tests/browserLiveEntry.test.mjs`
-
-Then take the mount in `index.browser.js` and this proof from the browser-render branch. Do not copy native bundle defaults from this branch.
+6. At 360 and 1280 px, both the email field and chat composer stay visible, their text color changes with the system color scheme, and the page fits horizontally.
 
 ## Gaps this proof does not cover
 
 - A production browser host, service worker, or Uno replacement
 - Same-origin cookies against a real `Drover.Server`
 - File pickers, live calls, push, and keyboard-only chat send
-- Chat in light mode
+- Sending a message in light mode
 - Shipping `react-native-web` as a product dependency

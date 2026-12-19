@@ -85,13 +85,7 @@ async function main() {
     assert.equal(await page.getByRole('button', { name: 'Sign in' }).count(), 1)
     assert.equal(await page.getByLabel('Password').count(), 1)
     assert.equal(await page.getByText(origin).count() > 0, true)
-    await page.setViewportSize({ width: 360, height: 750 })
-    await page.getByLabel('Email address').waitFor()
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true)
-    await page.setViewportSize({ width: 1280, height: 800 })
-    await page.emulateMedia({ colorScheme: 'light' })
-    await page.getByLabel('Email address').waitFor()
-    await page.emulateMedia({ colorScheme: 'dark' })
+    await checkLayouts(page, page.getByLabel('Email address'))
     await page.getByLabel('Email address').click()
     await page.keyboard.type(sampleEmail)
     await page.keyboard.press('Tab')
@@ -105,11 +99,23 @@ async function main() {
     await page.getByRole('button', { name: 'Send' }).click()
     await page.getByText(sampleReply).waitFor({ timeout: 15000 })
     await page.getByText(sampleHello).waitFor()
-    await page.setViewportSize({ width: 360, height: 750 })
-    await page.getByLabel(`Message ${sampleBot}`).waitFor()
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true)
+    await checkLayouts(page, composer)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
+}
+
+async function checkLayouts(page, field) {
+    for (const width of [360, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        for (const colorScheme of ['light', 'dark']) {
+            const before = await field.evaluate((node) => getComputedStyle(node).color)
+            await page.emulateMedia({ colorScheme })
+            await page.waitForFunction(({ node, before }) => getComputedStyle(node).color !== before,
+                { node: await field.elementHandle(), before }, { timeout: 5000 })
+            await field.waitFor({ state: 'visible' })
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true)
+        }
+    }
 }
 
 async function installScratch(scratch) {
@@ -225,8 +231,8 @@ async function sampleServer(password) {
     const botId = 'bot-sample-1844'
     const threadId = 'thread-sample-1844'
     const userId = 'user-sample-1844'
-    const antiforgery = 'sample-1844-anti'
-    const sessionCookie = 'sample-1844-session'
+    const antiforgery = randomBytes(24).toString('base64url')
+    const sessionCookie = randomBytes(24).toString('base64url')
     const state = {
         signedIn: false,
         messages: [
@@ -311,7 +317,7 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     if (url.pathname === '/api/account/appearance' && request.method === 'GET') {
-        json(response, 200, { themeId: 'daybreak', mode: 'dark', accent: 'theme', liveness: 'trail-ticker' })
+        json(response, 200, { themeId: 'daybreak', mode: 'system', accent: 'theme', liveness: 'trail-ticker' })
         return
     }
     if (!fixture.state.signedIn || cookies.Session !== fixture.sessionCookie) {
