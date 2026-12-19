@@ -2,10 +2,13 @@
 
 import asyncio
 import json
+import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID, uuid4
 
+import asyncpg
 from fastapi.encoders import jsonable_encoder
 
 from drover.agents.events import (
@@ -29,13 +32,32 @@ from drover.threads.service import message_view
 from drover.worker.cancellation import expire, finish_cancelled, place_trigger
 from drover.worker.delivery import place, queue_next
 from drover.worker.feed import MemoryFeed
-from drover.worker.ledger import Claim, LeaseLost, append, claim_next, notify, roll_up_usage
-from drover.worker.meter import MeteredUsage
+from drover.worker.ledger import (
+    Claim,
+    LeaseLost,
+    LeaseState,
+    append,
+    claim_next,
+    notify,
+    roll_up_usage,
+)
+from drover.worker.meter import (
+    BOT_UNAVAILABLE,
+    MODEL_UNAVAILABLE,
+    THREAD_NOT_VISIBLE,
+    MeteredUsage,
+    Refused,
+)
+from drover.worker.options import LEASE_SECONDS, RunOptions
 from drover.worker.replies import selected_quote
+from drover.worker.stream import RunStream, Sleep
 from drover.worker.tools import Governor
 
 type Execute = Callable[[Claim], AsyncIterator[AgentEvent]]
 type AfterComplete = Callable[[Claim], Awaitable[None]]
+type Clock = Callable[[], float]
+
+_LOG = logging.getLogger(__name__)
 
 
 class StagedSession(PostgresSessionStore):
@@ -61,8 +83,13 @@ class Terminal(RunFinished):
 class Step:
     id: UUID = field(default_factory=uuid4)
     number: int = 1
-    parts: list[dict[str, str]] = field(default_factory=list)
+    # Pieces are joined once, when the message is stored: appending to one growing string
+    # copies it for every model piece.
+    parts: list[tuple[str, list[str]]] = field(default_factory=list)
     length: int = 0
+
+    def message_parts(self) -> list[dict[str, str]]:
+        return [{"type": kind, "text": "".join(pieces)} for kind, pieces in self.parts]
 
     @property
     def data(self) -> dict[str, object]:
@@ -72,6 +99,42 @@ class Step:
             "estimatedInputTokens": None,
             "shortened": False,
         }
+
+
+async def _stop(task: asyncio.Task[None]) -> None:
+    if not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+class LeaseWatch:
+    """Reads a run's lease every watch interval and renews it every renew interval."""
+
+    def __init__(
+        self, pool: DatabasePool, claim: Claim, options: RunOptions, clock: Clock = time.monotonic
+    ) -> None:
+        self._pool = pool
+        self._claim = claim
+        self._options = options
+        self._clock = clock
+        self._renewed = self._read = clock()
+
+    async def read(self) -> LeaseState:
+        renew = self._clock() - self._renewed >= self._options.lease_renew_interval
+        try:
+            lease = await self._claim.read_lease(self._pool, renew=renew)
+        except Exception as error:  # noqa: BLE001 - any failed read is retried until the lease lapses.
+            _LOG.warning(
+                "Could not read the lease of run %s (%s); trying again",
+                self._claim.run,
+                type(error).__name__,
+            )
+            # A lease nobody could renew for this long has lapsed, and another claim may hold the run.
+            return LeaseState(self._clock() - self._read < LEASE_SECONDS, False)
+        if renew:
+            self._renewed = self._clock()
+        self._read = self._clock()
+        return lease
 
 
 class Runner:
@@ -85,6 +148,9 @@ class Runner:
         memory: MemoryFeed | None = None,
         sandbox: SandboxBroker | None = None,
         after_complete: AfterComplete | None = None,
+        options: RunOptions | None = None,
+        sleep: Sleep = asyncio.sleep,
+        clock: Clock = time.monotonic,
     ) -> None:
         self.push = push
         self.memory = memory
@@ -93,11 +159,19 @@ class Runner:
         self.pool = pool
         self.execute = execute
         self.after_complete = after_complete
+        self.options = options or RunOptions()
+        self.sleep = sleep
+        self.clock = clock
 
     async def run_one(self) -> bool:
         claim = await claim_next(self.pool)
         if claim is None:
             return False
+        await self.run_claimed(claim)
+        return True
+
+    async def run_claimed(self, claim: Claim) -> None:
+        """Execute a claimed root run, then the work that follows a run that was not taken over."""
         await self.run(claim)
         followups = [
             *(self.memory.remember(claim) for _ in [0] if self.memory is not None),
@@ -105,25 +179,58 @@ class Runner:
         ]
         if followups:
             await asyncio.gather(*followups)
-        return True
 
     async def run(self, claim: Claim) -> None:
+        """Execute the run while watching its row. A child writes through its root's stream.
+
+        Cancelling this call is the worker stopping: the run is left as it is and a root's
+        lease is released, so the next worker takes it over at once.
+        """
+        stream = None
+        if claim.stream is None:
+            stream = RunStream(self.pool, self.options, sleep=self.sleep)
+            claim = replace(claim, stream=stream)
+        watch = LeaseWatch(self.pool, claim, self.options, self.clock)
         task = asyncio.create_task(self._execute(claim))
         try:
-            while True:
-                done, _ = await asyncio.wait({task}, timeout=1)
-                if done:
-                    await task
-                    return
-                if not await claim.renew(self.pool):
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
+            while not task.done():
+                tick = asyncio.ensure_future(self.sleep(self.options.watch_interval))
+                try:
+                    await asyncio.wait({task, tick}, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    tick.cancel()
+                if task.done():
+                    break
+                lease = await watch.read()
+                if not lease.held:
+                    raise LeaseLost()
+                if lease.cancel_requested:
+                    await _stop(task)
                     await self._finish(claim, None, "cancelled", "cancelled_by_user")
                     return
+            await task
+        except asyncio.CancelledError:
+            await _stop(task)
+            if not claim.root:
+                await self._release(claim)
+            raise
         finally:
-            if not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+            await _stop(task)
+            if stream is not None:
+                await stream.aclose()
+
+    async def _release(self, claim: Claim) -> None:
+        _LOG.info("The worker is stopping; run %s is released for another worker", claim.run)
+        try:
+            async with asyncio.timeout(5):
+                await claim.release(self.pool)
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as error:
+            # The lease lapses on its own; a stop never waits on the database.
+            _LOG.warning(
+                "Run %s could not be released (%s); its lease will lapse",
+                claim.run,
+                type(error).__name__,
+            )
 
     async def _execute(self, claim: Claim) -> None:
         step = Step()
@@ -175,10 +282,14 @@ class Runner:
         if cancelled:
             await self._finish(claim, None, "cancelled", "cancelled_by_user")
             return
-        if not allowed or not active or claim.attempt >= 3:
-            await self._finish(
-                claim, None, "failed", "lease_lost" if claim.attempt >= 3 else "unavailable"
-            )
+        if claim.attempt >= 3:
+            await self._finish(claim, None, "failed", "lease_lost")
+            return
+        if not active:
+            await self._refuse(claim, None, Refused(*BOT_UNAVAILABLE))
+            return
+        if not allowed:
+            await self._refuse(claim, None, Refused(*THREAD_NOT_VISIBLE))
             return
         try:
             async for event in self.execute(claim):
@@ -208,34 +319,29 @@ class Runner:
             raise
         except ChildWaiting:
             await self._finish(claim, step, "waiting", "awaiting_approval")
+        except Refused as refused:
+            await self._refuse(claim, step, refused)
         except RunLimit as error:
             await self._finish(claim, step, "failed", str(error))
         except (ValueError, RuntimeError, OSError):
-            await self._finish(claim, step, "failed", "model_unavailable")
+            # A refusal is the run's error alone: its status reason stays empty.
+            await self._refuse(claim, step, Refused(*MODEL_UNAVAILABLE))
 
     async def _delta(self, claim: Claim, step: Step, event: TextDelta | ReasoningDelta) -> None:
         kind = "text" if isinstance(event, TextDelta) else "reasoning"
         step.length += len(event.text)
         if step.length > 4_000_000:
             raise ValueError("Output limit exceeded")
-        async with claim.begin(self.pool) as work:
-            if not step.parts:
+        if claim.stream is None:
+            raise RuntimeError("Model text is streamed by a runner")
+        if not step.parts:
+            async with claim.begin(self.pool) as work:
                 await append(work, claim, "step.started", step.data)
-            if not step.parts or step.parts[-1]["type"] != kind:
-                step.parts.append({"type": kind, "text": ""})
-            step.parts[-1]["text"] += event.text
-            await append(
-                work,
-                claim,
-                "message.delta",
-                {
-                    "messageId": str(step.id),
-                    "partIndex": len(step.parts) - 1,
-                    "kind": kind,
-                    "text": event.text,
-                },
-            )
-            await work.commit()
+                await work.commit()
+        if not step.parts or step.parts[-1][0] != kind:
+            step.parts.append((kind, []))
+        step.parts[-1][1].append(event.text)
+        await claim.stream.delta(claim, step.id, len(step.parts) - 1, kind, event.text)
 
     async def _usage(self, claim: Claim, step: Step, event: UsageRecorded) -> None:
         async with claim.begin(self.pool) as work:
@@ -312,13 +418,16 @@ class Runner:
             claim.thread,
             claim.bot,
             claim.run,
-            json.dumps([*await selected_quote(work, claim), *step.parts]),
+            json.dumps([*await selected_quote(work, claim), *step.message_parts()]),
         )
         if row is None:
             raise LeaseLost()
         message = message_view(row)
         message["runPrincipalUserId"] = claim.user
         await append(work, claim, "message.completed", {"message": jsonable_encoder(message)})
+
+    async def _refuse(self, claim: Claim, step: Step | None, refused: Refused) -> None:
+        await self._finish(claim, step, refused.status, refused.status_reason, error=refused.error)
 
     async def _finish(
         self,
@@ -327,7 +436,10 @@ class Runner:
         status: str,
         reason: str | None,
         checkpoint: StagedSession | None = None,
+        *,
+        error: dict[str, object] | None = None,
     ) -> None:
+        """End or pause the run. ``error`` is what a failed run keeps; a limit's is also its reason."""
         async with claim.begin(self.pool) as work:
             await work.connection.fetchval(
                 "SELECT id FROM threads WHERE id=$1 FOR UPDATE", claim.thread
@@ -356,11 +468,10 @@ class Runner:
                 else:
                     await append(work, claim, "step.discarded", step.data)
             usage = json.loads(row["usage"])
-            error = (
-                {"code": reason, "message": "The run could not finish."}
-                if status == "failed"
-                else None
-            )
+            if status != "failed":
+                error = None
+            elif error is None:
+                error = {"code": reason, "message": "The run could not finish."}
             await append(
                 work,
                 claim,
@@ -368,7 +479,9 @@ class Runner:
                 {
                     "status": status,
                     "reason": reason,
-                    "error": {"kind": reason, "message": error["message"]} if error else None,
+                    "error": {"kind": error["code"], "message": error["message"]}
+                    if error
+                    else None,
                     "attempt": claim.attempt,
                     "usage": {
                         "input": usage.get("input_tokens", 0),
@@ -408,4 +521,5 @@ class Runner:
             await notify(work, claim, "approval.waiting" if status == "waiting" else "run.finished")
             await work.commit()
         if self.push and not row["parent_run_id"] and row["trigger"] != "initiative":
-            self.push.submit(claim, status)
+            # The queue outlives the run, so it gets the claim without the run's stream.
+            self.push.submit(replace(claim, stream=None), status)

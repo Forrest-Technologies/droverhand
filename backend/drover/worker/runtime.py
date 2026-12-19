@@ -1,9 +1,7 @@
 """Compose the production model, framework checkpoint and durable tool governor."""
 
-import asyncio
 from collections.abc import AsyncIterator
-
-import asyncpg
+from uuid import UUID
 
 from drover.accounts.preferences import load_instructions
 from drover.agents import (
@@ -18,7 +16,7 @@ from drover.agents import (
 from drover.agents.attachments import hydrate_documents
 from drover.agents.events import ReasoningDelta, RunFinished, TextDelta, UsageRecorded
 from drover.agents.images import ImageBudget, ImagePermissionCheck, hydrate_user_images
-from drover.data import DatabasePool
+from drover.data import DatabasePool, TenantWork
 from drover.decisions.service import Decisions
 from drover.files.settings import FileSettings
 from drover.limits import Selection
@@ -32,14 +30,44 @@ from drover.rules.suggestions import RuleSuggestions
 from drover.sandboxes import SandboxBroker
 from drover.signins import load_signed_in_provider
 from drover.vault import Vault
+from drover.worker.dispatch import Dispatcher
 from drover.worker.execute import Runner, StagedSession, Terminal
 from drover.worker.feed import MemoryFeed
 from drover.worker.guardrails import counters, enabled, guarded_history, safe_text
-from drover.worker.ledger import Claim, LeaseLost
-from drover.worker.meter import Meter, MeteredUsage
+from drover.worker.ledger import Claim
+from drover.worker.meter import Meter, MeteredUsage, Refused
 from drover.worker.notes import recall
+from drover.worker.options import RunOptions
 from drover.worker.summaries import ConversationSummarizer
 from drover.worker.tools import Governor
+
+
+async def require_sign_in(
+    work: TenantWork, claim: Claim, connection_id: UUID, connection: str, bot: str
+) -> None:
+    """Refuse a run whose person is not signed in to a connection each person signs in to.
+
+    No other person's sign-in, and no key, is used in its place. A row kept after a sign-out
+    holds no account label: that person is not signed in, rather than signed in and ended.
+    """
+    credential = await work.connection.fetchrow(
+        """SELECT status,account_label FROM model_connection_credentials
+           WHERE model_connection_id=$1 AND audience_user_id=$2""",
+        connection_id,
+        claim.user,
+    )
+    if credential is None or (
+        credential["status"] == "needs_sign_in" and credential["account_label"] is None
+    ):
+        raise Refused(
+            "sign_in_required",
+            f"{bot} answers with {connection}, which each person signs in to with their own "
+            "account. Sign in with yours to talk to it.",
+        )
+    if credential["status"] == "needs_sign_in":
+        raise Refused(
+            "sign_in_ended", f"Your {connection} sign-in has ended. Sign in again to talk to {bot}."
+        )
 
 
 class Runtime:
@@ -49,6 +77,7 @@ class Runtime:
         self.policy = policy
         self.sandbox: SandboxBroker | None = None
         self.memory: MemoryFeed | None = None
+        self.options = RunOptions()
         self.suggestions = RuleSuggestions(pool, policy, vault)
         self.summaries = ConversationSummarizer(pool, vault, policy)
 
@@ -59,6 +88,7 @@ class Runtime:
             self.policy,
             sandbox=self.sandbox,
             after_complete=self.summaries.summarize,
+            options=self.options,
         ).run(claim)
 
     async def execute(self, claim: Claim) -> AsyncIterator[AgentEvent]:
@@ -66,6 +96,8 @@ class Runtime:
         service = Decisions(
             self.pool, self.policy, self.vault, claim.space, claim.user, claim=claim
         )
+        # A judged check records events for this run, so it takes its turn at the run's log.
+        service.scope = claim.scope(self.pool)
         governor = Governor(
             self.pool, claim, self.policy, service, self._run_child, sandbox=self.sandbox
         )
@@ -81,6 +113,7 @@ class Runtime:
                 raise ValueError("Unavailable run")
             row = await db.fetchrow(
                 """SELECT c.*,coalesce(t.model,b.model) chosen_model,b.instructions,b.ignores_space_instructions,
+                b.name AS bot_name,
                 (SELECT instructions FROM projects WHERE id=t.project_id) project_instructions,
                 (SELECT text FROM user_output_styles WHERE user_id=$3) AS style
                 FROM threads t JOIN bots b ON b.id=t.bot_id AND b.status='active'
@@ -95,6 +128,8 @@ class Runtime:
                 raise ValueError("Bot unavailable")
             if not self.policy.offers(row["kind"]):
                 raise ValueError("Unavailable provider")
+            if row["auth_kind"] == "sign_in":
+                await require_sign_in(work, claim, row["id"], row["name"], row["bot_name"])
             config = (
                 None
                 if row["auth_kind"] == "sign_in"
@@ -243,12 +278,6 @@ class Runtime:
             memory=self.memory,
             sandbox=self.sandbox,
             after_complete=self.summaries.summarize,
+            options=self.options,
         )
-        while True:
-            try:
-                if not await runner.run_one():
-                    await asyncio.sleep(0.5)
-            except LeaseLost:
-                continue
-            except (asyncpg.PostgresConnectionError, OSError, TimeoutError):
-                await asyncio.sleep(2)
+        await Dispatcher(self.pool, runner, self.options).run()

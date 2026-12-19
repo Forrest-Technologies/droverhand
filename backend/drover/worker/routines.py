@@ -116,7 +116,7 @@ async def routine(
             ):
                 return refused
             if action == "remove":
-                if await service.delete(access, target, schedule, active=work):
+                if await service.delete(access, target, schedule, active=work, actor_bot=bot):
                     return ToolOutcome({"removed": str(schedule)})
                 return refused
         data = args.get("routine")
@@ -133,9 +133,9 @@ async def routine(
             strict=True,
         )
         result = (
-            await service.update(access, target, schedule, body, active=work)
+            await service.update(access, target, schedule, body, active=work, actor_bot=bot)
             if schedule
-            else await service.create(access, target, body, active=work)
+            else await service.create(access, target, body, active=work, actor_bot=bot)
         )
         if not result:
             return refused

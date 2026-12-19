@@ -730,6 +730,7 @@ class Governor:
                     rec["bot_id"],
                     c.audience,
                     c.root or c.run,
+                    c.stream,
                 )
                 tool = _CATALOG[rec["tool_name"]]
                 grant = (await self.grants(work)).get(tool.name)

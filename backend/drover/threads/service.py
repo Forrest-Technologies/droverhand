@@ -64,7 +64,8 @@ _CAUSES = {
     "step_limit": "budget_reached",
     "token_limit": "budget_reached",
     "unmetered_call_limit": "budget_reached",
-    "unmetered_limit": "budget_reached",
+    # Only the model-step tree budget fails a run with this code; a refused handoff does not.
+    "budget_exceeded": "budget_reached",
     "stopped_by_rule": "stopped_by_rule",
     "blocked_by_rule": "stopped_by_rule",
     "lease_lost": "server_restarted",
