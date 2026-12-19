@@ -1,0 +1,97 @@
+"""CommandTranscript.cs, the live half: a running command's output as text, as it comes.
+
+Each stream is decoded on its own, so a character split across two pieces is kept whole, and
+scrubbed of the secrets the command was given and the sandbox's access token. A secret split
+across two pieces is caught too: the end of the text that could start one (the longest secret
+less one character) is held back until more arrives or the command ends. PostgreSQL's JSON
+cannot store U+0000, so it is shown as U+FFFD.
+
+The kept result is built from the raw bytes as before (runtime.execute and execution._scrubbed),
+so what the model reads does not change; this is only what the run's log shows while it runs.
+"""
+
+from __future__ import annotations
+
+import codecs
+from collections.abc import Awaitable, Callable, Iterable
+
+from drover.redaction import MARK
+
+TOKEN_MARK = "[secret]"  # noqa: S105 - the placeholder shown in place of the token
+"""What the sandbox's access token is replaced with, in the kept result too (runtime.execute)."""
+OnOutput = Callable[[str, str], Awaitable[bool]]
+"""Takes a stream name ("stdout" or "stderr") and text that is safe to show, and answers
+whether it wants more. Once it says no, the rest of the output is not decoded for it."""
+
+
+class LiveTranscript:
+    """Turns a command's output pieces into scrubbed text and hands it to ``on_output``."""
+
+    __slots__ = ("_done", "_hold", "_on_output", "_secrets", "_streams")
+
+    def __init__(self, secrets: Iterable[str], on_output: OnOutput, *, token: str = "") -> None:
+        values = sorted({secret for secret in secrets if secret}, key=len, reverse=True)
+        # The sandbox's access token is shown as the command's kept result shows it.
+        self._secrets = tuple((value, MARK) for value in values) + (
+            ((token, TOKEN_MARK),) if token else ()
+        )
+        longest = max((len(value) for value, _ in self._secrets), default=0)
+        self._hold = max(longest - 1, 0)
+        self._on_output = on_output
+        self._streams: dict[str, _Stream] = {}
+        self._done = False
+
+    async def take(self, stream: str, data: bytes) -> None:
+        """One piece of output; what is safe to show now is handed on."""
+        if self._done:
+            return
+        text = self._stream(stream).add(data)
+        if text:
+            self._done = not await self._on_output(stream, text)
+
+    async def finish(self) -> None:
+        """Hands on what was held back. Call once, after the last piece."""
+        for name in ("stdout", "stderr"):
+            stream = self._streams.get(name)
+            if not self._done and stream is not None and (text := stream.flush()):
+                self._done = not await self._on_output(name, text)
+
+    def _stream(self, name: str) -> _Stream:
+        stream = self._streams.get(name)
+        if stream is None:
+            stream = self._streams[name] = _Stream(self._secrets, self._hold)
+        return stream
+
+
+class _Stream:
+    __slots__ = ("_decoder", "_held", "_hold", "_secrets")
+
+    def __init__(self, secrets: tuple[tuple[str, str], ...], hold: int) -> None:
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._held = ""
+        self._secrets = secrets
+        self._hold = hold
+
+    def add(self, data: bytes) -> str:
+        text = self._scrub(self._held + self._decoder.decode(data))
+        wait = min(len(text), self._hold)
+        if wait:
+            self._held = text[-wait:]
+            text = text[:-wait]
+        else:
+            self._held = ""
+        return text.replace("\0", "\ufffd")
+
+    def flush(self) -> str:
+        text = self._scrub(self._held + self._decoder.decode(b"", final=True))
+        self._held = ""
+        return text.replace("\0", "\ufffd")
+
+    def _scrub(self, text: str) -> str:
+        # Rust candidate: benchmark one multi-pattern scan against this replace per secret on
+        # 1 MiB of command output with many secrets (a 1 MiB bench of runtime.execute).
+        # Preserve longest-first replacement and the held-back tail across any split point.
+        for secret, mark in self._secrets:
+            if secret in text:
+                text = text.replace(secret, mark)
+        return text

@@ -7,9 +7,11 @@ import base64
 import json
 import logging
 import struct
+import time
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -18,9 +20,11 @@ from weakref import WeakValueDictionary
 import asyncpg
 
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
+from drover.git.command import scrub
 from drover.policy import Policy
 from drover.runs.screen import HANDOVERS
 from drover.sandboxes.contracts import SandboxInput
+from drover.sandboxes.desktop import DISPLAY
 from drover.sandboxes.holds import (
     HOLDS,
     TAKEN,
@@ -34,14 +38,18 @@ from drover.sandboxes.limits import sandbox_file_bytes
 from drover.sandboxes.locks import COMMANDS, SandboxBusyError
 from drover.sandboxes.protocol import (
     Command,
+    Entry,
     Handle,
     HeldButtonsError,
+    LetGo,
     Picture,
     SandboxGoneError,
+    SandboxPathMissingError,
     SandboxProvider,
     SecretPayload,
     Spec,
 )
+from drover.sandboxes.transcript import TOKEN_MARK, LiveTranscript, OnOutput
 from drover.vault import Vault
 
 _LOG = logging.getLogger(__name__)
@@ -72,6 +80,46 @@ _HELD_FOR_BOT = (
     "so nothing was done. Try again in a moment; an owner or admin can let go of it or "
     "rebuild the sandbox from the bot's sandbox page."
 )
+# The server's own record of the buttons people hold, which nothing in a sandbox can change.
+# Every write rides on a statement the path makes anyway, so no input and no bot call waits on a
+# further round trip. It is read only on the rare paths that must not take the sandbox's word:
+# another session's press of a held button, and a deadline's release. A press counts while it
+# is younger than the sandbox's own fallback timer (75 seconds). A row goes when its button is
+# let go of: by a person, by a deadline, by a hand-back or the sandbox's end, or by a bot's call
+# for exactly the buttons its sandbox reports that call lifting.
+# Every use also keeps the sandbox for its idle time from now ($2 seconds), or longer when an
+# earlier use asked for longer: the sweep pauses a sandbox only once that time has passed.
+_USED = """UPDATE sandboxes SET last_used_at=now(),paused_by_person_at=NULL,
+    expires_at=GREATEST(expires_at,now()+make_interval(secs=>$2)) WHERE id=$1"""
+_USED_PRESSED = """WITH pressed AS (INSERT INTO sandbox_pointer_holds
+    (space_id,sandbox_id,button,user_id,session_id,pressed_at) VALUES($3,$1,$4,$5,$6,now())
+    ON CONFLICT (space_id,sandbox_id,button) DO UPDATE SET user_id=EXCLUDED.user_id,
+    session_id=EXCLUDED.session_id,pressed_at=EXCLUDED.pressed_at)
+    UPDATE sandboxes SET last_used_at=now(),paused_by_person_at=NULL,
+    expires_at=GREATEST(expires_at,now()+make_interval(secs=>$2)) WHERE id=$1"""
+# A person's lift ($3 one button) and a bot call's report of what it let go of ($3 those).
+_USED_LIFTED = """WITH lifted AS (DELETE FROM sandbox_pointer_holds
+    WHERE sandbox_id=$1 AND button=ANY($3::text[]))
+    UPDATE sandboxes SET last_used_at=now(),paused_by_person_at=NULL,
+    expires_at=GREATEST(expires_at,now()+make_interval(secs=>$2)) WHERE id=$1"""
+# A use that asked the provider for longer than the idle time gives the rest back.
+_GIVEN_BACK = """UPDATE sandboxes SET expires_at=now()+make_interval(secs=>$2)
+    WHERE id=$1 AND state='running'"""
+_HOLDER = """SELECT user_id,session_id FROM sandbox_pointer_holds
+    WHERE sandbox_id=$1 AND button=$2 AND pressed_at > now() - interval '75 seconds'"""
+# A deadline's read. With the command lock its own it takes the row as it reads it: nothing
+# else can press meanwhile, and the press remembers what the row said (``Press.recorded``).
+_RELEASING = """SELECT s.*,EXISTS(SELECT 1 FROM sandbox_pointer_holds h WHERE h.sandbox_id=s.id
+    AND h.button=$2 AND h.user_id=$3 AND h.session_id=$4
+    AND h.pressed_at > now() - interval '75 seconds') AS recorded_press
+    FROM sandboxes s WHERE s.id=$1"""
+_RELEASING_IDLE = """WITH taken AS (DELETE FROM sandbox_pointer_holds h WHERE h.sandbox_id=$1
+    AND h.button=$2 AND h.user_id=$3 AND h.session_id=$4
+    RETURNING h.pressed_at > now() - interval '75 seconds' AS counts)
+    SELECT s.*,COALESCE((SELECT bool_or(counts) FROM taken),false) AS recorded_press
+    FROM sandboxes s WHERE s.id=$1"""
+_RELEASED = "DELETE FROM sandbox_pointer_holds WHERE sandbox_id=$1 AND button=$2"
+_HOLDS_GONE = "DELETE FROM sandbox_pointer_holds WHERE sandbox_id=$1"
 _KEY_NAMES = frozenset(
     {
         "alt",
@@ -113,6 +161,18 @@ _KEY_NAMES = frozenset(
     }
 )
 _LOCKS: WeakValueDictionary[tuple[UUID, UUID], asyncio.Lock] = WeakValueDictionary()
+# The sandboxes whose command lock this task holds, so a release it makes knows no command runs.
+# Timers start their releases in a fresh context, so they never inherit it.
+_COMMANDS_HELD: ContextVar[frozenset[UUID]] = ContextVar(
+    "drover_commands_held", default=frozenset()
+)
+# The provider deadlines this process set last, by sandbox: (provider id, seconds kept, when).
+# A use within ``_EXTENSION_WINDOW`` of one that asked for at least as long asks for nothing,
+# as the reference server reuses its extensions.
+_EXTENDED: dict[tuple[UUID, UUID], tuple[str, int, float]] = {}
+_EXTENSION_WINDOW = 10.0
+_EXTENDED_KEPT = 4096
+_COMMAND_MARGIN = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +214,10 @@ class HeldForBot(SandboxRefusal):
         super().__init__(409, _HELD_FOR_BOT)
 
 
+class SandboxFileRefusal(SandboxRefusal):
+    """A file call refused in a sentence of this server's own, which the bot is told in full."""
+
+
 class SandboxBusy(SandboxRefusal):
     """Too many commands hold or wait for the sandbox. The sentence is the server's own."""
 
@@ -185,6 +249,8 @@ async def sandbox_operation(
             )
         except SandboxBusyError as busy:
             raise SandboxBusy(str(busy)) from None
+        held = _COMMANDS_HELD.set(_COMMANDS_HELD.get() | {identifier})
+        stack.callback(_COMMANDS_HELD.reset, held)
         if screen:
             await stack.enter_async_context(sandbox_lock(space_id, identifier))
         yield
@@ -221,6 +287,8 @@ class SandboxRuntime:
         self._space = space_id
         self._user = user_id
         self._created: set[UUID] = set()
+        # Each sandbox's idle time, read with its row by ``_acquire``.
+        self._idles: dict[UUID, int] = {}
 
     def _scope(self) -> TenantScope:
         return TenantScope(self._pool.raw_pool, TenantContext(self._space, self._user))
@@ -282,6 +350,7 @@ class SandboxRuntime:
         async with sandbox_operation(self._pool, self._space, row["id"]):
             await self._admit_power(bot_id, row["id"])
             await self._let_go_first(row["id"], _NOT_PAUSED)
+            _forget_extension(self._space, row["id"])
             await self._call(self._provider_required().pause(handle))
             await self._finish_power(row["id"], "paused", "sandbox.paused", paused=True)
         return await self.status(bot_id)
@@ -293,8 +362,12 @@ class SandboxRuntime:
         idle = await self._idle(bot_id)
         async with sandbox_operation(self._pool, self._space, row["id"]):
             await self._admit_power(bot_id, row["id"])
+            asked = datetime.now(UTC)
             resumed = await self._call(self._provider_required().resume(handle, idle))
-            await self._replace_handle(row, resumed, "running", "sandbox.resumed")
+            await self._replace_handle(
+                row, resumed, "running", "sandbox.resumed", asked + timedelta(seconds=idle)
+            )
+            _remember_extension(self._space, row["id"], resumed.provider_id, idle)
             if row["state"] != "running" or resumed.was_paused:
                 # What a pause kept held is let go of before the gate is given back.
                 await self._holds.release_each(self._space, row["id"])
@@ -308,8 +381,12 @@ class SandboxRuntime:
         async with sandbox_operation(self._pool, self._space, row["id"]):
             await self._admit_power(bot_id, row["id"])
             await self._let_go_first(row["id"], _NOT_RESTARTED)
+            asked = datetime.now(UTC)
             restarted = await self._call(self._provider_required().restart(handle, idle))
-            await self._replace_handle(row, restarted, "running", "sandbox.restarted")
+            await self._replace_handle(
+                row, restarted, "running", "sandbox.restarted", asked + timedelta(seconds=idle)
+            )
+            _remember_extension(self._space, row["id"], restarted.provider_id, idle)
         return await self.status(bot_id)
 
     async def rebuild(self, bot_id: UUID) -> dict[str, object]:
@@ -327,6 +404,7 @@ class SandboxRuntime:
             await self._admit_power(bot_id, row["id"])
             # Destroying the display is what resets it: let go as far as possible, refuse nothing.
             await self._holds.release_each(self._space, row["id"])
+            _forget_extension(self._space, row["id"])
             await self._call(self._provider_required().destroy(handle))
             self._holds.forget(self._space, row["id"])
             async with self._scope().begin() as work:
@@ -346,6 +424,8 @@ class SandboxRuntime:
                             _TOKEN_KIND,
                         )
                     await _audit(work, self._space, self._user, action, row["id"])
+                # The display went with the sandbox, and so did every button held on it.
+                await work.connection.execute(_HOLDS_GONE, row["id"])
                 await work.commit()
         return await self.status(bot_id)
 
@@ -363,18 +443,20 @@ class SandboxRuntime:
             if row["state"] == "paused":
                 if not wake:
                     raise SandboxRefusal(409, "The sandbox is paused.")
-                handle = await self._call(
-                    self._provider_required().resume(handle, await self._idle(bot_id))
-                )
-                await self._replace_handle(row, handle, "running", None)
+                handle = await self._wake(row, handle, self._idle_for(row["id"]))
             if self._of_a_run:
                 handle = replace(handle, for_bot=True)
-            picture = await self._call(self._provider_required().screen(handle))
+            picture, _ = await asyncio.gather(
+                self._call(self._provider_required().screen(handle)),
+                self._keep_alive(row["id"], handle, self._idle_for(row["id"])),
+            )
             _validate_picture(picture, maximum=min(_MAX_PICTURE, sandbox_file_bytes(self._policy)))
-            await self._used(row["id"])
+            await self._used_by(row["id"], picture.let_go if self._of_a_run else ())
         return picture
 
-    async def _held_screen(self, call: UUID) -> tuple[UUID, Handle] | None:
+    async def _held_screen(self, call: UUID, *, taking: bool = False) -> tuple[UUID, Handle] | None:
+        """The screen a waiting hand-back would return. ``taking`` also deletes the server's
+        record of the buttons held on it, which the hand-back then lets go of."""
         async with self._scope().begin() as work:
             bot_id = await work.connection.fetchval(
                 """SELECT r.bot_id FROM tool_calls c JOIN runs r ON r.id=c.run_id
@@ -396,7 +478,11 @@ class SandboxRuntime:
                 return None
             if row["state"] != "running":
                 raise SandboxRefusal(409, "The sandbox is not running.")
-            return row["id"], await self._handle(work, row)
+            handle = await self._handle(work, row)
+            if taking:
+                await work.connection.execute(_HOLDS_GONE, row["id"])
+                await work.commit()
+            return row["id"], handle
 
     @asynccontextmanager
     async def handback(self, call: UUID) -> AsyncIterator[None]:
@@ -406,7 +492,9 @@ class SandboxRuntime:
             yield
             return
         async with sandbox_operation(self._pool, self._space, screen[0]):
-            current = await self._held_screen(call)
+            # A press this process notes keeps what the deleted row said, should this fail.
+            self._holds.taken(self._space, screen[0])
+            current = await self._held_screen(call, taking=True)
             if current is None or current[0] != screen[0]:
                 raise SandboxRefusal(409, "This call is no longer waiting for an answer.")
             try:
@@ -497,13 +585,13 @@ class SandboxRuntime:
                 return
             await self._let_go_for_bot(row["id"])
             if row["state"] == "paused":
-                handle = await self._call(
-                    self._provider_required().resume(handle, await self._idle(bot_id))
-                )
-                await self._replace_handle(row, handle, "running", None)
-            await self._call(self._provider_required().input(replace(handle, for_bot=True), action))
+                handle = await self._wake(row, handle, self._idle_for(row["id"]))
+            let_go, _ = await asyncio.gather(
+                self._call(self._provider_required().input(replace(handle, for_bot=True), action)),
+                self._keep_alive(row["id"], handle, self._idle_for(row["id"])),
+            )
             await self._audit_action(row["id"], "sandbox.input", {"input": body.kind})
-            await self._used(row["id"])
+            await self._used_by(row["id"], let_go or ())
 
     async def _operator_input(
         self,
@@ -543,16 +631,13 @@ class SandboxRuntime:
         if before.sandbox != sandbox or current != before:
             raise SandboxRefusal(409, _CHANGED)
         if contested:
-            if not await self._is_free(handle, button):
+            if not await self._is_free(sandbox, button, owner):
                 raise HoldRefusal(TAKEN)
             holds.lifted(self._space, sandbox, button)
             holds.admit(self._space, sandbox, button, owner)
         woken = row["state"] == "paused"
         if woken:
-            handle = await self._call(
-                self._provider_required().resume(handle, await self._idle(bot_id))
-            )
-            await self._replace_handle(row, handle, "running", None)
+            handle = await self._wake(row, handle, self._idle_for(sandbox))
         await holds.release_due(self._space, sandbox, refuse=not lift)
         if woken:
             # Waking waited on the provider, so the person's role is read once more before
@@ -563,10 +648,13 @@ class SandboxRuntime:
                 raise SandboxRefusal(409, _CHANGED)
         provider = self._provider_required()
 
-        async def send(sent: Mapping[str, object]) -> None:
-            await self._call(provider.input(handle, sent))
+        async def send(sent: Mapping[str, object], noted: str = _USED, *values: object) -> None:
+            await asyncio.gather(
+                self._call(provider.input(handle, sent)),
+                self._keep_alive(sandbox, handle, self._idle_for(sandbox)),
+            )
             await self._audit_action(sandbox, "sandbox.input", {"input": kind})
-            await self._used(sandbox)
+            await self._used(sandbox, noted, *values)
 
         if press:
             held = holds.register(
@@ -579,7 +667,12 @@ class SandboxRuntime:
                 self._gate(sandbox),
             )
             try:
-                await send(action)
+                if kind == "down":
+                    await send(
+                        action, _USED_PRESSED, self._space, button, owner.user_id, owner.session_id
+                    )
+                else:
+                    await send(action)
             except BaseException:
                 # Failed, cancelled, or not recorded: the button may be down, so it is let go
                 # of on the exact sandbox that was pressed before the failure goes on.
@@ -591,10 +684,11 @@ class SandboxRuntime:
             kept = holds.held_by(self._space, sandbox, owner)
             await send({**action, "held": list(kept)} if kept else action)
             holds.renew(self._space, sandbox, owner, at)
+        elif lift:
+            await send(action, _USED_LIFTED, [button])
+            holds.lifted(self._space, sandbox, button)
         else:
             await send(action)
-            if lift:
-                holds.lifted(self._space, sandbox, button)
 
     async def _still_allowed(self, bot_id: UUID, sandbox: UUID) -> ControlState:
         """Whether the person still may, read with the gate held. When they may not, every
@@ -634,16 +728,16 @@ class SandboxRuntime:
         ):
             raise HeldForBot
 
-    async def _is_free(self, handle: Handle, button: str) -> bool:
-        """Whether the sandbox itself records no press of the button. A provider that cannot
-        say, or does not answer, leaves the button with the session noted as holding it."""
-        try:
-            await self._call(
-                self._provider_required().input(handle, {"kind": "free", "button": button})
-            )
-        except SandboxRefusal:
-            return False
-        return True
+    async def _is_free(self, sandbox: UUID, button: str, owner: PointerOwner) -> bool:
+        """Whether the server records no other session's press of the button since a bot's
+        call last let go of every button. The sandbox is not asked: its own record of a press
+        is the sandbox's to forge, remove or wedge. Called with the sandbox's gate held."""
+        async with self._scope().begin() as work:
+            holder = await work.connection.fetchrow(_HOLDER, sandbox, button)
+        return holder is None or (holder["user_id"], holder["session_id"]) == (
+            owner.user_id,
+            owner.session_id,
+        )
 
     async def _let_go(self, handle: Handle, button: str) -> Outcome:
         await self._call(self._provider_required().input(handle, {"kind": "up", "button": button}))
@@ -689,8 +783,14 @@ class SandboxRuntime:
         request: Command,
         *,
         output_limit: int = _MAX_OUTPUT,
+        on_output: OnOutput | None = None,
+        secrets: Sequence[str] = (),
     ) -> RawSandboxResult:
-        """Run one already-structured command with bounded raw output."""
+        """Run one already-structured command with bounded raw output.
+
+        ``on_output`` is handed the output as it comes, as text scrubbed of ``secrets`` and the
+        sandbox's access token (transcript.py). It is awaited inside the read loop, so it must
+        only queue the text; the result is the same with or without it."""
         if not 1 <= output_limit <= _MAX_LIMIT:
             raise SandboxRefusal(400, "The sandbox output limit is invalid.")
         row, handle = await self._acquire(bot_id, create=True)
@@ -700,6 +800,7 @@ class SandboxRuntime:
         stderr = bytearray()
         truncated = timed_out = False
         exit_code: int | None = None
+        let_go: LetGo = ()
         timeout = min(
             request.timeout_seconds,
             300,
@@ -713,6 +814,8 @@ class SandboxRuntime:
             request.working_directory,
             request.environment,
         )
+        # Kept for the whole command and a minute more, as the reference server asks.
+        keep = max(self._idle_for(row["id"]), timeout + _COMMAND_MARGIN)
         async with sandbox_operation(self._pool, self._space, row["id"], screen=False):
             # The screen's gate is held only while this looks at what is held and wakes the
             # sandbox, never for the length of the command.
@@ -720,21 +823,31 @@ class SandboxRuntime:
                 if self._of_a_run:
                     await self._let_go_for_bot(row["id"])
                 if row["state"] == "paused":
-                    handle = await self._call(
-                        self._provider_required().resume(handle, await self._idle(bot_id))
-                    )
-                    await self._replace_handle(row, handle, "running", None)
+                    handle = await self._wake(row, handle, keep)
             sent = replace(handle, for_bot=True) if self._of_a_run else handle
+            live = (
+                LiveTranscript(secrets, on_output, token=handle.access_token)
+                if on_output is not None
+                else None
+            )
+            # The provider keeps the sandbox for the whole command, beside its start.
+            kept = asyncio.ensure_future(self._keep_alive(row["id"], handle, keep))
             try:
                 async with asyncio.timeout(timeout + 5):
                     async for output in self._provider_required().run(sent, bounded):
                         if output.stream == "stdout":
                             truncated |= _append(stdout, output.data, output_limit)
+                            if live is not None:
+                                await live.take("stdout", output.data)
                         elif output.stream == "stderr":
                             truncated |= _append(stderr, output.data, output_limit)
+                            if live is not None:
+                                await live.take("stderr", output.data)
                         elif output.stream == "exit":
                             exit_code = output.exit_code
                             timed_out = output.timed_out
+                        elif output.stream == "let_go":
+                            let_go = (*let_go, *output.buttons)
             except TimeoutError:
                 timed_out = True
             except HeldButtonsError as held:
@@ -743,12 +856,18 @@ class SandboxRuntime:
                 raise SandboxRefusal(
                     409, "The sandbox provider could not complete the command."
                 ) from error
+            finally:
+                await kept
+            if live is not None:
+                await live.finish()
             await self._audit_action(row["id"], "sandbox.command", None)
-            await self._used(row["id"])
+            await self._used_by(row["id"], let_go)
+            await self._give_back(row["id"], handle, keep)
         token = handle.access_token.encode()
         if token:
-            stdout = bytearray(bytes(stdout).replace(token, b"[secret]"))
-            stderr = bytearray(bytes(stderr).replace(token, b"[secret]"))
+            mark = TOKEN_MARK.encode()
+            stdout = bytearray(bytes(stdout).replace(token, mark))
+            stderr = bytearray(bytes(stderr).replace(token, mark))
         return RawSandboxResult(
             bytes(stdout),
             bytes(stderr),
@@ -757,6 +876,121 @@ class SandboxRuntime:
             truncated,
             row["id"] in self._created,
         )
+
+    # Files (ReadFile, WriteBytes and ListFiles of the reference server's broker)
+
+    async def read_text(
+        self, bot_id: UUID, path: str, max_bytes: int, secrets: Sequence[str] = ()
+    ) -> tuple[str | None, int, bool]:
+        """ReadFile: the file as text with the sandbox's access token and ``secrets`` scrubbed,
+        or ``None`` when it is not UTF-8 text (or holds a NUL byte); its size; and whether the
+        sandbox is new."""
+        data, new, token = await self._read(bot_id, path, max_bytes)
+        if b"\0" in data:
+            return None, len(data), new
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return None, len(data), new
+        text = scrub(data, [token, *secrets]).decode("utf-8", "replace")
+        return text, len(data), new
+
+    async def copy_out(self, bot_id: UUID, path: str, max_bytes: int) -> tuple[bytes, bool]:
+        """CopyOut: the file's bytes as they are, refused when they hold the sandbox's access
+        token, for a bot sharing the file into its conversation."""
+        data, new, token = await self._read(bot_id, path, max_bytes)
+        if token and token.encode() in data:
+            raise SandboxFileRefusal(
+                409, "The file holds this sandbox's access key, so it was not shared."
+            )
+        return data, new
+
+    async def _read(self, bot_id: UUID, path: str, max_bytes: int) -> tuple[bytes, bool, str]:
+        """The file's bytes, at most ``max_bytes``, whether the sandbox is new, and its access
+        token. A read takes no command lock, as on the reference server."""
+        token = ""
+
+        async def read(handle: Handle) -> bytes:
+            nonlocal token
+            token = handle.access_token
+            content = bytearray()
+            stream = self._provider_required().read_file(handle, path)
+            try:
+                async for piece in stream:
+                    content += piece
+                    if len(content) > max_bytes:
+                        raise SandboxFileRefusal(
+                            409,
+                            f"{path} is larger than {max_bytes} bytes, the most this server "
+                            "reads from a sandbox file.",
+                        )
+            finally:
+                await _close(stream)
+            return bytes(content)
+
+        data, new = await self._file_use(bot_id, path, read, commands=False)
+        return data, new, token
+
+    async def write_file(self, bot_id: UUID, path: str, content: bytes, max_bytes: int) -> bool:
+        """Writes the file under the sandbox's command lock. True when the sandbox is new."""
+        if len(content) > max_bytes:
+            raise SandboxFileRefusal(
+                409,
+                f"The content is {len(content)} bytes; this server writes at most {max_bytes} "
+                "bytes to a sandbox file.",
+            )
+
+        async def write(handle: Handle) -> None:
+            await self._provider_required().write_file(handle, path, content)
+
+        _, new = await self._file_use(bot_id, path, write, commands=True)
+        return new
+
+    async def list_files(self, bot_id: UUID, path: str) -> tuple[list[Entry], bool]:
+        async def entries(handle: Handle) -> list[Entry]:
+            return await self._provider_required().list_files(handle, path)
+
+        return await self._file_use(bot_id, path, entries, commands=False)
+
+    async def _file_use[T](
+        self,
+        bot_id: UUID,
+        path: str,
+        use: Callable[[Handle], Awaitable[T]],
+        *,
+        commands: bool,
+    ) -> tuple[T, bool]:
+        row, handle = await self._acquire(bot_id, create=True)
+        if row is None or handle is None:
+            raise SandboxRefusal(409, "The sandbox could not be made.")
+        identifier, idle = row["id"], self._idle_for(row["id"])
+        async with AsyncExitStack() as stack:
+            if commands:
+                await stack.enter_async_context(
+                    sandbox_operation(self._pool, self._space, identifier, screen=False)
+                )
+            if row["state"] == "paused":
+                async with sandbox_lock(self._space, identifier):
+                    handle = await self._wake(row, handle, idle)
+            try:
+                async with asyncio.timeout(_POWER_TIMEOUT):
+                    value, _ = await asyncio.gather(
+                        use(handle), self._keep_alive(identifier, handle, idle)
+                    )
+            except SandboxRefusal:
+                raise
+            except TimeoutError as error:
+                raise SandboxRefusal(409, "The sandbox provider did not answer in time.") from error
+            except SandboxPathMissingError:
+                raise SandboxFileRefusal(
+                    404, f"There is no file or folder at {path} in the sandbox."
+                ) from None
+            except Exception as error:
+                raise SandboxRefusal(
+                    409, "The sandbox provider could not complete the call."
+                ) from error
+            await self._used(identifier)
+        return value, identifier in self._created
 
     async def secret_card(self, bot_id: UUID, tool_call_id: UUID) -> dict[str, object]:
         async with self._scope().begin() as work:
@@ -882,6 +1116,7 @@ class SandboxRuntime:
                 handle = None
                 settings = None
         if live is not None and handle is not None and settings is not None:
+            self._idles[live["id"]] = self._idle_of(settings)
             return await self._apply_network(live, handle, settings)
         if not create:
             return None, None
@@ -914,6 +1149,7 @@ class SandboxRuntime:
                 spec = self._spec(identifier, owner["id"], settings)
                 await work.commit()
         if ready is not None:
+            self._idles[ready[0]["id"]] = self._idle_of(ready[2])
             return await self._apply_network(*ready)
         try:
             made = await self._call(provider.create(spec))
@@ -959,6 +1195,8 @@ class SandboxRuntime:
         if row is None:
             raise RuntimeError("Sandbox creation was not persisted.")
         self._created.add(identifier)
+        self._idles[identifier] = spec.idle_seconds
+        _remember_extension(self._space, identifier, made.provider_id, spec.idle_seconds)
         return row, made
 
     async def _apply_network(
@@ -1060,6 +1298,8 @@ class SandboxRuntime:
             cpu if type(cpu) is int else None,
             memory if type(memory) is int else None,
             idle_minutes * 60,
+            # SandboxBroker.cs: a desktop sandbox's programs draw on its display.
+            dict(DISPLAY) if desktop else {},
         )
 
     async def _call[T](self, operation: Awaitable[T]) -> T:
@@ -1131,8 +1371,16 @@ class SandboxRuntime:
         return True
 
     async def _replace_handle(
-        self, row: asyncpg.Record, handle: Handle, state: str, action: str | None
+        self,
+        row: asyncpg.Record,
+        handle: Handle,
+        state: str,
+        action: str | None,
+        kept_until: datetime,
     ) -> None:
+        """Records the provider's new handle. The row's pause time moves to ``kept_until`` (the
+        moment the provider was asked plus the time it was asked for), only ever later: another
+        use may have asked for longer meanwhile (SandboxBroker.AdvanceAfterApply)."""
         _check_handle(handle, self._space, row["owner_bot_id"])
         async with self._scope().begin() as work:
             current = await work.connection.fetchrow(
@@ -1151,10 +1399,12 @@ class SandboxRuntime:
             )
             await work.connection.execute(
                 """UPDATE sandboxes SET state=$2,provider_sandbox_id=$3,
-                paused_by_person_at=NULL,last_used_at=now() WHERE id=$1""",
+                paused_by_person_at=NULL,last_used_at=now(),
+                expires_at=GREATEST(expires_at,$4) WHERE id=$1""",
                 row["id"],
                 state,
                 handle.provider_id,
+                kept_until,
             )
             if action:
                 await _audit(work, self._space, self._user, action, row["id"])
@@ -1174,13 +1424,28 @@ class SandboxRuntime:
             await _audit(work, self._space, self._user, action, identifier)
             await work.commit()
 
-    async def _used(self, identifier: UUID) -> None:
+    async def _used(
+        self,
+        identifier: UUID,
+        statement: str = _USED,
+        *arguments: object,
+        keep: int | None = None,
+    ) -> None:
+        """Marks the sandbox used and kept for ``keep`` seconds (its idle time by default), with
+        any change to the record of held buttons that the input made folded into the same
+        statement."""
+        seconds = self._idle_for(identifier) if keep is None else keep
         async with self._scope().begin() as work:
-            await work.connection.execute(
-                "UPDATE sandboxes SET last_used_at=now(),paused_by_person_at=NULL WHERE id=$1",
-                identifier,
-            )
+            await work.connection.execute(statement, identifier, float(seconds), *arguments)
             await work.commit()
+
+    async def _used_by(self, identifier: UUID, let_go: LetGo, *, keep: int | None = None) -> None:
+        """Marks the sandbox used after a call that may have let go of buttons people held:
+        exactly those its sandbox reported, so a sandbox that says nothing deletes nothing."""
+        if let_go:
+            await self._used(identifier, _USED_LIFTED, list(dict.fromkeys(let_go)), keep=keep)
+        else:
+            await self._used(identifier, keep=keep)
 
     async def _audit_action(
         self, identifier: UUID, action: str, data: dict[str, object] | None
@@ -1192,10 +1457,94 @@ class SandboxRuntime:
     async def _idle(self, bot_id: UUID) -> int:
         async with self._scope().begin() as work:
             _, owner = await _bot_and_owner(work, bot_id)
-            settings = _settings(owner)
-            minutes = settings.get("idleTimeoutMinutes")
-            value = int(minutes) if type(minutes) is int else 15
-            return max(1, min(value, _limit(self._policy.values["MaxSandboxIdleMinutes"]))) * 60
+            return self._idle_of(_settings(owner))
+
+    def _idle_of(self, settings: Mapping[str, object]) -> int:
+        minutes = settings.get("idleTimeoutMinutes")
+        value = int(minutes) if type(minutes) is int else 15
+        return max(1, min(value, _limit(self._policy.values["MaxSandboxIdleMinutes"]))) * 60
+
+    def _idle_for(self, identifier: UUID) -> int:
+        return self._idles.get(identifier, 15 * 60)
+
+    async def _wake(self, row: asyncpg.Record, handle: Handle, keep: int) -> Handle:
+        """A paused sandbox resumed for ``keep`` seconds, which sets the provider's deadline."""
+        asked = datetime.now(UTC)
+        resumed = await self._call(self._provider_required().resume(handle, keep))
+        await self._replace_handle(row, resumed, "running", None, asked + timedelta(seconds=keep))
+        _remember_extension(self._space, row["id"], resumed.provider_id, keep)
+        return resumed
+
+    async def _keep_alive(self, identifier: UUID, handle: Handle, keep: int) -> None:
+        """Moves the deadline of a provider that pauses sandboxes on its own (``pauses_on_own``)
+        to ``keep`` seconds from now, unless a use in the last ten seconds asked for as long. It
+        runs beside the call it is for, so a use waits on no extra round trip. A failure is
+        logged: the call it is for answers for the sandbox itself."""
+        provider = self._provider_required()
+        if not provider.capabilities.pauses_on_own or _extended(
+            self._space, identifier, handle.provider_id, keep
+        ):
+            return
+        try:
+            await self._call(provider.keep_alive(handle, keep))
+        except Exception as failure:  # noqa: BLE001 - the use itself reports a lost sandbox.
+            _LOG.warning(
+                "Sandbox %s was not kept for its idle time: %s", identifier, type(failure).__name__
+            )
+            return
+        _remember_extension(self._space, identifier, handle.provider_id, keep)
+
+    async def _give_back(self, identifier: UUID, handle: Handle, kept: int) -> None:
+        """After a use that asked for longer than the idle time, the sandbox goes back to its
+        idle time, when nobody else waits for its command lock (which the caller holds)."""
+        idle = self._idle_for(identifier)
+        provider = self._provider_required()
+        if (
+            kept <= idle
+            or not provider.capabilities.pauses_on_own
+            or COMMANDS.queued(identifier) > 1
+        ):
+            return
+        try:
+            await self._call(provider.keep_alive(handle, idle))
+        except Exception as failure:  # noqa: BLE001 - it stays up for the longer time.
+            _LOG.warning(
+                "Sandbox %s stays up for the time its use asked for: %s",
+                identifier,
+                type(failure).__name__,
+            )
+            return
+        _remember_extension(self._space, identifier, handle.provider_id, idle)
+        async with self._scope().begin() as work:
+            await work.connection.execute(_GIVEN_BACK, identifier, float(idle))
+            await work.commit()
+
+
+async def _close(stream: AsyncIterator[bytes]) -> None:
+    close = getattr(stream, "aclose", None)
+    if close is not None:
+        await close()
+
+
+def _extended(space: UUID, identifier: UUID, provider_id: str, keep: int) -> bool:
+    found = _EXTENDED.get((space, identifier))
+    return (
+        found is not None
+        and found[0] == provider_id
+        and found[1] >= keep
+        and time.monotonic() - found[2] < _EXTENSION_WINDOW
+    )
+
+
+def _remember_extension(space: UUID, identifier: UUID, provider_id: str, keep: int) -> None:
+    _EXTENDED.pop((space, identifier), None)
+    if len(_EXTENDED) >= _EXTENDED_KEPT:
+        del _EXTENDED[next(iter(_EXTENDED))]
+    _EXTENDED[(space, identifier)] = (provider_id, keep, time.monotonic())
+
+
+def _forget_extension(space: UUID, identifier: UUID) -> None:
+    _EXTENDED.pop((space, identifier), None)
 
 
 async def _finish[T](work: Awaitable[T]) -> T:
@@ -1212,11 +1561,35 @@ async def _release_press(
     pool: DatabasePool, vault: Vault, provider: SandboxProvider, press: Press
 ) -> Outcome:
     """Lets go of a button on the physical sandbox it was pressed on, read by its row in the
-    space's own scope: never through a bot or the person who pressed, whose role may be gone."""
+    space's own scope: never through a bot or the person who pressed, whose role may be gone.
+
+    A command may be running in the sandbox, from either process: a bot's may be dragging with
+    a button its sandbox let go of for it. So the release takes the sandbox's command lock when
+    nothing holds or waits for it, without waiting, and lifts a press the server records whatever
+    the sandbox says. While a command runs it lifts only what the sandbox still records, which a
+    bot's own drag never is; a recorded press the sandbox no longer has waits for the command to
+    end (``waiting``). A bot's call never waits for it."""
+    if press.sandbox_id in _COMMANDS_HELD.get():
+        return await _release_with(pool, vault, provider, press, idle=True)
+    try:
+        async with COMMANDS.hold(pool, press.space_id, press.sandbox_id, idle_only=True):
+            return await _release_with(pool, vault, provider, press, idle=True)
+    except SandboxBusyError:
+        return await _release_with(pool, vault, provider, press, idle=False)
+
+
+async def _release_with(
+    pool: DatabasePool, vault: Vault, provider: SandboxProvider, press: Press, *, idle: bool
+) -> Outcome:
     scope = TenantScope(pool.raw_pool, TenantContext(space_id=press.space_id))
     async with scope.begin() as work:
+        # The server's record of the press rides on the read the release makes anyway.
         row = await work.connection.fetchrow(
-            "SELECT * FROM sandboxes WHERE id=$1", press.sandbox_id
+            _RELEASING_IDLE if idle else _RELEASING,
+            press.sandbox_id,
+            press.button,
+            press.owner.user_id,
+            press.owner.session_id,
         )
         if (
             row is None
@@ -1228,6 +1601,11 @@ async def _release_press(
         if not row["access_secret_id"] or not row["provider_sandbox_id"]:
             return "unreachable"
         token = await vault.reveal(work, press.space_id, row["access_secret_id"], _TOKEN_KIND)
+        await work.commit()
+    recorded = press.recorded or bool(row["recorded_press"])
+    if idle:
+        # The row is gone with this read: a retry after a failed lift lifts as this one does.
+        press.recorded = recorded
     handle = Handle(row["provider_sandbox_id"], press.space_id, row["owner_bot_id"], token)
     expires = row["expires_at"]
     if row["state"] != "running" or expires is None or expires <= datetime.now(UTC):
@@ -1236,7 +1614,7 @@ async def _release_press(
         # have woken a sandbox its row still calls paused, and a retiring one may not have
         # been destroyed yet.
         try:
-            state = await provider.describe(handle)
+            state = (await provider.describe(handle)).state
         except SandboxGoneError:
             return "gone"
         except Exception as failure:  # noqa: BLE001 - a provider that cannot say is asked again.
@@ -1244,14 +1622,29 @@ async def _release_press(
             return "unreachable"
         if state != "running":
             return "gone" if state == "gone" else "unreachable"
+    # With no command running, a press the server records is lifted whatever the sandbox says,
+    # so a marker the sandbox removed or forged cannot keep the button down. Otherwise only a
+    # button the sandbox still records is lifted (see the adapter).
+    forced = idle and recorded
+    lift: dict[str, object] = {"kind": "up", "button": press.button}
+    if not forced:
+        lift["recorded"] = True
     try:
-        # Only a button the sandbox still records as pressed is lifted: see the adapter.
-        await provider.input(handle, {"kind": "up", "button": press.button, "recorded": True})
+        lifted = await provider.input(handle, lift)
     except SandboxGoneError:
         # The provider no longer has it (a retiring sandbox already destroyed, or one removed
         # under the server): the display went with it, so there is nothing left to let go of.
         return "gone"
-    return "released"
+    if forced or not recorded:
+        return "released"
+    if lifted and press.button in lifted:
+        # Lifted beside a running command: the row goes in a statement of its own, the one
+        # cost of this rare path, so another person's press is not refused for it.
+        async with scope.begin() as work:
+            await work.connection.execute(_RELEASED, press.sandbox_id, press.button)
+            await work.commit()
+        return "released"
+    return "waiting"
 
 
 async def _bot_and_owner(work: TenantWork, bot_id: UUID) -> tuple[asyncpg.Record, asyncpg.Record]:

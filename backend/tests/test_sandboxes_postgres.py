@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 from collections.abc import AsyncIterator, Mapping
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -22,12 +22,15 @@ from drover.http import Problem, problem_reply
 from drover.policy import DEFAULT, Policy
 from drover.sandboxes import retire_live_for_owners, sandbox_retention, sandbox_routes
 from drover.sandboxes.protocol import (
+    Button,
     Capabilities,
     Command,
+    Entry,
     Handle,
+    LetGo,
     Output,
     Picture,
-    ProviderState,
+    SandboxInfo,
     SecretPayload,
     Spec,
 )
@@ -70,11 +73,11 @@ class SyntheticProvider:
             self.token,
         )
 
-    async def describe(self, handle: Handle) -> ProviderState:
+    async def describe(self, handle: Handle) -> SandboxInfo:
         self.described.append(handle.provider_id)
         if handle.provider_id in self.destroyed:
-            return "gone"
-        return "stopped" if handle.provider_id in self.paused else "running"
+            return SandboxInfo("gone")
+        return SandboxInfo("stopped" if handle.provider_id in self.paused else "running")
 
     async def pause(self, handle: Handle) -> None:
         self.paused.add(handle.provider_id)
@@ -110,21 +113,22 @@ class SyntheticProvider:
         png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (2).to_bytes(4, "big") + (3).to_bytes(4, "big")
         return Picture(png, 2, 3)
 
-    async def input(self, handle: Handle, action: Mapping[str, object]) -> None:
+    async def input(self, handle: Handle, action: Mapping[str, object]) -> LetGo | None:
         assert handle.access_token == self.token
         kind, button = action["kind"], str(action.get("button") or "left")
-        if kind == "free":
-            # The sandbox's own record of a press, which a real one keeps as a marker file.
-            if button in self.down:
-                raise OSError("Synthetic: the button is down")
-            return
         self.inputs.append(action)
         if kind == "down":
             self.down.add(button)
         elif kind == "up":
+            # ``down`` is the sandbox's own record of a press, which a real one keeps as a
+            # marker file. A lift that checks it reports the button only when it was there.
+            recorded = button in self.down
             self.down.discard(button)
+            if action.get("recorded") and recorded:
+                return (cast("Button", button),)
         elif kind == "release_held":
             self.down.clear()
+        return None
 
     async def secret_input(self, handle: Handle, payload: SecretPayload) -> None:
         assert handle.access_token == self.token
@@ -133,6 +137,23 @@ class SyntheticProvider:
         if self.block_secret:
             await self.secret_release.wait()
         self.secret_submissions.append((payload.x, payload.y, payload.submit))
+
+    # The file calls and keep-alive of the provider protocol; nothing here uses them.
+    async def keep_alive(self, handle: Handle, idle_seconds: int) -> None:
+        del handle, idle_seconds
+
+    async def read_file(self, handle: Handle, path: str) -> AsyncIterator[bytes]:
+        del handle, path
+        raise AssertionError("not used")
+        yield b""
+
+    async def write_file(self, handle: Handle, path: str, content: bytes) -> None:
+        del handle, path, content
+        raise AssertionError("not used")
+
+    async def list_files(self, handle: Handle, path: str) -> list[Entry]:
+        del handle, path
+        raise AssertionError("not used")
 
 
 class FailingStoreVault(Vault):
@@ -562,6 +583,8 @@ async def test_handback_drains_screen_and_rejects_queued_input(
         "SELECT id FROM sandboxes WHERE owner_bot_id=$1 AND state='running'", seed.bot
     )
     assert HOLDS.is_held_on(seed.space, held_on)
+    holds = "SELECT count(*) FROM sandbox_pointer_holds WHERE sandbox_id=$1"
+    assert await database.fetchval(holds, held_on) == 1
     checked.clear()
     app = FastAPI()
     app.add_exception_handler(Problem, problem_reply)
@@ -597,6 +620,8 @@ async def test_handback_drains_screen_and_rejects_queued_input(
                 await pending
         assert [action["kind"] for action in provider.inputs] == ["down", "release_held"]
         assert not HOLDS.is_held_on(seed.space, held_on)
+        # The hand-back let go of every button, and the server's record of them went with it.
+        assert await database.fetchval(holds, held_on) == 0
         assert (await client.post(path, json={"done": True})).status_code == 409
         assert len(provider.inputs) == 2
 
@@ -686,3 +711,50 @@ async def test_power_change_invalidates_operator_input(
         with pytest.raises(SandboxRefusal, match="screen changed"):
             await pending
     assert not provider.inputs
+
+
+async def test_a_resume_records_when_the_sandbox_pauses_again(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    # SandboxBroker.AdvanceAfterApply: a resume anchors the row's pause time to the moment the
+    # provider was asked plus the idle time, so the sweeper pauses a sandbox nobody then uses.
+    owner, _, space, bot = await _seed(database, app_pool)
+    provider = SyntheticProvider()
+    runtime = SandboxRuntime(
+        app_pool, Vault([os.urandom(32)]), provider, DEFAULT, space, owner.user_id
+    )
+    await runtime.run(bot, "true")
+    # As the sweeper leaves a sandbox it paused: no pause time.
+    await database.execute(
+        "UPDATE sandboxes SET state='paused',expires_at=NULL WHERE owner_bot_id=$1", bot
+    )
+    provider.paused.add(
+        await database.fetchval(
+            "SELECT provider_sandbox_id FROM sandboxes WHERE owner_bot_id=$1", bot
+        )
+    )
+    assert (await runtime.resume(bot))["state"] == "running"
+    left = await database.fetchval(
+        "SELECT extract(epoch FROM expires_at-now()) FROM sandboxes WHERE owner_bot_id=$1", bot
+    )
+    # The seeded bot's idle time is five minutes.
+    assert left is not None and 295 < float(left) <= 300
+
+    # A row whose pause time has passed (a person's pause) moves to the new deadline too, and
+    # one that already says later keeps it.
+    await database.execute(
+        "UPDATE sandboxes SET expires_at=now()-interval '1 hour' WHERE owner_bot_id=$1", bot
+    )
+    await runtime.resume(bot)
+    left = await database.fetchval(
+        "SELECT extract(epoch FROM expires_at-now()) FROM sandboxes WHERE owner_bot_id=$1", bot
+    )
+    assert left is not None and 295 < float(left) <= 300
+    await database.execute(
+        "UPDATE sandboxes SET expires_at=now()+interval '1 hour' WHERE owner_bot_id=$1", bot
+    )
+    await runtime.restart(bot)
+    left = await database.fetchval(
+        "SELECT extract(epoch FROM expires_at-now()) FROM sandboxes WHERE owner_bot_id=$1", bot
+    )
+    assert left is not None and float(left) > 3500

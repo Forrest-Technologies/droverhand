@@ -7,10 +7,16 @@ API process, as the reference server's does. The provider's own timer covers a p
 dies with a button down.
 
 Bots run in the worker process, which notes nothing. A bot's call lets go of a person's
-button inside the sandbox itself, so a press noted here can be out of date until its own
-deadline lets go of it again, which does nothing. Meanwhile its session's moves and its lift
-are answered as they would be had the record gone, and another session's press of that
-button asks the sandbox before it is refused.
+button inside the sandbox itself and reports which buttons it lifted, whose rows in the
+server's record (``sandbox_pointer_holds``, see the runtime) go with the statement the call
+makes anyway. A press noted here can be out of date until its own deadline lets go of it again,
+which does nothing. Meanwhile its session's moves and its lift are answered as they would be had
+the record gone, and another session's press of that button reads the server's record before it
+is refused. That record, not the sandbox's own marker, also decides whether a deadline lifts a
+button whatever the sandbox says, and only while no command runs in the sandbox: a deadline that
+falls during a command lifts only what the sandbox still records, and a recorded press the
+sandbox no longer has is asked about again after the command (``waiting``), never counted as a
+failure.
 """
 
 from __future__ import annotations
@@ -50,7 +56,7 @@ FULL = (
 
 _LOG = logging.getLogger(__name__)
 
-Outcome = Literal["released", "gone", "unreachable"]
+Outcome = Literal["released", "gone", "unreachable", "waiting"]
 Screen = tuple[UUID, UUID]
 
 
@@ -83,6 +89,9 @@ class Press:
     idle_from: float
     failures: int = 0
     failed_at: float | None = None
+    recorded: bool = False
+    """The server's record of the press was taken by a release that then failed, so a retry
+    lifts the button as that release would have."""
     stuck: bool = False
     timer: Cancellable | None = None
 
@@ -201,6 +210,12 @@ class PointerHolds:
         if held is not None:
             self._drop(held)
 
+    def taken(self, space_id: UUID, sandbox_id: UUID) -> None:
+        """The server's record of every press on the screen was deleted before they were let
+        go of: a later release of one lifts it as a recorded press. Gate held."""
+        for press in self._presses((space_id, sandbox_id)):
+            press.recorded = True
+
     def forget(self, space_id: UUID, sandbox_id: UUID) -> None:
         """The display was destroyed or every button on it was let go of: its holds go."""
         for press in self._presses((space_id, sandbox_id)):
@@ -226,6 +241,11 @@ class PointerHolds:
             if outcome in {"released", "gone"}:
                 self._drop(press)
                 return True
+            if outcome == "waiting":
+                # A command runs in the sandbox: asked again after the wait, with no failure.
+                if self._is_current(press):
+                    self._arm(press, LIMIT)
+                return False
         self._fail(press)
         return False
 

@@ -223,19 +223,20 @@ async def test_a_credential_a_command_wrote_to_a_file_is_not_read_back(world: _W
     shared = "shared-" + secrets.token_hex(12)
     await world.account("beta", token=shared)
     await world.call("sandbox.run", {"command": "env > /work/kept"})
-    world.provider.stdout = f"TOKEN={shared}\n".encode()
+    world.provider.files["/work/kept"] = f"TOKEN={shared}\n".encode()
 
     read = await world.call("sandbox.read_file", {"path": "/work/kept"})
     shared_file = await world.call("sandbox.share_file", {"path": "/work/kept"})
-    world.provider.stderr = f"cat: {shared}: denied".encode()
-    world.provider.exit_code = 1
-    failed = await world.call("sandbox.read_file", {"path": "/work/kept"})
+    commands = len(world.provider.commands)
+    failed = await world.call("sandbox.read_file", {"path": "/work/gone"})
 
     assert read.result["content"] == "TOKEN=[redacted]\n"
     assert shared_file.file is not None
     assert shared_file.file.content == b"TOKEN=[redacted]\n"
-    assert failed.result == {"error": "cat: [redacted]: denied"}
-    assert dict(world.provider.commands[-1].environment) == {}
+    # A failed read says only this server's sentence, so no sandbox text can carry it, and a
+    # file call runs no command that could be given the credential.
+    assert failed.result == {"error": "There is no file or folder at /work/gone in the sandbox."}
+    assert len(world.provider.commands) == commands
 
 
 async def test_a_token_private_to_another_person_is_not_given_and_is_not_logged(

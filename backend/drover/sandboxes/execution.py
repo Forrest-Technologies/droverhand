@@ -21,10 +21,11 @@ from drover.sandboxes.runtime import (
     HeldForBot,
     RawSandboxResult,
     SandboxBusy,
+    SandboxFileRefusal,
     SandboxRefusal,
-    SandboxRuntime,
 )
 from drover.sandboxes.tools import COMPUTER_NAMES, sandbox_tools
+from drover.sandboxes.transcript import OnOutput
 
 _MAX_ARGUMENT_BYTES = 64 * 1024
 _FALLBACK_FILE_BYTES = 1024 * 1024
@@ -33,24 +34,8 @@ _MAX_LIST_ENTRIES = 1000
 _NEW_SANDBOX = (
     "This is a new sandbox: the one this bot used before was replaced, and its files with it."
 )
-_READ = """set -eu
-path=$1
-[ -f "$path" ] || { printf 'not a regular file' >&2; exit 66; }
-size=$(wc -c < "$path")
-[ "$size" -le "$2" ] || { printf 'file is too large' >&2; exit 75; }
-cat -- "$path"
-"""
-_WRITE = """set -eu
-path=$1
-parent=$(dirname -- "$path")
-mkdir -p -- "$parent"
-cat > "$path"
-"""
-_LIST = """set -eu
-path=$1
-[ -d "$path" ] || { printf 'not a directory' >&2; exit 66; }
-find -- "$path" -mindepth 1 -maxdepth 1 -printf '%f\\0%y\\0%s\\0' | head -z -n 3003
-"""
+# A file's text is bounded by the server's file limit, which the runtime checks in bytes.
+_MAX_TEXT = 2_147_483_647
 
 
 class SandboxAuthorizationError(RuntimeError):
@@ -309,7 +294,11 @@ class GovernedSandbox:
             item["sandbox_id"],
         )
 
-    async def invoke(self, prepared: PreparedSandboxInvocation) -> SandboxInvocationResult:
+    async def invoke(
+        self, prepared: PreparedSandboxInvocation, on_output: OnOutput | None = None
+    ) -> SandboxInvocationResult:
+        """Run the prepared call. A command's output is also handed to ``on_output`` as it comes,
+        scrubbed (transcript.py); no other tool streams."""
         runtime = self._broker.for_run(prepared.context.space_id, prepared.context.user_id)
         name, arguments = prepared.tool.name, prepared.arguments
         max_file_bytes = sandbox_file_bytes(self._broker.policy)
@@ -321,6 +310,7 @@ class GovernedSandbox:
                 # text or a file. The host is asked here, outside the transaction that read
                 # what the bot was given.
                 access = await git.for_command(space, bot, prepared.git)
+                delivered = git.delivered(space, bot)
                 result = _scrubbed(
                     await runtime.execute(
                         bot,
@@ -335,95 +325,46 @@ class GovernedSandbox:
                             ),
                             environment=access.environment,
                         ),
+                        on_output=on_output,
+                        secrets=delivered,
                     ),
-                    git.delivered(space, bot),
+                    delivered,
                 )
                 return _command_result(result, prepared.taints_reads)
             if name == "sandbox.read_file":
                 path = _path(arguments)
-                result = await _file_command(
-                    runtime,
-                    prepared,
-                    git.delivered(space, bot),
-                    _READ,
-                    path,
-                    max_file_bytes=max_file_bytes,
-                    output_limit=min(max_file_bytes + 1, 2_147_483_647),
+                text, size, new = await runtime.read_text(
+                    bot, path, max_file_bytes, git.delivered(space, bot)
                 )
-                if result.exit_code != 0:
-                    return _failed_command(result, prepared.taints_reads)
-                if result.truncated or len(result.stdout) > max_file_bytes:
-                    return _file_too_large()
-                try:
-                    content = result.stdout.decode("utf-8")
-                except UnicodeDecodeError:
-                    return SandboxInvocationResult(
-                        {"path": path, "size": len(result.stdout), "binary": True},
-                        taints_run=prepared.taints_reads,
-                    )
-                return SandboxInvocationResult(
-                    _with_note(
-                        {"path": path, "content": content, "size": len(result.stdout)}, result
-                    ),
-                    taints_run=prepared.taints_reads,
-                )
+                value: dict[str, object] = {"path": path, "content": text, "size": size}
+                if text is None:
+                    value = {"path": path, "size": size, "binary": True}
+                return SandboxInvocationResult(_noted(value, new), taints_run=prepared.taints_reads)
             if name == "sandbox.write_file":
                 path = _path(arguments)
-                content = _text(arguments, "content", maximum=max_file_bytes, allow_empty=True)
-                result = await _file_command(
-                    runtime,
-                    prepared,
-                    git.delivered(space, bot),
-                    _WRITE,
-                    path,
-                    max_file_bytes=max_file_bytes,
-                    stdin=content.encode("utf-8"),
-                )
-                if result.exit_code != 0:
-                    return _failed_command(result, prepared.taints_reads)
-                return SandboxInvocationResult(
-                    _with_note({"path": path, "bytes": len(content.encode("utf-8"))}, result)
-                )
+                content = _text(arguments, "content", maximum=_MAX_TEXT, allow_empty=True)
+                encoded = content.encode("utf-8")
+                new = await runtime.write_file(bot, path, encoded, max_file_bytes)
+                return SandboxInvocationResult(_noted({"path": path, "bytes": len(encoded)}, new))
             if name == "sandbox.list_files":
                 path = _path(arguments)
-                result = await _file_command(
-                    runtime,
-                    prepared,
-                    git.delivered(space, bot),
-                    _LIST,
-                    path,
-                    max_file_bytes=max_file_bytes,
-                )
-                if result.exit_code != 0:
-                    return _failed_command(result, prepared.taints_reads)
-                entries, truncated = _entries(result.stdout)
+                found, new = await runtime.list_files(bot, path)
                 value = {
                     "path": path,
-                    "entries": entries,
-                    "truncated": truncated or result.truncated,
+                    "entries": [
+                        {"name": entry.name, "kind": entry.kind, "size": entry.size}
+                        for entry in found[:_MAX_LIST_ENTRIES]
+                    ],
+                    "truncated": len(found) > _MAX_LIST_ENTRIES,
                 }
-                return SandboxInvocationResult(
-                    _with_note(value, result), taints_run=prepared.taints_reads
-                )
+                return SandboxInvocationResult(_noted(value, new), taints_run=prepared.taints_reads)
             if name == "sandbox.share_file":
                 path = _path(arguments)
-                result = await _file_command(
-                    runtime,
-                    prepared,
-                    git.delivered(space, bot),
-                    _READ,
-                    path,
-                    max_file_bytes=max_file_bytes,
-                    output_limit=min(max_file_bytes + 1, 2_147_483_647),
-                )
-                if result.exit_code != 0:
-                    return _failed_command(result, prepared.taints_reads)
-                if result.truncated or len(result.stdout) > max_file_bytes:
-                    return _file_too_large()
+                data, _ = await runtime.copy_out(bot, path, max_file_bytes)
                 shared = SandboxSharedFile(
                     path,
                     PurePosixPath(path).name or "file",
-                    result.stdout,
+                    scrub(data, git.delivered(space, bot)),
                     _optional_text(arguments, "caption", maximum=200),
                 )
                 return SandboxInvocationResult(
@@ -449,7 +390,7 @@ class GovernedSandbox:
             action = _input(name, arguments)
             await runtime.input(prepared.context.bot_id, action)
             return SandboxInvocationResult({"done": True})
-        except (HeldForBot, SandboxBusy) as told:
+        except (HeldForBot, SandboxBusy, SandboxFileRefusal) as told:
             # The refusals the bot is told in full, as the reference server tells them. Both
             # are this server's own sentences, so neither taints the run.
             return SandboxInvocationResult({"error": str(told)}, True)
@@ -594,32 +535,6 @@ def _input(name: str, arguments: dict[str, object]) -> SandboxInput:
     raise ValueError("Unsupported sandbox input")
 
 
-async def _file_command(
-    runtime: SandboxRuntime,
-    prepared: PreparedSandboxInvocation,
-    secrets: Sequence[str],
-    script: str,
-    path: str,
-    *,
-    max_file_bytes: int,
-    output_limit: int = _MAX_ARGUMENT_BYTES,
-    stdin: bytes | None = None,
-) -> RawSandboxResult:
-    return _scrubbed(
-        await runtime.execute(
-            prepared.context.bot_id,
-            Command(
-                "/bin/bash",
-                ("-c", script, "drover-file", path, str(max_file_bytes)),
-                60,
-                stdin,
-            ),
-            output_limit=output_limit,
-        ),
-        secrets,
-    )
-
-
 def _scrubbed(result: RawSandboxResult, secrets: Sequence[str]) -> RawSandboxResult:
     """What the sandbox printed, without the git credentials this bot's commands were given.
 
@@ -651,36 +566,14 @@ def _command_result(result: RawSandboxResult, taints_reads: bool) -> SandboxInvo
     )
 
 
-def _failed_command(result: RawSandboxResult, taints_reads: bool) -> SandboxInvocationResult:
-    """Report a failed file command. Text the sandbox printed taints; this server's sentence does not."""
-    message = result.stderr.decode("utf-8", "replace").strip()
-    if not message:
-        return SandboxInvocationResult({"error": "The sandbox command failed."}, True)
-    return SandboxInvocationResult({"error": message[:500]}, True, taints_reads)
-
-
-def _file_too_large() -> SandboxInvocationResult:
-    return SandboxInvocationResult({"error": "The sandbox file exceeds the file limit."}, True)
-
-
 def _with_note(value: dict[str, object], result: RawSandboxResult) -> dict[str, object]:
-    if result.new_sandbox:
+    return _noted(value, result.new_sandbox)
+
+
+def _noted(value: dict[str, object], new_sandbox: bool) -> dict[str, object]:
+    if new_sandbox:
         value["note"] = _NEW_SANDBOX
     return value
-
-
-def _entries(raw: bytes) -> tuple[list[dict[str, object]], bool]:
-    fields = raw.split(b"\0")
-    if fields and not fields[-1]:
-        fields.pop()
-    if len(fields) % 3:
-        raise ValueError("Invalid directory listing")
-    entries: list[dict[str, object]] = []
-    for offset in range(0, min(len(fields), _MAX_LIST_ENTRIES * 3), 3):
-        name = fields[offset].decode("utf-8")
-        kind = {b"d": "directory", b"f": "file", b"l": "link"}.get(fields[offset + 1], "other")
-        entries.append({"name": name, "kind": kind, "size": int(fields[offset + 2])})
-    return entries, len(fields) > _MAX_LIST_ENTRIES * 3
 
 
 def _path(arguments: dict[str, object]) -> str:

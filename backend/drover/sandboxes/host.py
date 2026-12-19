@@ -18,15 +18,24 @@ from drover.sandboxes.docker_adapter import (
     DockerSettings,
     docker_provider_from_environment,
 )
+from drover.sandboxes.e2b_adapter import (
+    HARD_BOUNDARY as E2B_HARD_BOUNDARY,
+)
+from drover.sandboxes.e2b_adapter import (
+    E2BSandboxProvider,
+    E2BSettingError,
+    e2b_settings,
+    has_key,
+)
 from drover.sandboxes.network_guard import SandboxRange
+from drover.sandboxes.protocol import SandboxProvider
 
 PROVIDER_SETTING = "Drover__Sandbox__Provider"
 GATE_SETTING = "DROVER_ENGINE_GATE_URL"
 _NO_PROVIDER = "none"
-_E2B_KEY_SETTINGS = ("drover__sandbox__e2b__apikey", "drover__sandbox__e2b__apikeyfile")
 # The adapters this server is built with, and whether each declares a hard isolation boundary.
 # Declared here because the choice is made before any provider object exists.
-_ADAPTERS = {"docker": False}
+_ADAPTERS = {"e2b": E2B_HARD_BOUNDARY, "docker": False}
 _MAX_SHOWN = 32
 
 
@@ -53,15 +62,11 @@ def chosen_adapter(env: Mapping[str, str], policy: Policy) -> str | None:
     named = (settings.get(PROVIDER_SETTING.lower()) or "").strip()
     docker = bool((env.get(GATE_SETTING) or "").strip())
     allowed = policy.allows_sandbox_adapter(hard_boundary=_ADAPTERS["docker"])
+    e2b = has_key(env)
     if not named:
-        if any((settings.get(key) or "").strip() for key in _E2B_KEY_SETTINGS):
-            # The other server would use E2B here and let Docker give way. This one has no E2B
-            # adapter, and Docker is never a silent stand-in for a hard boundary.
-            raise SandboxSettingError(
-                "Drover__Sandbox__E2B__ApiKey (or ApiKeyFile) is set, but this server has no "
-                f"E2B adapter. Set {PROVIDER_SETTING} to one of: "
-                f"{', '.join([*_ADAPTERS, _NO_PROVIDER])}."
-            )
+        if e2b:
+            # Docker is the fallback: an E2B key wins, as in the other server.
+            return _e2b_checked(env)
         if docker and not allowed:
             logging.getLogger(__name__).warning(
                 "The Docker sandbox adapter is configured but not registered: the SandboxAdapters "
@@ -76,6 +81,13 @@ def chosen_adapter(env: Mapping[str, str], policy: Policy) -> str | None:
             f"{PROVIDER_SETTING} is {_shown(named)}, which is not a sandbox provider this server "
             f"has. Use one of: {', '.join([*_ADAPTERS, _NO_PROVIDER])}."
         )
+    if named.lower() == "e2b":
+        if not e2b:
+            raise SandboxSettingError(
+                f"{PROVIDER_SETTING} is e2b, but Drover__Sandbox__E2B__ApiKey (or ApiKeyFile) "
+                "is not set."
+            )
+        return _e2b_checked(env)
     if not docker:
         raise SandboxSettingError(f"{PROVIDER_SETTING} is docker, but {GATE_SETTING} is not set.")
     if not allowed:
@@ -85,6 +97,15 @@ def chosen_adapter(env: Mapping[str, str], policy: Policy) -> str | None:
             f"isolation boundary. Name a provider with one, or {_NO_PROVIDER}."
         )
     return "docker"
+
+
+def _e2b_checked(env: Mapping[str, str]) -> str:
+    # E2B has a hard isolation boundary, so every SandboxAdapters rule allows it.
+    try:
+        e2b_settings(env)
+    except E2BSettingError as error:
+        raise SandboxSettingError(str(error)) from None
+    return "e2b"
 
 
 def guarded_range(env: Mapping[str, str], *, has_provider: bool) -> SandboxRange | None:
@@ -122,6 +143,8 @@ async def settle(provider: DockerSandboxProvider) -> bool:
 
 
 async def maintain(provider: DockerSandboxProvider, ready: bool) -> None:
+    """DockerNetworkSettler: again in 30 seconds while the engine does not answer, then every five
+    minutes. A gate that is down at start only delays networked sandboxes until it answers."""
     while True:
         await asyncio.sleep(300 if ready else 30)
         ready = await settle(provider)
@@ -130,10 +153,19 @@ async def maintain(provider: DockerSandboxProvider, ready: bool) -> None:
 @asynccontextmanager
 async def sandbox_host(
     pool: DatabasePool, policy: Policy, *, listen: bool
-) -> AsyncIterator[DockerSandboxProvider | None]:
-    if chosen_adapter(os.environ, policy) is None:
+) -> AsyncIterator[SandboxProvider | None]:
+    chosen = chosen_adapter(os.environ, policy)
+    if chosen is None:
         # No adapter, no sandbox network: the proxy has nobody to serve and does not listen.
         yield None
+        return
+    if chosen == "e2b":
+        # E2B enforces each sandbox's network itself, so no proxy listens for it.
+        e2b = E2BSandboxProvider(e2b_settings(os.environ))
+        try:
+            yield e2b
+        finally:
+            await e2b.close()
         return
     config = await asyncio.to_thread(proxy_config, os.environ)
     async with AsyncExitStack() as resources:
@@ -147,9 +179,11 @@ async def sandbox_host(
                 resources.push_async_callback(broker.close)
         provider = docker_provider_from_environment(issue_egress=issuer)
         if provider:
+            # The engine is not asked here: a server whose Docker is down still starts, as the
+            # other server does, and the status page says a sandbox cannot be made right now.
             resources.push_async_callback(provider.close)
-            await provider.check()
         if config and provider:
+            # A refused or unresolved gate fails at once here, so start is not held up.
             job = asyncio.create_task(
                 maintain(provider, await settle(provider)), name="sandbox-networks"
             )

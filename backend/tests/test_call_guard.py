@@ -183,6 +183,24 @@ async def test_realtime_guard_rechecks_original_connection_model_credential_and_
     # not allow live faces, is not.
     seen = "The person can see your live face when video is on in this call."
     assert seen not in plan.instructions
+    # VoiceService.CallInstructions (VoiceCallWorkTests): who the voice speaks for, then what the
+    # bot is for, then the bot's own instructions, ending with how a spoken reply is given.
+    await database.execute(
+        "UPDATE bots SET name='Inbox Desk',description_for_bots=' Helps triage the inbox. ',"
+        "instructions='Answer briefly.' WHERE id=$1",
+        bot,
+    )
+    described = (await resolver.call(space, owner.user_id, thread)).instructions
+    assert described.startswith("You are Inbox Desk, the bot this person called.")
+    assert "Use Inbox Desk when asked who you are." in described
+    assert "\n\nBot description (use this to explain your role):\nHelps triage the inbox." in (
+        described
+    )
+    assert "\n\nBot instructions:\nAnswer briefly." in described
+    assert described.endswith(
+        "The person is hearing this reply, not reading it. Answer in short plain sentences. "
+        "No lists, tables, code or links unless asked."
+    )
     await database.execute(
         """UPDATE bots SET avatar=jsonb_build_object('simli_face_id',$2::text) WHERE id=$1""",
         bot,
