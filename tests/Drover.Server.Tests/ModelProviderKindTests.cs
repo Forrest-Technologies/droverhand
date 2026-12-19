@@ -111,7 +111,7 @@ public sealed class ModelProviderKindTests(PostgresServer postgres) : ServerTest
             SignInName: "GitHub Copilot",
             UsagePage: "https://github.com/settings/copilot",
             PersonalPlan: true,
-            SignInReturn: "http://127.0.0.1:1455/auth/callback"));
+            SignInReturn: null));
         kinds.Where(kind => kind.Kind != OpenAIPlan && kind.Kind != ClaudeCodeSignIn.ConnectionKind
                 && kind.Kind != OpenRouterSignIn.ConnectionKind && kind.Kind != PoeSignIn.ConnectionKind
                 && kind.Kind != XaiPlanSignIn.ConnectionKind && kind.Kind != ModelConnectionKinds.CopilotSignIn)

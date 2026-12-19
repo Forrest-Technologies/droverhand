@@ -21,7 +21,8 @@ internal sealed class ResponsesChatClient(
     ResponsesDestination destination,
     string modelId,
     ModelSettings settings,
-    ResponsesRules rules = ResponsesRules.Key) : IModelChatClient
+    ResponsesRules rules = ResponsesRules.Key,
+    PipelinePolicy? requestPolicy = null) : IModelChatClient
 {
     #region Private Fields
 
@@ -252,6 +253,11 @@ internal sealed class ResponsesChatClient(
         if (destination.Headers.Count > 0)
         {
             options.AddPolicy(new ProtocolRequestHeaders(destination.Headers), PipelinePosition.PerCall);
+        }
+
+        if (requestPolicy is not null)
+        {
+            options.AddPolicy(requestPolicy, PipelinePosition.PerCall);
         }
 
         if (rules is not ResponsesRules.Key)

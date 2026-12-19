@@ -6,25 +6,36 @@ public sealed class PlanAddressValidationTests
     #region Public Methods
 
     [Theory]
-    [InlineData("https://api.example.test/", true)]
-    [InlineData("http://api.example.test/", false)]
-    [InlineData("ftp://api.example.test/", false)]
-    public void A_copilot_api_address_must_be_https(string address, bool valid)
+    [InlineData(nameof(CopilotPlanOptions.DeviceCodeAddress))]
+    [InlineData(nameof(CopilotPlanOptions.TokenAddress))]
+    [InlineData(nameof(CopilotPlanOptions.UserAddress))]
+    [InlineData(nameof(CopilotPlanOptions.CopilotTokenAddress))]
+    [InlineData(nameof(CopilotPlanOptions.ApiAddress))]
+    public void Every_copilot_credential_address_must_be_absolute_https(string property)
     {
-        using var provider = new ServiceCollection()
-            .AddCopilotPlanProvider()
-            .Configure<CopilotPlanOptions>(options => options.ApiAddress = new Uri(address))
-            .BuildServiceProvider();
-
-        var read = () => provider.GetRequiredService<IOptions<CopilotPlanOptions>>().Value;
-
-        if (valid)
+        foreach (var address in new[]
         {
-            read.Should().NotThrow();
-        }
-        else
+            new Uri("https://provider.example.test/credential"),
+            new Uri("http://provider.example.test/credential"),
+            new Uri("ftp://provider.example.test/credential"),
+            new Uri("credential", UriKind.Relative),
+        })
         {
-            read.Should().Throw<OptionsValidationException>();
+            using var provider = new ServiceCollection()
+                .AddCopilotPlanProvider()
+                .Configure<CopilotPlanOptions>(options => Set(options, property, address))
+                .BuildServiceProvider();
+            var read = () => provider.GetRequiredService<IOptions<CopilotPlanOptions>>().Value;
+
+            if (address.IsAbsoluteUri && address.Scheme == Uri.UriSchemeHttps)
+            {
+                read.Should().NotThrow();
+            }
+            else
+            {
+                read.Should().Throw<OptionsValidationException>()
+                    .Which.Message.Should().Contain(property);
+            }
         }
     }
 
@@ -52,6 +63,34 @@ public sealed class PlanAddressValidationTests
         else
         {
             read.Should().Throw<OptionsValidationException>();
+        }
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private static void Set(CopilotPlanOptions options, string property, Uri address)
+    {
+        switch (property)
+        {
+            case nameof(CopilotPlanOptions.DeviceCodeAddress):
+                options.DeviceCodeAddress = address;
+                break;
+            case nameof(CopilotPlanOptions.TokenAddress):
+                options.TokenAddress = address;
+                break;
+            case nameof(CopilotPlanOptions.UserAddress):
+                options.UserAddress = address;
+                break;
+            case nameof(CopilotPlanOptions.CopilotTokenAddress):
+                options.CopilotTokenAddress = address;
+                break;
+            case nameof(CopilotPlanOptions.ApiAddress):
+                options.ApiAddress = address;
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(property), property, "Unknown Copilot address.");
         }
     }
 

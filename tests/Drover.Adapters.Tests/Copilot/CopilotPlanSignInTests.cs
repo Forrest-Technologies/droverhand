@@ -1,8 +1,8 @@
 namespace Drover.Adapters.Tests;
 
 /// <summary>
-/// Copilot-specific GitHub OAuth behaviour the shared suites do not cover: missing operator settings, slow-down,
-/// a malformed verification address, and that the GitHub user token is the chat bearer with no internal exchange.
+/// Copilot-specific public-client OAuth behaviour the shared poll suite does not cover: the bundled client identity,
+/// malformed verification, token exchange, and local-only sign-out.
 /// </summary>
 public sealed class CopilotPlanSignInTests
 {
@@ -19,42 +19,19 @@ public sealed class CopilotPlanSignInTests
         new CopilotAuthServer().SignIn().IsPersonalPlan.Should().BeTrue();
 
     [Fact]
-    public async Task Begin_without_a_client_id_names_the_setting_to_set()
+    public async Task The_bundled_public_client_id_is_sent_without_a_secret()
     {
-        var signIn = new CopilotAuthServer().SignIn(new CopilotPlanOptions());
-
-        var beginning = () => signIn.Begin(ReturnAttempt(), Token);
-
-        var failure = await beginning.Should().ThrowAsync<ModelProviderException>();
-        failure.Which.Failure.Should().Be(ModelFailure.Rejected);
-        failure.Which.Message.Should().Contain(CopilotPlanOptions.Section).And.Contain(nameof(CopilotPlanOptions.ClientId));
-    }
-
-    [Fact]
-    public async Task A_browser_return_without_a_client_secret_names_the_setting_to_set()
-    {
+        CopilotPlanOptions.ClientId.Should().Be("Iv1.b507a08c87ecfe98");
         var github = new CopilotAuthServer();
-        var signIn = github.SignIn(new CopilotPlanOptions { ClientId = CopilotAuthServer.TestClientId });
-        var attempt = ReturnAttempt();
-        await signIn.Begin(attempt, Token);
+        var signIn = github.SignIn();
 
-        var finishing = () => signIn.Finish(attempt, github.BrowserApproval(attempt.State), Token);
+        var step = await signIn.Begin(LoopbackAttempt(), Token);
 
-        var failure = await finishing.Should().ThrowAsync<ModelProviderException>();
-        failure.Which.Failure.Should().Be(ModelFailure.Rejected);
-        failure.Which.Message.Should().Contain(nameof(CopilotPlanOptions.ClientSecret));
-    }
-
-    [Fact]
-    public async Task Changing_the_client_id_changes_what_begin_sends()
-    {
-        var github = new CopilotAuthServer();
-        var options = new CopilotPlanOptions { ClientId = "Iv1.other-client", ClientSecret = CopilotAuthServer.TestClientSecret };
-        var signIn = github.SignIn(options);
-
-        await signIn.Begin(DeviceAttempt(), Token);
-
-        github.Requests[0].Body.Should().Contain("client_id=Iv1.other-client");
+        step.Wait.Should().Be(ModelSignInWait.Poll);
+        step.Code.Should().Be(CopilotAuthServer.UserCode);
+        github.Requests[0].Body.Should().Contain($"client_id={CopilotPlanOptions.ClientId}");
+        github.Requests[0].Body.Should().NotContain("client_secret");
+        github.Requests[0].Body.Should().NotContain("redirect_uri");
     }
 
     #endregion
@@ -102,7 +79,7 @@ public sealed class CopilotPlanSignInTests
     #region Tokens
 
     [Fact]
-    public async Task The_github_user_token_is_the_access_token_and_nothing_calls_an_internal_exchange()
+    public async Task The_github_user_token_is_exchanged_for_a_short_lived_copilot_token_and_account_endpoint()
     {
         var github = new CopilotAuthServer();
         var signIn = github.SignIn();
@@ -112,34 +89,179 @@ public sealed class CopilotPlanSignInTests
         var tokens = await signIn.Finish(attempt, new ModelSignInReturn(string.Empty), Token);
 
         tokens.Should().NotBeNull();
-        tokens!.AccessToken.Should().StartWith("gho_");
+        tokens!.AccessToken.Should().Be("copilot-1");
+        tokens.RenewalAccessToken.Should().StartWith("gho_");
+        tokens.ExpiresAt.Should().Be(DateTimeOffset.FromUnixTimeSeconds(4102444800));
+        tokens.Details[CopilotPlanSignIn.ApiAddressDetail]
+            .Should().Be("https://api.individual.githubcopilot.com/");
         tokens.AccountLabel.Should().Be("sam");
-        github.Requests.Should().NotContain(request => request.Uri.AbsolutePath.Contains("copilot_internal", StringComparison.Ordinal));
-        github.Requests.Should().OnlyContain(request =>
-            !request.Headers.ContainsKey("Editor-Version")
-            && !request.Headers.ContainsKey("Copilot-Integration-Id"));
-        github.Requests.Should().OnlyContain(request =>
-            request.Headers.GetValueOrDefault("User-Agent") == CopilotPlanOptions.UserAgent);
+        var token = github.Requests.Single(request =>
+            request.Uri.AbsolutePath == "/login/oauth/access_token");
+        token.Body.Should().Contain($"client_id={CopilotPlanOptions.ClientId}");
+        token.Body.Should().NotContain("client_secret");
+        var exchange = github.Requests.Single(request =>
+            request.Uri.AbsolutePath.Contains("copilot_internal", StringComparison.Ordinal));
+        exchange.Headers["Authorization"].Should().StartWith("Bearer gho_");
+        exchange.Headers["Editor-Version"].Should().NotBeNullOrWhiteSpace();
+        exchange.Headers["Copilot-Integration-Id"].Should().NotBeNullOrWhiteSpace();
+        exchange.Headers["User-Agent"].Should().Be(CopilotPlanOptions.UserAgent);
     }
 
     [Fact]
-    public async Task A_token_with_no_refresh_token_is_handed_back_on_refresh()
+    public async Task Refresh_exchanges_the_github_renewal_token_without_reauthorizing_github()
     {
         var github = new CopilotAuthServer();
         var signIn = github.SignIn();
-        var current = new ModelTokens { AccessToken = "gho_only", RefreshToken = null };
+        var current = new ModelTokens
+        {
+            AccessToken = "copilot-old",
+            ExpiresAt = DateTimeOffset.Parse("2099-01-01T00:00:00Z"),
+            RenewalAccessToken = "gho_only",
+        };
 
         var refreshed = await signIn.Refresh(current, Token);
 
-        refreshed.Should().BeSameAs(current);
+        refreshed.AccessToken.Should().Be("copilot-1");
+        refreshed.RenewalAccessToken.Should().Be("gho_only");
+        refreshed.RefreshToken.Should().BeNull();
+        github.Requests.Should().ContainSingle(request =>
+            request.Uri.AbsolutePath == "/copilot_internal/v2/token");
         github.TokenRequests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_top_level_proxy_endpoint_is_derived_as_the_account_api_address()
+    {
+        var github = new CopilotAuthServer { TopLevelProxyEndpoint = true };
+        var signIn = github.SignIn();
+        var attempt = await Begun(signIn);
+        github.Approve();
+
+        var tokens = await signIn.Finish(attempt, new ModelSignInReturn(string.Empty), Token);
+
+        tokens!.Details[CopilotPlanSignIn.ApiAddressDetail]
+            .Should().Be("https://api.business.githubcopilot.com/");
+    }
+
+    [Fact]
+    public async Task An_account_label_timeout_does_not_consume_the_completed_token_set()
+    {
+        var github = new CopilotAuthServer { UserTimeout = true };
+        var signIn = github.SignIn();
+        var attempt = await Begun(signIn);
+        github.Approve();
+
+        var tokens = await signIn.Finish(attempt, new ModelSignInReturn(string.Empty), Token);
+
+        tokens.Should().NotBeNull();
+        tokens!.AccessToken.Should().Be("copilot-1");
+        tokens.RenewalAccessToken.Should().StartWith("gho_");
+        tokens.AccountLabel.Should().BeNull();
+        github.Requests.Should().Contain(request =>
+            request.Uri.AbsolutePath == "/copilot_internal/v2/token");
+    }
+
+    [Fact]
+    public async Task Refresh_renews_an_expiring_github_token_before_exchanging_it()
+    {
+        var github = new CopilotAuthServer();
+        var signIn = github.SignIn();
+        var current = new ModelTokens
+        {
+            AccessToken = "copilot-old",
+            RenewalAccessToken = "gho_old",
+            RenewalExpiresAt = DateTimeOffset.UtcNow,
+            RefreshToken = "ghr_old",
+        };
+
+        var refreshed = await signIn.Refresh(current, Token);
+
+        refreshed.RenewalAccessToken.Should().Be("gho_access-1");
+        refreshed.RefreshToken.Should().Be("ghr_refresh-1");
+        refreshed.AccessToken.Should().Be("copilot-1");
+        github.TokenRequests.Should().ContainSingle(request => request.Grant == "refresh_token");
+        var refresh = github.Requests.Single(request =>
+            request.Body.Contains("grant_type=refresh_token", StringComparison.Ordinal));
+        refresh.Body.Should().Contain($"client_id={CopilotPlanOptions.ClientId}");
+        refresh.Body.Should().NotContain("client_secret");
+    }
+
+    [Fact]
+    public async Task Refresh_without_a_refresh_token_reuses_the_unexpired_github_access_token()
+    {
+        var github = new CopilotAuthServer();
+        var signIn = github.SignIn();
+        var current = new ModelTokens
+        {
+            AccessToken = "copilot-old",
+            RenewalAccessToken = "gho_still-valid",
+            RenewalExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+        };
+
+        var refreshed = await signIn.Refresh(current, Token);
+
+        refreshed.AccessToken.Should().Be("copilot-1");
+        refreshed.RenewalAccessToken.Should().Be("gho_still-valid");
+        github.TokenRequests.Should().BeEmpty();
+        github.Requests.Single(request => request.Uri.AbsolutePath == "/copilot_internal/v2/token")
+            .Headers["Authorization"].Should().Be("Bearer gho_still-valid");
+    }
+
+    [Fact]
+    public async Task Refresh_without_a_refresh_token_ends_the_sign_in_after_the_github_token_expires()
+    {
+        var github = new CopilotAuthServer();
+        var signIn = github.SignIn();
+        var current = new ModelTokens
+        {
+            AccessToken = "copilot-old",
+            RenewalAccessToken = "gho-expired",
+            RenewalExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1),
+        };
+
+        var refreshing = () => signIn.Refresh(current, Token);
+
+        await refreshing.Should().ThrowAsync<SignInEndedException>();
+        github.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Sign_out_is_local_only_and_sends_no_revocation_request()
+    {
+        var github = new CopilotAuthServer();
+        var signIn = github.SignIn();
+
+        await signIn.Revoke(
+            new ModelTokens { AccessToken = "copilot-private", RenewalAccessToken = "gho-private" },
+            Token);
+
+        github.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_reload_cannot_bypass_https_validation_before_sign_in_sends_anything()
+    {
+        var settings = new ChangingOptions<CopilotPlanOptions>(new CopilotPlanOptions());
+        var handler = new ScriptedHandler((_, _, _) =>
+            Task.FromResult(ScriptedHandler.Json(HttpStatusCode.OK, """{"unused":true}""")));
+        var signIn = new CopilotPlanSignIn(new FixtureHttpClientFactory(handler), settings, TimeProvider.System);
+        settings.CurrentValue = new CopilotPlanOptions
+        {
+            TokenAddress = new Uri("http://github.example.test/token"),
+        };
+
+        var beginning = () => signIn.Begin(DeviceAttempt(), Token);
+
+        var failure = await beginning.Should().ThrowAsync<ModelProviderException>();
+        failure.Which.Message.Should().Contain(nameof(CopilotPlanOptions.TokenAddress));
+        handler.Count.Should().Be(0);
     }
 
     #endregion
 
     #region Private Methods
 
-    private static ModelSignInAttempt ReturnAttempt() =>
+    private static ModelSignInAttempt LoopbackAttempt() =>
         new(Guid.CreateVersion7(), "state", "verifier", "nonce", new Uri("http://127.0.0.1:1455/auth/callback"));
 
     private static ModelSignInAttempt DeviceAttempt() =>

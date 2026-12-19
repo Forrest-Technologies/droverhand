@@ -1,9 +1,9 @@
 namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>
-/// Copilot as a named provider. Each person signs in with the operator's GitHub app; there is no key and no address
-/// to paste. Chat and model listing go to Copilot's OpenAI-compatible API with the GitHub user token as bearer.
-/// When the model list cannot be read, the failure is reported in plain words, the same as every other kind.
+/// Copilot as a named provider. Each person signs in with the bundled public GitHub client; there is no operator app,
+/// key, or address to paste. The short-lived Copilot bearer from the token exchange goes to the account-specific API endpoint in the
+/// sign-in details. When the model list cannot be read, the failure is reported in plain words.
 /// </summary>
 public sealed class CopilotPlanProvider(
     IHttpClientFactory httpClients,
@@ -19,7 +19,7 @@ public sealed class CopilotPlanProvider(
 
     public string Kind => ModelConnectionKinds.CopilotSignIn;
 
-    public Uri? FixedAddress => CopilotApiAddress.WithTrailingSlash(options.CurrentValue.ApiAddress);
+    public Uri? FixedAddress => CopilotApiAddress.WithTrailingSlash(Settings().ApiAddress);
 
     /// <summary>Read for each request, so a changed return address in the settings needs no restart.</summary>
     public ModelProviderDescriptor Descriptor => new(
@@ -31,8 +31,7 @@ public sealed class CopilotPlanProvider(
         KeyHint: null,
         ReportsCapabilities: true,
         SignInName: "GitHub Copilot",
-        UsagePage: options.CurrentValue.UsagePage,
-        SignInReturn: options.CurrentValue.RedirectUri);
+        UsagePage: Settings().UsagePage);
 
     #endregion
 
@@ -45,14 +44,35 @@ public sealed class CopilotPlanProvider(
             throw ModelProviderException.FromStatus((int)HttpStatusCode.Unauthorized);
         }
 
-        return new CopilotChatClient(
-            new ProtocolChatClient(
-                httpClients.CreateClient(HttpClientName),
-                new ModelEndpoint(Kind, CopilotApiAddress.WithTrailingSlash(connection.BaseAddress)),
+        var transport = CopilotProtocol.Select(modelId) switch
+        {
+            CopilotProtocolKind.AnthropicMessages => AnthropicModelClient.Create(
+                httpClients,
+                HttpClientName,
+                Destination(connection),
                 apiKey,
                 modelId,
                 settings,
-                false));
+                CopilotProtocol.AnthropicCapabilities(),
+                static () => new CopilotHttpHeadersHandler()),
+            CopilotProtocolKind.Responses => new ResponsesChatClient(
+                httpClients.CreateClient(HttpClientName),
+                new ResponsesDestination(Destination(connection), apiKey, new Dictionary<string, string>()),
+                modelId,
+                settings,
+                ResponsesRules.Key,
+                CopilotRequestHeaders.Instance),
+            _ => new ProtocolChatClient(
+                httpClients.CreateClient(HttpClientName),
+                new ModelEndpoint(Kind, Destination(connection)),
+                apiKey,
+                modelId,
+                settings,
+                false,
+                CopilotRequestHeaders.Instance),
+        };
+
+        return new CopilotChatClient(transport);
     }
 
     public Task<IReadOnlyList<ModelInfo>> ListModels(
@@ -93,11 +113,11 @@ public sealed class CopilotPlanProvider(
         string apiKey,
         CancellationToken cancellation)
     {
-        var address = CopilotApiAddress.WithTrailingSlash(connection.BaseAddress);
+        var address = Destination(connection);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(address, "models"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.UserAgent.ParseAdd(CopilotPlanOptions.UserAgent);
+        CopilotRequestHeaders.Apply(request);
 
         try
         {
@@ -125,6 +145,16 @@ public sealed class CopilotPlanProvider(
             throw mapped;
         }
     }
+
+    private static Uri Destination(ModelEndpoint connection) =>
+        connection.SignInDetails.GetValueOrDefault(CopilotPlanSignIn.ApiAddressDetail) is { Length: > 0 } value
+            && Uri.TryCreate(value, UriKind.Absolute, out var address)
+            && address.Scheme == Uri.UriSchemeHttps
+            && address.UserInfo.Length == 0
+                ? CopilotApiAddress.WithTrailingSlash(address)
+                : CopilotApiAddress.WithTrailingSlash(connection.BaseAddress);
+
+    private CopilotPlanOptions Settings() => CopilotPlanOptions.Validated(options.CurrentValue);
 
     #endregion
 }
