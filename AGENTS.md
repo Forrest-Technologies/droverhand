@@ -57,7 +57,7 @@ Why: providers change, and the agent framework ships breaking changes weekly, so
 ## 5. Libraries and licenses
 
 - Prefer a trusted, maintained, permissively licensed library over writing the same thing by hand.
-- Allowed licenses: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, MS-PL. Anything else is out, including LGPL, GPL, MPL, and source-available or revenue-threshold licenses.
+- Allowed package licenses: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, PostgreSQL, MS-PL. Other terms are blocked by default. A bundled third-party component under different permissive terms requires the [component review](docs/architecture/05-dependencies.md#bundled-component-review) before adoption. LGPL, GPL, MPL, source-available and revenue-threshold licenses remain excluded. The only MPL exception is for [pinned, unmodified development tools](docs/architecture/05-dependencies.md#development-only-tools) that never ship. Never use a metadata correction to bypass this rule.
 - Check the license of the exact version you add. Several popular .NET libraries have gone commercial. Known to be out: FluentAssertions 8+, MediatR, AutoMapper, MassTransit 9+, TickerQ, Hangfire, Verify 33+, SonarAnalyzer.CSharp, Duende IdentityServer, Blazorise, QuestPDF, EPPlus.
 - Adding a package means: version in `Directory.Packages.props`, a row in `docs/architecture/05-dependencies.md` with license, maintainer, and wrapped-or-direct reason, and a passing license check.
 - Do not add a dependency for something small that the platform already does.
