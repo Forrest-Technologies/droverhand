@@ -7,7 +7,7 @@ Notices now ship in the APK and Play bundle. Each release build writes a Cyclone
 ## Still required before distribution
 
 1. **Maintainer review of every pending term** in [pending-reviews.json](../notices/pending-reviews.json) and [RELEASE-REVIEW.md](RELEASE-REVIEW.md). Packaging the notices does not accept Bolts PATENTS v2, Boost Software License 1.0, LLVM exceptions, Lucent dtoa, IJG, MPL-2.0, or an unrecorded fast_float or Dragonbox option.
-2. **ZIP / miniz link map.** Unstripped `libhermesvm.so` still contains ZIP source paths. A link map has to show whether those objects ship in the stripped library.
+2. **ZIP / miniz evidence.** Review the [binary inspection](../experiments/hermes/evidence/RESULTS.md) for Hermes 260318099.0.5. All four release ABIs show only debug references to ZIP. Preflight matches the packaged libraries against the inspected hashes. Confirm whether this evidence suffices in place of the requested release link map before retiring the provisional notice and inventory entry.
 3. **Replacement options.** A sibling investigation may propose replacing Bolts, rebuilding Hermes, or changing OkHttp public-suffix data. This packaging change does not adopt a replacement.
 4. **Upload signing and Play Console.** The maintainer who holds the upload key still has to create the `ai.droverhand.client` app, enroll Play App Signing, and upload a signed bundle. This change uses no signing secrets and performs no upload.
 5. **In-app notice screen.** Notices ship as an APK asset. No settings screen was added.

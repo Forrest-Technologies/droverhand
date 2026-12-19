@@ -6,6 +6,8 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,6 +23,7 @@ from android_release import (
     resolve_release_artifacts,
     sha256_bytes,
     verify_vendored_texts,
+    verify_hermes_images,
 )
 
 
@@ -32,6 +35,24 @@ PACKAGES = {
         "node_modules/scheduler",
     ]
 }
+
+
+class HermesImagesTest(unittest.TestCase):
+    def test_only_audited_images_pass(self):
+        pins = {"releaseNative": {"arm64-v8a": {"strippedSha256": sha256_bytes(b"pinned")}}}
+        with tempfile.TemporaryDirectory() as directory, patch("android_release.read_json", return_value=pins):
+            for suffix, prefix in [("apk", "lib"), ("aab", "base/lib")]:
+                path = Path(directory) / f"app.{suffix}"
+                name = f"{prefix}/arm64-v8a/libhermesvm.so"
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr(name, b"pinned")
+                verify_hermes_images(path)
+                for files in [{}, {name: b"changed"}, {name: b"pinned", "other/libhermesvm.so": b"extra"}]:
+                    with zipfile.ZipFile(path, "w") as archive:
+                        for entry, content in files.items():
+                            archive.writestr(entry, content)
+                    with self.assertRaises(SystemExit):
+                        verify_hermes_images(path)
 
 
 class NoticePackagingTest(unittest.TestCase):

@@ -35,6 +35,20 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text())
 
 
+def verify_hermes_images(path: Path) -> None:
+    """Keep the ZIP and Boost evidence tied to the exact release images."""
+    pins = read_json(ANDROID_ROOT / "experiments/hermes/pins.json")["releaseNative"]
+    prefix = "base/lib" if path.suffix == ".aab" else "lib"
+    expected = {f"{prefix}/{abi}/libhermesvm.so": pin["strippedSha256"] for abi, pin in pins.items()}
+    with zipfile.ZipFile(path) as archive:
+        images = [name for name in archive.namelist() if name.split("/")[-1] == "libhermesvm.so"]
+        if not expected or sorted(images) != sorted(expected):
+            fail(f"{path.name} Hermes library set changed. Repeat the native audit.")
+        for name in images:
+            if sha256_bytes(archive.read(name)) != expected[name]:
+                fail(f"{path.name} {name} differs from the audited Hermes image.")
+
+
 def gradle_user_home() -> Path:
     override = os.environ.get("GRADLE_USER_HOME")
     if override:

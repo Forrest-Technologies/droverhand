@@ -30,7 +30,7 @@
     {
       "id": "hermes-zip-unproven",
       "component": "hermes-android 260318099.0.5 ZIP/miniz",
-      "reason": "Unstripped library contains ZIP source paths; a link map has not shown whether ZIP objects ship."
+      "reason": "Review the pinned Hermes binary evidence in experiments/hermes/evidence/RESULTS.md in place of a release link map. Only debug references to ZIP were found."
     },
     {
       "id": "reactnative-boost-headers",
