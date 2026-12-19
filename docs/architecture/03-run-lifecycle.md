@@ -172,6 +172,8 @@ Every write an execution makes is fenced by its claim: the worker name and the a
 
 A run that cannot even be loaded (its model key unreadable, say) does not loop: an unreadable key fails the run at once with `model_unavailable`, and any other load failure still honours a cancel request and fails the run when it is out of attempts.
 
+A failure during a run that no adapter named is this server's own: it is logged with its stack and fails the run as `internal`, "The run failed unexpectedly. The server log has the details." A model connection is reported missing only when it is, or when the server has no adapter for its kind.
+
 A server that shuts down cleanly releases the leases of the runs it was executing, so the next server takes them over at once. That still counts as an attempt.
 
 A claimable run is a root run that is `queued`, or `running` with an expired lease, or `waiting` with every pending request answered, or `waiting` with a cancel request (so a worker can end it; see Cancel a subtree).

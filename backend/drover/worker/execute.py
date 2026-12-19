@@ -30,7 +30,7 @@ from drover.data import DatabasePool, TenantWork
 from drover.ids import uuid7
 from drover.limits import RunLimit, Selection
 from drover.policy import DEFAULT, Policy
-from drover.providers.failures import ProviderFailure
+from drover.providers.failures import ProviderError, ProviderFailure
 from drover.push.jobs import PushQueue
 from drover.sandboxes import SandboxBroker
 from drover.schedules.dispatch import push_outreach
@@ -966,7 +966,14 @@ def _joined(parts: list[dict[str, object]]) -> list[dict[str, object]]:
 
 
 def _refusal(error: BaseException) -> Refused:
-    """RunExecutor: a provider failure anywhere in the chain is the run's error, in the engine's codes."""
+    """RunExecutor.WhyItStopped: the failure in the run's terms, and what the log keeps.
+
+    A provider failure keeps its code and the adapter's sanitized words. A connection that
+    cannot be set up keeps its own sentence, as ``ModelCredentialProblem.NotAvailable`` did.
+    Anything else is this server's own fault: it is logged with its stack, and the person is
+    told the run failed unexpectedly (``RunError("internal")``), never that their model
+    connection is missing.
+    """
     seen: BaseException | None = error
     for _ in range(8):
         if seen is None:
@@ -979,5 +986,9 @@ def _refusal(error: BaseException) -> Refused:
                 seen.reason,
             )
             return Refused(seen.code, seen.message)
+        if isinstance(seen, ProviderError):
+            message = str(seen).strip()
+            return Refused("model_unavailable", message or MODEL_UNAVAILABLE[1])
         seen = seen.__cause__ or seen.__context__
-    return Refused(*MODEL_UNAVAILABLE)
+    _LOG.error("Run failed unexpectedly", exc_info=error)
+    return Refused("internal", "The run failed unexpectedly. The server log has the details.")
