@@ -168,6 +168,8 @@ android {
     compileSdk = libs.versions.compileSdk.get().toInt()
     buildToolsVersion = libs.versions.buildTools.get()
 
+    ndkVersion = libs.versions.ndk.get()
+
     defaultConfig {
         applicationId = debugApplicationId
         minSdk = libs.versions.minSdk.get().toInt()
@@ -178,10 +180,29 @@ android {
         buildConfigField("boolean", "USE_METRO_DEV_SERVER", useMetroDevServer.get().toString())
         buildConfigField("boolean", "LIVE_TRANSPORT", liveTransport.get().toString())
         buildConfigField("boolean", "FIXTURE_TRANSPORT_ENABLED", (!liveTransport.get()).toString())
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DPROJECT_BUILD_DIR=${layout.buildDirectory.get().asFile}",
+                    "-DPROJECT_ROOT_DIR=${rootProject.projectDir}",
+                    "-DREACT_ANDROID_DIR=${File(clientRootDir, "node_modules/react-native/ReactAndroid")}",
+                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                )
+            }
+        }
     }
 
     buildFeatures {
         buildConfig = true
+        prefab = true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/jni/CMakeLists.txt")
+        }
     }
 
     signingConfigs {

@@ -113,4 +113,17 @@ class SecureStorageStoreTest {
         assertNull(store.get("k"))
         assertFalse(backing.entries.containsKey("k"))
     }
+
+    @Test
+    fun generatesAFreshIvForEachEncryption() {
+        val key = testKey()
+        val cipher = AesGcmCipher(keyProvider = { key })
+        val first = cipher.encrypt("k", "hello".toByteArray(StandardCharsets.UTF_8))
+        val second = cipher.encrypt("k", "hello".toByteArray(StandardCharsets.UTF_8))
+        assertFalse(first.contentEquals(second))
+        assertEquals("hello", cipher.decrypt("k", first).toString(StandardCharsets.UTF_8))
+        assertEquals("hello", cipher.decrypt("k", second).toString(StandardCharsets.UTF_8))
+        // Version byte plus a 12-byte IV sit in front of the ciphertext.
+        assertFalse(first.copyOfRange(1, 13).contentEquals(second.copyOfRange(1, 13)))
+    }
 }

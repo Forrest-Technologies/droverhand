@@ -12,6 +12,7 @@ import javax.crypto.SecretKey
  * Android Keystore-backed AES-256-GCM factory for SecureStorageStore.
  * Uses AndroidKeyStore without hardware-attestation crashes on emulators and
  * probes a round-trip encrypt/decrypt before claiming persistent storage.
+ * Encryption lets the Keystore generate the GCM IV.
  */
 object AndroidSecureStorageFactory {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
