@@ -53,6 +53,7 @@ import { handleVoiceSettings } from './voiceSettingsHandlers.ts'
 import { handleSpeech } from './speechHandlers.ts'
 import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
 import { handleConnectors } from './connectorHandlers.ts'
+import { handleBotNotify } from './botNotifyHandlers.ts'
 import { createExtensionHandlers } from './extensionHandlers.ts'
 import { handleChatCards } from './chatCardHandlers.ts'
 import { validateStatusTargetArgs } from './systemStatus.ts'
@@ -347,6 +348,15 @@ export function createDroverClient(options: DroverClientOptions) {
             const generation = session.generation
             try {
                 return await handleConnectors(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async botNotify(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleBotNotify(scopedHttp(), action, args)
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
