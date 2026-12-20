@@ -9,6 +9,7 @@ The reference does this with a regex and a timeout; these give the same text wit
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 
@@ -25,6 +26,23 @@ _TABLE_RULE = re.compile(r"^[ \t]*+(?:\|[ \t]*+)?:?-{3,}+[-:| \t]*+$", re.MULTIL
 _EMPHASIS = ("***", "**", "*", "___", "__", "~~")
 _EMPHASIS_CLOSES = {mark: re.compile(rf"(?<=\S){re.escape(mark)}") for mark in _EMPHASIS}
 _BLANK_LINES = re.compile(r"\n{3,}")
+
+
+def text_of(parts: str) -> str:
+    """The words of a stored message: its text parts only, never reasoning, tool calls, tool
+    results or files."""
+    try:
+        values = json.loads(parts or "[]")
+    except ValueError:
+        return ""
+    return "\n\n".join(
+        part["text"].strip()
+        for part in values
+        if isinstance(part, dict)
+        and part.get("type") == "text"
+        and isinstance(part.get("text"), str)
+        and part["text"].strip()
+    )
 
 
 def plain(markdown: str) -> str:

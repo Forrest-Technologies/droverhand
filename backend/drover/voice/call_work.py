@@ -32,7 +32,7 @@ from drover.runs.repository import EVENT_PAGE_SIZE, Runs
 from drover.runs.signals import Notifications, publish_user_signal
 from drover.threads.cards import card, limit
 from drover.threads.service import Threads
-from drover.voice.speech_text import plain
+from drover.voice.speech_text import plain, text_of
 
 PROGRESS_PREFIX = "Progress, not the answer:"
 STILL_WORKING = f"{PROGRESS_PREFIX} the bot is still working."
@@ -464,7 +464,7 @@ class CallWork:
         if row is None or row["status"] != "completed":
             return WORK_STOPPED if row is not None and row["status"] == "cancelled" else WORK_FAILED
         reply = row["reply"]
-        text = plain(_text_of(reply[1])).strip() if reply is not None and reply[0] == run else ""
+        text = plain(text_of(reply[1])).strip() if reply is not None and reply[0] == run else ""
         return spoken_outcome(text, [json.loads(value) for value in row["cards"]])
 
     async def _changed(self, call: CallScope, owner: UUID) -> None:
@@ -702,21 +702,6 @@ def _field(data: str, name: str) -> object:
     except ValueError:
         return None
     return value.get(name) if isinstance(value, dict) else None
-
-
-def _text_of(parts: str) -> str:
-    try:
-        values = json.loads(parts or "[]")
-    except ValueError:
-        return ""
-    return "\n\n".join(
-        part["text"].strip()
-        for part in values
-        if isinstance(part, dict)
-        and part.get("type") == "text"
-        and isinstance(part.get("text"), str)
-        and part["text"].strip()
-    )
 
 
 def _clip(text: str, length: int = _MAX_MESSAGE) -> str:
