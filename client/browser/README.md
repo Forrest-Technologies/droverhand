@@ -62,10 +62,15 @@ What the live Chromium smoke checks:
 
 The sample server is a labeled fixture for this proof. The reduced viewport checks layout only. A native keyboard still needs a device or simulator check.
 
+## Voice calls
+
+A call starts only when requested. The page uses the signed-in session on the same origin and asks for microphone access after the call is ready. Use HTTPS or localhost. Capture uses ScriptProcessorNode and playback uses scheduled audio buffers. The host offers audio only. Leaving the page ends the call.
+
 ## Gaps this work does not cover
 
 - A production browser host, service worker, or web install flow
-- Live calls and web push
+- Real microphone permission, playback, interruption and WebSocket proxy checks with a live provider
+- Live avatars and web push
 - Cancelled system file picker dialog in a real browser page
 - Sending a message in light mode
 - Shipping `react-native-web` as a product dependency

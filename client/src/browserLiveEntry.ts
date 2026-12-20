@@ -2,10 +2,13 @@ import { createBoundedAttachmentFetch } from './attachmentFetch.ts'
 import type { AttachmentFetch } from './attachmentHandlers.ts'
 import { createApiTransport } from './actions.ts'
 import { readBrowserAntiforgery } from './browserAntiforgery.ts'
+import { browserCallFetch } from './browserCall.ts'
+import { createBrowserCallHost, type BrowserCallHost } from './browserCallRuntime.ts'
 import type { AttachmentPlatformFetch } from './attachmentFetch.ts'
 import { createBrowserAttachmentFetch, createBrowserFetch, type BrowserFetchHost } from './browserFetch.ts'
 import { createBrowserFileOperations, type BrowserFileHost } from './browserFiles.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
+import type { CallHostFactory } from './callHandlers.ts'
 import type { Request } from './client.ts'
 import type { SecretStore } from './session.ts'
 import { pageOriginOf } from './sessionScope.ts'
@@ -15,6 +18,8 @@ export type BrowserEntryHost = Omit<BrowserFetchHost, 'fetch'> &
         fetch?: BrowserFetchHost['fetch'] | AttachmentPlatformFetch
         attachmentFetch?: AttachmentFetch
         files?: HostFileOperations
+        call?: CallHostFactory
+        callHost?: Omit<BrowserCallHost, 'pageOrigin'>
         store?: SecretStore
         readCookie?: () => string | null
         readAntiforgery?: (origin: string) => string | null
@@ -32,6 +37,13 @@ export function createBrowserEntryTransport(host: BrowserEntryHost = {}): Reques
     if (!pageOrigin) throw new Error(missingOrigin)
     const fetch = createBrowserFetch({ pageOrigin, fetch: host.fetch as BrowserFetchHost['fetch'] })
     const files = host.files ?? createBrowserFileOperations({ pick: host.pick, save: host.save })
+    const call =
+        host.call ??
+        createBrowserCallHost({
+            ...host.callHost,
+            pageOrigin,
+            fetch: host.callHost?.fetch ?? browserCallFetch(fetch),
+        })
     return createApiTransport({
         mode: 'browser',
         pageOrigin,
@@ -42,6 +54,7 @@ export function createBrowserEntryTransport(host: BrowserEntryHost = {}): Reques
                 createBrowserAttachmentFetch({ pageOrigin, fetch: host.fetch as AttachmentPlatformFetch | undefined }),
             ),
         files,
+        call,
         store: host.store ?? browserDraftStore(),
         readAntiforgery: host.readAntiforgery ?? readBrowserAntiforgery({ pageOrigin, readCookie: host.readCookie }),
     })

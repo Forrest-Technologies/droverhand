@@ -176,7 +176,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Call a bot and interrupt it](capabilities.md#callslive-audio) | Implemented | Partial | Partial | Sample in an app | No | None | [calls](work-packages.md#calls) |
+| [Call a bot and interrupt it](capabilities.md#callslive-audio) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [calls](work-packages.md#calls) |
 | [See a live avatar during a call](capabilities.md#callslive-avatar) | Implemented | Partial | Partial | Sample in an app | No | None | [calls](work-packages.md#calls) |
 | [Phone calls through the person's own SIM](capabilities.md#callscellular) | Partial | Partial | Partial | Offline tests | No | [#1748](https://github.com/Forrest-Technologies/droverhand/issues/1748), [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | [companion](work-packages.md#companion) |
 
