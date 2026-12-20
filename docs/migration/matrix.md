@@ -108,7 +108,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Paired computers: pair, choose bots and remove](capabilities.md#computerspage) | Implemented | Missing | Missing | Running server, server only | No | None | [computers-page](work-packages.md#computers-page) |
+| [Paired computers: pair, choose bots and remove](capabilities.md#computerspage) | Implemented | Partial | Missing | Running server, server only | From source, web | None | [computers-page](work-packages.md#computers-page) |
 
 ## Git
 

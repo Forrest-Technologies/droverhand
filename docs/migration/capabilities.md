@@ -761,13 +761,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### computers.page
 
-**Paired computers: pair, choose bots and remove.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Paired computers: pair, choose bots and remove.** .NET: implemented. develop: partial. Wave 4: missing. Tested: running server, server only.
 
-- Gap: The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.
+- Gap: The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification.
 - Work package: [computers-page](work-packages.md#computers-page)
 - Evidence, 2026-12-20: A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved. [client/integration/connectors.mjs](../../client/integration/connectors.mjs)
-- Tests: [client/integration/connectors.mjs](../../client/integration/connectors.mjs), [client/tests/connectors.test.mjs](../../client/tests/connectors.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
-- Current source: [client/src/connectorHandlers.ts](../../client/src/connectorHandlers.ts), [client/src/connectors.ts](../../client/src/connectors.ts)
+- Tests: [client/tests/computers.test.mjs](../../client/tests/computers.test.mjs), [client/integration/connectors.mjs](../../client/integration/connectors.mjs), [client/tests/connectors.test.mjs](../../client/tests/connectors.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Current source: [client/src/Computers.tsx](../../client/src/Computers.tsx), [client/src/computerScreen.ts](../../client/src/computerScreen.ts), [client/src/connectorHandlers.ts](../../client/src/connectorHandlers.ts), [client/src/connectors.ts](../../client/src/connectors.ts)
 - Old source: [src/Drover.Native/Pages/Computers/ComputersPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ComputersPage.cs), [src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs), [src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs)
 - Old routes: `/computers`
 - Server operations: `ListConnectors`, `CreateConnectorPairing`, `RemoveConnector`, `SetConnectorBots`

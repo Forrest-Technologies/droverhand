@@ -501,7 +501,7 @@
     "computers-page": {
       "title": "Computers and takeover",
       "outcome": "A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.",
-      "touches": ["client/src/App.tsx", "client/src/actions.ts"],
+      "touches": ["client/src/App.tsx", "client/src/Computers.tsx", "client/src/computerScreen.ts", "client/src/actions.ts"],
       "dependsOn": [],
       "checks": ["Pair the Kotlin Companion with a code made in React", "Take over and hand back during a waiting run"]
     },
@@ -1626,7 +1626,7 @@
       "id": "computers.page",
       "title": "Paired computers: pair, choose bots and remove",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "from_audit"},
       "tested": "server",
       "evidence": ["python-connector-smoke"],
       "botInventory": ["secondary.connector_bot_access"],
@@ -1634,15 +1634,15 @@
       "legacyRoutes": ["/computers"],
       "legacySources": ["src/Drover.Native/Pages/Computers/ComputersPage.cs", "src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs", "src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs"],
       "actions": ["connectors", "createConnectorPairing", "removeConnector", "setConnectorBots"],
-      "sources": ["client/src/connectorHandlers.ts", "client/src/connectors.ts"],
-      "tests": ["client/integration/connectors.mjs", "client/tests/connectors.test.mjs", "backend/tests/test_connectors_postgres.py"],
+      "sources": ["client/src/Computers.tsx", "client/src/computerScreen.ts", "client/src/connectorHandlers.ts", "client/src/connectors.ts"],
+      "tests": ["client/tests/computers.test.mjs", "client/integration/connectors.mjs", "client/tests/connectors.test.mjs", "backend/tests/test_connectors_postgres.py"],
       "issues": [
         {"number": 1538, "role": "related"},
         {"number": 1600, "role": "related"},
         {"number": 1601, "role": "related"},
         {"number": 1633, "role": "related"}
       ],
-      "gap": "The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.",
+      "gap": "The shared Computers screen lists devices, creates pairing codes, changes bot access and removes devices. Pairing with a physical device still needs verification.",
       "package": "computers-page"
     },
     {
