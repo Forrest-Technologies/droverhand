@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { BackHandler, Linking, NativeEventEmitter, NativeModules } from 'react-native'
 import { createBackStack } from './androidBackStack'
+import type { AndroidSocketNative } from './androidCallSocket'
 import type { AndroidStreamingNative } from './androidLiveEntry'
+import type { AndroidVoiceNativeModule } from './call/androidVoice'
 
 export type SecureStorageStatus = {
     available: boolean
@@ -75,6 +77,8 @@ const events = native ? new NativeEventEmitter(native as never) : undefined
 const httpNative = (NativeModules.DroverHttp ?? undefined) as
     | (AndroidStreamingNative & { liveTransport?: boolean })
     | undefined
+const socketNative = (NativeModules.DroverSocket ?? undefined) as AndroidSocketNative | undefined
+const voiceNative = (NativeModules.DroverVoice ?? undefined) as AndroidVoiceNativeModule | undefined
 
 export function androidLiveTransportEnabled(): boolean {
     return httpNative?.liveTransport === true
@@ -83,6 +87,25 @@ export function androidLiveTransportEnabled(): boolean {
 export function androidHttpNative(): AndroidStreamingNative | undefined {
     if (!httpNative?.open || !httpNative.read || !httpNative.cancel) return undefined
     return httpNative
+}
+
+export function androidSocketNative(): AndroidSocketNative | undefined {
+    if (!socketNative?.open || !socketNative.send || !socketNative.receive || !socketNative.close) {
+        return undefined
+    }
+    return socketNative
+}
+
+export function androidVoiceNative(): AndroidVoiceNativeModule | undefined {
+    if (
+        !voiceNative?.snapshot ||
+        !voiceNative.requestMicrophone ||
+        !voiceNative.openSpeaker ||
+        !voiceNative.openMicrophone
+    ) {
+        return undefined
+    }
+    return voiceNative
 }
 
 export function androidFilesNative(): {
