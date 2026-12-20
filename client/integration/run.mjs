@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { createApiTransport } from '../src/actions.ts'
 import { bytesHandle } from '../src/attachmentHost.ts'
 import { createBrowserEntryTransport } from '../src/browserLiveEntry.ts'
+import { StaleModelCatalogSettings } from '../src/catalogSettings.ts'
 import { ApiError } from '../src/http.ts'
 import { ProjectProblem } from '../src/projects.ts'
 import { memoryStore } from '../src/session.ts'
@@ -134,6 +135,8 @@ async function main() {
     })
 
     const connection = await exerciseModelConnections(request, scope, owned.model)
+
+    await exerciseModelCatalogSettings(request, scope, owned.model, connection)
 
     await exerciseBrowserSession({
         origin,
@@ -439,6 +442,625 @@ async function exerciseModelConnections(request, scope, model) {
     check(listed.length === 1 && listed[0]?.id === primary.id, 'only primary model connection remains', true)
     evidence.push('verified keyed create, test, rekey, unreachable test failure, and removal')
     return primary.id
+}
+
+async function exerciseModelCatalogSettings(request, scope, model, primaryConnection) {
+    const disposable = await request('createModelConnection', {
+        ...scope,
+        name: 'Sample 1854 catalog model',
+        kind: 'openai_compatible',
+        baseUrl: model.baseUrl,
+        apiKey: null,
+        defaultModel: sampleModelId,
+    })
+    const tested = await request('testModelConnection', { ...scope, connection: disposable.id })
+    check(tested.succeeded === true, 'disposable catalog connection test succeeded', true, tested.succeeded)
+    check(tested.connection.status === 'ready', 'disposable catalog connection ready', 'ready', tested.connection.status)
+
+    const refreshed = await request('fetchCatalog', { ...scope, connection: disposable.id })
+    check(refreshed.succeeded === true, 'disposable catalog refresh succeeded', true, refreshed.succeeded)
+    check(
+        refreshed.models.some((item) => item.model === sampleModelId) &&
+            refreshed.models.some((item) => item.model === sampleAltModelId),
+        'disposable catalog lists sample models',
+        true,
+    )
+
+    const initialSpaceModels = await request('spaceModels', scope)
+    check(Array.isArray(initialSpaceModels.models), 'space models listed', 'array')
+    check(Array.isArray(initialSpaceModels.unavailable), 'space unavailable connections listed', 'array')
+    const initialChoice = initialSpaceModels.models.find(
+        (item) => item.connectionId === disposable.id && item.model === sampleModelId,
+    )
+    const initialAltChoice = initialSpaceModels.models.find(
+        (item) => item.connectionId === disposable.id && item.model === sampleAltModelId,
+    )
+    const initialPrimaryChoice = initialSpaceModels.models.find(
+        (item) => item.connectionId === primaryConnection && item.model === sampleModelId,
+    )
+    check(Boolean(initialChoice), 'space models includes disposable sample model', true)
+    check(Boolean(initialAltChoice), 'space models includes disposable alternate model', true)
+    check(Boolean(initialPrimaryChoice), 'space models includes primary sample model', true)
+    check(
+        initialChoice?.provider === 'Sample 1854 catalog model',
+        'space model provider name matches disposable connection',
+        'Sample 1854 catalog model',
+        initialChoice?.provider,
+    )
+    check(initialChoice?.favorite === false, 'disposable sample model starts unfavorited', false, initialChoice?.favorite)
+    check(
+        sameStrings(initialChoice?.reasoningEfforts, []),
+        'disposable sample model starts without reasoning efforts',
+        true,
+    )
+
+    const favOn = await request('setModelFavorite', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        favorite: true,
+    })
+    check(favOn === undefined, 'setModelFavorite enable result', undefined, favOn)
+    const afterFavOn = await request('spaceModels', scope)
+    const favorited = afterFavOn.models.find(
+        (item) => item.connectionId === disposable.id && item.model === sampleModelId,
+    )
+    const siblingUnfavorited = afterFavOn.models.find(
+        (item) => item.connectionId === disposable.id && item.model === sampleAltModelId,
+    )
+    const primaryUnfavorited = afterFavOn.models.find(
+        (item) => item.connectionId === primaryConnection && item.model === sampleModelId,
+    )
+    check(favorited?.favorite === true, 'disposable sample model marked favorite', true, favorited?.favorite)
+    check(
+        siblingUnfavorited?.favorite === false,
+        'disposable alternate model stays unfavorited',
+        false,
+        siblingUnfavorited?.favorite,
+    )
+    check(
+        primaryUnfavorited?.favorite === false,
+        'primary connection sample model stays unfavorited',
+        false,
+        primaryUnfavorited?.favorite,
+    )
+
+    const favOff = await request('setModelFavorite', {
+        ...scope,
+        connection: disposable.id,
+        model: sampleModelId,
+        favorite: false,
+    })
+    check(favOff === undefined, 'setModelFavorite disable result', undefined, favOff)
+    const afterFavOff = await request('spaceModels', scope)
+    const unfavorited = afterFavOff.models.find(
+        (item) => item.connectionId === disposable.id && item.model === sampleModelId,
+    )
+    check(unfavorited?.favorite === false, 'disposable sample model unfavorited', false, unfavorited?.favorite)
+    await refuse(
+        request('setModelFavorite', {
+            ...scope,
+            connectionId: '00000000-0000-4000-8000-000000000003',
+            model: sampleModelId,
+            favorite: true,
+        }),
+        'missing connection favorite refused',
+        { status: 404 },
+    )
+    evidence.push('verified spaceModels and connection-scoped setModelFavorite toggles and 404 refusal')
+
+    const seeded = await request('setModelSettings', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        capabilities: {
+            contextSize: 65536,
+            maxOutputSize: 8192,
+            reasoning: true,
+            reasoningEfforts: ['low', 'high'],
+            structuredOutput: true,
+        },
+        pricing: {
+            inputPerMillion: 1.5,
+            outputPerMillion: 6.25,
+            currency: 'EUR',
+        },
+    })
+    check(seeded.model === sampleModelId, 'seeded catalog settings model', sampleModelId, seeded.model)
+    check(seeded.capabilities.contextSize === 65536, 'seeded contextSize', 65536, seeded.capabilities.contextSize)
+    check(seeded.capabilities.maxOutputSize === 8192, 'seeded maxOutputSize', 8192, seeded.capabilities.maxOutputSize)
+    check(seeded.capabilities.reasoning === true, 'seeded reasoning', true, seeded.capabilities.reasoning)
+    check(
+        sameStrings(seeded.capabilities.reasoningEfforts, ['low', 'high']),
+        'seeded reasoningEfforts',
+        true,
+    )
+    check(
+        seeded.capabilities.structuredOutput === true,
+        'seeded structuredOutput',
+        true,
+        seeded.capabilities.structuredOutput,
+    )
+    check(seeded.capabilities.vision === false, 'seeded vision remains default false', false, seeded.capabilities.vision)
+    check(
+        seeded.capabilities.visionSetByOperator === false,
+        'seeded visionSetByOperator remains false',
+        false,
+        seeded.capabilities.visionSetByOperator,
+    )
+    check(seeded.price.inputPerMillion === 1.5, 'seeded inputPerMillion', 1.5, seeded.price.inputPerMillion)
+    check(seeded.price.outputPerMillion === 6.25, 'seeded outputPerMillion', 6.25, seeded.price.outputPerMillion)
+    check(
+        seeded.price.cachedInputPerMillion === null,
+        'seeded cachedInputPerMillion unset',
+        null,
+        seeded.price.cachedInputPerMillion,
+    )
+    check(seeded.price.currency === 'EUR', 'seeded price currency', 'EUR', seeded.price.currency)
+    check(
+        sameStringSet(seeded.operatorSet, [
+            'contextSize',
+            'maxOutputSize',
+            'reasoning',
+            'reasoningEfforts',
+            'structuredOutput',
+            'inputPerMillion',
+            'outputPerMillion',
+        ]),
+        'seeded operatorSet lists only edited overrides',
+        true,
+    )
+
+    const spaceAfterSeed = await request('spaceModels', scope)
+    const seededChoice = spaceAfterSeed.models.find(
+        (item) => item.connectionId === disposable.id && item.model === sampleModelId,
+    )
+    const primaryAfterSeed = spaceAfterSeed.models.find(
+        (item) => item.connectionId === primaryConnection && item.model === sampleModelId,
+    )
+    check(
+        sameStrings(seededChoice?.reasoningEfforts, ['low', 'high']),
+        'spaceModels reflects operator reasoningEfforts on disposable connection',
+        true,
+    )
+    check(
+        sameStrings(primaryAfterSeed?.reasoningEfforts, []),
+        'primary connection reasoningEfforts stays untouched',
+        true,
+    )
+
+    const afterPriceEdit = await request('setModelSettings', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        pricing: { cachedInputPerMillion: 0.375 },
+        previous: seeded,
+    })
+    check(
+        afterPriceEdit.price.cachedInputPerMillion === 0.375,
+        'partial pricing edit updated cachedInputPerMillion',
+        0.375,
+        afterPriceEdit.price.cachedInputPerMillion,
+    )
+    check(
+        afterPriceEdit.price.inputPerMillion === 1.5 &&
+            afterPriceEdit.price.outputPerMillion === 6.25 &&
+            afterPriceEdit.price.currency === 'EUR',
+        'partial pricing edit preserved untouched pricing and currency',
+        true,
+    )
+    check(
+        afterPriceEdit.capabilities.contextSize === 65536 &&
+            afterPriceEdit.capabilities.maxOutputSize === 8192 &&
+            afterPriceEdit.capabilities.reasoning === true &&
+            sameStrings(afterPriceEdit.capabilities.reasoningEfforts, ['low', 'high']) &&
+            afterPriceEdit.capabilities.structuredOutput === true,
+        'partial pricing edit preserved untouched capabilities',
+        true,
+    )
+    check(
+        sameStringSet(afterPriceEdit.operatorSet, [
+            'contextSize',
+            'maxOutputSize',
+            'reasoning',
+            'reasoningEfforts',
+            'structuredOutput',
+            'inputPerMillion',
+            'outputPerMillion',
+            'cachedInputPerMillion',
+        ]),
+        'partial pricing edit operatorSet preserved prior overrides',
+        true,
+    )
+
+    const afterCapEdit = await request('setModelSettings', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        capabilities: { contextSize: 131072, imageGeneration: true },
+        previous: afterPriceEdit,
+    })
+    check(
+        afterCapEdit.capabilities.contextSize === 131072 && afterCapEdit.capabilities.imageGeneration === true,
+        'partial capability edit updated contextSize and imageGeneration',
+        true,
+    )
+    check(
+        afterCapEdit.capabilities.maxOutputSize === 8192 &&
+            afterCapEdit.capabilities.reasoning === true &&
+            sameStrings(afterCapEdit.capabilities.reasoningEfforts, ['low', 'high']) &&
+            afterCapEdit.capabilities.structuredOutput === true,
+        'partial capability edit preserved untouched capability overrides',
+        true,
+    )
+    check(
+        afterCapEdit.price.inputPerMillion === 1.5 &&
+            afterCapEdit.price.outputPerMillion === 6.25 &&
+            afterCapEdit.price.cachedInputPerMillion === 0.375 &&
+            afterCapEdit.price.currency === 'EUR',
+        'partial capability edit preserved untouched pricing overrides',
+        true,
+    )
+    check(
+        sameStringSet(afterCapEdit.operatorSet, [
+            'contextSize',
+            'maxOutputSize',
+            'reasoning',
+            'reasoningEfforts',
+            'structuredOutput',
+            'imageGeneration',
+            'inputPerMillion',
+            'outputPerMillion',
+            'cachedInputPerMillion',
+        ]),
+        'partial capability edit operatorSet preserved all overrides',
+        true,
+    )
+
+    const refreshedAfterEdits = await request('fetchCatalog', { ...scope, connection: disposable.id })
+    const afterRefreshEntry = refreshedAfterEdits.models.find((item) => item.model === sampleModelId)
+    check(
+        afterRefreshEntry?.capabilities.contextSize === 131072 &&
+            afterRefreshEntry?.capabilities.imageGeneration === true &&
+            afterRefreshEntry?.capabilities.reasoning === true,
+        'catalog refresh preserved operator capability overrides',
+        true,
+    )
+    evidence.push('verified partial pricing and capability setModelSettings edits preserved untouched overrides across refresh')
+
+    const staleCap = await refuse(
+        request('setModelSettings', {
+            ...scope,
+            connectionId: disposable.id,
+            model: sampleModelId,
+            capabilities: { contextSize: 32768 },
+            previous: seeded,
+        }),
+        'stale capability edit refused',
+    )
+    check(
+        staleCap instanceof StaleModelCatalogSettings,
+        'stale capability edit threw StaleModelCatalogSettings',
+        true,
+        staleCap instanceof StaleModelCatalogSettings,
+    )
+    check(
+        staleCap instanceof StaleModelCatalogSettings && staleCap.fields.includes('contextSize'),
+        'stale capability edit named contextSize',
+        true,
+    )
+    check(
+        staleCap instanceof StaleModelCatalogSettings && staleCap.current.capabilities.contextSize === 131072,
+        'stale capability edit returned current contextSize',
+        131072,
+        staleCap instanceof StaleModelCatalogSettings ? staleCap.current.capabilities.contextSize : undefined,
+    )
+
+    const stalePrice = await refuse(
+        request('setModelSettings', {
+            ...scope,
+            connectionId: disposable.id,
+            model: sampleModelId,
+            pricing: { cachedInputPerMillion: 0.5 },
+            previous: seeded,
+        }),
+        'stale pricing edit refused',
+    )
+    check(
+        stalePrice instanceof StaleModelCatalogSettings,
+        'stale pricing edit threw StaleModelCatalogSettings',
+        true,
+        stalePrice instanceof StaleModelCatalogSettings,
+    )
+    check(
+        stalePrice instanceof StaleModelCatalogSettings && stalePrice.fields.includes('cachedInputPerMillion'),
+        'stale pricing edit named cachedInputPerMillion',
+        true,
+    )
+    check(
+        stalePrice instanceof StaleModelCatalogSettings && stalePrice.current.price.cachedInputPerMillion === 0.375,
+        'stale pricing edit returned current cachedInputPerMillion',
+        0.375,
+        stalePrice instanceof StaleModelCatalogSettings ? stalePrice.current.price.cachedInputPerMillion : undefined,
+    )
+
+    const afterStaleSettings = (await request('catalog', { ...scope, connection: disposable.id })).find(
+        (item) => item.model === sampleModelId,
+    )
+    check(
+        afterStaleSettings?.capabilities.contextSize === 131072,
+        'stale settings refusals left server contextSize unchanged',
+        131072,
+        afterStaleSettings?.capabilities.contextSize,
+    )
+    evidence.push('refused stale capability and pricing edits with StaleModelCatalogSettings without mutating server state')
+
+    const visionOn = await request('setModelVision', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        readsImages: true,
+        previous: afterCapEdit,
+    })
+    check(visionOn.capabilities.vision === true, 'setModelVision enabled vision', true, visionOn.capabilities.vision)
+    check(
+        visionOn.capabilities.visionSetByOperator === true,
+        'setModelVision marked visionSetByOperator',
+        true,
+        visionOn.capabilities.visionSetByOperator,
+    )
+    check(visionOn.operatorSet.includes('vision'), 'setModelVision added vision to operatorSet', true)
+    check(
+        visionOn.capabilities.contextSize === 131072 &&
+            visionOn.price.inputPerMillion === 1.5 &&
+            visionOn.price.currency === 'EUR',
+        'setModelVision preserved existing capability and pricing overrides',
+        true,
+    )
+
+    const staleVision = await refuse(
+        request('setModelVision', {
+            ...scope,
+            connectionId: disposable.id,
+            model: sampleModelId,
+            readsImages: false,
+            previous: afterCapEdit,
+        }),
+        'stale vision toggle refused',
+    )
+    check(
+        staleVision instanceof StaleModelCatalogSettings &&
+            staleVision.fields.includes('vision') &&
+            staleVision.current.capabilities.vision === true,
+        'stale vision toggle threw StaleModelCatalogSettings and kept vision on',
+        true,
+    )
+
+    const visionOff = await request('setModelVision', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        readsImages: false,
+        previous: visionOn,
+    })
+    check(visionOff.capabilities.vision === false, 'setModelVision cleared vision', false, visionOff.capabilities.vision)
+    check(
+        visionOff.capabilities.visionSetByOperator === false,
+        'setModelVision cleared visionSetByOperator',
+        false,
+        visionOff.capabilities.visionSetByOperator,
+    )
+    check(!visionOff.operatorSet.includes('vision'), 'setModelVision removed vision from operatorSet', true)
+    check(
+        visionOff.capabilities.contextSize === 131072 &&
+            visionOff.price.inputPerMillion === 1.5 &&
+            visionOff.price.currency === 'EUR',
+        'clearing vision preserved other overrides',
+        true,
+    )
+
+    const visionBeforeClear = await request('setModelVision', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        readsImages: true,
+        previous: visionOff,
+    })
+    check(
+        visionBeforeClear.capabilities.vision === true && visionBeforeClear.capabilities.visionSetByOperator === true,
+        're-enabled vision before clearModelSettings',
+        true,
+    )
+    await refuse(
+        request('setModelVision', {
+            ...scope,
+            connectionId: disposable.id,
+            model: 'sample-1854-missing-model',
+            readsImages: true,
+        }),
+        'missing model vision toggle refused',
+        { status: 404 },
+    )
+
+    const voiceStt = await request('setModelVoice', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        speechToText: true,
+        previous: visionBeforeClear,
+    })
+    check(
+        voiceStt.capabilities.speechToText === true &&
+            voiceStt.capabilities.textToSpeech === false &&
+            voiceStt.capabilities.realtimeVoice === false &&
+            voiceStt.capabilities.voiceSetByOperator === true,
+        'partial setModelVoice enabled speechToText only',
+        true,
+    )
+
+    const voiceBoth = await request('setModelVoice', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        textToSpeech: true,
+        previous: voiceStt,
+    })
+    check(
+        voiceBoth.capabilities.speechToText === true &&
+            voiceBoth.capabilities.textToSpeech === true &&
+            voiceBoth.capabilities.realtimeVoice === false &&
+            voiceBoth.capabilities.voiceSetByOperator === true,
+        'partial setModelVoice enabled textToSpeech while preserving speechToText',
+        true,
+    )
+
+    const staleVoice = await refuse(
+        request('setModelVoice', {
+            ...scope,
+            connectionId: disposable.id,
+            model: sampleModelId,
+            textToSpeech: false,
+            previous: voiceStt,
+        }),
+        'stale voice toggle refused',
+    )
+    check(
+        staleVoice instanceof StaleModelCatalogSettings &&
+            staleVoice.fields.includes('textToSpeech') &&
+            staleVoice.current.capabilities.textToSpeech === true &&
+            staleVoice.current.capabilities.speechToText === true,
+        'stale voice toggle threw StaleModelCatalogSettings and kept voice flags',
+        true,
+    )
+
+    const voiceAll = await request('setModelVoice', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        realtimeVoice: true,
+        previous: voiceBoth,
+    })
+    check(
+        voiceAll.capabilities.speechToText === true &&
+            voiceAll.capabilities.textToSpeech === true &&
+            voiceAll.capabilities.realtimeVoice === true &&
+            voiceAll.capabilities.voiceSetByOperator === true,
+        'partial setModelVoice enabled realtimeVoice while preserving other voice flags',
+        true,
+    )
+    await refuse(
+        request('setModelVoice', {
+            ...scope,
+            connectionId: disposable.id,
+            model: 'sample-1854-missing-model',
+            speechToText: true,
+            textToSpeech: false,
+            realtimeVoice: false,
+        }),
+        'missing model voice toggle refused',
+        { status: 404 },
+    )
+    evidence.push('verified setModelVision and partial setModelVoice toggles, stale refusals, and 404 refusals')
+
+    const cleared = await request('clearModelSettings', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+    })
+    check(cleared === undefined, 'clearModelSettings result', undefined, cleared)
+    const catalogAfterClear = await request('catalog', { ...scope, connection: disposable.id })
+    const entryAfterClear = catalogAfterClear.find((item) => item.model === sampleModelId)
+    check(Boolean(entryAfterClear), 'clearModelSettings kept catalog row', true)
+    check(
+        sameStrings(entryAfterClear?.operatorSet ?? [], []),
+        'clearModelSettings emptied operatorSet',
+        true,
+    )
+    check(
+        entryAfterClear?.capabilities.contextSize === undefined &&
+            entryAfterClear?.capabilities.maxOutputSize === undefined &&
+            entryAfterClear?.capabilities.reasoning === false &&
+            sameStrings(entryAfterClear?.capabilities.reasoningEfforts, []) &&
+            entryAfterClear?.capabilities.structuredOutput === false &&
+            entryAfterClear?.capabilities.imageGeneration === false &&
+            entryAfterClear?.capabilities.vision === false,
+        'clearModelSettings reset operator capabilities including vision',
+        true,
+    )
+    check(
+        entryAfterClear?.capabilities.speechToText === true &&
+            entryAfterClear?.capabilities.textToSpeech === true &&
+            entryAfterClear?.capabilities.realtimeVoice === true,
+        'clearModelSettings left voice capabilities intact until cleared',
+        true,
+    )
+    const spaceAfterClear = await request('spaceModels', scope)
+    const clearedChoice = spaceAfterClear.models.find(
+        (item) => item.connectionId === disposable.id && item.model === sampleModelId,
+    )
+    check(
+        sameStrings(clearedChoice?.reasoningEfforts, []),
+        'spaceModels cleared reasoningEfforts after clearModelSettings',
+        true,
+    )
+
+    const voiceCleared = await request('setModelVoice', {
+        ...scope,
+        connectionId: disposable.id,
+        model: sampleModelId,
+        speechToText: false,
+        textToSpeech: false,
+        realtimeVoice: false,
+        previous: voiceAll,
+    })
+    check(
+        voiceCleared.capabilities.speechToText === false &&
+            voiceCleared.capabilities.textToSpeech === false &&
+            voiceCleared.capabilities.realtimeVoice === false &&
+            voiceCleared.capabilities.voiceSetByOperator === false,
+        'clearing all voice flags reset voiceSetByOperator',
+        true,
+    )
+    check(
+        voiceCleared.capabilities.vision === false &&
+            voiceCleared.capabilities.visionSetByOperator === false &&
+            voiceCleared.capabilities.contextSize === null &&
+            voiceCleared.capabilities.maxOutputSize === null &&
+            voiceCleared.price.inputPerMillion === null &&
+            voiceCleared.price.outputPerMillion === null &&
+            voiceCleared.price.cachedInputPerMillion === null &&
+            voiceCleared.price.currency === 'USD' &&
+            sameStrings(voiceCleared.operatorSet, []),
+        'cleared catalog entry confirmed reset pricing, currency, vision, and operatorSet',
+        true,
+    )
+    await refuse(
+        request('clearModelSettings', {
+            ...scope,
+            connectionId: disposable.id,
+            model: 'sample-1854-missing-model',
+        }),
+        'missing model clearModelSettings refused',
+        { status: 404 },
+    )
+
+    await request('removeModelConnection', { ...scope, connection: disposable.id })
+    const remainingConnections = await request('connections', scope)
+    check(
+        remainingConnections.length === 1 && remainingConnections[0]?.id === primaryConnection,
+        'disposable catalog connection removed and primary kept',
+        true,
+    )
+    const spaceAfterRemove = await request('spaceModels', scope)
+    check(
+        spaceAfterRemove.models.every((item) => item.connectionId !== disposable.id) &&
+            spaceAfterRemove.models.some(
+                (item) => item.connectionId === primaryConnection && item.model === sampleModelId,
+            ),
+        'spaceModels dropped disposable connection and kept primary models',
+        true,
+    )
+    evidence.push('verified clearModelSettings, voice clearing, and disposable catalog connection cleanup')
 }
 
 async function exerciseBrowserSession({ origin, password, scope, connection, model, browser, browserRequest, preLoginXsrf }) {
@@ -1405,6 +2027,21 @@ function sameBytes(actual, expected) {
         if (actual[index] !== expected[index]) return false
     }
     return true
+}
+
+function sameStrings(actual, expected) {
+    return (
+        Array.isArray(actual) &&
+        actual.length === expected.length &&
+        expected.every((item, index) => actual[index] === item)
+    )
+}
+
+function sameStringSet(actual, expected) {
+    if (!Array.isArray(actual) || actual.length !== expected.length) return false
+    const left = [...actual].sort()
+    const right = [...expected].sort()
+    return right.every((item, index) => left[index] === item)
 }
 
 async function watchRun(request, scope, run, status, step) {

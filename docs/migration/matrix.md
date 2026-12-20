@@ -133,7 +133,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | Implemented | Partial | Partial | Running server | From source, web | None | [models-admin](work-packages.md#models-admin) |
-| [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
+| [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Missing | Running server, server only | No | None | [models-admin](work-packages.md#models-admin) |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
 
 ## Tools and extensions

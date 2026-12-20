@@ -33,27 +33,28 @@ Through `createApiTransport` in device mode and `createBrowserEntryTransport` in
 2. First-account creation (`createFirstAccount`) with native session exchange and closed setup status (`404` on repeat setup)
 3. Session restore from the stored refresh token (`resume`)
 4. Model provider kinds (`modelProviderKinds`), model connection creation (`createModelConnection`), testing (`testModelConnection`), catalog refresh (`fetchCatalog`) and catalog listing (`catalog`), key rotation (`rekeyModelConnection`), unreachable test failure, safe refusals, and removal (`removeModelConnection`)
-5. Browser-mode cookie and antiforgery flow through `createBrowserEntryTransport`: `HttpOnly` session and antiforgery cookies, `XSRF-TOKEN` rotation on sign-in, 400 refusals on missing or stale `X-XSRF-TOKEN`, cookie-authenticated reads and writes, and sign-out clearing the session cookie
-6. Bot creation, instructions edit/reload, and 409 refusal when removing a connection used by a bot
-7. Manual sample rule creation, dry-run, update, toggle, removal, and safe refusals
-8. Disabled sample schedule creation, time-zone update, listing, removal, and safe refusals
-9. Inbox, including after the main thread is opened
-10. Opening the sample bot's main thread
-11. History before and after a send
-12. Send of `Sample 1854 hello`
-13. The run event stream until the sample reply arrives
-14. Replay of that same run from sequence 0
-15. Search, reactions, and Markdown export of the sample conversation
-16. Conversation model override to the alternate sample model, then clear back to the bot
-17. Rewrite of the sample reply, then edit-and-resend of the sample hello
-18. Create and edit a project, including bot scope, then create a thread in that project and move it
-19. Project file and removal roundtrip: upload binary and text project files through the shared transport (`uploadProjectFile`), verify exact downloaded bytes through the fake host `save` port (`downloadProjectFile`), refuse unconfirmed `removeProjectFile` and `removeProject` locally without mutating server state, confirm file removal (`removeProjectFile` with `confirmed: true`) and 404 on repeat download/removal, confirm project removal (`removeProject` with `confirmed: true`) with an attached conversation and remaining file, and verify the unrelated project stays while the detached conversation retains its messages in `thread`, `inbox`, and `history`
-20. A labeled failed run, then retry until the sample reply arrives
-21. Marking the thread seen
-22. Export the sample bot to memory, preview its file, confirm import and verify a distinct paused copy with the original instructions
-23. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
+5. Model catalog settings and favorites roundtrip on a disposable connection: space model choices (`spaceModels`), connection-scoped favorites (`setModelFavorite`), initial and partial pricing/capability overrides preserving untouched overrides across catalog refresh (`setModelSettings`), stale-edit refusals (`StaleModelCatalogSettings`) without mutating server state, vision toggles (`setModelVision`), partial voice flag toggles and clearing (`setModelVoice`), clearing operator overrides (`clearModelSettings`), 404 refusals for missing connections/models, and cleanup of the disposable connection
+6. Browser-mode cookie and antiforgery flow through `createBrowserEntryTransport`: `HttpOnly` session and antiforgery cookies, `XSRF-TOKEN` rotation on sign-in, 400 refusals on missing or stale `X-XSRF-TOKEN`, cookie-authenticated reads and writes, and sign-out clearing the session cookie
+7. Bot creation, instructions edit/reload, and 409 refusal when removing a connection used by a bot
+8. Manual sample rule creation, dry-run, update, toggle, removal, and safe refusals
+9. Disabled sample schedule creation, time-zone update, listing, removal, and safe refusals
+10. Inbox, including after the main thread is opened
+11. Opening the sample bot's main thread
+12. History before and after a send
+13. Send of `Sample 1854 hello`
+14. The run event stream until the sample reply arrives
+15. Replay of that same run from sequence 0
+16. Search, reactions, and Markdown export of the sample conversation
+17. Conversation model override to the alternate sample model, then clear back to the bot
+18. Rewrite of the sample reply, then edit-and-resend of the sample hello
+19. Create and edit a project, including bot scope, then create a thread in that project and move it
+20. Project file and removal roundtrip: upload binary and text project files through the shared transport (`uploadProjectFile`), verify exact downloaded bytes through the fake host `save` port (`downloadProjectFile`), refuse unconfirmed `removeProjectFile` and `removeProject` locally without mutating server state, confirm file removal (`removeProjectFile` with `confirmed: true`) and 404 on repeat download/removal, confirm project removal (`removeProject` with `confirmed: true`) with an attached conversation and remaining file, and verify the unrelated project stays while the detached conversation retains its messages in `thread`, `inbox`, and `history`
+21. A labeled failed run, then retry until the sample reply arrives
+22. Marking the thread seen
+23. Export the sample bot to memory, preview its file, confirm import and verify a distinct paused copy with the original instructions
+24. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
 
-No direct HTTP seeding remains. Setup, first-account creation, model connection management, catalog refresh, bot editing, rules, routines, and chat all run through the real shared transport; the only direct HTTP calls are the `/health/ready` readiness probe and two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, or call a live provider.
+No direct HTTP seeding remains. Setup, first-account creation, model connection management, catalog refresh, catalog settings and favorites, bot editing, rules, routines, and chat all run through the real shared transport; the only direct HTTP calls are the `/health/ready` readiness probe and two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, or call a live provider.
 
 ## Failures and cleanup
 
