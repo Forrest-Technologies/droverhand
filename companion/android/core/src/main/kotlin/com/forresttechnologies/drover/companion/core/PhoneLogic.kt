@@ -43,6 +43,7 @@ data class PhoneSettings(
     val offeredFolder: OfferedFolder? = null,
     val appearance: CompanionAppearance = CompanionAppearance.DARK,
     val paused: Boolean = false,
+    val simPaused: Boolean = false,
 ) {
     fun toScreenChoices(): ScreenChoices = ScreenChoices(
         askForEachApp = !fullAuto,

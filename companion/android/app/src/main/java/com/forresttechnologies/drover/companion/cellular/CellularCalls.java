@@ -404,6 +404,11 @@ public final class CellularCalls extends InCallService {
             && settings.getString(ACCOUNT_TOKEN, null) != null;
     }
 
+    /** True while the setup dialog, permission prompts, SIM choice or Shizuku check is still running. */
+    public static boolean isSetupRunning() {
+        return setup != null;
+    }
+
     public static String session(Context context) {
         try {
             if (Build.VERSION.SDK_INT < 36 || !permissions(context) || !enabled(context)

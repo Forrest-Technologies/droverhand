@@ -581,6 +581,18 @@ private fun SimCallingSection(
             detail = "Bots with the phone-call grant can place calls through this SIM. The ordinary dialer stays in place."
             action = { SecondaryAction("Pause SIM calling", onPauseCellular) }
         }
+        state.simPaused && shizuku == CellularBridge.ShizukuStatus.READY -> {
+            badge = "Paused"
+            badgeColor = colors.warn
+            detail = "Android access and the SIM choice are saved. Set up again to make new calls."
+            action = { SecondaryAction("Set up SIM calling", onSetUpCellular) }
+        }
+        state.simPaused -> {
+            badge = "Needs Shizuku"
+            badgeColor = colors.warn
+            detail = "SIM calling is paused and the SIM choice is saved. Start Shizuku, then set up again."
+            action = { RowAction("Open the Shizuku guide", onOpenShizukuGuide) }
+        }
         state.cellularConfigured && shizuku != CellularBridge.ShizukuStatus.READY -> {
             badge = "Needs Shizuku"
             badgeColor = colors.warn

@@ -64,6 +64,7 @@ data class CompanionUiState(
     val cellularConfigured: Boolean = false,
     val cellularEnabled: Boolean = false,
     val cellularSetupInProgress: Boolean = false,
+    val simPaused: Boolean = false,
     val updateAvailable: CompanionUpdates.UpdateAvailable? = null,
     val busy: Boolean = false,
     val errorMessage: String? = null,
@@ -108,7 +109,7 @@ object CompanionRuntime {
         safTree = SafFolderTree(appContext) { _state.value.settings.offeredFolder }
 
         val loadedSettings = preferences.load()
-        _state.update { it.copy(settings = loadedSettings, paused = loadedSettings.paused) }
+        _state.update { it.copy(settings = loadedSettings, paused = loadedSettings.paused, simPaused = loadedSettings.simPaused) }
         refreshSystemStatus()
 
         scope.launch {
@@ -164,20 +165,28 @@ object CompanionRuntime {
     fun setUpCellular(activity: Activity) {
         if (Build.VERSION.SDK_INT < 36) return
         cellularSetupJob?.cancel()
-        _state.update { it.copy(cellularSetupInProgress = true) }
+        val cleared = _state.value.settings.copy(simPaused = false)
+        preferences.save(cleared)
+        _state.update {
+            it.copy(
+                settings = cleared,
+                simPaused = false,
+                cellularSetupInProgress = true,
+            )
+        }
         CellularCalls.enable(activity)
         cellularSetupJob = scope.launch {
-            repeat(30) {
-                delay(2_000)
-                if (!_state.value.cellularSetupInProgress) return@launch
-                val configured = CellularCalls.isConfigured(appContext)
-                val enabled = CellularCalls.isEnabled(appContext)
-                if (configured || enabled) {
+            repeat(60) {
+                delay(1_000)
+                if (!CellularCalls.isSetupRunning()) {
+                    val configured = CellularCalls.isConfigured(appContext)
+                    val enabled = CellularCalls.isEnabled(appContext)
                     _state.update {
                         it.copy(
                             cellularSetupInProgress = false,
                             cellularConfigured = configured,
                             cellularEnabled = enabled,
+                            simPaused = false,
                         )
                     }
                     return@launch
@@ -188,6 +197,9 @@ object CompanionRuntime {
     }
 
     fun pauseCellular() {
+        val paused = _state.value.settings.copy(simPaused = true)
+        preferences.save(paused)
+        _state.update { it.copy(settings = paused, simPaused = true) }
         CellularCalls.disable(appContext)
         refreshSystemStatus()
     }
@@ -203,8 +215,10 @@ object CompanionRuntime {
     fun onScreenServiceDisconnected() {
         val credential = _state.value.credential
         stopConnector()
+        val generation = connectorGeneration
         if (credential != null) {
             scope.launch {
+                if (generation != connectorGeneration) return@launch
                 runCatching {
                     ConnectorApi(credential.origin, tokenStore).sendState(stateRequest(null))
                 }
@@ -221,7 +235,7 @@ object CompanionRuntime {
     fun onPhysicalTouchDetected() {
         val current = _state.value
         if (!current.settings.pauseOnTouch || current.paused) return
-        if (current.activeBotLabel != null) {
+        if (current.activeBotLabel != null || current.consentPending) {
             setPaused(true)
         }
     }
@@ -543,6 +557,10 @@ object CompanionRuntime {
         activeJob = null
         loopJob?.cancel()
         loopJob = null
+        _state.update { it.copy(activeBotLabel = null, consentPending = false) }
+        if (::appContext.isInitialized && ScreenService.current() != null) {
+            ScreenNotices.showStatus(appContext, _state.value.paused, null)
+        }
     }
 
     private suspend fun checkForUpdates() = withContext(Dispatchers.IO) {
