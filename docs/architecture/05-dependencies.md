@@ -12,7 +12,7 @@ Permissive licenses in `licenses/allowed.json` are allowed without separate main
 
 Any license outside `licenses/allowed.json` (copyleft such as LGPL/GPL/AGPL/MPL, separate patent terms, CC-BY material that ships, source-available, non-commercial, or missing terms) requires approval from a maintainer other than the author, recorded here or in `docs/architecture/android-license-decisions.md`.
 
-**Pending approval.** The pinned iOS and Mac Catalyst previews carry four open reviews: the SocketRocket patent grant, three texts embedded in Hermes, the LLVM exception, and the Lucent documentation notice. Brian reported on 2026-12-19 that both maintainers agreed. No approval is recorded. A complete record in `client/apple/notices/preview-approvals.json`, with both maintainers' linked approvals, counts as recorded here for that exact scope only. See [Apple preview reviews](mobile-preview-license-decisions.md#apple-preview-reviews).
+**Pending approval.** The pinned iOS and Mac Catalyst previews carry four open reviews: the SocketRocket patent grant, three texts embedded in Hermes, the LLVM exception, and the Lucent documentation notice. Brian reported on 2026-12-19 that both maintainers agreed to internal iOS TestFlight and the pinned notarized Mac Catalyst DMG on a public GitHub prerelease. Linked approvals are pending. A complete record in `client/apple/notices/preview-approvals.json`, with both maintainers' linked approvals, counts as recorded here for that exact scope only. See [Apple preview reviews](mobile-preview-license-decisions.md#apple-preview-reviews).
 
 ## Bundled component review
 

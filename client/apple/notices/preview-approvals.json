@@ -4,7 +4,7 @@
     {
       "date": "2026-12-19",
       "reportedBy": "Brian",
-      "report": "Both maintainers agreed to the four Apple reviews for the pinned previews: internal TestFlight on iOS, and Mac Catalyst.",
+      "report": "Both maintainers agreed to the four Apple reviews for the pinned previews: internal TestFlight on iOS, and the pinned notarized Mac Catalyst DMG in a public GitHub prerelease.",
       "countsAsApproval": false
     }
   ],

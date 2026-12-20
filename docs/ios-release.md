@@ -41,7 +41,7 @@ The settings below were read from GitHub on 2026-12-19. Secret values cannot be 
 
 1. [Record the evidence](../client/apple/notices/README.md#record-an-approval) for every item in [pending-reviews.json](../client/apple/notices/pending-reviews.json): `socketrocket-patents-v2`, `hermes-llvh-embedded-texts`, `apache-llvm-exception` and `native-supporting-documentation`. Brian reported on 2026-12-19 that both maintainers agreed, for iOS and the Mac. [No approval is in force](architecture/mobile-preview-license-decisions.md#apple-preview-reviews). iOS covers internal TestFlight only, so do not add external testers.
 2. For the Mac, also add [catalyst-slice-review.json](../client/apple/CATALYST.md#gates). The Mac also needs its own approvals.
-3. Decide whether the Mac preview may be public. The workflow publishes it as a public prerelease, and the SocketRocket conditions exclude public releases.
+3. Verify that the Mac artifact matches the confirmed public channel. Only the pinned notarized DMG may go to a public GitHub prerelease once the gates pass.
 
 ### Pinned SDK
 

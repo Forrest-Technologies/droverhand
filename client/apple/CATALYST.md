@@ -127,7 +127,7 @@ export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
 
 ## Remaining gates
 
-1. Maintainer review of every item in [notices/pending-reviews.json](notices/pending-reviews.json) under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). The Catalyst slices now have [their own check](audit/RESULTS.md#mac-catalyst-slices). Brian reported on 2026-12-19 that both maintainers agreed, including for the Mac. [No approval is recorded](../../docs/architecture/mobile-preview-license-decisions.md#apple-preview-reviews), and the public prerelease channel still needs a decision.
+1. Maintainer review of every item in [notices/pending-reviews.json](notices/pending-reviews.json) under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). The Catalyst slices now have [their own check](audit/RESULTS.md#mac-catalyst-slices). Brian reported on 2026-12-19 that both maintainers agreed, including public distribution of the pinned notarized DMG as a GitHub prerelease. [Linked approvals remain pending](../../docs/architecture/mobile-preview-license-decisions.md#apple-preview-reviews).
 2. The gates in the table above, including a Developer ID profile and certificate that nobody has used with this path yet.
 3. A first real run. Signing with a real certificate, notarization, stapling and Gatekeeper have not been exercised.
 4. Installing and starting the notarized app on a clean Mac, then signing in, quitting and reopening to check that the sign-in is kept.
