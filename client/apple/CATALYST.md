@@ -37,8 +37,8 @@ Add a `notarytool` Keychain profile as a sixth argument to also upload the disk 
 
 | Gate | Rule |
 | --- | --- |
-| License reviews | [notices/pending-reviews.json](notices/pending-reviews.json) is empty. |
-| Mac slice review | `notices/catalyst-slice-review.json` links the maintainer review of the Catalyst slices. iOS and the Mac share one review list, so closing a review for iOS must not open the Mac. |
+| License reviews | Every item in [notices/pending-reviews.json](notices/pending-reviews.json) has [complete, unexpired Mac evidence](notices/README.md#record-an-approval). |
+| Mac slice review | `notices/catalyst-slice-review.json` links the maintainer review of the Catalyst slices. The Mac approvals do not replace it. |
 | Audited frameworks | The embedded frameworks match the recorded Catalyst slices. The check comes with the notice work for [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). Signing stays closed in a tree without it. |
 | Build tools | Apple silicon, Xcode 27.3, Node.js 26, and the three pinned SDK archives with the SHA-256 values in `frameworks.sha256`. |
 | Profile | A Developer ID profile for the explicit App ID. One team, one prefix, not expired, no debugging, and it covers the app's Keychain group. |
@@ -109,7 +109,7 @@ Framework slices must be `ios-arm64_x86_64-maccatalyst`. The packager copies Her
 
 The unsigned app carries no team identifier, no provisioning profile, and no Keychain entitlements. Missing entitlements keep host storage in `sessionOnly`, as on the current Catalyst development build. A signed build must carry the resolved entitlements before a refresh token can persist.
 
-Notices fail closed when a vendored text, the pinned Hermes license, a JavaScript LICENSE file, or `THIRD-PARTY-NOTICES.txt` is missing. Pending items in [notices/pending-reviews.json](notices/pending-reviews.json) stay listed. Unsigned local staging still succeeds. Distribution preflight compares the embedded frameworks with the recorded Catalyst slices and fails while that list is non-empty.
+Notices fail closed when a vendored text, the pinned Hermes license, a JavaScript LICENSE file, or `THIRD-PARTY-NOTICES.txt` is missing. Pending items in [notices/pending-reviews.json](notices/pending-reviews.json) stay listed. Unsigned local staging still succeeds. Distribution preflight compares the embedded frameworks with the recorded Catalyst slices and always fails, because an unsigned candidate cannot be distributed.
 
 ## Commands
 
@@ -127,9 +127,8 @@ export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
 
 ## Remaining gates
 
-1. Maintainer review of every item in [notices/pending-reviews.json](notices/pending-reviews.json) under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). The Catalyst slices now have [their own check](audit/RESULTS.md#mac-catalyst-slices). The proposed SocketRocket exception excludes Mac Catalyst.
+1. Maintainer review of every item in [notices/pending-reviews.json](notices/pending-reviews.json) under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). The Catalyst slices now have [their own check](audit/RESULTS.md#mac-catalyst-slices). Brian reported on 2026-12-19 that both maintainers agreed, including for the Mac. [No approval is recorded](../../docs/architecture/mobile-preview-license-decisions.md#apple-preview-reviews), and the public prerelease channel still needs a decision.
 2. The gates in the table above, including a Developer ID profile and certificate that nobody has used with this path yet.
 3. A first real run. Signing with a real certificate, notarization, stapling and Gatekeeper have not been exercised.
 4. Installing and starting the notarized app on a clean Mac, then signing in, quitting and reopening to check that the sign-in is kept.
-5. The packaged notices still describe an unsigned candidate with pending reviews, and `verify-catalyst.py` requires the review section. Revise the wording when the reviews close.
-6. A decision to ship this app under the identity of the last released Mac client. The scripts here publish nothing. After approval, the workflow publishes a prerelease under a `macos-v` tag. Neither writes the [desktop update feed](../../docs/desktop-updates.md).
+5. A decision to ship this app under the identity of the last released Mac client. The scripts here publish nothing. After approval, the workflow publishes a prerelease under a `macos-v` tag. Neither writes the [desktop update feed](../../docs/desktop-updates.md).

@@ -2,7 +2,7 @@
 
 For [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836), Brian and Steven can review each decision independently on [PR #1837](https://github.com/Forrest-Technologies/droverhand/pull/1837). DroverHand stays Apache-2.0. The [license policy](05-dependencies.md#license-policy-enforced) allows permissive licenses without approval. Only the decisions about other terms are left: B, C, D and E.
 
-This sheet records those proposals and one reported maintainer agreement. Merging it approves none of B, C or D. It gives no counsel clearance and no permission to distribute.
+This sheet records those proposals and two reported maintainer agreements. Merging it approves none of B, C or D. It gives no counsel clearance and no permission to distribute.
 
 ## Record the votes
 
@@ -12,7 +12,7 @@ Each maintainer can copy the decision IDs into a review and write **approve**, *
 | --- | --- | --- |
 | A | Permissive terms in bundled components: MIT for fast_float where offered, BSL-1.0 for Boost, the LLVM exception, NCSA, Lucent (dtoa), IJG and Zlib. | Settled by the [permissive rule](05-dependencies.md#permissive-licenses). No vote needed. Ship the notices. |
 | B | Permit only the [identified Android Public Suffix List](android-release-license-review.md#decision-1-keep-cookie-behavior-or-wait-for-a-replacement) after recorded approval and source-access checks. | Reported targeted acceptance, 2026-12-19. Not in force. |
-| C | Temporarily accept SocketRocket 0.7.1 for internal iOS TestFlight previews under the conditions below. | Reported provisional acceptance, 2026-12-19. Not in force. |
+| C | Temporarily accept SocketRocket 0.7.1 for internal iOS TestFlight previews, and [for Mac Catalyst previews](#apple-preview-reviews), under the conditions below. | Reported provisional acceptance for both, 2026-12-19. Not in force. |
 | D | Temporarily accept bolts-tasks 1.4.0 via Fresco 3.7.0 for Google Play internal testing under the same conditions. | Reported provisional acceptance, 2026-12-19. Not in force. |
 | E | Pursue the MIT Bolts replacement and investigate removing SocketRocket while retaining React Native. Track each separately, even if a preview exception is approved. | Pending |
 | N1 | `jsc-safe-url` 0.2.4, a 0BSD Metro helper. | Settled. 0BSD is on the allowlist. |
@@ -29,7 +29,7 @@ Checked on 2026-12-19 against `develop` at `3684c34cd`, issue #1836 and pull req
 
 | Decision | Android Play internal | iOS TestFlight | Mac Catalyst |
 | --- | --- | --- | --- |
-| Facebook patent grant | Open. D covers bolts-tasks 1.4.0 and is not in force. | Open. C covers SocketRocket 0.7.1 and is not in force. | Open, with no proposal. C excludes Catalyst, so it needs its own decision or a build without SocketRocket. |
+| Facebook patent grant | Open. D covers bolts-tasks 1.4.0 and is not in force. | Open. C covers SocketRocket 0.7.1 and is not in force. | Open. Assent for the Mac was [reported later on 2026-12-19](#apple-preview-reviews) and is not in force. |
 | MPL-2.0 Public Suffix List | Open. B is not in force, and the matching source and access to it are missing. | Not an input. | Not an input. |
 | Apache-2.0 WITH LLVM-exception | Open for LLVH, Dragonbox and the NDK libc++. | Open for LLVH and Dragonbox. | Open, as iOS. |
 | Hermes LLVH embedded texts | Open. | Open. | Open. |
@@ -41,6 +41,31 @@ Three facts to settle these from:
 - **The LLVM rule was dropped without a recorded decision.** #1860 merged a policy that said the exception "only adds permission" and passes. The merge of #1858 (`7c24e1ab3`) replaced that document with a shorter one that leaves the sentence out, and its description does not mention this. Row A above still relies on the old text. The checks follow the policy as it stands, so the review stays open until maintainers restore the sentence or decide otherwise.
 - **Merging the Play workflow was not a license approval.** #1866 set the upload to run on every push to `develop`. Its description says the Android SDK license still needs maintainer approval and that the pull request does not grant it. The workflow keeps that trigger and now stops at the distribution preflight.
 - **Only Firebase has an open issue (#1856).** #1836 closed when #1837 delivered the process. The review lists of both platforms still point to it.
+
+## Apple preview reviews
+
+On 2026-12-19 Brian also reported that both maintainers agreed to the four open Apple reviews, for internal TestFlight on iOS and for Mac Catalyst. This extends decision C to the Mac, which the first report below excluded.
+
+This is Brian's report. It links no review or comment from either maintainer and names no counsel disposition. All four reviews stay open on both platforms, and no expiry period has started.
+
+[preview-approvals.json](../../client/apple/notices/preview-approvals.json) holds the evidence for each review, for iOS and the Mac apart. The signers, the preflights and the release workflow read it. Each review needs:
+
+- an approval from each maintainer, with its date and a link to their own GitHub review or comment
+- for SocketRocket, also a dated counsel disposition that names each distributing entity, and a replacement owner with a review date
+- for the Lucent notices, also the document that accompanies the distribution. The proposal is `client/apple/README.md`, which carries both notices.
+
+An approval must quote the SHA-256 of the scope it covers. Print each scope in full with `python3 client/apple/tools/apple_preview.py scopes`. It holds the identity, the channel, the three framework hashes, and the versions, terms and notice hashes of the components. Changing any of them voids the approval. Approvals expire six months after the second one.
+
+| Review | iOS scope | Mac scope |
+| --- | --- | --- |
+| `socketrocket-patents-v2` | `82f1369408343e6cfdfd83f90db9a74d3ce4263695468b92597f9609f0b53b72` | `3e42e0d3a43e186f4fa4088ead78f41826e5d51c1e666624eb8d02196827bfd0` |
+| `hermes-llvh-embedded-texts` | `22b7d2b59b9b1643ef051e99443d9e8f516b971ec0f58b4abe564959ce5ed659` | `09b7e9cfa94cd6aef88388c89650a36003e212c2f417b156d7e33dd58714169c` |
+| `apache-llvm-exception` | `aed6e2023f39d3d0f4e373bddc94b4572e6aa1b7b907926cf626d2bd088ad4ce` | `1741b4298a7ea5794db2ad94646aa849953622059127599816180eebf3e1ab5c` |
+| `native-supporting-documentation` | `2b01e2457f5b5c4fcf5f4edddc6a1c9d09b30e5c620b40d60c5e1a4736cf37e9` | `26ffe5b0b2fd6142711f104b8d7a6647193f61771493dbe90f912af55b774d5a` |
+
+**Decide the Mac channel first.** The [exception conditions](#proposed-exception-conditions) exclude public releases, but the workflow publishes the Mac preview as a GitHub prerelease in a public repository. Anyone can download it. The Mac scope states that channel, so approving its SHA-256 accepts it. To keep the Mac internal, change the workflow and the recorded channel before voting.
+
+These approvals cover only the pinned Apple previews. They add nothing to `licenses/allowed.json` and do not apply to Android.
 
 ## Reported agreement on 2026-12-19
 
@@ -79,7 +104,7 @@ Until those conditions and a reviewed implementation change are in place, Androi
 - **C.** SocketRocket 0.7.1 in the React Native 0.88.2 iOS framework, for internal TestFlight previews of `ai.droverhand.client` only.
 - **D.** bolts-tasks 1.4.0 via Fresco 3.7.0, for Google Play internal testing of `ai.droverhand.client` only.
 
-**What this report does not cover.** External testing, public releases, Catalyst, other products, automatic upgrades, later versions, and any claim that the Facebook patent grant is acceptable without the conditions below.
+**What this report does not cover.** External testing, public releases, Catalyst (reported [separately](#apple-preview-reviews)), other products, automatic upgrades, later versions, and any claim that the Facebook patent grant is acceptable without the conditions below.
 
 **Conditions that still apply.** Provisional acceptance does not waive [the exception conditions](#proposed-exception-conditions):
 
@@ -102,7 +127,7 @@ The benefit of temporary acceptance is earlier testing with upstream builds whil
 ## Proposed exception conditions
 
 1. **Confirm exposure before use.** Identify each distributing entity. Have qualified IP counsel assess relevant existing or contemplated assertions, affiliates, agents, financial interests and customer or investor commitments. Record a dated disposition without publishing privileged advice. If exposure is unresolved, hold distribution.
-2. **Limit each approval.** Require both maintainers' explicit assent for the exact component, parent version, source and packaged hashes, target, build configuration and channel for `ai.droverhand.client`. C covers internal TestFlight on iOS only. D covers the Play internal track only. Exclude external testing, public releases, Catalyst, other products and automatic upgrades.
+2. **Limit each approval.** Require both maintainers' explicit assent for the exact component, parent version, source and packaged hashes, application identity, target, build configuration and channel. C covers internal TestFlight on iOS, and the Mac only through [its own approvals](#apple-preview-reviews). D covers the Play internal track only. Exclude external testing, public releases, other products and automatic upgrades.
 3. **Verify the actual package.** Before enabling either exception, record the approved scope and expiry in a reviewed implementation change. Inventory each target, ship the full applicable copyright, license, disclaimer and patent texts, and verify them in the final package. Test that missing notices, changed inputs, an expired decision or a different channel block distribution. Keep all unrelated checks active.
 4. **Expire and reassess.** Expire each exception six months after the second recorded approval, or sooner on a material change. Pause new distributions and review before any wider rollout, dependency or terms change, patent acquisition or assertion, relevant affiliate change, investment or acquisition discussions, enterprise IP warranties, or availability of a supported replacement. Require fresh approval to resume. No automatic renewal.
 5. **Keep an exit plan.** Assign an owner and review date for each replacement before use. If declined or expired, stop new affected distributions until replacement or renewed approval. If a possible termination event occurs, pause affected use and distribution and seek counsel about existing builds.

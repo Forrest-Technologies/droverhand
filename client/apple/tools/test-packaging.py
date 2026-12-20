@@ -334,7 +334,7 @@ class PushConfigTest(unittest.TestCase):
         self.assertIs(PENDING["grantsApproval"], False)
         self.assertGreaterEqual(len(PENDING["items"]), 1)
         self.assertIn("failed closed", PREFLIGHT)
-        self.assertIn("pending_reviews()", PREFLIGHT)
+        self.assertIn('open_reviews("ios")', PREFLIGHT)
         self.assertNotIn("licenses/allowed.json", (APPLE / "tools" / "apple_push_config.py").read_text())
         ignore = (APPLE / ".gitignore").read_text()
         self.assertIn("push.production.properties", ignore)

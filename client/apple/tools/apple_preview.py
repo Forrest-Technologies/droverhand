@@ -3,6 +3,7 @@
 
 plan       reports every open gate, then writes the version and the open platforms for later jobs
 toolchain  fails when this Mac lacks the pinned Xcode, Node.js or Apple SDK
+scopes     prints the exact scope that each maintainer review must approve, with its SHA-256
 slices     checks a packaged app's frameworks against the audited slices
 
 A closed license gate skips the release. A broken environment setting or push configuration fails the run.
@@ -21,8 +22,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import apple_signing
 import catalyst_signing
+import preview_approvals
 from apple_push_config import load_push_config
-from apple_release import CLIENT_ROOT, RELEASE_IDENTITY, fail, read_json
+from apple_release import CLIENT_ROOT, NOTICES, RELEASE_IDENTITY, fail, pending_reviews, read_json
 from catalyst_release import CATALYST_SLICE, MAC_IDENTITY, parse_macos_version
 
 
@@ -114,11 +116,20 @@ def plan() -> None:
     append("GITHUB_OUTPUT", "\n".join(f"{key}={value}" for key, value in outputs.items()))
 
 
+def scopes() -> None:
+    for platform in preview_approvals.PLATFORMS:
+        for review in pending_reviews()["items"]:
+            value = preview_approvals.scope(platform, review, NOTICES)
+            print(f"{platform} {review['id']} scope {preview_approvals.scope_digest(value)}")
+            print(json.dumps(value, indent=2))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("plan")
     commands.add_parser("toolchain")
+    commands.add_parser("scopes")
     slices = commands.add_parser("slices")
     slices.add_argument("platform", choices=SLICES)
     slices.add_argument("frameworks", type=Path)
@@ -127,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
         plan()
     elif args.command == "toolchain":
         apple_signing.require_open("The Apple build", apple_signing.build_gates())
+    elif args.command == "scopes":
+        scopes()
     else:
         apple_signing.require_audited_slices(args.frameworks, SLICES[args.platform])
     return 0

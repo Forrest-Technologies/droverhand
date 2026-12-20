@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "reports": [
+    {
+      "date": "2026-12-19",
+      "reportedBy": "Brian",
+      "report": "Both maintainers agreed to the four Apple reviews for the pinned previews: internal TestFlight on iOS, and Mac Catalyst.",
+      "countsAsApproval": false
+    }
+  ],
+  "decisions": {
+    "ios": {
+      "socketrocket-patents-v2": { "approvals": [], "counsel": null, "replacement": null },
+      "hermes-llvh-embedded-texts": { "approvals": [] },
+      "apache-llvm-exception": { "approvals": [] },
+      "native-supporting-documentation": { "approvals": [], "documentation": "client/apple/README.md" }
+    },
+    "mac": {
+      "socketrocket-patents-v2": { "approvals": [], "counsel": null, "replacement": null },
+      "hermes-llvh-embedded-texts": { "approvals": [] },
+      "apache-llvm-exception": { "approvals": [] },
+      "native-supporting-documentation": { "approvals": [], "documentation": "client/apple/README.md" }
+    }
+  }
+}

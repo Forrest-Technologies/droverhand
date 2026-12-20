@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -84,6 +85,34 @@ class PlanTest(PreviewCase):
         self.assert_passes(result)
         self.assertEqual((outputs["builds"], outputs["release_ios"], outputs["release_mac"]), ("[]", "false", "false"))
         self.assertIn(review, (self.root / "summary").read_text())
+
+    def test_complete_ios_approvals_release_ios_and_leave_the_mac_closed(self):
+        self.reopen_reviews()
+        shutil.copy(REPO / "client/apple/README.md", self.apple)
+        printed = self.run_tool(sys.executable, self.tools / "apple_preview.py", "scopes")
+        self.assert_passes(printed)
+        digests = dict(re.findall(r"^ios (\S+) scope (\w{64})$", printed.stdout, re.MULTILINE))
+        today = datetime.now(timezone.utc).date()
+        link = "https://github.com/Forrest-Technologies/droverhand/pull/1#pullrequestreview-"
+        path = self.apple / "notices" / "preview-approvals.json"
+        record = json.loads(path.read_text())
+        for name, entry in record["decisions"]["ios"].items():
+            evidence = {"date": str(today), "scope": digests[name]}
+            entry["approvals"] = [
+                {"maintainer": login, "link": f"{link}{index}", **evidence}
+                for index, login in enumerate(("VelocityLabs", "steven-forresttechnologies"), 1)
+            ]
+            if "counsel" in entry:
+                entry["counsel"] = {
+                    "link": f"{link}3", "exposure": "resolved", "distributingEntities": ["Sample entity"], **evidence
+                }
+                entry["replacement"] = {"owner": "sample", "reviewBy": str(today + timedelta(days=30))}
+        path.write_text(json.dumps(record))
+        self.review_mac()
+        result, outputs = self.plan()
+        self.assert_passes(result)
+        self.assertEqual((outputs["builds"], outputs["release_ios"], outputs["release_mac"]), ('["ios"]', "true", "false"))
+        self.assertIn("mac distribution is closed. 4 license gates remain", result.stdout)
 
     def test_an_ios_review_does_not_release_the_mac(self):
         result, outputs = self.plan()

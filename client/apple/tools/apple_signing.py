@@ -20,7 +20,7 @@ from xml.parsers.expat import ExpatError
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import apple_release
-from apple_release import APPLE_ROOT, codesign_text, fail, pending_reviews, sha256_file
+from apple_release import APPLE_ROOT, codesign_text, fail, open_reviews, sha256_file
 
 
 FRAMEWORK_PINS = APPLE_ROOT / "frameworks.sha256"
@@ -49,8 +49,11 @@ def run(*command: str, cwd: Path | None = None) -> bytes:
 # Gates
 
 
-def review_gates() -> list[str]:
-    gates = [f"Pending maintainer review: {item['id']}" for item in pending_reviews()["items"]]
+def review_gates(platform: str = "ios") -> list[str]:
+    gates = [
+        f"Pending maintainer review: {name}. Missing: {'; '.join(missing)}"
+        for name, missing in open_reviews(platform).items()
+    ]
     if slice_check() is None:
         gates.append("This tree does not check the embedded frameworks against the audited slices yet")
     return gates

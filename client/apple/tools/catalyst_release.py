@@ -238,11 +238,12 @@ def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], 
         "DroverHand Mac Catalyst host — third-party notices",
         f"Application: {MAC_IDENTITY}",
         f"Version: {parsed['shortVersion']} ({parsed['bundleVersion']})",
-        "These notices ship with the unsigned Catalyst candidate.",
+        "These notices ship inside the app. Signing does not change them.",
         "This file grants no license approval and no permission to distribute.",
-        "Pending maintainer reviews remain listed at the end.",
+        "Maintainer reviews and their status are listed in section 5.",
         "",
         notice_sections(
+            "mac",
             [
                 f"React Native 0.88.2 React.xcframework {CATALYST_SLICE}",
                 f"React Native 0.88.2 ReactNativeDependencies.xcframework {CATALYST_SLICE}",
@@ -267,8 +268,8 @@ def package_notices(*, version: str, js_packages: Path, app: Path, sdk: Path) ->
         js_packages=load_js_packages(js_packages),
         sdk=sdk,
     )
-    if MAC_IDENTITY not in notices or "Pending maintainer reviews" not in notices:
-        fail("Catalyst notices must name the current Mac identity and remaining reviews")
+    if MAC_IDENTITY not in notices or "5. Maintainer reviews" not in notices:
+        fail("Catalyst notices must name the current Mac identity and the maintainer reviews")
     if IOS_RELEASE_IDENTITY in notices.split("Application:", 1)[-1][:80]:
         fail("Catalyst notices must not use the iOS production identity")
     path = resources / NOTICE_ASSET
