@@ -18,6 +18,7 @@ import { checkModelManagement } from './modelManagement.mjs'
 import { checkSpaceRules } from './spaceRules.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
+const speechProof = process.argv.includes('--speech')
 const sampleEmail = 'sample.1844@example.test'
 const sampleName = 'Sample 1844'
 const sampleSpace = 'Sample space 1844'
@@ -55,6 +56,7 @@ async function main() {
     owned.browser = await chromium.launch({
         executablePath: await chromiumPath(),
         headless: true,
+        args: speechProof ? ['--use-fake-device-for-media-stream', '--mute-audio'] : [],
     })
     const context = await owned.browser.newContext({
         viewport: { width: 1280, height: 800 },
@@ -67,6 +69,7 @@ async function main() {
         // A closed server answers the setup probe with 404.
         if (response.url() === origin + '/api/setup' && response.status() === 404 &&
             response.request().method() === 'GET') return
+        if (speechProof && response.url().includes('/voice/') && [400, 502].includes(response.status())) return
         if (response.status() >= 400 && response.status() !== 401) {
             failures.push(`${response.status()} ${response.request().method()} ${response.url()}`)
         }
@@ -77,6 +80,7 @@ async function main() {
         // Cold session and rejected sample sign-in both return 401.
         if (text.includes('401')) return
         if (message.location().url === origin + '/api/setup' && text.includes('404')) return
+        if (speechProof && message.location().url.includes('/voice/') && /400|502/.test(text)) return
         failures.push(text)
     })
     await page.goto(origin, { waitUntil: 'networkidle' })
@@ -100,6 +104,12 @@ async function main() {
     await signIn.press('Enter')
     await page.getByText(sampleBot).first().waitFor({ timeout: 15000 })
     await page.getByText(sampleHistory).waitFor({ timeout: 15000 })
+    if (speechProof) {
+        const { checkChatSpeech } = await import('./chatSpeech.mjs')
+        await checkChatSpeech(page, origin)
+        assert.deepEqual(failures, [])
+        return
+    }
     const composer = page.getByLabel(`Message ${sampleBot}`)
     await composer.waitFor()
     await composer.fill(sampleHello)
@@ -293,6 +303,10 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     const space = `/api/spaces/${fixture.spaceId}`
+    if (url.pathname === `${space}/voice/options`) {
+        const empty = { sources: [] }
+        return json(response, 200, { listen: empty, speak: empty, live: empty, limits: {} })
+    }
     if (url.pathname === `${space}/bots` && request.method === 'GET') {
         json(response, 200, [
             {

@@ -1,5 +1,4 @@
-// Contract v1 space voice options, projected for the read-only Preferences Voice panel.
-// Members read the space slots. This mapping does not write space settings or a bot's own voice.
+// Contract v1 space voice options for chat and voice settings.
 
 import { DefinitionProblem } from './botDefinition.ts'
 

@@ -43,6 +43,8 @@ import {
     type Removed,
 } from './messageActions'
 import Options from './Options'
+import { RecordingBar, SpeechButton, useChatSpeech } from './SpeechBar'
+import { appendTranscript } from './speechControls'
 import ConversationCall from './ConversationCall'
 import { composerReturn, composerTransfers, revealComposerCaret, useBackAction } from './bridge'
 import { previewOf, canSend, decode, empty, encode, type Attachment, type Parts } from './parts'
@@ -174,6 +176,12 @@ export default function Chat({
     const id = thread.id,
         key = scope + id,
         name = bot?.name ?? label(thread)
+    const speech = useChatSpeech(request, key + ':' + reconnect)
+    const { state: audio, controls, options: voices } = speech
+    const composer = useRef<React.ComponentRef<typeof Input>>(null)
+    React.useLayoutEffect(() => {
+        if (options || actionId || preview) controls?.stop()
+    }, [controls, options, actionId, preview])
     useEffect(() => {
         let active = true
         request<{ chosen?: string; botModelName: string; models: { name: string; model: string }[] }>(
@@ -580,7 +588,7 @@ export default function Chat({
         }
     }
     async function send(busy?: 'queue' | 'steer') {
-        if (botPaused || pending.current || fileBusy || !canSend(draft, parts) || !ready || !draftReady)
+        if (speech.dictating || botPaused || pending.current || fileBusy || !canSend(draft, parts) || !ready || !draftReady)
             return
         pending.current = true
         setSending(true)
@@ -688,6 +696,7 @@ export default function Chat({
         const user = m.role === 'user'
         const mine = user && m.owned
         const bubble = mine && !document
+        const readingAloud = audio.phase === 'playing' && audio.id === m.id
         const buttons = (
             <View
                 style={[
@@ -717,6 +726,16 @@ export default function Chat({
                         <Icon name="Reply" size={18} color={c.sub} />
                         {!bubble && <T kind="sub">Reply</T>}
                     </Button>
+                )}
+                {m.role === 'assistant' && canCopy(m) && voices?.speak.selected && (
+                    <SpeechButton
+                        title={readingAloud ? 'Stop reading' : 'Read aloud'}
+                        disabled={speech.dictating || audio.phase === 'call'}
+                        press={() => readingAloud ? controls?.stop()
+                            : controls?.play(request, { messageId: m.id }, voices.limits)}
+                    >
+                        <Icon name={readingAloud ? 'Stop' : 'Speaker'} color={readingAloud ? c.live : c.sub} />
+                    </SpeechButton>
                 )}
                 <Button
                     title="Message actions"
@@ -846,6 +865,7 @@ export default function Chat({
     useEffect(() => composerReturn((text) => onHardwareReturn(text)), [])
     const other = alternative(preferred)
     const enable =
+        !speech.dictating &&
         !botPaused &&
         !reconnecting &&
         canSend(draft, parts) &&
@@ -941,7 +961,9 @@ export default function Chat({
             {!!notice && <T kind="sub">{notice}</T>}
         </>
     )
-    const { short, inline, maxHeight } = typingLayout(viewport.width, viewport.height, !!run, fontScale)
+    const { short, inline, maxHeight } = typingLayout(
+        viewport.width, viewport.height, !!run || speech.dictating || !!voices?.listen.selected, fontScale,
+    )
     const selected = messages.find((v) => v.id === actionId)
     useBackAction(!!preview || !!selected, () => {
         if (preview) setPreview(undefined)
@@ -1225,6 +1247,14 @@ export default function Chat({
                         </Button>
                     </View>
                 )}
+                {audio.phase === 'idle' && audio.error && (
+                    <View style={[s.row, { paddingHorizontal: s.page.padding }]}>
+                        <View style={s.fill} accessibilityRole="alert">
+                            <T kind="sub" color={c.error}>{audio.error}</T>
+                        </View>
+                        <SpeechButton title="Dismiss audio error" icon="×" press={() => controls?.stop()} />
+                    </View>
+                )}
                 {!!fileError && (
                     <View style={[s.row, { paddingHorizontal: 14 }]}>
                         <View style={s.fill} accessibilityRole="alert">
@@ -1320,6 +1350,7 @@ export default function Chat({
                         }
                     >
                         <Input
+                            ref={composer}
                             testID="chat-composer"
                             onLayout={revealComposerCaret}
                             label={'Message ' + name}
@@ -1358,7 +1389,7 @@ export default function Chat({
                             onChangeText={edit}
                         />
                         <View style={[s.row, { gap: 4 }]}>
-                            {run ? (
+                            {speech.dictating ? <RecordingBar {...speech} /> : run ? (
                                 <>
                                     <Button
                                         title="Stop"
@@ -1416,6 +1447,19 @@ export default function Chat({
                                         )}
                                     </Button>
                                     {!inline && <View style={s.fill} />}
+                                    {voices?.listen.selected && (
+                                        <SpeechButton
+                                            title="Record a message"
+                                            disabled={!ready || !draftReady || sending || fileBusy || paused || audio.phase === 'call'}
+                                            press={() => controls?.dictate(request, voices.limits, (text, timedOut) => {
+                                                edit(appendTranscript(input.current, text))
+                                                if (timedOut) setNotice('Recording reached the time limit. Review the draft before sending.')
+                                                composer.current?.focus()
+                                            })}
+                                        >
+                                            <Icon name="Microphone" color={c.ink} />
+                                        </SpeechButton>
+                                    )}
                                     <Button
                                         title="Send"
                                         icon="↑"

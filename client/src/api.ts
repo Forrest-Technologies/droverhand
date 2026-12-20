@@ -51,6 +51,7 @@ import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import { handleSpaceRules } from './spaceRulesHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import { handleVoiceSettings } from './voiceSettingsHandlers.ts'
+import { createSpeechControls, type SpeechHost } from './speechControls.ts'
 import { handleSpeech } from './speechHandlers.ts'
 import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
 import { handleConnectors } from './connectorHandlers.ts'
@@ -115,6 +116,7 @@ export type DroverClientOptions = ClientOptions & {
     push?: PushHostOptions
     files?: HostFileOperations
     attachmentFetch?: AttachmentFetch
+    speech?: SpeechHost
     call?: CallHostFactory
 }
 
@@ -143,12 +145,17 @@ export function createDroverClient(options: DroverClientOptions) {
     const projectRemoval = createProjectRemovalHandlers(filesGateway, options.files)
     const botTransfer = createBotTransferHandlers(filesGateway, scopedHttp, options.files)
     const extensions = createExtensionHandlers(filesGateway, scopedHttp, options.files)
+    const controls = options.speech && createSpeechControls(options.speech(session))
     const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
+    let speechCall: { thread: string } | undefined
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
     session.onReset(() => {
         for (const controller of subscriptions.values()) controller.abort()
         subscriptions.clear()
+        speechCall = undefined
+        controls?.stop()
+        controls?.call(false)
         calls.close()
     })
 
@@ -191,6 +198,7 @@ export function createDroverClient(options: DroverClientOptions) {
 
     return {
         push,
+        controls,
         async bindForAuth(address: string, email?: string) {
             const next = parseOrigin(address)
             const prior = session.person
@@ -460,8 +468,21 @@ export function createDroverClient(options: DroverClientOptions) {
         callStatus(thread: string): CallStatus {
             return calls.status(thread)
         },
-        startCall(thread: string, video: boolean): Promise<CallStatus> {
-            return calls.start(thread, video)
+        async startCall(thread: string, video: boolean): Promise<CallStatus> {
+            const current = { thread }
+            speechCall = current
+            controls?.call(true)
+            let active = false
+            try {
+                const result = await calls.start(thread, video)
+                active = !!result.view && result.view.phase !== 'idle'
+                return result
+            } finally {
+                if (speechCall === current && !active) {
+                    speechCall = undefined
+                    controls?.call(false)
+                }
+            }
         },
         muteCall(thread: string, muted: boolean): CallStatus {
             return calls.mute(thread, muted)
@@ -470,7 +491,12 @@ export function createDroverClient(options: DroverClientOptions) {
             return calls.video(thread, on)
         },
         endCall(thread: string): CallStatus {
-            return calls.end(thread)
+            const result = calls.end(thread)
+            if (speechCall?.thread === thread) {
+                speechCall = undefined
+                controls?.call(false)
+            }
+            return result
         },
         origin: () => session.address(),
         setupStatus: (address: string) => session.setupStatus(address),
@@ -545,6 +571,7 @@ export function createDroverClient(options: DroverClientOptions) {
             return { refreshInbox: true, threads }
         },
         signOut: async () => {
+            controls?.stop()
             const current = session.origin
             const userId = session.person?.userId
             if (push && userId) await push.leave()

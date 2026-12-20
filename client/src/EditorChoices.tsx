@@ -41,7 +41,7 @@ export function useOptions<T>(request: Request, action: string, args: Record<str
     }
 }
 
-export type Option = { value: string; label: string; detail?: string }
+export type Option = { value: string; label: string; detail?: string; note?: string }
 export function Choices({
     title,
     items,
@@ -60,7 +60,7 @@ export function Choices({
     const [page, move] = useState(0)
     const selected = (id: string) => Array.isArray(value) ? value.includes(id) : value === id
     const matches = items.filter((item) =>
-        [item.label, item.detail].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+        [item.label, item.detail, item.note].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
     )
     const size = 6
     const last = Math.max(0, Math.ceil(matches.length / size) - 1)
@@ -84,7 +84,7 @@ export function Choices({
                 {matches.slice(start, start + size).map((item) => (
                     <Button
                         key={item.value}
-                        title={[title, item.label, item.detail].filter(Boolean).join(', ')}
+                        title={[title, item.label, item.detail, item.note].filter(Boolean).join(', ')}
                         style={[s.row, { justifyContent: 'flex-start' }]}
                         active={selected(item.value)}
                         disabled={disabled}
@@ -97,6 +97,7 @@ export function Choices({
                                     {item.detail}
                                 </T>
                             )}
+                            {!!item.note && <T kind="sub">{item.note}</T>}
                         </View>
                         {selected(item.value) && (
                             <T kind="sub" color={c.live}>

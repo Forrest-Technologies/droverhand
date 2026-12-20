@@ -2,6 +2,8 @@ import { createBoundedAttachmentFetch } from './attachmentFetch.ts'
 import type { AttachmentFetch } from './attachmentHandlers.ts'
 import { createApiTransport } from './actions.ts'
 import { readBrowserAntiforgery } from './browserAntiforgery.ts'
+import { createBrowserRecorder } from './browserRecorder.ts'
+import { createBrowserSpeechPlayback } from './browserSpeechPlayback.ts'
 import { browserCallFetch } from './browserCall.ts'
 import { createBrowserCallHost, type BrowserCallHost } from './browserCallRuntime.ts'
 import type { AttachmentPlatformFetch } from './attachmentFetch.ts'
@@ -55,6 +57,11 @@ export function createBrowserEntryTransport(host: BrowserEntryHost = {}): Reques
             ),
         files,
         call,
+        speech: (session) => ({
+            platform: 'browser',
+            recorder: (maxBytes) => createBrowserRecorder(session, { maxBytes }),
+            playback: createBrowserSpeechPlayback(session),
+        }),
         store: host.store ?? browserDraftStore(),
         readAntiforgery: host.readAntiforgery ?? readBrowserAntiforgery({ pageOrigin, readCookie: host.readCookie }),
     })

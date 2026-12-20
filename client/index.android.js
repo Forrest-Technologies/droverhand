@@ -1,4 +1,6 @@
 import { AppRegistry, NativeEventEmitter, NativeModules } from 'react-native'
+import { createAndroidRecorder } from './src/nativeRecorder'
+import { createAndroidSpeechPlayback } from './src/nativeSpeechPlayback'
 import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAndroidAttachmentFetch } from './src/androidAttachmentFetch'
@@ -36,8 +38,14 @@ const socketModule = live ? androidSocketNative() : undefined
 if (live) {
     bindExpoNative(pushNative, { projectId: androidExpoProjectId(pushNative) })
 }
+const voice = androidCallVoice(voiceModule, voiceModule ? new NativeEventEmitter(voiceModule) : undefined)
 const request = createAndroidEntryTransport({
     live,
+    speech: voiceModule ? (session) => ({
+        platform: 'device',
+        recorder: (maxBytes) => createAndroidRecorder(session, voice, { maxBytes }),
+        playback: createAndroidSpeechPlayback(session, voice),
+    }) : undefined,
     secureStorage: createAndroidSecureStorage(),
     pickFile: pickAndroidFile,
     fetch: liveFetch,
@@ -47,10 +55,7 @@ const request = createAndroidEntryTransport({
     call:
         live && liveFetch
             ? createAndroidCallHost({
-                  voice: androidCallVoice(
-                      voiceModule,
-                      voiceModule ? new NativeEventEmitter(voiceModule) : undefined,
-                  ),
+                  voice,
                   available: Boolean(voiceModule && socketModule),
                   fetch: createAndroidCallFetch(liveFetch),
                   connect: createAndroidCallConnect(socketModule),

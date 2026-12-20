@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Keyboard, Modal, SafeAreaView, ScrollView, Vi
 import { failure, type Request } from './client'
 import { changes, moveBlock, type Block, type Rules } from './instructions'
 import { initial, editable, type Choice, type Policy } from './approvals'
+import SpaceVoice from './SpaceVoice'
 import Notifications from './Notifications'
 import BotDefaultsSettings from './BotDefaultsSettings'
 import SpaceRules from './SpaceRules'
@@ -10,23 +11,6 @@ import { useTheme } from './theme'
 import { SettingSwitch, Button, Input, Problem, Row, T, s } from './ui'
 type Personal = { style: string; presets: { name: string; text: string }[]; limit: number }
 type Shared = { shared: Rules; blockLimit: number; nameLimit: number; textLimit: number; limit: number }
-type Slot = {
-    sources: unknown[]
-    selected?: {
-        connectionName: string
-        voice?: string
-        model: string
-        automatic: boolean
-        isServer: boolean
-    }
-}
-type Voice = {
-    listen: Slot
-    speak: Slot
-    live: Slot
-    cellular?: Slot
-    limits: { maxRecordingBytes?: number; maxReadAloudCharacters?: number; maxCallMinutes?: number }
-}
 type Props = { request: Request; manage: boolean; space: string; connections: () => void }
 const labels = {
     approvals: 'Approvals',
@@ -57,7 +41,7 @@ export default function Preferences(props: Props) {
             />
             <Row
                 title={labels.voiceOptions}
-                detail="Listening, read aloud and calls"
+                detail="Dictation, read aloud, calls and avatars"
                 press={() => open('voiceOptions')}
             />
             <Notifications request={props.request} />
@@ -65,13 +49,16 @@ export default function Preferences(props: Props) {
         </>
     )
 }
-export function Editor({
+export function Editor(props: Props & { panel: Panel; close: () => void }) {
+    if (props.panel === 'voiceOptions') return <SpaceVoice {...props} />
+    return <SettingsEditor {...props} />
+}
+function SettingsEditor({
     panel,
     request,
     manage,
     space,
     close,
-    connections,
 }: Props & { panel: Panel; close: () => void }) {
     const c = useTheme()
     const [error, problem] = useState(''),
@@ -79,8 +66,7 @@ export function Editor({
         [saving, busy] = useState(false)
     const [policy, setPolicy] = useState<Policy>(),
         [choice, choose] = useState<Choice>()
-    const [personal, setPersonal] = useState<Personal>(),
-        [voice, setVoice] = useState<Voice>()
+    const [personal, setPersonal] = useState<Personal>()
     const [original, loaded] = useState<Shared>(),
         [style, setStyle] = useState('')
     const [blocks, setBlocks] = useState<Block[]>([]),
@@ -88,7 +74,7 @@ export function Editor({
     useEffect(() => {
         let active = true
         problem('')
-        request<Personal | Shared | Voice | Policy>(panel)
+        request<Personal | Shared | Policy>(panel)
             .then((data) => {
                 if (!active) return
                 if ('style' in data) {
@@ -101,7 +87,7 @@ export function Editor({
                 } else if ('levels' in data) {
                     setPolicy(data)
                     choose(initial(data))
-                } else setVoice(data)
+                }
             })
             .catch((e) => {
                 if (active) problem(failure(e))
@@ -162,7 +148,7 @@ export function Editor({
             busy(false)
         }
     }
-    const waiting = !personal && !original && !voice && !policy
+    const waiting = !personal && !original && !policy
     return (
         <Modal
             visible
@@ -376,89 +362,8 @@ export function Editor({
                             )}
                         </>
                     )}
-                    {voice && (
-                        <Availability
-                            voice={voice}
-                            review={() => {
-                                close()
-                                connections()
-                            }}
-                        />
-                    )}
                 </ScrollView>
             </SafeAreaView>
         </Modal>
-    )
-}
-function Availability({ voice, review }: { voice: Voice; review: () => void }) {
-    const c = useTheme(),
-        limits = voice.limits
-    const slots = [voice.listen, voice.speak, voice.live, voice.cellular]
-    const available = slots.some((slot) => slot?.selected || slot?.sources.length)
-    const bytes = limits.maxRecordingBytes
-    return (
-        <>
-            {available ? (
-                <T kind="sub">
-                    Current space settings. Recording and calls are unavailable in this build.
-                </T>
-            ) : (
-                <>
-                    <T kind="name">No voice models configured</T>
-                    <T kind="sub">
-                        This space needs a compatible connection for dictation, read aloud or calls.
-                    </T>
-                </>
-            )}
-            {available &&
-                (
-                    [
-                        ['listen', 'Dictation'],
-                        ['speak', 'Read aloud'],
-                        ['live', 'Live calls'],
-                        ['cellular', 'Phone calls'],
-                    ] as const
-                ).map(([key, title]) => {
-                    const slot = voice[key]
-                    if (!slot) return null
-                    const value = slot.selected
-                    return (
-                        <View key={key} style={[s.panel, { backgroundColor: c.panel }]}>
-                            <T kind="name">{title}</T>
-                            {value ? (
-                                <>
-                                    <T one>
-                                        {value.connectionName}
-                                        {value.automatic ? ' (automatic)' : ''}
-                                    </T>
-                                    <T kind="mono" one>
-                                        {value.model}
-                                    </T>
-                                    {!!value.voice && <T one>{value.voice}</T>}
-                                </>
-                            ) : (
-                                <T kind="sub">
-                                    {slot.sources.length
-                                        ? 'No model selected'
-                                        : 'No compatible model configured'}
-                                </T>
-                            )}
-                        </View>
-                    )
-                })}
-            {bytes != null && (
-                <T>
-                    Recording limit:{' '}
-                    {bytes % 1048576 === 0
-                        ? bytes / 1048576 + ' MiB'
-                        : bytes.toLocaleString() + ' bytes'}
-                </T>
-            )}
-            {limits.maxReadAloudCharacters != null && (
-                <T>Read aloud limit: {limits.maxReadAloudCharacters.toLocaleString()} characters</T>
-            )}
-            {limits.maxCallMinutes != null && <T>Call limit: {limits.maxCallMinutes} minutes</T>}
-            <Button title="Review connections" press={review} />
-        </>
     )
 }

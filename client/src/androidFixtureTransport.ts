@@ -1309,6 +1309,11 @@ export function createAndroidFixtureTransport(host: AndroidFixtureHost): Request
                 return { shared: store.instructions } as T
             }
 
+            case 'simliSettings':
+            case 'talkingAvatarSettings':
+                requireSpace(args)
+                return { available: false, connected: false } as T
+
             case 'voiceOptions':
                 return {
                     listen: { sources: [] },
