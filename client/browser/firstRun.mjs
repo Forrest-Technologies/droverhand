@@ -1,4 +1,5 @@
 // Exercise the shared setup screens against the loopback sample server, without a provider.
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -12,7 +13,7 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
     const errors = []
     page.on('pageerror', (error) => errors.push(error))
     const connection = {
-        id: randomUUID(), kind: 'sample', name: 'Sample connection '.repeat(8).trim(),
+        id: randomUUID(), kind: 'openai_compatible', name: 'Sample connection '.repeat(8).trim(),
         status: 'ready', hasKey: true, defaultModel: 'sample-1844',
     }
     const model = {
@@ -20,6 +21,9 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
         capabilities: {}, lastSeenAt: '2026-12-19T11:00:00Z',
     }
     const apiKey = randomUUID()
+    const kinds = JSON.parse(readFileSync(new URL('../../backend/drover/catalog/kinds.json', import.meta.url)))
+    const attemptId = randomUUID()
+    let cancelled = false
     let connected = false
     let bot
     let creates = 0
@@ -31,9 +35,21 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
         const path = url.pathname.replace(/^\/api\/spaces\/[^/]+/, '')
         const reply = (json, status = 200) => route.fulfill({ status, json })
         if (path === '/api/model-provider-kinds')
-            return reply([{ kind: 'sample', displayName: 'Sample provider', keyRule: 'required', addressRule: 'fixed' }])
+            return reply(kinds)
+        if (path === '/model-connections/sign-in') {
+            assert.equal(req.postDataJSON().kind, 'copilot_signin')
+            return reply({ attemptId, address: 'https://example.invalid/device', code: randomUUID(), wait: 'poll' })
+        }
+        if (path === '/model-connections/sign-in/' + attemptId) {
+            if (req.method() === 'GET') return reply({ status: 'waiting' })
+            assert.equal(req.method(), 'DELETE')
+            cancelled = true
+            return route.fulfill({ status: 204 })
+        }
         if (path === '/model-connections') {
             if (req.method() === 'GET') return reply(connected ? [connection] : [])
+            assert.equal(req.postDataJSON().kind, 'openai_compatible')
+            assert.equal(req.postDataJSON().baseUrl, 'https://api.groq.com/openai/v1')
             assert.ok(req.postDataJSON().apiKey === apiKey)
             connected = true
             return reply({ ...connection, status: 'connected' }, 201)
@@ -119,6 +135,33 @@ export async function checkFirstRun(browser, origin, { checkLayouts, checkTyping
     await button('Finish later').press('Enter')
     await button('Set up your first bot').click()
     await button('Connect a model').press('Enter')
+    const search = field('Search providers')
+    await search.waitFor()
+    await checkLayouts(page, search)
+    await search.fill('missing-provider')
+    await page.getByText('No matching providers.').waitFor()
+    await search.fill('copilot')
+    await button('Sign in to GitHub Copilot').press('Enter')
+    await button('Start sign-in').click()
+    await button('Cancel sign-in').press('Enter')
+    await search.waitFor()
+    assert.ok(cancelled)
+    await search.fill('Alibaba')
+    await button('Alibaba').click()
+    await field('Workspace ID').fill('sample')
+    await page.getByText('https://sample.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1').waitFor()
+    await field('API key').fill(randomUUID())
+    await field('Workspace ID').fill('changed')
+    assert.equal(await field('API key').inputValue(), '')
+    await button('Change provider').click()
+    await search.fill('Ollama')
+    await button('Ollama').click()
+    assert.equal(await field('API key').count(), 0)
+    await button('Change provider').press('Enter')
+    await search.fill('groq')
+    await button('Groq').press('Enter')
+    await checkLayouts(page, field('Connection name'))
+    assert.equal(await field('API key').inputValue(), '')
     await field('Connection name').fill(connection.name)
     await field('API key').fill(apiKey)
     await field('Default model ID (optional)').fill(model.model)

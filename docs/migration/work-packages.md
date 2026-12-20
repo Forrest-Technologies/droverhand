@@ -40,7 +40,7 @@ Almost every package that adds a screen registers actions in `client/src/actions
 **Model, decision model and voice connections.** An admin connects, tests, re-keys and removes a model in React, and does the same for the decision model, voice service and avatar accounts.
 
 - [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
-- [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
+- [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
 - [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
 - [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 

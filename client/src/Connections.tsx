@@ -6,6 +6,7 @@ import { Button, Icon, Input, Problem, Row, T, s } from './ui'
 import { useTheme } from './theme'
 import { useOptions } from './EditorChoices'
 import DecisionModelSettings from './DecisionModelSettings'
+import ModelSignIn from './ModelSignIn'
 import ModelConnectionEditor from './ModelConnectionEditor'
 import { removalProblem, testConnection, type TestResult } from './modelConnectionForm'
 
@@ -98,7 +99,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     const [entry, show] = useState<Entry>()
     const [editing, edit] = useState(false)
     const [query, search] = useState('')
-    const [confirm, ask] = useState<'fetch' | 'remove'>()
+    const [confirm, ask] = useState<'fetch' | 'remove' | 'signOut'>()
     const [working, work] = useState('')
     const pending = useRef(false)
     const [problem, report] = useState('')
@@ -107,7 +108,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     const models = useOptions<Connection[]>(request, 'connections', tools ? null : {})
     const toolSources = useOptions<ToolSource[]>(request, 'toolConnections', tools ? {} : null)
     const sources = tools ? toolSources : models
-    const rows = onReady ? models.data?.filter((item) => !item.kind.endsWith('_signin')) : sources.data
+    const rows = sources.data
     const current = models.data?.find((item) => item.id === source?.id)
     const model = source && 'kind' in source ? current ?? source : undefined
     const missing = model && models.data && !current
@@ -138,12 +139,13 @@ export default function Connections({ request, space, manage, onReady }: Props) 
         sources.refresh()
         if (source) catalog.refresh()
     }
-    async function run(connection: Connection, action: 'test' | 'remove' | 'fetch') {
-        if (!canEdit || pending.current) return
+    async function run(connection: Connection, action: 'test' | 'remove' | 'fetch' | 'signOut') {
+        if ((!canEdit && action !== 'signOut') || pending.current) return
         pending.current = true
         ask(undefined)
         report('')
         const progress = {
+            signOut: 'Signing out…',
             test: 'Testing connection…',
             remove: 'Removing connection…',
             fetch: 'Fetching models…',
@@ -159,6 +161,11 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                 setFetched(undefined)
                 search('')
                 models.refresh()
+            } else if (action === 'signOut') {
+                await request('signOutModel', args)
+                reset()
+                models.refresh()
+                catalog.refresh()
             } else if (action === 'remove') {
                 await request('removeModelConnection', args)
                 reset()
@@ -183,16 +190,29 @@ export default function Connections({ request, space, manage, onReady }: Props) 
         return <DecisionModelSettings request={request} manage={manage} space={space} back={() => showDecision(false)} />
     }
 
-    if (editing && canEdit) {
+    function signedIn(connection: Connection) {
+        edit(false)
+        reset()
+        select(connection)
+        models.refresh()
+        catalog.refresh()
+    }
+
+    if (editing && model?.kind.endsWith('_signin')) {
+        return <ModelSignIn request={request} kind={model.kind} name={model.name} saved={signedIn} cancel={() => edit(false)} />
+    }
+    if (editing && !tools && (!model || canEdit)) {
         return (
             <ModelConnectionEditor
                 request={request}
                 connection={model}
+                personalOnly={!manage}
                 cancel={() => {
                     edit(false)
                     models.refresh()
                 }}
                 saved={(connection) => {
+                    if (connection.kind.endsWith('_signin')) return signedIn(connection)
                     edit(false)
                     void run(connection, 'test')
                 }}
@@ -200,8 +220,10 @@ export default function Connections({ request, space, manage, onReady }: Props) 
         )
     }
 
-    const ready = current?.status === 'ready' && !current.kind.endsWith('_signin') && test?.succeeded !== false
-    const controls = model && !missing && canEdit && (
+    const personal = model?.kind.endsWith('_signin')
+    const active = model?.signInStatus === 'active'
+    const ready = current?.status === 'ready' && (!personal || active) && test?.succeeded !== false
+    const controls = model && !missing && canEdit && confirm !== 'signOut' && (
         confirm ? (
             <View style={[s.panel, { backgroundColor: c.panel }]}>
                 <T>
@@ -222,7 +244,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
             </View>
         ) : (
             <View style={[s.row, { flexWrap: 'wrap' }]}>
-                <Button title="Test connection" press={() => run(model, 'test')} />
+                {!personal && <Button title="Test connection" press={() => run(model, 'test')} />}
                 {!model.kind.endsWith('_signin') && (
                     <Button title={model.hasKey ? 'Replace API key' : 'Add API key'} press={() => edit(true)} />
                 )}
@@ -314,8 +336,10 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                                     : 'Ask a space owner or admin to connect a model provider.'}
                                             </T>
                                         )}
-                                        {manage && (
+                                        {manage ? (
                                             <Button title="Connect a model" primary press={() => edit(true)} />
+                                        ) : (
+                                            <Button title="Sign in to a provider" press={() => edit(true)} />
                                         )}
                                     </View>
                                 ) : undefined
@@ -325,7 +349,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                     title={item.name}
                                     face={<Icon name="Connections" color={c.live} />}
                                     detail={friendly('kind' in item ? item.kind : item.trust)}
-                                    tag={friendly(item.status)}
+                                    tag={friendly('kind' in item && item.signInStatus ? item.signInStatus : item.status)}
                                     press={() => select(item)}
                                 />
                             )}
@@ -348,7 +372,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                             </View>
                                         ) : (
                                             <T color={model.status === 'failed' ? c.error : c.live}>
-                                                {friendly(model.status)}
+                                                {personal ? (active ? 'Signed in' : 'Sign-in required') : friendly(model.status)}
                                             </T>
                                         )}
                                         {!!model.lastCheckedAt && (
@@ -364,6 +388,17 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                             <T kind="sub">Checking saved connections…</T>
                                         ) : models.notice}
                                         {!!problem && <Problem text={problem} />}
+                                        {personal && !confirm && (
+                                            <Button title={active ? 'Sign out of provider' : 'Sign in to provider'}
+                                                press={() => active ? ask('signOut') : edit(true)} />
+                                        )}
+                                        {confirm === 'signOut' && (
+                                            <>
+                                                <T>Sign out of {model.name}? Other people keep their own sign-ins.</T>
+                                                <Button title="Confirm sign-out" press={() => run(model, 'signOut')} />
+                                                <Button title="Cancel" press={() => ask(undefined)} />
+                                            </>
+                                        )}
                                         {controls}
                                         {onReady && !confirm && ready && (
                                             <Button

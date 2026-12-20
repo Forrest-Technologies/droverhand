@@ -1768,10 +1768,10 @@
       "tested": "server",
       "evidence": ["python-client-smoke"],
       "operations": ["ListModelProviderKinds", "ListModelConnections", "CreateModelConnection", "StartModelSignIn", "CancelModelSignIn", "ReadModelSignIn", "FinishModelSignIn", "DeleteModelConnection", "ReplaceModelKey", "ListModels", "RefreshModels", "TestModelConnection", "SignOutOfModelConnection"],
-      "actions": ["fetchCatalog", "modelProviderKinds", "createModelConnection", "testModelConnection", "rekeyModelConnection", "removeModelConnection"],
+      "actions": ["fetchCatalog", "modelProviderKinds", "modelProviderOptions", "startModelSignIn", "readModelSignIn", "finishModelSignIn", "cancelModelSignIn", "signOutModel", "createModelConnection", "testModelConnection", "rekeyModelConnection", "removeModelConnection"],
       "legacyRoutes": ["/models", "/setup/model"],
       "legacySources": ["src/Drover.Native/Pages/Models/ModelConnectionsPage.cs", "src/Drover.Native/Pages/Models/ModelSignInPanel.cs", "src/Drover.Native/Pages/Models/ModelCatalogList.cs", "src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs", "src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs", "src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs"],
-      "sources": ["client/src/Connections.tsx", "client/src/ModelConnectionEditor.tsx"],
+      "sources": ["client/src/Connections.tsx", "client/src/ModelConnectionEditor.tsx", "client/src/ModelSignIn.tsx"],
       "tests": ["client/tests/model-connections.test.mjs", "client/tests/model-connection-form.test.mjs", "client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
       "issues": [
         {"number": 850, "role": "related"},
@@ -1779,7 +1779,7 @@
         {"number": 526, "role": "related"},
         {"number": 1817, "role": "related"}
       ],
-      "gap": "Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.",
+      "gap": "Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.",
       "package": "models-admin"
     },
     {

@@ -1,6 +1,7 @@
 // A key passes through here into one request body. Nothing in this module keeps it, returns it,
 // or repeats it in an error.
 
+import { readProviderOptions, type SignInStart } from './providerOptions.ts'
 import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
 import { connectionIdOf } from './botEditor.ts'
@@ -14,16 +15,28 @@ import {
 // The migration register reads these names from the literal list, so none of them is spread in.
 export const modelConnectionActions = [
     'modelProviderKinds',
+    'modelProviderOptions',
+    'startModelSignIn',
+    'readModelSignIn',
+    'finishModelSignIn',
+    'cancelModelSignIn',
+    'signOutModel',
     'createModelConnection',
     'testModelConnection',
     'rekeyModelConnection',
     'removeModelConnection',
 ] as const
 
-/** The actions that change a connection. Only owners and admins of the space may use them. */
+/** Keep connection changes and personal sign-in attempts bound to the active space. */
 export const modelConnectionWrites = modelConnectionActions.filter((name) => name !== 'modelProviderKinds')
 
 export async function handleModelConnections(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
+    if (action === 'modelProviderOptions') {
+        return readProviderOptions(await call(http, 'GET', '/api/model-provider-kinds'))
+    }
+    if (action.endsWith('ModelSignIn') || action === 'signOutModel') {
+        return signIn(http, action, args)
+    }
     if (action === 'modelProviderKinds') {
         return readProviderKinds(await call(http, 'GET', '/api/model-provider-kinds'))
     }
@@ -98,4 +111,62 @@ function connectionsPath(http: ScopedHttp): string {
 
 function connectionPath(http: ScopedHttp, args: Record<string, unknown>): string {
     return `${connectionsPath(http)}/${encodeURIComponent(connectionIdOf(args))}`
+}
+
+async function signIn(http: ScopedHttp, action: string, args: Record<string, unknown>) {
+    const root = connectionsPath(http) + '/sign-in'
+    const invalid = new ModelConnectionProblem('Couldn’t read the sign-in response.')
+    async function send(method: string, path: string, body?: unknown) {
+        try {
+            const result = await http.request(method, path, body)
+            if (result.status < 200 || result.status >= 300) throw new ApiError(result.status, '')
+            return result.value
+        } catch (error) {
+            const status = error instanceof ApiError ? error.status : 0
+            throw new ApiError(status, status === 403 ? 'This server does not allow that sign-in.'
+                : status === 404 ? 'This sign-in is no longer available.'
+                : 'Couldn’t confirm sign-in status. Check your connections before trying again.')
+        }
+    }
+    if (action === 'signOutModel') {
+        await send('DELETE', connectionPath(http, args) + '/sign-in')
+        return
+    }
+    if (action === 'startModelSignIn') {
+        const kind = required(args.kind, 'Choose a sign-in provider.')
+        if (!kind.endsWith('_signin')) throw new ModelConnectionProblem('Choose a sign-in provider.')
+        // Poe needs a loopback return. Device flows use the provider code instead.
+        const redirectUri = kind === 'poe_signin' ? 'http://localhost:53694/auth/callback' : null
+        const result = await send('POST', root, { kind, redirectUri }) as SignInStart
+        if (!result || typeof result.address !== 'string' || !['paste', 'poll', 'return'].includes(result.wait)) throw invalid
+        try {
+            const url = new URL(result.address)
+            if (url.protocol !== 'https:' || url.username || url.password) throw invalid
+        } catch {
+            throw invalid
+        }
+        const attemptId = connectionIdOf({ connection: result.attemptId })
+        return { attemptId, address: result.address, wait: result.wait,
+            code: typeof result.code === 'string' ? result.code : undefined }
+    }
+    const path = root + '/' + connectionIdOf({ connection: args.attemptId })
+    if (action === 'cancelModelSignIn') {
+        await send('DELETE', path)
+        return
+    }
+    if (action === 'finishModelSignIn') {
+        let query = required(args.query, 'Paste the return address or code.').trim()
+        if (/^https?:\/\//i.test(query)) {
+            try {
+                query = new URL(query).search.slice(1)
+            } catch {
+                throw invalid
+            }
+        }
+        if (!query || query.length > 16384) throw new ModelConnectionProblem('Check the return address or code.')
+        return readModelConnection(await send('POST', path + '/finish', { query }))
+    }
+    const result = await send('GET', path) as { status: string; connection: unknown }
+    if (!result || !['waiting', 'done', 'expired', 'refused'].includes(result.status)) throw invalid
+    return { status: result.status, connection: result.status === 'done' ? readModelConnection(result.connection) : null }
 }

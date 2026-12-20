@@ -276,3 +276,70 @@ test('missing fields and unreadable answers fail closed', async () => {
         ModelConnectionProblem,
     )
 })
+
+test('the picker expands the offered presets and keeps personal accounts separate from keys', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { presetAddress, providerMethod } = await import('../src/providerOptions.ts')
+    const catalog = JSON.parse(readFileSync(new URL('../../backend/drover/catalog/kinds.json', import.meta.url)))
+    const { request } = await signedIn({ 'GET /api/model-provider-kinds': () => Response.json(catalog) })
+    const choices = await request('modelProviderOptions', scope)
+    assert.equal(choices.filter((item) => item.signIn).length, 6)
+    assert.equal(choices.filter((item) => item.preset).length, 44)
+    assert.equal(choices.length, 55)
+    assert.deepEqual(choices.filter((item) => item.displayName === 'OpenRouter').map(providerMethod), ['Sign in', 'API key'])
+    const samples = {
+        alibaba: 'sample', bedrock: 'us-east-1', 'cloudflare-workers-ai': 'a'.repeat(32),
+        snowflake: 'sample.region', databricks: 'sample.invalid',
+    }
+    for (const item of choices.filter((item) => item.blank)) {
+        assert.equal(presetAddress(item, 'a@invalid.test/x'), '')
+        assert.equal(presetAddress(item, samples[item.preset]), item.address.replace('{blank}', samples[item.preset]))
+    }
+    const limited = await signedIn({ 'GET /api/model-provider-kinds': () => Response.json([catalog[0]]) })
+    assert.deepEqual((await limited.request('modelProviderOptions', scope)).map((v) => v.kind), ['venice'])
+})
+
+test('sign-in starts, waits, finishes by return or polling, cancels and disconnects only the current user', async () => {
+    const attemptId = crypto.randomUUID()
+    const path = base + '/sign-in/' + attemptId
+    const signed = summary({ kind: 'poe_signin', signIn: { status: 'active' } })
+    let ready = false
+    const { request, calls } = await signedIn({
+        ['POST ' + base + '/sign-in']: () => Response.json({
+            attemptId, address: 'https://example.invalid/login', wait: 'return', token: key,
+        }),
+        ['GET ' + path]: () => Response.json(ready ? { status: 'done', connection: signed } : { status: 'waiting' }),
+        ['POST ' + path + '/finish']: () => Response.json(signed),
+        ['DELETE ' + path]: () => new Response(null, { status: 204 }),
+        ['DELETE ' + one + '/sign-in']: () => new Response(null, { status: 204 }),
+    })
+    const start = await request('startModelSignIn', { ...scope, kind: 'poe_signin' })
+    assert.equal(start.attemptId, attemptId)
+    assert.equal(start.token, undefined)
+    assert.equal(calls.at(-1).body.redirectUri, 'http://localhost:53694/auth/callback')
+    const args = { ...scope, attemptId }
+    assert.equal((await request('readModelSignIn', args)).status, 'waiting')
+    const result = await request('finishModelSignIn', { ...args, query: 'http://localhost:53694/auth/callback?code=example&state=sample' })
+    assert.deepEqual(calls.at(-1).body, { query: 'code=example&state=sample' })
+    assert.equal(result.signInStatus, 'active')
+    assert.equal(result.apiKey, undefined)
+    ready = true
+    assert.deepEqual((await request('readModelSignIn', args)).connection, result)
+    await request('cancelModelSignIn', args)
+    await request('signOutModel', { ...scope, connection: ids.connection })
+    assert.equal(calls.length, 6)
+})
+
+test('sign-in rejects unsafe approval links and never echoes return credentials or retries a failure', async () => {
+    const attemptId = crypto.randomUUID()
+    for (const address of ['http://example.invalid', 'https://person@example.invalid', 'javascript:void(0)']) {
+        const { request, calls } = await signedIn({
+            ['POST ' + base + '/sign-in']: () => Response.json({ attemptId, wait: 'paste', address }),
+            ['POST ' + base + '/sign-in/' + attemptId + '/finish']: () => Response.json({ title: key }, { status: 400 }),
+        })
+        await assert.rejects(request('startModelSignIn', { ...scope, kind: 'anthropic_signin' }), ModelConnectionProblem)
+        await assert.rejects(request('finishModelSignIn', { ...scope, attemptId, query: key }),
+            (error) => error.status === 400 && !error.message.includes(key) && !error.conflict)
+        assert.equal(calls.length, 2)
+    }
+})

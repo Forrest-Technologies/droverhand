@@ -110,6 +110,9 @@ function readConnection(value: unknown): Connection {
         status: text(record, 'status'),
         hasKey: bool(record, 'hasKey'),
     }
+    if (record.signIn && connection.kind.endsWith('_signin')) {
+        connection.signInStatus = text(objectOf(record.signIn, 'sign-in'), 'status')
+    }
     if (typeof record.defaultModel === 'string' && record.defaultModel) connection.defaultModel = record.defaultModel
     if (typeof record.lastCheckedAt === 'string' && record.lastCheckedAt) connection.lastCheckedAt = record.lastCheckedAt
     return connection
