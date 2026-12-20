@@ -64,7 +64,7 @@ _RISKY_FLOOR = 0.5
 _AHEAD_TARGET = 0.8
 _KEEP_FLOOR = 0.75
 _DROP_FLOOR = 0.25
-_LABEL = re.compile(r"^\s*\[([^\]\r\n]{1,120})\]\s*(.*)$")
+_LABEL = re.compile(r"^\s*(?:-\s+)?(?:\[([^\]\r\n]{1,120})\]|(e[0-9]{1,12})(?=\s|$))\s*(.*)$")
 _WRITE_TARGET = re.compile(
     r"^(?:save|submit|send|delete|publish|pay|purchase|buy|checkout|place order|grant access)(?:\s|$)",
     re.IGNORECASE,
@@ -229,6 +229,12 @@ class _Flight:
     pending_restart: bool = False
 
 
+class _ScreenStopped(Exception):
+    def __init__(self, reason: str, note: str | None) -> None:
+        self.reason = reason
+        self.note = note
+
+
 class PilotRunner:
     def __init__(
         self,
@@ -257,6 +263,8 @@ class PilotRunner:
         try:
             try:
                 return await self._fly(plan, flight)
+            except _ScreenStopped as stop:
+                return self._outcome(flight, stop.reason, self._current_step(flight), stop.note)
             except OSError as error:
                 note = str(error) or "The computer stopped answering."
                 return self._outcome(flight, "device_gone", self._current_step(flight), note)
@@ -413,8 +421,9 @@ class PilotRunner:
                                     None,
                                     True,
                                 )
-                        flight.trace.append(_said(step, dispatched))
-                        flight.actions += max(1, last.ran)
+                        if last.done or last.ran:
+                            flight.trace.append(_said(step, dispatched))
+                            flight.actions += max(1, last.ran)
                         screen = last.screen or screen
                         flight.screen = screen
                         self._start_watching(plan, flight, flight.index, screen, flight.actions)
@@ -461,7 +470,9 @@ class PilotRunner:
                         break
                     complete = True
                     if (step.move is None or not step.routine) and step.expect is not None:
-                        permission = await self._permission("local.look", {"window": plan.window})
+                        permission = await self._permission(
+                            "local.look", {"window": plan.window, "treeOnly": True}
+                        )
                         if permission != "allow":
                             return self._outcome(flight, _permission_reason(permission), step)
                         if last.screen is not None:
@@ -536,7 +547,7 @@ class PilotRunner:
             step,
             flight.completed,
             flight.actions,
-            flight.screen,
+            None if reason == "person_took_over" else flight.screen,
             flight.collected,
             flight.unsure,
             note,
@@ -688,7 +699,7 @@ class PilotRunner:
             and not self._exact_exceeds(plan, flight, step)
         ):
             return _exact_action(step), flight.next_screen or flight.screen, None, ()
-        permission = await self._permission("local.look", {"window": plan.window})
+        permission = await self._permission("local.look", {"window": plan.window, "treeOnly": True})
         if permission != "allow":
             return (
                 None,
@@ -922,16 +933,14 @@ class PilotRunner:
                 flight.sent_ahead[flight.index + item.offset] = 1
                 flight.trace.append(item.line)
             flight.actions += ran
-        else:
-            flight.actions += 1
         if result.screen is not None:
             flight.screen = result.screen
             flight.looked |= result.screen.picture is not None
             flight.next_screen = result.screen
-        if result.ambiguous:
-            return _AheadOutcome(end=self._outcome(flight, "needs_person", step, result.note))
         if result.stop_reason == "paused":
             return _AheadOutcome(end=self._outcome(flight, "person_took_over", step, result.note))
+        if result.ambiguous:
+            return _AheadOutcome(end=self._outcome(flight, "needs_person", step, result.note))
         if result.stop_reason == "needs_person":
             return _AheadOutcome(end=self._outcome(flight, "needs_person", step, result.note))
         if not result.done:
@@ -954,7 +963,7 @@ class PilotRunner:
     ) -> dict[str, object] | None:
         if flight.steps[flight.index] is not step:
             return None
-        permission = await self._permission("local.look", {"window": plan.window})
+        permission = await self._permission("local.look", {"window": plan.window, "treeOnly": True})
         if permission != "allow":
             return self._outcome(flight, _permission_reason(permission), step)
         screen = flight.next_screen
@@ -1045,7 +1054,7 @@ class PilotRunner:
     ) -> tuple[PilotScreen, int] | None:
         if step.recovery is None:
             return None
-        permission = await self._permission("local.look", {"window": plan.window})
+        permission = await self._permission("local.look", {"window": plan.window, "treeOnly": True})
         if permission != "allow":
             return None
         screen = await self._transport.read(plan.window)
@@ -1113,7 +1122,10 @@ class PilotRunner:
             return None
         screen = result.screen or screen
         if recovery.expect is not None:
-            if await self._permission("local.look", {"window": plan.window}) != "allow":
+            if (
+                await self._permission("local.look", {"window": plan.window, "treeOnly": True})
+                != "allow"
+            ):
                 return None
             if result.screen is not None:
                 screen = result.screen
@@ -1141,7 +1153,9 @@ class PilotRunner:
             if stopped is not None:
                 return _GatherResult(used, screen, kept, unsure, "needs_planner", stopped)
             version = flight.version
-            permission = await self._permission("local.look", {"window": plan.window})
+            permission = await self._permission(
+                "local.look", {"window": plan.window, "treeOnly": True}
+            )
             if permission != "allow":
                 return _GatherResult(used, screen, kept, unsure, _permission_reason(permission))
             carried = flight.next_screen
@@ -1206,7 +1220,7 @@ class PilotRunner:
                 if flight.version != version:
                     return _GatherResult(used, screen, kept, unsure, restart=True)
                 result = await self._dispatch_individual(plan.window, action)
-            used += max(1, result.ran)
+            used += max(int(result.done), result.ran)
             if result.stop_reason == "paused":
                 return _GatherResult(used, result.screen, kept, unsure, "person_took_over")
             if result.stop_reason == "needs_person":
@@ -1365,6 +1379,7 @@ class LocalPilot:
             authority,
             prepared.picture_revision,
             prepared.picture_locates,
+            browser=prepared.computer.platform == "browser",
         )
         runner = PilotRunner(
             authority,
@@ -1396,7 +1411,7 @@ def _browser_rule_arguments(
     values = {
         k: v
         for k, v in arguments.items()
-        if k in {"on", "x", "y", "button", "keys", "text", "direction", "amount"} and v is not None
+        if k not in {"do", "window", "treeOnly"} and v is not None
     }
     action = arguments.get("do")
     if tool == "local.look":
@@ -1605,6 +1620,12 @@ class _BrokerTransport:
             kind = "screen_look"
         answer = await self._job(kind, request)
         value = answer.result if isinstance(answer.result, dict) else {}
+        if _reason(value) == "paused":
+            raise _ScreenStopped("person_took_over", _note(value))
+        if computer.platform == "browser" and (
+            answer.is_error or value.get("stop") in ("refused", "ambiguous", "timeout")
+        ):
+            raise _ScreenStopped("needs_person", _note(value))
         if answer.is_error:
             raise OSError("The computer refused a screen read.")
         # Browser inputs use the tab's CSS viewport, even for a downscaled screenshot.
@@ -1737,14 +1758,14 @@ class _BrokerTransport:
         answer = await self._job(kind, request)
         value = answer.result if isinstance(answer.result, dict) else {}
         if computer.platform == "browser":
-            if answer.is_error:
+            if answer.is_error and value.get("stop") not in ("refused", "timeout", "ambiguous"):
                 return PilotActionResult(
                     False,
                     None,
-                    _note(value) or "The browser refused the plan.",
-                    False,
+                    _note(value) or "The browser did not confirm delivery.",
+                    True,
                     0,
-                    _reason(value),
+                    _reason(value) or "needs_person",
                     True,
                 )
             ran = value.get("ran")
@@ -1753,7 +1774,7 @@ class _BrokerTransport:
                 not isinstance(ran, int)
                 or isinstance(ran, bool)
                 or not 0 <= ran <= len(actions)
-                or stop not in {"done", "refused", "timeout", "ambiguous"}
+                or stop not in ("done", "refused", "timeout", "ambiguous")
             ):
                 return PilotActionResult(
                     False,
@@ -1787,7 +1808,7 @@ class _BrokerTransport:
             return PilotActionResult(
                 False, screen, "The computer did not confirm the action.", True, 0, None, True
             )
-        if stop not in {"done", "refused", "timeout", "ambiguous"}:
+        if stop not in ("done", "refused", "timeout", "ambiguous"):
             return PilotActionResult(
                 False, screen, "The computer returned an unknown stop.", True, 0, None, True
             )
@@ -1815,7 +1836,7 @@ class _BrokerTransport:
             shared=context.shared,
         )
         answer = await self._broker.wait_result(
-            context.space, context.user, job, timeout_seconds=30
+            context.space, context.user, job, timeout_seconds=100 if "steps" in request else 30
         )
         if answer is None:
             raise OSError("The computer did not answer the pilot job.")
@@ -1829,7 +1850,10 @@ class _SystemOneDecider:
         authority: PilotAuthority,
         revision: str | None,
         locates_pictures: bool = False,
+        *,
+        browser: bool = False,
     ) -> None:
+        self._browser = browser
         self._decisions = decisions
         self._authority = authority
         self._revision = revision
@@ -1993,7 +2017,7 @@ class _SystemOneDecider:
             verbs.insert(0, "hold")
         elif "local.click" in offered:
             verbs.insert(0, "click")
-            if step.inputs and "local.type" in offered:
+            if not self._browser and step.inputs and "local.type" in offered:
                 verbs.insert(1, "type")
         if step.hold_ms is None and "local.scroll" in offered:
             verbs[1:1] = ["scroll down", "scroll up"]
@@ -2056,7 +2080,7 @@ class _SystemOneDecider:
             questions,
         )
         selected = _strong_choice(answer.get("q6"), verb, max(0.5, plan.minimum_confidence))
-        if selected in {None, "other"}:
+        if selected in {None, "other"} or (self._browser and selected == "type"):
             return None
         lost = probability(answer.get("q1"))
         blocked = probability(answer.get("q2"))
@@ -2267,8 +2291,8 @@ def _action_longest_ms(step: Mapping[str, object]) -> int:
 def _candidate_line(screen: PilotScreen, label: str) -> str | None:
     for line in screen.tree.splitlines()[:40]:
         match = _LABEL.match(line)
-        if match and match.group(1) == label:
-            return match.group(2)
+        if match and (match.group(1) or match.group(2)) == label:
+            return match.group(3)
     return None
 
 
@@ -2288,7 +2312,7 @@ def _ahead_action(
     if _WRITE_TARGET.match(target.strip(' "')):
         return None
     lines = [
-        match.group(2)
+        match.group(3)
         for line in screen.tree.splitlines()[:40]
         if (match := _LABEL.match(line)) is not None
     ]
@@ -2623,7 +2647,7 @@ def _candidates(
     for line in screen.tree.splitlines()[:40]:
         match = _LABEL.match(line)
         if match:
-            labels.append((match.group(1), match.group(2)[:120]))
+            labels.append((match.group(1) or match.group(2), match.group(3)[:120]))
     if step.hold_ms is not None:
         for index, (label, _) in enumerate(labels[:30]):
             result[f"hold_{index}"] = PilotAction(

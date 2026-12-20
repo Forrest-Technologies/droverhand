@@ -359,7 +359,9 @@ class Governor:
         self.browser_pilot_ready = False
         if any(row["name"] == "local.browser" for row in rows):
             self.browser_names = await self._browsers(work, c)
-            if self.browser_names:
+            if self.browser_names and any(
+                row["name"] == "local.browser" and row["effect"] == "allow" for row in rows
+            ):
                 self.browser_pilot_ready = await self._pilot_ready(work, c)
         rules = await RuleRuntime(self.policy).load(work, c.bot)
         ask = enabled(rules, "before_tool", ask=True) or any(

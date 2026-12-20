@@ -202,7 +202,7 @@ async def prepare_browser_pilot(
               AND root.status='running' AND root.cancel_requested_at IS NULL
               AND root.lease_owner=$6 AND root.attempt=$7
               AND root.lease_expires_at>clock_timestamp()
-              AND own.effect IN ('allow','ask')
+              AND own.effect='allow'
               AND b.status='active'
               AND coalesce((s.settings->>'fast_computer_use')::boolean,false)
               AND d.kind=ANY($11::text[])

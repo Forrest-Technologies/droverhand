@@ -27,7 +27,7 @@ from drover.connectors.pilot import (
     _BrokerTransport,
     _DatabaseAuthority,
 )
-from drover.connectors.pilot_plan import PilotPlan
+from drover.connectors.pilot_plan import PilotPlan, PilotPlanError
 from drover.connectors.previews import ScreenPreviews
 from drover.connectors.service import Connectors
 from drover.data import DatabasePool
@@ -345,5 +345,29 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
     await database.execute(
         "UPDATE tool_calls SET arguments=$2::jsonb WHERE id=$1", seed.call, json.dumps(args)
     )
+    await database.execute("UPDATE tool_grants SET effect='ask' WHERE tool_id=$1", seed.tool)
+    async with claim.begin(app_pool) as work:
+        assert "local_browser" in await governor.grants(work)
+        assert not governor.browser_pilot_ready
+        with pytest.raises(PilotPlanError):
+            await prepare_browser_pilot(work, context, args, DEFAULT)
+    await database.execute("UPDATE tool_grants SET effect='allow' WHERE tool_id=$1", seed.tool)
+    async with asyncio.TaskGroup() as group:
+        paused = group.create_task(pilot.invoke(prepared))
+        active = await broker.claim(paired.identity, wait_seconds=2)
+        assert active and active.kind == "browser"
+        await service.update_state(
+            paired.identity,
+            ConnectorStateRequest(
+                folders=[],
+                agents=[],
+                version="1.0.7",
+                allowRoutines=False,
+                allowShared=False,
+                browserEnabled=False,
+            ),
+        )
+    stopped = paused.result().result
+    assert isinstance(stopped, dict) and stopped["reason"] == "person_took_over"
     await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", seed.tool)
     assert await authority.check_batch(actions) == "refuse"

@@ -16,12 +16,15 @@ from drover.connectors.pilot import (
     PilotRunner,
     PilotScreen,
     PreparedPilot,
+    _ahead_action,
     _authority_effect,
     _BrokerTransport,
+    _browser_rule_arguments,
     _candidates,
     _exact_action,
     _Flight,
     _SystemOneDecider,
+    _tree_names_candidate,
 )
 from drover.connectors.pilot_plan import PilotCollect, PilotPlan, PilotPlanError, PilotStep
 from drover.connectors.pilot_watcher import PilotCorrection, PilotWatchState
@@ -1441,7 +1444,8 @@ class _ReplyPeer:
     async def wait_result(
         self, space: UUID, user: UUID, job: UUID, *, timeout_seconds: float
     ) -> JobResult:
-        del space, user, job, timeout_seconds
+        del space, user, job
+        self.timeout = timeout_seconds
         return self.result
 
 
@@ -1541,3 +1545,91 @@ async def test_old_peer_single_action_uses_the_ordinary_screen_job_shape() -> No
     assert isinstance(payload, dict)
     assert "steps" not in payload and payload["window"] == "window-1"
     assert payload["on"] == "One"
+
+
+@pytest.mark.parametrize(("label", "element"), [("e12", "e12"), ("- [3]", "3"), ("[e19]", "e19")])
+def test_peer_tree_targets_are_visible_to_planning_and_rules(label: str, element: str) -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "7",
+            "goal": "Inspect",
+            "steps": [{"intent": "Select reply", "expect": "Editor appears"}],
+        }
+    )
+    screen = PilotScreen(f'{label} Button "Reply" at 10,20')
+    assert _tree_names_candidate(screen)
+    step = plan.steps[0]
+    candidate = _candidates(screen, step, frozenset({"local.click"}))["tap_0"]
+    assert candidate.step["element"] == element
+    ahead = _ahead_action(candidate, step, screen)
+    assert ahead and ahead.step["on"] == "Reply"
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker", 1
+    )
+    prepared = PreparedPilot(context, plan, PilotComputer(uuid4(), "Browser", "browser", "Bot"))
+    args = _browser_rule_arguments(prepared, candidate.tool, candidate.step)
+    assert args["element"] == element and args["action"] == "click" and args["tab"] == 7
+
+
+async def test_browser_sight_cannot_focus_then_type_without_an_element() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "7",
+            "goal": "Fill",
+            "steps": [{"intent": "Type name", "expect": "Name appears", "inputs": {"name": "Ada"}}],
+        }
+    )
+    decisions = AsyncMock()
+    decisions.snapshot.return_value = ({"revision": "1"}, AsyncMock())
+    decisions.ask_pilot.return_value = _sight_answer(selected="type")
+    authority = _Authority()
+    decider = _SystemOneDecider(decisions, authority, "1", True, browser=True)
+    screen = PilotScreen("", picture=b"picture", width=100, height=100)
+    assert (
+        await decider.choose(plan, plan.steps[0], screen, frozenset({"local.type", "local.click"}))
+        is None
+    )
+
+
+async def test_browser_paused_error_preserves_prefix_and_queue_deadline() -> None:
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker", 1
+    )
+    plan = PilotPlan.read(
+        {
+            "window": "7",
+            "goal": "Move",
+            "steps": [
+                {"intent": "First", "do": "tap", "on": "One", "routine": True},
+                {"intent": "Second", "do": "tap", "on": "Two", "routine": True},
+            ],
+        }
+    )
+    prepared = PreparedPilot(context, plan, PilotComputer(uuid4(), "Browser", "browser", "Bot"))
+    peer = _ReplyPeer(JobResult({"ran": 1, "stop": "refused", "reason": "paused"}, True, False))
+    result = await PilotRunner(
+        _Authority(), _BrokerTransport(cast(ConnectorBroker, peer), prepared), _Decider()
+    ).run(plan)
+    assert result["reason"] == "person_took_over" and result["stepsDone"] == 1
+    assert result["screen"] is None
+    assert len(peer.calls) == 1 and peer.timeout > 90
+
+
+async def test_tree_only_adaptive_step_survives_screenshot_denial() -> None:
+    class TreeAuthority(_Authority):
+        async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
+            if tool == "local.look" and not arguments.get("treeOnly"):
+                return "refuse"
+            return "allow"
+
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "Inspect",
+            "steps": [{"intent": "Select reply", "expect": "Editor appears"}],
+        }
+    )
+    transport = _Transport()
+    result = await PilotRunner(TreeAuthority(), transport, _Decider()).run(plan)
+    assert result["reason"] == "done"
+    assert len(transport.acted) == 1
