@@ -55,21 +55,14 @@ The command refuses any other binary and checks the result against [hermes-ios.s
 
 ### GitHub environment
 
-The `apple-preview` environment exists with the wrong settings. An open platform fails the run until they are right.
-
-| Setting | Now | Required |
-| --- | --- | --- |
-| Required reviewers | None | At least one |
-| Deployment branches and tags | Tag `v*-ios-preview.*` | Only the branch `develop` |
-
-Remove the tag rule even before the reviews close. A new tag on an old commit would run the retired release workflow from that commit, and this environment would hand it the secrets without approval.
+The `apple-preview` environment accepts only the `develop` branch. Either `VelocityLabs` or `steven-forresttechnologies` must approve deployment. Administrator bypass is disabled. The workflow checks the reviewer requirement and branch restriction before signing.
 
 ### Secrets in `apple-preview`
 
 | Secret | State | Value |
 | --- | --- | --- |
 | `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD` | Present | Apple Distribution certificate and key as a `.p12` |
-| `IOS_PROFILE_BASE64` | Present, likely for the earlier app | App Store Connect profile for `ai.droverhand.client`, with that certificate |
+| `IOS_PROFILE_BASE64` | Present, contents unverified | App Store Connect profile for `ai.droverhand.client`, with that certificate |
 | `IOS_ASC_KEY_BASE64`, `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID` | Present | App Store Connect API key that may upload builds |
 | `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` | Present | Developer ID Application certificate and key as a `.p12` |
 | `MACOS_PROFILE_BASE64` | **Missing** | Developer ID profile for `com.forresttechnologies.drover.client`, with that certificate |

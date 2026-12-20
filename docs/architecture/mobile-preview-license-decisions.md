@@ -54,7 +54,7 @@ This is Brian's report. It links no review or comment from either maintainer and
 - for SocketRocket, also a dated counsel disposition that names each distributing entity, and a replacement owner with a review date
 - for the Lucent notices, also the document that accompanies the distribution. The proposal is `client/apple/README.md`, which carries both notices.
 
-An approval must quote the SHA-256 of the scope it covers. Print each scope in full with `python3 client/apple/tools/apple_preview.py scopes`. It holds the identity, the channel, the three framework hashes, and the versions, terms and notice hashes of the components. Changing any of them voids the approval. Approvals expire six months after the second one.
+Each maintainer can use a single review or comment for multiple scopes by quoting each approved SHA-256. Print each scope in full with `python3 client/apple/tools/apple_preview.py scopes`. It holds the identity, the channel, the three framework hashes, and the versions, terms and notice hashes of the components. Changing any of them voids the approval. SocketRocket approvals expire six months after the second one. The other reviews remain valid for unchanged inputs.
 
 | Review | iOS scope | Mac scope |
 | --- | --- | --- |

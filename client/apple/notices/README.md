@@ -24,7 +24,7 @@ They write a deterministic `THIRD-PARTY-NOTICES.txt` into the staging app.
 
 Both preflights check the exact unsigned app. It must carry every notice text word for word and the current review list. Its three embedded frameworks must match the hashes in [the audit pins](../audit/pins.json), recorded apart for iOS and Mac Catalyst. Signing rewrites those files, so run preflight before signing.
 
-[pending-reviews.json](pending-reviews.json) lists what needs a decision. [preview-approvals.json](preview-approvals.json) holds the evidence, for iOS and the Mac apart. A review stays open on a platform until its evidence there is complete. Keep the item in the list after approval: its terms are still outside the allowlist, and the approval expires. Unsigned local staging builds succeed either way.
+[pending-reviews.json](pending-reviews.json) lists what needs a decision. [preview-approvals.json](preview-approvals.json) holds the evidence, for iOS and the Mac apart. A review stays open on a platform until its evidence there is complete. Keep the item in the list after approval: its terms are still outside the allowlist, and changed inputs require a new review. Unsigned local staging builds succeed either way.
 
 ## Record an approval
 
@@ -47,7 +47,7 @@ Both preflights check the exact unsigned app. It must carry every notice text wo
 }
 ```
 
-Do not publish privileged advice. Approvals expire six months after the second one. To renew, replace both with new ones.
+Do not publish privileged advice. SocketRocket approvals expire six months after the second one. The other reviews remain valid for unchanged inputs. To renew, replace both with new ones.
 
 Run `python3 client/apple/tools/test-notices.py` and `python3 client/audit/test_native_notices.py` for the offline checks. They need no Apple SDK.
 

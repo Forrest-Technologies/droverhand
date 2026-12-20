@@ -98,7 +98,7 @@ def status(platform: str, review: dict, notices: Path, today: date | None = None
     if len(approvals) > len(MAINTAINERS) or len({item.get("link") for item in approvals}) != len(approvals):
         missing.append("exactly one approval, with its own link, from each maintainer")
     expires = None
-    if not missing:
+    if not missing and review["kind"] == "approval":
         expires = months_after(max(dates[name] for name in MAINTAINERS), VALID_MONTHS)
         if today >= expires:
             missing.append(f"fresh approvals, because these expired on {expires}")

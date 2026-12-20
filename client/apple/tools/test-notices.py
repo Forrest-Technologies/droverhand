@@ -185,9 +185,14 @@ class PreviewApprovalTest(unittest.TestCase):
         approvals[:] = good[:1]
         self.assertIn(f"approval by {good[1]['maintainer']}", self.missing("ios", name))
 
-    def test_approvals_expire_six_months_after_the_second_one(self):
-        name = "apache-llvm-exception"
-        self.complete("ios", name)
+    def test_pinned_notice_and_terms_reviews_survive_the_patent_renewal_date(self):
+        for name in ("apache-llvm-exception", "native-supporting-documentation", "hermes-llvh-embedded-texts"):
+            self.complete("ios", name)
+            self.assertEqual(self.missing("ios", name, date(2027, 7, 2)), "")
+
+    def test_patent_approvals_expire_six_months_after_the_second_one(self):
+        name = "socketrocket-patents-v2"
+        self.complete("ios", name)["replacement"]["reviewBy"] = "2027-08-01"
         self.assertEqual(self.missing("ios", name, date(2027, 7, 1)), "")
         self.assertIn("expired on 2027-07-02", self.missing("ios", name, date(2027, 7, 2)))
         self.assertEqual(preview_approvals.months_after(date(2027, 8, 31), 6), date(2028, 2, 29))

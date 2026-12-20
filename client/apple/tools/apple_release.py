@@ -207,7 +207,8 @@ def review_section(platform: str) -> str:
         if missing:
             lines.append(f"{native_notices.review_lines([item])} Status: open.")
         else:
-            lines.append(f"- {item['id']} ({item['kind']}): {item['component']}. Status: approved until {expires}.")
+            term = f" until {expires}" if expires else ""
+            lines.append(f"- {item['id']} ({item['kind']}): {item['component']}. Status: approved{term}.")
     return section(
         "5. Maintainer reviews",
         f"Channel: {preview_approvals.PLATFORMS[platform]['channel']}\n"
