@@ -65,7 +65,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Projects: create, edit, choose bots and open a conversation](capabilities.md#projectscore) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
-| [Project files: list and upload](capabilities.md#projectsfiles) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
+| [Project files: list and upload](capabilities.md#projectsfiles) | Implemented | Implemented | Implemented | Running server | From source, web | None | None |
 | [Remove a project or a project file, and download one](capabilities.md#projectsremoval) | Partial | Missing | Missing | Offline tests, server only | No | None | [files-projects](work-packages.md#files-projects) |
 
 ## Bots

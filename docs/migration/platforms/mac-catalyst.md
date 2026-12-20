@@ -88,7 +88,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Offline tests |  |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Offline tests |  |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Offline tests |  |
-| [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Offline tests |  |
+| [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Running server |  |
 | [See the crew and its tree](../capabilities.md#botslist) | Implemented | Running server |  |
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | Implemented | Sample in an app |  |
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | Implemented | Sample in an app |  |
