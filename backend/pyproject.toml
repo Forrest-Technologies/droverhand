@@ -18,6 +18,9 @@ dependencies = [
     "websockets==17.4",
 ]
 
+[project.scripts]
+drover-connector = "drover.connector_cli.cli:main"
+
 [project.optional-dependencies]
 # Live avatar media transport. Only the API image installs it, beside its H.264 decoder library.
 media = [
