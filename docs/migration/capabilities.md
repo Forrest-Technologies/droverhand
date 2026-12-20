@@ -218,9 +218,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Take over a bot screen and hand it back.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.
+- Gap: Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
 - Work package: [computers-page](work-packages.md#computers-page)
-- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Current source: [client/src/ScreenRequest.tsx](../../client/src/ScreenRequest.tsx), [client/src/ScreenTarget.tsx](../../client/src/ScreenTarget.tsx)
 - Old source: [src/Drover.Native/Chat/ScreenPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/ScreenPanel.cs), [src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs)
 - Server operations: `TakeOverScreen`, `HandBackScreen`, `GetScreenPreview`
 - Client actions: `takeOver`, `handBack`
@@ -230,9 +231,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Give a bot a secret on a card.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.
+- Gap: Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Current source: [client/src/SecretRequest.tsx](../../client/src/SecretRequest.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs)
 - Server operations: `SendBotSandboxSecretInput`, `GetBotSandboxSecretInput`
 - Client actions: `secretCard`, `sendSecret`
@@ -702,7 +704,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Sandbox console, screen and controls.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Wave 5 maps sandbox status, snapshots and input. The React screen and console are still missing. Takeover does not guarantee exclusive control.
+- Gap: Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.
 - Work package: [sandbox](work-packages.md#sandbox)
 - Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
 - Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts)
@@ -787,12 +789,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Rules for every bot in a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot can opt out of a space rule in React. The rules themselves cannot be made, changed or removed there.
+- Gap: Wave 7 adds administration actions. The settings screen and live verification remain open.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Tests: [client/tests/space-rules.test.mjs](../../client/tests/space-rules.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Current source: [client/src/spaceRulesHandlers.ts](../../client/src/spaceRulesHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Rules/RulesPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Rules/RulesPage.cs)
 - Old routes: `/rules`
 - Server operations: `ListSpaceRules`, `CreateSpaceRule`, `GetSpaceRuleOptions`, `RemoveSpaceRule`, `UpdateSpaceRule`
+- Client actions: `spaceRules`, `spaceRuleOptions`, `createSpaceRule`, `updateSpaceRule`, `removeSpaceRule`
 - Bot settings: `secondary.space_rules`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1447](https://github.com/Forrest-Technologies/droverhand/issues/1447)
 
@@ -879,10 +883,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Decision model and fast computer use.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Sentence rules depend on this model, and React cannot connect one.
+- Gap: Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
-- Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts)
+- Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [client/tests/decision-model-form.test.mjs](../../client/tests/decision-model-form.test.mjs), [client/browser/decisionModel.mjs](../../client/browser/decisionModel.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
+- Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts), [client/src/DecisionModelEditor.tsx](../../client/src/DecisionModelEditor.tsx), [client/src/DecisionModelSettings.tsx](../../client/src/DecisionModelSettings.tsx)
 - Old source: [src/Drover.Native/Pages/Models/RuleChecksSection.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/RuleChecksSection.cs)
 - Server operations: `DisconnectDecisionModel`, `GetDecisionModel`, `SetDecisionModel`, `SetFastComputerUse`, `ReplaceDecisionModelKey`, `TestDecisionModel`
 - Client actions: `decisionModel`, `setDecisionModel`, `testDecisionModel`, `rekeyDecisionModel`, `removeDecisionModel`, `setFastComputerUse`
@@ -1514,11 +1518,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Client smoke against a disposable server.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: running server.
 
-- Gap: The shared smoke now uses Python. The Duo and Android harnesses still expect the retired .NET server.
+- Gap: Chromium project uploads fail on HTTP/1.1 with streaming request bodies. The Duo and Android harnesses still expect the retired .NET server.
 - Work package: [quality](work-packages.md#quality)
 - Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
-- Tests: [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs)
-- Current source: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
+- Evidence, 2026-12-19: Chromium passed 47 checks twice against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out. [client/browser/README.md](../../client/browser/README.md)
+- Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs)
+- Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)
 
 ### quality.docs

@@ -1,5 +1,6 @@
 import { botRoutineActions } from './botRoutinesHandlers.ts'
 import { botRuleActions } from './botRulesHandlers.ts'
+import { spaceRuleActions, spaceRuleWrites } from './spaceRulesHandlers.ts'
 import { botVoiceActions } from './botVoiceHandlers.ts'
 import { chatAttachmentActions } from './attachmentHandlers.ts'
 import { botDefinitionActions } from './botDefinitionHandlers.ts'
@@ -45,6 +46,7 @@ export const implementedActions = [
     ...botLifecycleActions,
     ...botVoiceActions,
     ...botRuleActions,
+    ...spaceRuleActions,
     ...botRoutineActions,
     ...memoryActions,
     ...projectActions,
@@ -164,6 +166,7 @@ async function dispatch(
         ...modelConnectionWrites,
         ...decisionModelWrites,
         ...botDefaultsAdminActions,
+        ...spaceRuleWrites,
         ...waitingResponseWrites,
         ...screenAccessActions,
     ]
@@ -183,6 +186,7 @@ async function dispatch(
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
     if (botVoiceActions.some((name) => name === action)) return client.botVoice(action, args)
     if (botRuleActions.some((name) => name === action)) return client.botRules(action, args)
+    if (spaceRuleActions.some((name) => name === action)) return client.spaceRules(action, args)
     if (botRoutineActions.some((name) => name === action)) return client.botRoutines(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
     if (projectActions.some((name) => name === action)) return client.projects(action, args)

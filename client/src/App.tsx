@@ -622,6 +622,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
         )
     const rows = (
         <Inbox
+            role={space.role}
             {...{ bots, request, loading, wide }}
             open={(bot) => navigate(() => open(bot))}
             show={(thread, focus) => navigate(() => show(thread, focus))}

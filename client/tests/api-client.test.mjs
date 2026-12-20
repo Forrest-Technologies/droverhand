@@ -5,6 +5,7 @@ import { botDefaultsActions } from '../src/botDefaultsHandlers.ts'
 import { decisionModelActions } from '../src/decisionModelHandlers.ts'
 import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
 import { botRuleActions } from '../src/botRulesHandlers.ts'
+import { spaceRuleActions } from '../src/spaceRulesHandlers.ts'
 import { botVoiceActions } from '../src/botVoiceHandlers.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -469,7 +470,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
     assert.equal(new Set(actions).size, actions.length)
     assert.equal(actions.length, 92)
     const extraActions = new Set([
-        ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
+        ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...spaceRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
         'setupStatus', 'createFirstAccount',
         ...modelConnectionActions,

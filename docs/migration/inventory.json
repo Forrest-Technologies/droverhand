@@ -234,6 +234,12 @@
       "source": "README.md",
       "date": "2026-12-19"
     },
+    "python-browser-smoke": {
+      "level": "server",
+      "shows": "Chromium passed 47 checks twice against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out.",
+      "source": "client/browser/README.md",
+      "date": "2026-12-19"
+    },
     "python-client-smoke": {
       "level": "server",
       "shows": "The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar.",
@@ -806,13 +812,14 @@
       "tested": "offline",
       "operations": ["TakeOverScreen", "HandBackScreen", "GetScreenPreview"],
       "actions": ["takeOver", "handBack"],
+      "sources": ["client/src/ScreenRequest.tsx", "client/src/ScreenTarget.tsx"],
       "legacySources": ["src/Drover.Native/Chat/ScreenPanel.cs", "src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs"],
-      "tests": ["client/tests/waiting-responses.test.mjs", "backend/tests/test_connectors_postgres.py"],
+      "tests": ["client/tests/waiting-responses.test.mjs", "client/browser/waiting.mjs", "backend/tests/test_connectors_postgres.py"],
       "issues": [
         {"number": 651, "role": "related"},
         {"number": 667, "role": "related"}
       ],
-      "gap": "Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.",
+      "gap": "Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.",
       "package": "computers-page"
     },
     {
@@ -823,13 +830,14 @@
       "tested": "offline",
       "operations": ["SendBotSandboxSecretInput", "GetBotSandboxSecretInput"],
       "actions": ["secretCard", "sendSecret"],
+      "sources": ["client/src/SecretRequest.tsx"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs"],
-      "tests": ["client/tests/waiting-responses.test.mjs", "backend/tests/test_sandboxes_postgres.py"],
+      "tests": ["client/tests/waiting-responses.test.mjs", "client/browser/waiting.mjs", "backend/tests/test_sandboxes_postgres.py"],
       "issues": [
         {"number": 207, "role": "related"},
         {"number": 885, "role": "related"}
       ],
-      "gap": "Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.",
+      "gap": "Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.",
       "package": "chat-cards"
     },
     {
@@ -1461,7 +1469,7 @@
         {"number": 669, "role": "related"},
         {"number": 671, "role": "related"}
       ],
-      "gap": "Wave 5 maps sandbox status, snapshots and input. The React screen and console are still missing. Takeover does not guarantee exclusive control.",
+      "gap": "Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.",
       "package": "sandbox"
     },
     {
@@ -1559,14 +1567,16 @@
       "tested": "offline",
       "botInventory": ["secondary.space_rules"],
       "operations": ["ListSpaceRules", "CreateSpaceRule", "GetSpaceRuleOptions", "RemoveSpaceRule", "UpdateSpaceRule"],
+      "actions": ["spaceRules", "spaceRuleOptions", "createSpaceRule", "updateSpaceRule", "removeSpaceRule"],
+      "sources": ["client/src/spaceRulesHandlers.ts"],
       "legacyRoutes": ["/rules"],
       "legacySources": ["src/Drover.Native/Pages/Rules/RulesPage.cs"],
-      "tests": ["backend/tests/test_rules_postgres.py"],
+      "tests": ["client/tests/space-rules.test.mjs", "backend/tests/test_rules_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1447, "role": "related"}
       ],
-      "gap": "A bot can opt out of a space rule in React. The rules themselves cannot be made, changed or removed there.",
+      "gap": "Wave 7 adds administration actions. The settings screen and live verification remain open.",
       "package": "space-automation"
     },
     {
@@ -1683,13 +1693,13 @@
       "tested": "offline",
       "operations": ["DisconnectDecisionModel", "GetDecisionModel", "SetDecisionModel", "SetFastComputerUse", "ReplaceDecisionModelKey", "TestDecisionModel"],
       "actions": ["decisionModel", "setDecisionModel", "testDecisionModel", "rekeyDecisionModel", "removeDecisionModel", "setFastComputerUse"],
-      "sources": ["client/src/decisionModel.ts", "client/src/decisionModelHandlers.ts"],
+      "sources": ["client/src/decisionModel.ts", "client/src/decisionModelHandlers.ts", "client/src/DecisionModelEditor.tsx", "client/src/DecisionModelSettings.tsx"],
       "legacySources": ["src/Drover.Native/Pages/Models/RuleChecksSection.cs"],
-      "tests": ["client/tests/decision-model.test.mjs", "backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
+      "tests": ["client/tests/decision-model.test.mjs", "client/tests/decision-model-form.test.mjs", "client/browser/decisionModel.mjs", "backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
       "issues": [
         {"number": 1018, "role": "related"}
       ],
-      "gap": "Sentence rules depend on this model, and React cannot connect one.",
+      "gap": "Wave 6 adds settings under Connections. Verify with a live provider and paired computer.",
       "package": "models-admin"
     },
     {
@@ -2608,13 +2618,13 @@
       "scope": "process",
       "states": {"dotnet": "not_applicable", "develop": "partial", "wave4": "partial"},
       "tested": "server",
-      "sources": ["client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
-      "tests": ["client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs"],
-      "evidence": ["python-client-smoke"],
+      "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
+      "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs"],
+      "evidence": ["python-client-smoke", "python-browser-smoke"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
-      "gap": "The shared smoke now uses Python. The Duo and Android harnesses still expect the retired .NET server.",
+      "gap": "Chromium project uploads fail on HTTP/1.1 with streaming request bodies. The Duo and Android harnesses still expect the retired .NET server.",
       "package": "quality"
     },
     {

@@ -27,7 +27,27 @@ The Chromium rendering proof is a separate local check. It consumes this static 
 node client/browser/run.mjs
 ```
 
-Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Tests` output, or the restored `Microsoft.Playwright` 1.65.1 package. Chromium comes from `PLAYWRIGHT_CHROMIUM_EXECUTABLE` or the matching Playwright cache. The proof starts its own loopback sample server, generates its sample password and cookie values, and removes the temporary directory when it finishes.
+Playwright is loaded from `DROVER_PLAYWRIGHT` or the cached Playwright package (`~/.nuget/packages/microsoft.playwright`). Chromium comes from `PLAYWRIGHT_CHROMIUM_EXECUTABLE` or the Playwright browser cache (`ms-playwright/chromium-*`). The proof starts its own loopback sample server, generates its sample password and cookie values, and removes the temporary directory when it finishes.
+
+## Live Python API browser smoke
+
+The live Chromium smoke tests the same opt-in static web build served directly by a disposable Python API (`NativeClient__Path`), backed by a disposable isolated loopback PostgreSQL container (the `compose.yaml` digest), one worker (`Runs__Workers=1`), and the loopback sample model from `client/integration/model.mjs`:
+
+```sh
+node client/browser/live.mjs
+```
+
+It runs the Python API and worker using `backend/.venv/bin/python` (or `DROVER_SMOKE_PYTHON`) when available, and otherwise builds a disposable `Dockerfile --target server` container image for the run and removes it during cleanup. Every resource is bound to loopback on free ports and removed on pass, failure, `SIGINT`, or `SIGTERM`. It never touches port `8080`, live containers, or real credentials.
+
+What the live Chromium smoke checks:
+
+1. The Python API serves `/` (`index.html`) and `/app.js` with `backend/drover/http.py`'s content security policy (`frame-src 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cache-Control: no-cache, no-store`, with zero CSP or page errors.
+2. Cold `/api/session` returns 401 and renders the login form; a rejected sign-in shows an alert without leaking the password; valid browser sign-in sets `HttpOnly`+`Secure` `__Host-Drover.Session`, `__Host-Drover.Known`, and `__Host-Drover.Antiforgery` cookies hidden from `document.cookie`, rotates `XSRF-TOKEN`, never calls `/api/native/session`, and stores no password or session cookie in web storage.
+3. Sending a chat message streams the reply over SSE through the disposable Python API, single worker, and loopback sample model.
+4. Reloading the page restores the signed-in session from the `HttpOnly` cookie and reloads persisted messages from PostgreSQL.
+5. Exporting the conversation as Markdown downloads a real `.md` file in Chromium containing both the sent message and the streamed reply.
+6. Creating a project, opening its Files tab, and reloading to confirm project persistence.
+7. Signing out clears `__Host-Drover.Session`, returns to the login screen, and keeps the browser signed out across reload.
 
 ## What the rendering proof checks
 
@@ -44,10 +64,10 @@ The sample server is a labeled fixture for this proof. The reduced viewport chec
 
 ## Gaps this work does not cover
 
-- A production browser host, service worker, or Uno replacement
-- Same-origin cookies against a real `Drover.Server`
-- Live calls and push
-- File picker and save against a real page, including a cancelled system dialog
+- A production browser host, service worker, or web install flow
+- Live calls and web push
+- Cancelled system file picker dialog in a real browser page
+- Browser binary uploads (project files, chat attachments, bot pictures) over HTTP/1.1 in Chromium: `createBoundedAttachmentFetch` currently sends a `ReadableStream` request body with `duplex: 'half'`, which Chromium rejects over HTTP/1.1 with `net::ERR_ALPN_NEGOTIATION_FAILED`
 - Sending a message in light mode
 - Shipping `react-native-web` as a product dependency
-- Serving the static files from `Drover.Server`
+- Hosted HTTPS reverse-proxy TLS termination or separate preview origin framing

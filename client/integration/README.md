@@ -62,7 +62,7 @@ Cleanup runs after a pass, a failure, Ctrl-C, or SIGTERM: the server and worker 
 ## Gaps this harness does not cover
 
 - The Duo host ([duo-README.md](duo-README.md)) and `android-live.mjs`, which still start the retired .NET server
-- A real browser engine (the browser-mode check runs `createBrowserEntryTransport` in Node over a cookie-jar fetch wrapper that enforces `HttpOnly` and hides `Set-Cookie`)
+- A real browser engine inside `client/integration/run.mjs` (its browser-mode check runs `createBrowserEntryTransport` in Node over a cookie-jar fetch wrapper that enforces `HttpOnly` and hides `Set-Cookie`; for the real Chromium check against the disposable Python API serving the static React build, run `node client/browser/live.mjs`, documented in [../browser/README.md](../browser/README.md))
 - Native device hosts, push, and live calls
 - A second space, a second account, or tenant isolation
 - Attachments, cancellation, and bot lifecycle actions such as pause or move
