@@ -1004,12 +1004,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen shows which server parts work.
+- Gap: The client can read policy and stored health observations. React still needs a status screen.
 - Work package: [settings-status](work-packages.md#settings-status)
-- Tests: [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
+- Tests: [client/tests/system-status.test.mjs](../../client/tests/system-status.test.mjs), [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
+- Current source: [client/src/systemStatus.ts](../../client/src/systemStatus.ts), [client/src/systemStatusHandlers.ts](../../client/src/systemStatusHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Status/StatusPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Status/StatusPage.cs)
 - Old routes: `/status`
 - Server operations: `GetSpaceStatus`, `GetStatus`
+- Client actions: `policyStatus`, `spaceStatus`
 - Related issues: [#460](https://github.com/Forrest-Technologies/droverhand/issues/460)
 
 ### system.about

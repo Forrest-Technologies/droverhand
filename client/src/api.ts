@@ -362,35 +362,16 @@ export function createDroverClient(options: DroverClientOptions) {
             const person = session.person
             if (!person || !initialOrigin) throw new Error('Sign in before continuing.')
             validateStatusTargetArgs(args, initialOrigin)
-            if (action === 'policyStatus') {
-                const account = args.account
+            const { account, space } = args
+            if (action === 'policyStatus' && space === undefined) {
                 if (typeof account !== 'string' || !account.trim()) {
                     throw new Error('Choose an account first.')
                 }
                 if (account !== person.email && account !== person.userId) {
                     throw new Error('This request belongs to another account.')
                 }
-                if (args.space !== undefined) {
-                    if (typeof args.space !== 'string' || !args.space.trim()) {
-                        throw new Error('Choose an account and a space first.')
-                    }
-                    if (session.spaceId && session.spaceId !== args.space) {
-                        throw new Error('This request belongs to another space.')
-                    }
-                    if (!person.spaces.some((item) => item.id === args.space)) {
-                        throw new Error('This request belongs to another space.')
-                    }
-                    if (!session.spaceId) session.useSpace(account, args.space)
-                }
             } else {
-                const account = args.account
-                const space = args.space
-                if (
-                    typeof account !== 'string' ||
-                    !account.trim() ||
-                    typeof space !== 'string' ||
-                    !space.trim()
-                ) {
+                if (typeof account !== 'string' || !account.trim() || typeof space !== 'string' || !space.trim()) {
                     throw new Error('Choose an account and a space first.')
                 }
                 if (session.spaceId && session.spaceId !== space) {
@@ -413,22 +394,11 @@ export function createDroverClient(options: DroverClientOptions) {
                     throw new Error('The session changed. Try again.')
                 }
             }
-            const http: StatusHttp = {
-                spaceId: activeSpace,
-                async request(method: string, path: string, body?: unknown) {
-                    check()
-                    const result = await session.request(method, path, body)
-                    check()
-                    return result
-                },
-            }
+            const http: StatusHttp = { spaceId: activeSpace, request: session.request }
             try {
-                const result = await handleSystemStatus(http, action)
+                return await handleSystemStatus(http, action)
+            } finally {
                 check()
-                return result
-            } catch (error) {
-                check()
-                throw error
             }
         },
         async runDetail(action: string, args: Record<string, unknown>) {
