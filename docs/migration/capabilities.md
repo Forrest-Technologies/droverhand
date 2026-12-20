@@ -304,10 +304,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: The client can request audio. Reply playback and controls are still missing.
+- Gap: The browser can play a supplied clip. Reply controls, coordination with live calls and native playback integration remain open.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
-- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts)
+- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-speech-playback.test.mjs](../../client/tests/browser-speech-playback.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserSpeechPlayback.ts](../../client/src/browserSpeechPlayback.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs)
 - Server operations: `SpeakText`
 - Client actions: `speakText`

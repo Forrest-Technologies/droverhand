@@ -985,6 +985,11 @@ It keeps clips in memory, discards them on cancellation or page exit, and stops 
 account or space changes, discard stale clips, and pass the server's recording byte limit to both capture and
 transcription. The recorder itself makes no network requests.
 
+The browser playback adapter (`client/src/browserSpeechPlayback.ts`) opens Web Audio from a user gesture,
+then loads one reply or voice sample into memory. It treats raw PCM as 24 kHz mono signed 16-bit audio
+and uses the browser decoder for encoded clips. A new clip in the tab, session reset or page exit stops
+playback. Call controls must stop reply playback before starting a live call.
+
 **Two platform services**, in `src/Drover.Presentation/Platform`, one implementation per head:
 
 - `IAudioCapture` is the microphone. `Record` starts a message and hands back an `IAudioRecording`, whose `Finish`

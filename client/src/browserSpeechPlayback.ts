@@ -86,7 +86,6 @@ export function createBrowserSpeechPlayback(
         play(load) {
             stopCurrent?.()
             own = startRun(session, host, load)
-            stopCurrent = own.stop
             return own
         },
         stop() {
@@ -102,7 +101,10 @@ function startRun(
 ): SpeechPlaybackRun {
     const controller = new AbortController()
     const { signal } = controller
-    const stop = () => controller.abort()
+    let released = false
+    const stop = () => {
+        if (!released) controller.abort()
+    }
     const pageEvents = host.pageEvents ?? defaultPageEvents()
     let context: SpeechAudioContext | null = null
     let source: SpeechAudioSource | null = null
@@ -111,6 +113,10 @@ function startRun(
     pageEvents?.addEventListener('pagehide', stop)
 
     const release = () => {
+        if (released) return
+        released = true
+        if (stopCurrent === stop) stopCurrent = null
+        signal.removeEventListener('abort', release)
         unsubscribe()
         pageEvents?.removeEventListener('pagehide', stop)
         if (source) {
@@ -169,6 +175,7 @@ function startRun(
         }
     }
 
+    stopCurrent = stop
     return { done: run(), stop }
 }
 

@@ -247,3 +247,22 @@ test('a page without Web Audio refuses without loading', async () => {
     await assert.rejects(run.done, SpeechPlaybackProblem)
     assert.equal(asked, false)
 })
+
+test('a later play or stop never aborts a loader after playback ended', async () => {
+    const h = harness()
+    let signal
+    const first = h.playback.play(async (request) => {
+        signal = request
+        return pcm()
+    })
+    await settle()
+    h.source().onended()
+    assert.equal(await first.done, 'ended')
+    const next = h.another().play(async () => pcm())
+    first.stop()
+    h.playback.stop()
+    assert.equal(signal.aborted, false)
+    next.stop()
+    assert.equal(await next.done, 'stopped')
+    h.assertReleased()
+})

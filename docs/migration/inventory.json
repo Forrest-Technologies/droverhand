@@ -1002,12 +1002,12 @@
       "operations": ["SpeakText"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs"],
       "actions": ["speakText"],
-      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts"],
-      "tests": ["client/tests/speech.test.mjs", "backend/tests/test_media.py"],
+      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts"],
+      "tests": ["client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 413, "role": "related"}
       ],
-      "gap": "The client can request audio. Reply playback and controls are still missing.",
+      "gap": "The browser can play a supplied clip. Reply controls, coordination with live calls and native playback integration remain open.",
       "package": "spoken-messages"
     },
     {
