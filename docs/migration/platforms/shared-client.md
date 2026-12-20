@@ -76,7 +76,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Offline tests |
+| [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Partial | Partial | Partial | Offline tests |

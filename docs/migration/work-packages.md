@@ -40,7 +40,7 @@ Almost every package that adds a screen registers actions in `client/src/actions
 **Model, decision model and voice connections.** An admin connects, tests, re-keys and removes a model in React, and does the same for the decision model, voice service and avatar accounts.
 
 - [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React.
-- [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. React lists saved connections and fetches their models. It cannot add, sign in to, test, re-key or remove one, so a new server cannot get its first model from React.
+- [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
 - [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.
 - [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Sentence rules depend on this model, and React cannot connect one.
 
@@ -155,7 +155,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 
 **Computers and takeover.** A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.
 
-- [Take over a bot screen and hand it back](capabilities.md#chattakeover): missing. React shows that a run waits for a person but offers no preview, takeover or handback. The run cannot continue from this client.
+- [Take over a bot screen and hand it back](capabilities.md#chattakeover): missing. Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.
 - [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client.
 
 Check before closing:
@@ -173,7 +173,7 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 
 **Conversation cards.** Every message part a bot can send has a readable result, and every request for input can be answered.
 
-- [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. No React card answers a secret request, so a run that asks for one cannot continue from this client.
+- [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
 - [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
 - [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. No dismiss or feedback control.
@@ -511,7 +511,7 @@ Tracking: [#1834](https://github.com/Forrest-Technologies/droverhand/issues/1834
 
 - [Keyboard, names, contrast and 360 px checks](capabilities.md#qualityaccessibility): partial. Sample checks covered keyboard use at 360 and 1280 px in three themes. No screen reader check is on record, and the old automated screen checks have no replacement in CI.
 - [Automated screen checks on each platform](capabilities.md#qualityui-checks): missing. The old workflows opened screens in the browser and on Android. CI now runs unit tests and builds bundles, and renders no screen.
-- [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke): partial. The scripts start the .NET server, which is gone. They cannot run until they start the Python server.
+- [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke): partial. The shared smoke now uses Python. The Duo and Android harnesses still expect the retired .NET server.
 - [Guides match the new apps](capabilities.md#qualitydocs): partial. README.md links to deleted guides and advertises desktop builds. docs/capabilities.md and architecture section 18 describe the old client.
 - [The .NET to Python project inventory check](capabilities.md#qualitybackend-inventory): partial. inventory.py compares against src/, which is gone, so it fails. Retire it or point it at dotnet-final.
 

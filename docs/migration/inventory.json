@@ -228,9 +228,9 @@
       "source": "README.md",
       "date": "2026-12-19"
     },
-    "smoke-broken": {
-      "level": "none",
-      "shows": "The integration scripts start src/Drover.Server, which no longer exists.",
+    "python-client-smoke": {
+      "level": "server",
+      "shows": "The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar.",
       "source": "client/integration/README.md",
       "date": "2026-12-19"
     },
@@ -798,13 +798,14 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "offline",
       "operations": ["TakeOverScreen", "HandBackScreen", "GetScreenPreview"],
+      "actions": ["takeOver", "handBack"],
       "legacySources": ["src/Drover.Native/Chat/ScreenPanel.cs", "src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs"],
-      "tests": ["backend/tests/test_connectors_postgres.py"],
+      "tests": ["client/tests/waiting-responses.test.mjs", "backend/tests/test_connectors_postgres.py"],
       "issues": [
         {"number": 651, "role": "related"},
         {"number": 667, "role": "related"}
       ],
-      "gap": "React shows that a run waits for a person but offers no preview, takeover or handback. The run cannot continue from this client.",
+      "gap": "Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.",
       "package": "computers-page"
     },
     {
@@ -814,13 +815,14 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "offline",
       "operations": ["SendBotSandboxSecretInput", "GetBotSandboxSecretInput"],
+      "actions": ["secretCard", "sendSecret"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs"],
-      "tests": ["backend/tests/test_sandboxes_postgres.py"],
+      "tests": ["client/tests/waiting-responses.test.mjs", "backend/tests/test_sandboxes_postgres.py"],
       "issues": [
         {"number": 207, "role": "related"},
         {"number": 885, "role": "related"}
       ],
-      "gap": "No React card answers a secret request, so a run that asks for one cannot continue from this client.",
+      "gap": "Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.",
       "package": "chat-cards"
     },
     {
@@ -1630,20 +1632,21 @@
       "title": "Add, test, re-key and remove model connections",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-client-smoke"],
       "operations": ["ListModelProviderKinds", "ListModelConnections", "CreateModelConnection", "StartModelSignIn", "CancelModelSignIn", "ReadModelSignIn", "FinishModelSignIn", "DeleteModelConnection", "ReplaceModelKey", "ListModels", "RefreshModels", "TestModelConnection", "SignOutOfModelConnection"],
       "actions": ["fetchCatalog", "modelProviderKinds", "createModelConnection", "testModelConnection", "rekeyModelConnection", "removeModelConnection"],
       "legacyRoutes": ["/models", "/setup/model"],
       "legacySources": ["src/Drover.Native/Pages/Models/ModelConnectionsPage.cs", "src/Drover.Native/Pages/Models/ModelSignInPanel.cs", "src/Drover.Native/Pages/Models/ModelCatalogList.cs", "src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs", "src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs", "src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs"],
-      "sources": ["client/src/Connections.tsx"],
-      "tests": ["client/tests/model-connections.test.mjs", "client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
+      "sources": ["client/src/Connections.tsx", "client/src/ModelConnectionEditor.tsx"],
+      "tests": ["client/tests/model-connections.test.mjs", "client/tests/model-connection-form.test.mjs", "client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
       "issues": [
         {"number": 850, "role": "related"},
         {"number": 52, "role": "related"},
         {"number": 526, "role": "related"},
         {"number": 1817, "role": "related"}
       ],
-      "gap": "React lists saved connections and fetches their models. It cannot add, sign in to, test, re-key or remove one, so a new server cannot get its first model from React.",
+      "gap": "Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.",
       "package": "models-admin"
     },
     {
@@ -2593,14 +2596,14 @@
       "title": "Client smoke against a disposable server",
       "scope": "process",
       "states": {"dotnet": "not_applicable", "develop": "partial", "wave4": "partial"},
-      "tested": "none",
+      "tested": "server",
       "sources": ["client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
       "tests": ["client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs"],
-      "evidence": ["smoke-broken"],
+      "evidence": ["python-client-smoke"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
-      "gap": "The scripts start the .NET server, which is gone. They cannot run until they start the Python server.",
+      "gap": "The shared smoke now uses Python. The Duo and Android harnesses still expect the retired .NET server.",
       "package": "quality"
     },
     {

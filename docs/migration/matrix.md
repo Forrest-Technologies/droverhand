@@ -132,7 +132,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | Implemented | Partial | Partial | Offline tests | From source, web | None | [models-admin](work-packages.md#models-admin) |
+| [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | Implemented | Partial | Partial | Running server | From source, web | None | [models-admin](work-packages.md#models-admin) |
 | [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
 
@@ -254,6 +254,6 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Keyboard, names, contrast and 360 px checks](capabilities.md#qualityaccessibility) | Partial | Partial | Partial | Sample in an app | No | None | [quality](work-packages.md#quality) |
 | [Automated screen checks on each platform](capabilities.md#qualityui-checks) | Implemented | Missing | Missing | None | No | None | [quality](work-packages.md#quality) |
-| [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke) | Not applicable | Partial | Partial | None | No | [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854) | [quality](work-packages.md#quality) |
+| [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke) | Not applicable | Partial | Partial | Running server | No | [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854) | [quality](work-packages.md#quality) |
 | [Guides match the new apps](capabilities.md#qualitydocs) | Implemented | Partial | Partial | None | No | None | [quality](work-packages.md#quality) |
 | [The .NET to Python project inventory check](capabilities.md#qualitybackend-inventory) | Not applicable | Partial | Partial | None | No | [#1834](https://github.com/Forrest-Technologies/droverhand/issues/1834) | [quality](work-packages.md#quality) |

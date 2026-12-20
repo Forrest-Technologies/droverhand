@@ -215,22 +215,24 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Take over a bot screen and hand it back.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: React shows that a run waits for a person but offers no preview, takeover or handback. The run cannot continue from this client.
+- Gap: Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.
 - Work package: [computers-page](work-packages.md#computers-page)
-- Tests: [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
 - Old source: [src/Drover.Native/Chat/ScreenPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/ScreenPanel.cs), [src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs)
 - Server operations: `TakeOverScreen`, `HandBackScreen`, `GetScreenPreview`
+- Client actions: `takeOver`, `handBack`
 - Related issues: [#651](https://github.com/Forrest-Technologies/droverhand/issues/651), [#667](https://github.com/Forrest-Technologies/droverhand/issues/667)
 
 ### chat.secret-input
 
 **Give a bot a secret on a card.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React card answers a secret request, so a run that asks for one cannot continue from this client.
+- Gap: Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs)
 - Server operations: `SendBotSandboxSecretInput`, `GetBotSandboxSecretInput`
+- Client actions: `secretCard`, `sendSecret`
 - Related issues: [#207](https://github.com/Forrest-Technologies/droverhand/issues/207), [#885](https://github.com/Forrest-Technologies/droverhand/issues/885)
 
 ### chat.agent-cards
@@ -842,12 +844,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### models.connections
 
-**Add, test, re-key and remove model connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: offline tests.
+**Add, test, re-key and remove model connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: running server.
 
-- Gap: React lists saved connections and fetches their models. It cannot add, sign in to, test, re-key or remove one, so a new server cannot get its first model from React.
+- Gap: Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [client/tests/model-connections.test.mjs](../../client/tests/model-connections.test.mjs), [client/tests/catalog-refresh.test.mjs](../../client/tests/catalog-refresh.test.mjs), [backend/tests/test_signins_postgres.py](../../backend/tests/test_signins_postgres.py), [backend/tests/test_admin_routes_postgres.py](../../backend/tests/test_admin_routes_postgres.py)
-- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx)
+- Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
+- Tests: [client/tests/model-connections.test.mjs](../../client/tests/model-connections.test.mjs), [client/tests/model-connection-form.test.mjs](../../client/tests/model-connection-form.test.mjs), [client/tests/catalog-refresh.test.mjs](../../client/tests/catalog-refresh.test.mjs), [backend/tests/test_signins_postgres.py](../../backend/tests/test_signins_postgres.py), [backend/tests/test_admin_routes_postgres.py](../../backend/tests/test_admin_routes_postgres.py)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ModelConnectionEditor.tsx](../../client/src/ModelConnectionEditor.tsx)
 - Old source: [src/Drover.Native/Pages/Models/ModelConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelConnectionsPage.cs), [src/Drover.Native/Pages/Models/ModelSignInPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelSignInPanel.cs), [src/Drover.Native/Pages/Models/ModelCatalogList.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelCatalogList.cs), [src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs), [src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs), [src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs)
 - Old routes: `/models`, `/setup/model`
 - Server operations: `ListModelProviderKinds`, `ListModelConnections`, `CreateModelConnection`, `StartModelSignIn`, `CancelModelSignIn`, `ReadModelSignIn`, `FinishModelSignIn`, `DeleteModelConnection`, `ReplaceModelKey`, `ListModels`, `RefreshModels`, `TestModelConnection`, `SignOutOfModelConnection`
@@ -1502,11 +1505,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### quality.integration-smoke
 
-**Client smoke against a disposable server.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: none.
+**Client smoke against a disposable server.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: running server.
 
-- Gap: The scripts start the .NET server, which is gone. They cannot run until they start the Python server.
+- Gap: The shared smoke now uses Python. The Duo and Android harnesses still expect the retired .NET server.
 - Work package: [quality](work-packages.md#quality)
-- Evidence, 2026-12-19: The integration scripts start src/Drover.Server, which no longer exists. [client/integration/README.md](../../client/integration/README.md)
+- Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
 - Tests: [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs)
 - Current source: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)
