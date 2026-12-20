@@ -202,7 +202,7 @@ fun PairingScreen(
                 }
 
                 Text(
-                    text = "The code is valid for ten minutes and works once. The companion keeps its own token, encrypted with Android Keystore.",
+                    text = "The code is valid for ten minutes and works once. The companion keeps its own token, encrypted with Android Keystore. If the app closes before you confirm, remove the leftover computer in DroverHand.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textTertiary,
                 )
@@ -235,11 +235,19 @@ fun PairingScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textTertiary,
                     )
+                    if (!state.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = state.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.danger,
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = onConfirmPair,
+                    enabled = !state.busy,
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.ember,
@@ -250,7 +258,7 @@ fun PairingScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDeclinePair) {
+                TextButton(onClick = onDeclinePair, enabled = !state.busy) {
                     Text("Don't pair")
                 }
             },

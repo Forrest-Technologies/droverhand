@@ -53,20 +53,9 @@ jobs:
 
   android-companion:
     name: Android Companion (Kotlin)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build, test, lint, and verify licenses
-        working-directory: companion/android
-        run: |
-          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          ../../client/android/gradlew -p . :core:test :app:verifyLicenses :app:verifyReleaseApk :app:assembleDebug :app:lintDebug --no-daemon
+    uses: ./.github/workflows/android-companion-build.yml # zizmor: ignore[self-repository] same-commit reusable build
 
   apple-signing:
     name: Apple packaging and simulated signing

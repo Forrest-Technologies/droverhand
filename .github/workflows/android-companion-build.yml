@@ -78,20 +78,26 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 3650 >/dev/null
           sha=$(keytool -list -v -keystore "$temp/test.p12" -storepass testpass -alias companion-test |
             awk '/SHA256:/ { gsub(":", "", $NF); print tolower($NF) }' | head -n 1)
-          ANDROID_KEYSTORE_FILE="$temp/test.p12" \
+          keystore_base64=$(base64 -w0 "$temp/test.p12")
+          ANDROID_KEYSTORE_BASE64="$keystore_base64" \
             ANDROID_KEYSTORE_PASSWORD=testpass \
             ANDROID_SIGNING_KEY_ALIAS=companion-test \
             ANDROID_SIGNING_CERT_SHA256="$sha" \
             bash tools/sign-release-apk.sh "$apk" "$temp/droverhand-companion.apk"
-          test -f "$temp/droverhand-companion.apk.sha256"
-          if ANDROID_KEYSTORE_FILE="$temp/test.p12" \
+          (cd "$temp" && sha256sum -c droverhand-companion.apk.sha256)
+          set +e
+          failure=$(ANDROID_KEYSTORE_BASE64="$keystore_base64" \
             ANDROID_KEYSTORE_PASSWORD=testpass \
             ANDROID_SIGNING_KEY_ALIAS=companion-test \
             ANDROID_SIGNING_CERT_SHA256=0000000000000000000000000000000000000000000000000000000000000000 \
-            bash tools/sign-release-apk.sh "$apk" "$temp/wrong.apk"; then
+            bash tools/sign-release-apk.sh "$apk" "$temp/wrong.apk" 2>&1)
+          status=$?
+          set -e
+          if [[ "$status" -eq 0 ]]; then
             echo "The signing script accepted a wrong certificate digest." >&2
             exit 1
           fi
+          grep -Fq "certificate does not match" <<< "$failure"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-companion-apk

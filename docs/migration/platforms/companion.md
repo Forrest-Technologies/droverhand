@@ -12,7 +12,7 @@ Kotlin Android app. Nothing published. The old APK remains.
 | --- | --- | --- | --- |
 | [Phone calls through the person's own SIM](../capabilities.md#callscellular) | Partial | The bridge is ported but switched off by default. It has not run on a phone with the new app. | [companion](../work-packages.md#companion) |
 | [Companion checks on a physical phone](../capabilities.md#companiondevice-proof) | Missing | The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone. | [companion](../work-packages.md#companion) |
-| [Publish the Companion](../capabilities.md#releasecompanion-apk) | Missing | The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact and publishes it on an android-v preview release; the README links it. The workflow has not run yet, and nobody has updated over the last .NET Companion on a phone. | [companion](../work-packages.md#companion) |
+| [Publish the Companion](../capabilities.md#releasecompanion-apk) | Missing | The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone. | [companion](../work-packages.md#companion) |
 
 ## Everything else
 

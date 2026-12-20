@@ -141,10 +141,6 @@ fun CompanionHomeScaffold(
                                 settings = state.settings,
                                 onUpdateSettings = onUpdateSettings,
                             )
-                            AllowedAppsSection(
-                                settings = state.settings,
-                                onUpdateSettings = onUpdateSettings,
-                            )
                             AppearanceSection(
                                 settings = state.settings,
                                 onUpdateSettings = onUpdateSettings,
@@ -176,10 +172,6 @@ fun CompanionHomeScaffold(
                         onClearFolder = onClearFolder,
                     )
                     SafeguardsSection(
-                        settings = state.settings,
-                        onUpdateSettings = onUpdateSettings,
-                    )
-                    AllowedAppsSection(
                         settings = state.settings,
                         onUpdateSettings = onUpdateSettings,
                     )
@@ -269,6 +261,15 @@ private fun StatusHero(
             live = false,
             action = null,
             actionLabel = "",
+        )
+        state.consentPending -> Hero(
+            badge = "Waiting",
+            color = colors.warn,
+            title = "A bot is asking to use this screen",
+            detail = "Allow or don't allow in the notification. Touch the screen or pause to stop.",
+            live = false,
+            action = { onTogglePause(true) },
+            actionLabel = "Pause",
         )
         state.paused -> Hero(
             badge = "Paused",
@@ -587,9 +588,9 @@ private fun SimCallingSection(
             action = { RowAction("Open the Shizuku guide", onOpenShizukuGuide) }
         }
         state.cellularConfigured -> {
-            badge = "Paused"
+            badge = "Not ready"
             badgeColor = colors.warn
-            detail = "Android access and the SIM choice are saved. Set up again to make new calls."
+            detail = "The SIM choice is saved, but Android access, notifications, or the selected call account changed. Set up again."
             action = { SecondaryAction("Set up SIM calling", onSetUpCellular) }
         }
         shizuku == CellularBridge.ShizukuStatus.READY -> {
@@ -839,46 +840,6 @@ private fun AppearanceSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AllowedAppsSection(
-    settings: PhoneSettings,
-    onUpdateSettings: ((PhoneSettings) -> PhoneSettings) -> Unit,
-) {
-    if (settings.allowedApps.isEmpty()) return
-    val colors = LocalCompanionColors.current
-    Section("Apps bots may always use") {
-        CompanionCard {
-            settings.allowedApps.forEachIndexed { index, packageName ->
-                if (index > 0) CompanionDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = packageName,
-                        style = MachineText,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    RowAction(
-                        text = "Remove",
-                        onClick = {
-                            onUpdateSettings { it.copy(allowedApps = it.allowedApps - packageName) }
-                        },
-                        danger = true,
-                    )
-                }
             }
         }
     }

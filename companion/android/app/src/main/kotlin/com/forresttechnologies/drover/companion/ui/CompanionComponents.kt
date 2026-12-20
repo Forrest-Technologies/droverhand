@@ -38,11 +38,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -245,6 +254,7 @@ fun SettingRow(
     val rowModifier = if (onClick != null) {
         Modifier
             .fillMaxWidth()
+            .companionFocusRing(colors.textSecondary)
             .clickable(onClick = onClick)
     } else {
         Modifier.fillMaxWidth()
@@ -307,6 +317,7 @@ fun SwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .companionFocusRing(colors.textSecondary)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .heightIn(min = 64.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -355,7 +366,8 @@ fun PrimaryAction(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp),
+            .heightIn(min = 48.dp)
+            .companionFocusRing(colors.textSecondary),
         shape = MaterialTheme.shapes.small,
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.ember,
@@ -380,7 +392,9 @@ fun SecondaryAction(
     val colors = LocalCompanionColors.current
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .companionFocusRing(colors.textSecondary),
         shape = MaterialTheme.shapes.small,
         border = BorderStroke(1.dp, if (danger) colors.danger else colors.line),
         colors = ButtonDefaults.outlinedButtonColors(
@@ -400,6 +414,7 @@ fun RowAction(
     val colors = LocalCompanionColors.current
     TextButton(
         onClick = onClick,
+        modifier = Modifier.companionFocusRing(colors.textSecondary),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Text(
@@ -408,4 +423,24 @@ fun RowAction(
             color = if (danger) colors.danger else colors.ember,
         )
     }
+}
+
+/** The documented 2 dp ring in the secondary text color, inside the control. */
+fun Modifier.companionFocusRing(color: Color): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    this
+        .onFocusChanged { focused = it.isFocused }
+        .drawWithContent {
+            drawContent()
+            if (focused) {
+                val stroke = 2.dp.toPx()
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(stroke, stroke),
+                    size = Size(size.width - stroke * 2, size.height - stroke * 2),
+                    cornerRadius = CornerRadius(8.dp.toPx()),
+                    style = Stroke(stroke),
+                )
+            }
+        }
 }

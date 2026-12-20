@@ -97,7 +97,7 @@ The notification's own window belongs to the system's interface, which no bot is
 
 ## The person's yes, and the switches
 
-Before a bot's first action on the phone in a conversation, the phone asks once for the whole phone, not for each app ([ADR 0046](../adr/0046-a-phone-asks-once-before-a-bot-takes-it-over.md); `ScreenChoices.AskOnceForTheScreen`). The question is a notification: "Atlas needs your yes to use CPH2749.", "Allow lasts for this conversation. Don't allow stops it.", with "Allow" and "Don't allow". The action waits up to 60 seconds for the answer and goes on at "Allow"; with no answer by then it gets that sentence, and its next action finds the answer. The yes is kept for the conversation only. Apps kept under "Apps bots may always use" (from an earlier version's "Always allow") need no question, each with Remove.
+Before a bot's first action on the phone in a conversation, the phone asks once for the whole phone, not for each app ([ADR 0046](../adr/0046-a-phone-asks-once-before-a-bot-takes-it-over.md); `ScreenChoices.AskOnceForTheScreen`). The question is a notification: "Atlas needs your yes to use CPH2749.", "Allow lasts for this conversation. Don't allow stops it.", with "Allow" and "Don't allow". The action waits up to 60 seconds for the answer and goes on at "Allow"; with no answer by then it gets that sentence, and its next action finds the answer. The yes is kept for the conversation only.
 
 The server maps Android `local_key` with `["home"]` to `["super"]`. Home works from any listed window, including DroverHand. An empty window id also works for this one global action when no window is available. In either case, it takes the phone to its home screen and does nothing inside the app, so a bot is never stuck behind the app its person chats in (`ScreenLimits.Leaves`). It still needs the yes for the phone. Every other action in a refused app stays refused.
 
@@ -134,7 +134,7 @@ When all four are done the service starts the connector and reports the screen. 
 
 ## The app
 
-`companion/android`: a Kotlin Gradle build with two modules, package `com.forresttechnologies.drover.companion`, Android 11 (API 30) and later. The interface is Jetpack Compose Material 3, in the Front Office palette and type scale from [DESIGN.md](../../DESIGN.md): it starts dark and offers Dark, Light, or Device in Appearance, surfaces are told apart by fill and one hairline, the only glow marks a bot using the screen, and each screen has one primary action. Icons are DroverHand's cut set, not the rounded Material icon font.
+`companion/android`: a Kotlin Gradle build with two modules, package `com.forresttechnologies.drover.companion`, Android 11 (API 30) and later. The interface is Jetpack Compose Material 3, in the Front Office palette and type scale from [DESIGN.md](../../DESIGN.md): it starts dark and offers Dark, Light, or Device in Appearance, surfaces are told apart by fill and one hairline, the only glow marks a bot using the screen, and each screen has one primary action. Icons are DroverHand's cut set, not the rounded Material icon font. The app uses the platform sans and monospace faces; bundling Inter and JetBrains Mono is a component-review item under AGENTS §5 and is not claimed here.
 
 | Module or file | Holds |
 | --- | --- |
@@ -153,10 +153,10 @@ It asks for the network, for notifications (and for no storage permission: a fol
 
 ## Signing and release
 
-- `.github/workflows/android-companion.yml` builds and checks every pull request that changes `companion/android`, using the reusable `.github/workflows/android-companion-build.yml`. `.github/workflows/android-companion-release.yml` runs the same build on every merge to `develop`, then signs and publishes. The build runs `:core:test`, `:app:verifyLicenses`, `:app:verifyReleaseApk`, and `:app:lintDebug`, checks the APK's package, version and Android components, and uploads the unsigned release APK.
+- The required `ci.yml` job `android-companion` calls the reusable `.github/workflows/android-companion-build.yml` on every pull request. `.github/workflows/android-companion-release.yml` calls the same build on every merge to `develop`, then signs and uploads the APK. The build runs `:core:test`, `:app:verifyLicenses`, `:app:verifyReleaseApk`, and `:app:lintDebug`, checks the APK's package, version and Android components, tests the signing script with a throwaway key, and uploads the unsigned release APK.
 - The protected job in the `android-preview` environment aligns and signs that APK with the DroverHand Android release key ([ADR 0045](../adr/0045-share-the-android-release-signing-key.md)). It verifies the signer against `ANDROID_SIGNING_CERT_SHA256`, writes `droverhand-companion.apk.sha256`, and uploads `signed-companion-apk` with both files.
-- A final job publishes the APK and checksum on the `android-v0.1.<run>` preview release with `--latest=false`, so it never becomes GitHub's latest release. The version code is `3000 + GITHUB_RUN_NUMBER`, above the last .NET companion (`2535`), so the signed APK installs over it. The version name is `0.1.<run>`. The apps keep distinct package names.
-- The signed APK is in that workflow artifact and linked from the [README](../../README.md); the artifact expires after 30 days, the release stays. It is never submitted to an app store: stores limit apps that use accessibility to drive other apps, and the companion must not be mistaken for an accessibility tool, which it does not claim to be (`isAccessibilityTool` is not set).
+- The signed APK and checksum are uploaded as `signed-companion-apk`. The version code is `3000 + GITHUB_RUN_NUMBER`, above the last .NET companion (`2535`), so the signed APK installs over it. The version name is `0.1.<run>`. The apps keep distinct package names. A maintainer can publish a protected `android-v*` release separately if an in-app update should be offered.
+- The signed APK is in that workflow artifact and linked from the [README](../../README.md); the artifact expires after 30 days. It is never submitted to an app store: stores limit apps that use accessibility to drive other apps, and the companion must not be mistaken for an accessibility tool, which it does not claim to be (`isAccessibilityTool` is not set).
 - The connector uses `java.net.HttpURLConnection`. OkHttp is test-only (MockWebServer), so the APK carries no Public Suffix List data under MPL-2.0. `:app:verifyReleaseApk` refuses an APK that contains `okhttp3/internal/publicsuffix/`.
 - No image, no registry.
 
@@ -166,14 +166,14 @@ The hand-over from the DroverHand app; dragging, pinching and held touches as to
 
 ## What is not checked yet
 
-The Kotlin companion builds, tests, lints, signs, and publishes in CI. It has not run on a phone or an emulator, and its screen has not been looked at on a device in dark or light. Nothing here says a bot has read or tapped in an app on Android; the picture, the gestures, the touch window and the notifications are written to Android's documentation and untried. Issue 1604's acceptance criteria that need one (the guide reaches an enabled service on a sideloaded install; a bot reads and taps; Stop halts within one action; refused apps are never acted on, on Android 13 and 15) are open until a `Live` run by hand is recorded.
+The Kotlin companion builds, tests, lints, and is signed in CI. It has not run on a phone or an emulator, and its screen has not been looked at on a device in dark or light. Nothing here says a bot has read or tapped in an app on Android; the picture, the gestures, the touch window and the notifications are written to Android's documentation and untried. Issue 1604's acceptance criteria that need one (the guide reaches an enabled service on a sideloaded install; a bot reads and taps; Stop halts within one action; refused apps are never acted on, on Android 13 and 15) are open until a `Live` run by hand is recorded.
 
 ## Tests
 
 - `companion/android/core/src/test/kotlin/.../CompanionCoreTests.kt`: `ConnectorApi` against MockWebServer, pairing input, SAF path and job rules, Android screen refusals, notification redaction, phone geometry, and update URL construction.
 - `companion/android/core/src/test/kotlin/.../CompanionDesignTests.kt`: every text and status role clears 4.5:1 on every surface in dark and light, the primary button label clears 4.5:1 on its fill, and middle ellipsis keeps both ends.
 - `backend/tests/test_connectors_postgres.py`: pairing, refresh rotation, job lease and reclaim, capability changes, and the screen/result boundaries. `backend/tests/test_voice_postgres.py`: cellular authority, reassignment before dial, and the phone-call tool boundaries.
-- CI: `android-companion` in `.github/workflows/ci.yml` runs `:core:test`, `:app:verifyLicenses`, `:app:verifyReleaseApk`, `:app:assembleDebug`, and `:app:lintDebug`. The signing workflow in `.github/workflows/android-companion-release.yml` verifies the release certificate and exercises the signing script with a throwaway key.
+- CI: the required `android-companion` job in `.github/workflows/ci.yml` calls `.github/workflows/android-companion-build.yml`, so `:core:test`, `:app:verifyLicenses`, `:app:verifyReleaseApk`, `:app:assembleDebug`, `:app:lintDebug`, the APK check, and the signing-script self-test all gate a pull request. The signing workflow in `.github/workflows/android-companion-release.yml` verifies the release certificate.
 - `Live`, by hand on a phone with Android 13 and with Android 15, recorded in the pull request: the four acceptance criteria above.
 
 

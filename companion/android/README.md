@@ -12,7 +12,7 @@ It offers one phone screen, one folder chosen in Android's picker, notification 
 
 ## Look
 
-The interface uses the Front Office palette, type scale, 8/14/20 dp frame, and "light means live" rule from [DESIGN.md](../../DESIGN.md). It starts dark and offers Dark, Light, or Device in Appearance. The status hero is the only primary action on the screen. Setup rows say what is missing and offer one verb. No tab bar, no invented data, no decorative animation; the only glow marks a bot using the screen and stops when it stops. `:core` has a JVM contrast gate that checks every text and status role at 4.5:1 on every surface.
+The interface uses the Front Office palette, type scale, 8/14/20 dp frame, and "light means live" rule from [DESIGN.md](../../DESIGN.md). It starts dark and offers Dark, Light, or Device in Appearance. The status hero is the only primary action on the screen. Setup rows say what is missing and offer one verb. No tab bar, no invented data, no decorative animation; the only glow marks a bot using the screen and stops when it stops. `:core` has a JVM contrast gate that checks every text and status role at 4.5:1 on every surface. The app uses the platform sans and monospace faces; bundling Inter and JetBrains Mono is a component-review item under AGENTS §5 and is not claimed here.
 
 The custom icon set in `ui/CompanionIcons.kt` uses straight segments and mitered joins instead of the rounded Material icon font, so the app carries only the icons it draws.
 
@@ -37,12 +37,11 @@ Every merge to `develop` runs [Android Companion release](https://github.com/For
 3. tests the signing script with a throwaway key, including a wrong certificate digest;
 4. uploads the unsigned release APK;
 5. in the protected `android-preview` environment, aligns and signs it with the DroverHand Android release key (ADR 0045), verifies the certificate, and writes `droverhand-companion.apk.sha256`;
-6. uploads `signed-companion-apk` with `droverhand-companion.apk` and its checksum;
-7. publishes both files on the `android-v0.1.<run>` preview release.
+6. uploads `signed-companion-apk` with `droverhand-companion.apk` and its checksum.
 
-Download the signed APK from the newest green run on `develop`, artifact `signed-companion-apk`, or from that release. Workflow artifacts expire after 30 days; the release stays. The README links here. The companion is never submitted to an app store.
+Download the signed APK from the newest green run on `develop`, artifact `signed-companion-apk`. Workflow artifacts expire after 30 days. The README links here. The companion is never submitted to an app store. The workflow does not create a GitHub release; a maintainer can publish a protected `android-v*` release separately if an in-app update should be offered.
 
-The version code is `3000 + GITHUB_RUN_NUMBER`, above the last .NET companion (`2535`), so the signed APK can install over it. The version name is `0.1.<run>`; the release tag is `android-v0.1.<run>`, which the in-app update check understands.
+The version code is `3000 + GITHUB_RUN_NUMBER`, above the last .NET companion (`2535`), so the signed APK can install over it. The version name is `0.1.<run>`.
 
 ### Local signing
 

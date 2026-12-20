@@ -23,6 +23,7 @@ import com.forresttechnologies.drover.companion.core.FolderTreeJobs
 import com.forresttechnologies.drover.companion.core.FolderTreePath
 import com.forresttechnologies.drover.companion.core.OfferedFolder
 import com.forresttechnologies.drover.companion.core.PhoneSettings
+import com.forresttechnologies.drover.companion.core.ScreenDriver
 import com.forresttechnologies.drover.companion.cellular.CellularCalls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class PendingPairConfirmation(
     val credential: ConnectorCredential,
@@ -50,6 +52,7 @@ data class CompanionUiState(
     val pendingConfirmation: PendingPairConfirmation? = null,
     val connectionStatus: ConnectorLoop.ConnectionStatus = ConnectorLoop.ConnectionStatus.Stopped,
     val paused: Boolean = false,
+    val consentPending: Boolean = false,
     val activeBotLabel: String? = null,
     val settings: PhoneSettings = PhoneSettings(),
     val accessibilityEnabled: Boolean = false,
@@ -88,6 +91,11 @@ object CompanionRuntime {
     private var loopJob: Job? = null
     private var activeJob: Job? = null
     private var activeApi: ConnectorApi? = null
+    private var connectorGeneration = 0L
+    private var statusGeneration = 0L
+    private var statusJob: Job? = null
+    private var cellularSetupJob: Job? = null
+    private val pairingDecision = AtomicBoolean(false)
 
     private val _state = MutableStateFlow(CompanionUiState())
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
@@ -100,7 +108,7 @@ object CompanionRuntime {
         safTree = SafFolderTree(appContext) { _state.value.settings.offeredFolder }
 
         val loadedSettings = preferences.load()
-        _state.update { it.copy(settings = loadedSettings) }
+        _state.update { it.copy(settings = loadedSettings, paused = loadedSettings.paused) }
         refreshSystemStatus()
 
         scope.launch {
@@ -117,7 +125,9 @@ object CompanionRuntime {
 
     fun refreshSystemStatus() {
         if (!::appContext.isInitialized) return
-        scope.launch(Dispatchers.IO) {
+        val generation = ++statusGeneration
+        statusJob?.cancel()
+        statusJob = scope.launch(Dispatchers.IO) {
             val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
@@ -128,6 +138,9 @@ object CompanionRuntime {
             val listenerOn = NotificationReader.isEnabled(appContext)
             val shizuku = CellularBridge.status(appContext)
             val notificationsReady = ScreenNotices.notificationsReady(appContext)
+            val configured = CellularCalls.isConfigured(appContext)
+            val enabled = CellularCalls.isEnabled(appContext)
+            if (generation != statusGeneration) return@launch
             _state.update {
                 it.copy(
                     accessibilityEnabled = screenOn,
@@ -136,9 +149,8 @@ object CompanionRuntime {
                     notificationPermissionDenied = if (notificationsReady) false else it.notificationPermissionDenied,
                     notificationAccessEnabled = listenerOn,
                     shizukuStatus = shizuku,
-                    cellularConfigured = CellularCalls.isConfigured(appContext),
-                    cellularEnabled = CellularCalls.isEnabled(appContext),
-                    cellularSetupInProgress = false,
+                    cellularConfigured = configured,
+                    cellularEnabled = enabled,
                 )
             }
         }
@@ -151,11 +163,27 @@ object CompanionRuntime {
     /** Starts the one-time SIM setup. Android asks for the remaining approvals in its own dialogs. */
     fun setUpCellular(activity: Activity) {
         if (Build.VERSION.SDK_INT < 36) return
+        cellularSetupJob?.cancel()
         _state.update { it.copy(cellularSetupInProgress = true) }
         CellularCalls.enable(activity)
-        scope.launch {
-            delay(60_000)
-            _state.update { if (it.cellularSetupInProgress) it.copy(cellularSetupInProgress = false) else it }
+        cellularSetupJob = scope.launch {
+            repeat(30) {
+                delay(2_000)
+                if (!_state.value.cellularSetupInProgress) return@launch
+                val configured = CellularCalls.isConfigured(appContext)
+                val enabled = CellularCalls.isEnabled(appContext)
+                if (configured || enabled) {
+                    _state.update {
+                        it.copy(
+                            cellularSetupInProgress = false,
+                            cellularConfigured = configured,
+                            cellularEnabled = enabled,
+                        )
+                    }
+                    return@launch
+                }
+            }
+            _state.update { it.copy(cellularSetupInProgress = false) }
         }
     }
 
@@ -173,15 +201,18 @@ object CompanionRuntime {
     }
 
     fun onScreenServiceDisconnected() {
-        val api = activeApi
+        val credential = _state.value.credential
         stopConnector()
-        if (api != null) {
+        if (credential != null) {
             scope.launch {
-                runCatching { api.sendState(stateRequest(null)) }
+                runCatching {
+                    ConnectorApi(credential.origin, tokenStore).sendState(stateRequest(null))
+                }
             }
         }
         ScreenNotices.resetDecisions()
         if (::appContext.isInitialized) {
+            ScreenNotices.clearConsent(appContext)
             ScreenNotices.clearStatus(appContext)
         }
         refreshSystemStatus()
@@ -199,8 +230,18 @@ object CompanionRuntime {
         if (paused) {
             activeJob?.cancel()
             activeJob = null
+            if (::appContext.isInitialized) ScreenNotices.clearConsent(appContext)
         }
-        _state.update { it.copy(paused = paused, activeBotLabel = if (paused) null else it.activeBotLabel) }
+        val updated = _state.value.settings.copy(paused = paused)
+        preferences.save(updated)
+        _state.update {
+            it.copy(
+                paused = paused,
+                settings = updated,
+                activeBotLabel = if (paused) null else it.activeBotLabel,
+                consentPending = if (paused) false else it.consentPending,
+            )
+        }
         if (::appContext.isInitialized && ScreenService.current() != null) {
             ScreenNotices.showStatus(appContext, paused, _state.value.activeBotLabel)
         }
@@ -250,9 +291,23 @@ object CompanionRuntime {
 
     fun confirmPairing() {
         val pending = _state.value.pendingConfirmation ?: return
+        if (!pairingDecision.compareAndSet(false, true)) return
+        _state.update { it.copy(busy = true, errorMessage = null) }
         scope.launch {
             try {
                 tokenStore.save(pending.credential)
+                _state.update {
+                    it.copy(
+                        credential = pending.credential,
+                        pendingConfirmation = null,
+                        busy = false,
+                        errorMessage = null,
+                    )
+                }
+                if (ScreenService.current() != null) {
+                    ScreenNotices.showStatus(appContext, _state.value.paused, null)
+                    restartConnector()
+                }
             } catch (error: Exception) {
                 _state.update {
                     it.copy(
@@ -260,26 +315,18 @@ object CompanionRuntime {
                         errorMessage = error.message ?: "The phone could not keep the pairing token.",
                     )
                 }
-                return@launch
-            }
-            _state.update {
-                it.copy(
-                    credential = pending.credential,
-                    pendingConfirmation = null,
-                    errorMessage = null,
-                )
-            }
-            if (ScreenService.current() != null) {
-                ScreenNotices.showStatus(appContext, _state.value.paused, null)
-                restartConnector()
+            } finally {
+                pairingDecision.set(false)
             }
         }
     }
 
     fun declinePairing() {
         val pending = _state.value.pendingConfirmation ?: return
+        if (!pairingDecision.compareAndSet(false, true)) return
+        _state.update { it.copy(busy = true, pendingConfirmation = null, errorMessage = null) }
         scope.launch {
-            _state.update { it.copy(busy = true, pendingConfirmation = null) }
+            var failure: String? = null
             try {
                 val pendingStore = object : ConnectorTokenStore {
                     override suspend fun load(): ConnectorCredential = pending.credential
@@ -289,9 +336,16 @@ object CompanionRuntime {
                 val api = ConnectorApi(pending.credential.origin, pendingStore)
                 api.removeSelf()
             } catch (_: Exception) {
-                // Best effort: the server connector is left for the person to remove.
+                failure = "The connector is still on the server. Remove it from the Computers page."
             } finally {
-                _state.update { it.copy(busy = false, credential = null) }
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        credential = null,
+                        errorMessage = failure,
+                    )
+                }
+                pairingDecision.set(false)
             }
         }
     }
@@ -302,6 +356,7 @@ object CompanionRuntime {
             _state.update { it.copy(busy = true) }
             stopConnector()
             ScreenNotices.resetDecisions()
+            ScreenNotices.clearConsent(appContext)
             ScreenNotices.clearStatus(appContext)
             try {
                 val api = activeApi ?: ConnectorApi(cred.origin, tokenStore)
@@ -316,6 +371,7 @@ object CompanionRuntime {
                         credential = null,
                         connectionStatus = ConnectorLoop.ConnectionStatus.Stopped,
                         activeBotLabel = null,
+                        consentPending = false,
                     )
                 }
             }
@@ -389,6 +445,7 @@ object CompanionRuntime {
         val cred = _state.value.credential ?: return
         val api = ConnectorApi(cred.origin, tokenStore)
         activeApi = api
+        val generation = connectorGeneration
 
         val folderJobs = FolderTreeJobs(safTree)
         val loop = ConnectorLoop(
@@ -396,35 +453,67 @@ object CompanionRuntime {
             stateProvider = { stateRequest(currentScreen()) },
             executor = { job ->
                 val svc = ScreenService.current()
+                val generationStillCurrent = { generation == connectorGeneration }
+                val touchesScreen = job.kind.startsWith("screen_") &&
+                    job.kind != "screen_clipboard_read" &&
+                    job.kind != "screen_notifications"
+                val asksConsent = touchesScreen &&
+                    job.kind != "screen_windows" &&
+                    !_state.value.settings.fullAuto
+                val driver = svc?.phoneScreen
+                val observed = if (driver != null && asksConsent) {
+                    object : ScreenDriver by driver {
+                        override suspend fun requestConversationConsent(
+                            conversationId: String,
+                            botName: String,
+                        ): Boolean {
+                            _state.update { it.copy(consentPending = true, activeBotLabel = null) }
+                            try {
+                                val allowed = driver.requestConversationConsent(conversationId, botName)
+                                if (allowed && generationStillCurrent()) {
+                                    _state.update { it.copy(activeBotLabel = "A bot is using this screen.") }
+                                    ScreenNotices.showStatus(
+                                        appContext,
+                                        _state.value.paused,
+                                        "A bot is using this screen.",
+                                    )
+                                }
+                                return allowed
+                            } finally {
+                                _state.update { it.copy(consentPending = false) }
+                            }
+                        }
+                    }
+                } else {
+                    driver
+                }
                 val router = CompanionJobRouter(
-                    screen = svc?.phoneScreen,
+                    screen = observed,
                     folderJobs = folderJobs,
                     choicesProvider = { _state.value.settings.toScreenChoices() },
                 )
-                val touchesScreen = job.kind.startsWith("screen_") && job.kind != "screen_clipboard_read"
                 val running = scope.async {
-                    if (touchesScreen) {
+                    if (touchesScreen && !asksConsent && generationStillCurrent()) {
                         _state.update { it.copy(activeBotLabel = "A bot is using this screen.") }
                         if (svc != null) {
                             ScreenNotices.showStatus(appContext, _state.value.paused, "A bot is using this screen.")
                         }
                     }
-                    try {
-                        router.execute(job)
-                    } finally {
-                        if (touchesScreen) {
-                            _state.update { it.copy(activeBotLabel = null) }
-                            if (svc != null) {
-                                ScreenNotices.showStatus(appContext, _state.value.paused, null)
-                            }
-                        }
-                    }
+                    router.execute(job)
                 }
                 activeJob = running
                 try {
                     running.await()
                 } finally {
-                    if (activeJob === running) activeJob = null
+                    if (activeJob === running) {
+                        activeJob = null
+                        if (touchesScreen && generationStillCurrent()) {
+                            _state.update { it.copy(activeBotLabel = null) }
+                            if (ScreenService.current() != null && _state.value.credential != null) {
+                                ScreenNotices.showStatus(appContext, _state.value.paused, null)
+                            }
+                        }
+                    }
                 }
             },
             onStatusChange = { status ->
@@ -433,12 +522,14 @@ object CompanionRuntime {
             onRemoved = {
                 tokenStore.delete()
                 ScreenNotices.resetDecisions()
+                ScreenNotices.clearConsent(appContext)
                 ScreenNotices.clearStatus(appContext)
                 _state.update {
                     it.copy(
                         credential = null,
                         connectionStatus = ConnectorLoop.ConnectionStatus.Removed,
                         activeBotLabel = null,
+                        consentPending = false,
                     )
                 }
             },
@@ -447,6 +538,7 @@ object CompanionRuntime {
     }
 
     private fun stopConnector() {
+        connectorGeneration += 1
         activeJob?.cancel()
         activeJob = null
         loopJob?.cancel()
@@ -460,23 +552,19 @@ object CompanionRuntime {
                 "https://api.github.com/repos/${CompanionUpdates.REPOSITORY}/releases?per_page=10",
             )
             if (!response.isSuccessful) return@withContext
-            val releases = ConnectorApi.wireJson.parseToJsonElement(response.body).jsonArray
-            for (entry in releases) {
+            val releases = ConnectorApi.wireJson.parseToJsonElement(response.body).jsonArray.mapNotNull { entry ->
                 val obj = entry.jsonObject
-                val draft = obj["draft"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
-                val prerelease = obj["prerelease"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
-                if (draft || prerelease) continue
-                val tag = obj["tag_name"]?.jsonPrimitive?.content ?: continue
-                val assets = obj["assets"]?.jsonArray ?: continue
-                val hasApk = assets.any {
-                    it.jsonObject["name"]?.jsonPrimitive?.content == CompanionUpdates.ASSET_NAME
-                }
-                if (!hasApk) continue
-                if (CompanionUpdates.compareVersions(tag, BuildConfig.VERSION_NAME) > 0) {
-                    val url = CompanionUpdates.buildDownloadUrl(tag) ?: continue
-                    _state.update { it.copy(updateAvailable = CompanionUpdates.UpdateAvailable(tag, url)) }
-                }
-                break
+                val tag = obj["tag_name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val assets = obj["assets"]?.jsonArray ?: return@mapNotNull null
+                CompanionUpdates.Release(
+                    tag = tag,
+                    draft = obj["draft"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
+                    prerelease = obj["prerelease"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
+                    assetNames = assets.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.content },
+                )
+            }
+            CompanionUpdates.select(releases, BuildConfig.VERSION_NAME)?.let { update ->
+                _state.update { it.copy(updateAvailable = update) }
             }
         } catch (_: Exception) {
             // Update checks are best-effort and never interrupt the app.

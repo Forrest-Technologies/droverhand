@@ -1424,10 +1424,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Publish the Companion.** .NET: implemented. develop: partial. Wave 4: missing. Tested: none.
 
-- Gap: The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact and publishes it on an android-v preview release; the README links it. The workflow has not run yet, and nobody has updated over the last .NET Companion on a phone.
+- Gap: The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.
 - Work package: [companion](work-packages.md#companion)
 - Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
-- Evidence, 2026-12-20: The workflow builds, tests, lints, signs, verifies, and publishes the companion APK as signed-companion-apk and on an android-v preview release. It has not run yet. [.github/workflows/android-companion-release.yml](../../.github/workflows/android-companion-release.yml)
+- Evidence, 2026-12-20: The workflow builds, tests, lints, signs, and verifies the companion APK and uploads signed-companion-apk. It has not run yet, and the artifact is not attached to a GitHub release. [.github/workflows/android-companion-release.yml](../../.github/workflows/android-companion-release.yml)
 - Old source: [src/Drover.Companion/Phone/CompanionUpdates.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Companion/Phone/CompanionUpdates.cs)
 - Tracking issues: [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862)
 

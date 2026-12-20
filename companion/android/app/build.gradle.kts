@@ -218,17 +218,19 @@ tasks.register("verifyLicenses") {
 
 tasks.register("verifyReleaseApk") {
     group = "verification"
-    description = "Refuse an APK that still carries OkHttp's MPL-2.0 Public Suffix List data."
+    description = "Refuse an APK that carries OkHttp or its MPL-2.0 Public Suffix List data."
     dependsOn("assembleRelease")
     doLast {
         val apk = layout.buildDirectory.file("outputs/apk/release/app-release-unsigned.apk").get().asFile
         if (!apk.isFile) throw GradleException("The unsigned release APK was not built.")
         ZipFile(apk).use { zip ->
             val names = zip.entries().asSequence().map { it.name }.toList()
-            val forbidden = names.filter { it.startsWith("okhttp3/internal/publicsuffix/") }
+            val forbidden = names.filter {
+                it.startsWith("okhttp3/") || it.contains("publicsuffix", ignoreCase = true)
+            }
             if (forbidden.isNotEmpty()) {
                 throw GradleException(
-                    "The release APK carries MPL-2.0 Public Suffix List data: " + forbidden.joinToString(", "),
+                    "The release APK carries OkHttp or Public Suffix List data: " + forbidden.joinToString(", "),
                 )
             }
             if (!names.contains("AndroidManifest.xml") || names.none { it.startsWith("classes") && it.endsWith(".dex") }) {

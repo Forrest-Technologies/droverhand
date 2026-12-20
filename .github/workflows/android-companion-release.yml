@@ -25,6 +25,7 @@ jobs:
     needs: build
     if: >-
       github.repository_id == '1453320200' &&
+      github.ref_protected &&
       (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -63,35 +64,3 @@ jobs:
           path: release/*
           if-no-files-found: error
           retention-days: 30
-
-  publish:
-    name: Publish the signed companion preview
-    needs: [build, sign]
-    if: >-
-      github.repository_id == '1453320200' &&
-      (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write # Create the android-v preview release and upload the signed APK.
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-companion-apk
-          path: release
-      - name: Check the checksum
-        run: cd release && sha256sum --check ./*.sha256
-      - name: Create or refresh the Android companion preview release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.build.outputs.version_name }}
-        run: |
-          tag="android-v$VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" release/* --clobber
-          else
-            gh release create "$tag" release/* --target "$GITHUB_SHA" --latest=false \
-              --title "DroverHand Companion $VERSION" \
-              --notes "Signed companion APK and its SHA-256. Installs beside DroverHand; it is not on Google Play."
-          fi

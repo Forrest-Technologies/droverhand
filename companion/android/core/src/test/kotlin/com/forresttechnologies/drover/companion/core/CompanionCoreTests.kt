@@ -174,6 +174,26 @@ class CompanionCoreTests {
             "https://github.com/Forrest-Technologies/droverhand/releases/download/android-v0.1.3001/droverhand-companion.apk",
         )
         assertNull(CompanionUpdates.buildDownloadUrl("../evil"))
+        val newer = CompanionUpdates.Release(
+            tag = "android-v0.1.3001",
+            draft = false,
+            prerelease = false,
+            assetNames = listOf(CompanionUpdates.ASSET_NAME),
+        )
+        val selected = CompanionUpdates.select(
+            listOf(
+                CompanionUpdates.Release("v0.1.9999", draft = true, prerelease = false, assetNames = listOf(CompanionUpdates.ASSET_NAME)),
+                CompanionUpdates.Release("android-v0.1.3002", draft = false, prerelease = false, assetNames = listOf("other.apk")),
+                newer,
+            ),
+            currentVersion = "0.1.3000",
+        )
+        assertEquals(selected?.version, "0.1.3001")
+        assertEquals(
+            selected?.downloadUrl,
+            "https://github.com/Forrest-Technologies/droverhand/releases/download/android-v0.1.3001/droverhand-companion.apk",
+        )
+        assertNull(CompanionUpdates.select(listOf(newer), currentVersion = "0.1.3001"))
     }
 
     @Test
