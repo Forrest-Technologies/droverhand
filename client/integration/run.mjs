@@ -175,7 +175,7 @@ async function main() {
 
     await exerciseSpaceThemes(request, scope)
 
-    const ownerId = await exerciseBrowserSession({
+    const { ownerId, rotatedXsrfHash } = await exerciseBrowserSession({
         origin,
         password: samplePassword,
         scope,
@@ -258,6 +258,15 @@ async function main() {
     owned.speech = await startSampleSpeech()
     await exerciseSpeech({
         request,
+        // The sign-in from the browser session above, so speech spends no further sign-in attempt.
+        browser: {
+            request: browserRequest,
+            session: browser,
+            origin,
+            send: fetch,
+            staleXsrf: preLoginXsrf,
+            signOut: () => endBrowserSession({ origin, scope, browser, browserRequest, rotatedXsrfHash }),
+        },
         scope,
         bot: bot.id,
         thread: opened.id,
@@ -267,6 +276,7 @@ async function main() {
         refuse,
     })
     evidence.push('read sample text and two messages aloud and transcribed two sample recordings through a temporary model')
+    evidence.push('read aloud and transcribed in browser mode with cookies and XSRF, without retries, and refused both after sign-out')
 
     const receipt = await request('exportBot', { ...scope, bot: bot.id })
     const exported = hostFiles.saved.find((file) => file.name === receipt.fileName)
@@ -1611,6 +1621,11 @@ async function exerciseBrowserSession({ origin, password, scope, connection, mod
     const response = await browser.fetch(`${origin}/api/session`, { credentials: 'include', redirect: 'manual' })
     const { userId } = JSON.parse(await response.text())
     check(response.ok && Boolean(userId), 'browser session identifies the fixture owner', true)
+    return { ownerId: userId, rotatedXsrfHash }
+}
+
+// Runs once the speech phase has used the same browser sign-in.
+async function endBrowserSession({ origin, scope, browser, browserRequest, rotatedXsrfHash }) {
     await browserRequest('logout')
     const signOutCall = [...browser.calls].reverse().find((item) => item.method === 'POST' && item.path === '/api/sign-out')
     check(signOutCall?.xsrfHash === rotatedXsrfHash, 'browser sign-out sent rotated X-XSRF-TOKEN', true)
@@ -1628,7 +1643,6 @@ async function exerciseBrowserSession({ origin, password, scope, connection, mod
         true,
     )
     evidence.push('verified browser-mode HttpOnly cookies, XSRF rotation, 400 antiforgery refusals, writes, and sign-out')
-    return userId
 }
 
 async function exerciseAutomation(request, scope, bot) {
