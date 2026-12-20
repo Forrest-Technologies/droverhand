@@ -198,8 +198,8 @@ class GovernedSandbox:
             )
         if stamp.tool_name in COMPUTER_NAMES:
             _computer_available(cast(dict[str, object], row), self._broker)
-            if await _screen_held(work, context.run_id, stamp.tool_call_id):
-                raise SandboxAuthorizationError("The sandbox screen is held for the person.")
+        if await _screen_held(work, context.run_id, stamp.tool_call_id):
+            raise SandboxAuthorizationError("The sandbox screen is held for the person.")
         _validate_arguments(stamp.tool_name, arguments, max_file_bytes=max_file_bytes)
         settings = _object(item["sandbox_settings"])
         return PreparedSandboxInvocation(
@@ -453,15 +453,33 @@ def _computer_available(row: dict[str, object], broker: SandboxBroker) -> None:
 
 
 async def _screen_held(work: TenantWork, run_id: UUID, call_id: UUID) -> bool:
+    """Whether any bot sharing the sandbox of this run's bot waits for a person at its screen."""
     return bool(
         await work.connection.fetchval(
-            """SELECT EXISTS(
-                 SELECT 1 FROM runs current JOIN runs tree ON tree.root_run_id=current.root_run_id
-                 JOIN tool_calls hold ON hold.run_id=tree.id
-                 WHERE current.id=$1 AND hold.id<>$2
-                   AND hold.tool_name IN ('computer.handover','computer.ask_secret',
-                                         'computer_handover','computer_ask_secret')
-                   AND hold.status IN ('pending_approval','claimed'))""",
+            """WITH current AS (
+                 SELECT coalesce(
+                   (SELECT path.ancestor_bot_id FROM bot_ancestors path
+                    JOIN bots above ON above.id=path.ancestor_bot_id
+                    WHERE b.sandbox_policy='subtree' AND path.descendant_bot_id=b.id
+                      AND above.sandbox_policy='subtree'
+                    ORDER BY path.distance DESC LIMIT 1), b.id) AS owner_id
+                 FROM runs r JOIN bots b ON b.id=r.bot_id
+                 WHERE r.id=$1
+               )
+               SELECT EXISTS(
+                 SELECT 1 FROM current
+                 JOIN runs held ON held.status='waiting' AND held.status_reason='awaiting_takeover'
+                   AND held.cancel_requested_at IS NULL
+                 JOIN bots hb ON hb.id=held.bot_id
+                  AND (hb.id=current.owner_id OR (hb.sandbox_policy='subtree' AND EXISTS (
+                    SELECT 1 FROM bot_ancestors share
+                    WHERE share.descendant_bot_id=hb.id
+                      AND share.ancestor_bot_id=current.owner_id)))
+                 WHERE held.id<>$1 OR EXISTS (
+                   SELECT 1 FROM tool_calls hold WHERE hold.run_id=held.id AND hold.id<>$2
+                     AND hold.tool_name IN ('computer.handover','computer.ask_secret',
+                                           'computer_handover','computer_ask_secret')
+                     AND hold.status IN ('pending_approval','claimed')))""",
             run_id,
             call_id,
         )
