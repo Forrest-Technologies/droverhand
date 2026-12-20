@@ -2,8 +2,9 @@
 """Fail-closed distribution preflight for the Mac Catalyst candidate.
 
 Unsigned local staging builds stay available. This command never signs,
-notarizes, uploads, or publishes. It exits non-zero while any pending review
-remains or while signing and Keychain gates are still open.
+notarizes, uploads, or publishes. It ties the notices and the embedded frameworks
+to the exact unsigned candidate, then exits non-zero while any review stays open
+or while signing and Keychain gates are still open.
 """
 from __future__ import annotations
 
@@ -14,8 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from apple_release import fail, pending_reviews
-from catalyst_release import MAC_IDENTITY
+from apple_release import fail, pending_reviews, verify_framework_slices
+from catalyst_release import CATALYST_SLICE, MAC_IDENTITY
 
 
 def load_verify():
@@ -43,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         require_unsigned=args.require_unsigned,
         entitlements=args.entitlements,
     )
+    verify_framework_slices(args.app / "Contents" / "Frameworks", CATALYST_SLICE)
     pending = pending_reviews()
     print(f"identity={report['identity']}")
     print(f"unsigned={report['unsigned']}")
@@ -56,13 +58,12 @@ def main(argv: list[str] | None = None) -> int:
         "Pending maintainer reviews remain:",
     ]
     for item in pending["items"]:
-        lines.append(f" - {item['id']}: {item['reason']}")
+        lines.append(f" - {item['id']} ({item['kind']}): {item['reason']}")
     lines.extend(
         [
             "Signing and profile gates remain:",
             " - A Developer ID Application identity and the existing Mac notarization secrets",
             f" - A signed payload that carries Catalyst.entitlements for {MAC_IDENTITY}",
-            " - Catalyst slice license evidence under the remaining Apple reviews",
             "Unsigned local staging is still allowed. This command grants no waiver.",
         ]
     )

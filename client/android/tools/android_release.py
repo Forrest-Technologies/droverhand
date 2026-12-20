@@ -15,12 +15,16 @@ AUDIT = ANDROID_ROOT / "audit"
 NOTICES = ANDROID_ROOT / "notices"
 CLIENT_ROOT = ANDROID_ROOT.parent
 sys.path.insert(0, str(CLIENT_ROOT / "audit"))
+import native_notices
 import npm_notices
 
 NOTICE_ASSET = "THIRD-PARTY-NOTICES.txt"
 RELEASE_APPLICATION_ID = "ai.droverhand.client"
 
 LICENSE_MARKERS = ("license", "notice", "patent", "copying")
+# Built from this checkout, so no upstream hash exists for it.
+APP_MODULE = "libappmodules.so"
+IJG_ACKNOWLEDGMENT = "This software is based in part on the work of the Independent JPEG Group."
 
 
 def fail(message: str) -> None:
@@ -62,6 +66,37 @@ def verify_hermes_images(path: Path) -> None:
         for name in images:
             if sha256_bytes(archive.read(name)) != expected[name]:
                 fail(f"{path.name} {name} differs from the audited Hermes image.")
+
+
+def pinned_native_libraries(artifacts: dict[str, Path]) -> dict[str, set[str]]:
+    """Read the expected libraries from the AARs, whose own hashes the inventory pins."""
+    expected = {}
+    for path in artifacts.values():
+        with zipfile.ZipFile(path) as archive:
+            for name in archive.namelist():
+                if name.startswith("jni/") and name.endswith(".so"):
+                    expected.setdefault(name.removeprefix("jni/"), set()).add(sha256_bytes(archive.read(name)))
+    if not expected:
+        fail("The pinned release artifacts contain no native library.")
+    return expected
+
+
+def verify_native_libraries(path: Path, artifacts: dict[str, Path]) -> dict[str, str]:
+    """Match every packaged library to a pinned AAR. Returns the app module hash for each ABI."""
+    prefix = "base/lib/" if path.suffix == ".aab" else "lib/"
+    expected = pinned_native_libraries(artifacts)
+    app_modules = {f"{name.split('/')[0]}/{APP_MODULE}" for name in expected}
+    with zipfile.ZipFile(path) as archive:
+        libraries = [name for name in archive.namelist() if name.endswith(".so")]
+        wanted = sorted(prefix + name for name in {*expected, *app_modules})
+        if sorted(libraries) != wanted:
+            changed = sorted(set(libraries) ^ set(wanted)) or ["a duplicate entry"]
+            fail(f"{path.name} native library set changed: {', '.join(changed)}. Review the notices of each one.")
+        found = {name.removeprefix(prefix): sha256_bytes(archive.read(name)) for name in libraries}
+    for name, digest in found.items():
+        if name not in app_modules and digest not in expected[name]:
+            fail(f"{path.name} {name} differs from the pinned release artifact.")
+    return {name: found[name] for name in sorted(app_modules)}
 
 
 def gradle_user_home() -> Path:
@@ -142,6 +177,16 @@ def verify_vendored_texts() -> dict[str, Path]:
     return verified
 
 
+def load_reviewed_inventory() -> tuple[list[dict], dict]:
+    """Load the native components and open reviews, and hold both against the license policy."""
+    pending = read_json(NOTICES / "pending-reviews.json")
+    if pending.get("grantsApproval") is not False:
+        fail("pending-reviews.json must not grant approval.")
+    components = native_notices.load_inventory(NOTICES / "components.json")
+    native_notices.require_inventory(components, pending["items"])
+    return components, pending
+
+
 def license_like(name: str) -> bool:
     lowered = name.lower()
     return any(marker in lowered for marker in LICENSE_MARKERS)
@@ -174,28 +219,22 @@ def load_js_packages(packages_file: Path | None) -> list[dict[str, str]]:
     packages = payload["packages"] if isinstance(payload, dict) else payload
     loaded = []
     lock = read_json(CLIENT_ROOT / "package-lock.json")["packages"]
+    permitted = native_notices.permitted_terms()
     for key in packages:
         meta = lock.get(key)
         if meta is None:
             fail(f"JavaScript package {key} is not in client/package-lock.json.")
         license_name = meta.get("license")
-        if not license_name:
-            fail(f"JavaScript package {key} has no lockfile license.")
+        if license_name not in permitted:
+            fail(f"JavaScript package {key} is not on licenses/allowed.json: {license_name}.")
         package_dir = CLIENT_ROOT / key
         license_text = None
         license_path = None
-        search_dirs = [package_dir]
-        if "node_modules/" in key:
-            search_dirs.append(CLIENT_ROOT / "node_modules" / "react-native")
-            search_dirs.append(CLIENT_ROOT / "node_modules" / "metro")
-        for directory in search_dirs:
-            for candidate in ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING"):
-                path = directory / candidate
-                if path.is_file():
-                    license_text = path.read_text().replace("\r\n", "\n")
-                    license_path = str(path.relative_to(CLIENT_ROOT))
-                    break
-            if license_text is not None:
+        for candidate in ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING"):
+            path = package_dir / candidate
+            if path.is_file():
+                license_text = path.read_text().replace("\r\n", "\n")
+                license_path = str(path.relative_to(CLIENT_ROOT))
                 break
         if license_text is None and license_name == "MIT" and (
             "/@react-native/" in f"/{key}" or key.endswith("/metro-runtime") or "/metro-runtime" in key
@@ -208,7 +247,7 @@ def load_js_packages(packages_file: Path | None) -> list[dict[str, str]]:
         loaded.append(
             {
                 "key": key,
-                "name": meta.get("name") or Path(key).name,
+                "name": native_notices.npm_name(key, meta),
                 "version": meta.get("version") or "",
                 "license": license_name,
                 "licensePath": license_path,
@@ -224,6 +263,22 @@ def section(title: str, body: str) -> str:
     return f"{bar}\n{title}\n{bar}\n\n{body.rstrip()}\n"
 
 
+def artifact_lines() -> str:
+    pom = load_pom_licenses()
+    return "\n".join(
+        f"{row['coordinate']}  {row['file']}  SHA-256 {row['sha256']}  POM {pom.get(row['coordinate'], '(missing)')}"
+        for row in load_expected_artifacts()
+    )
+
+
+def pending_section(pending: dict) -> str:
+    return section(
+        "5. Pending maintainer reviews",
+        "Distribution stays blocked until maintainers record a decision for every item.\n"
+        f"Tracking: {pending['issue']}\n\n{native_notices.review_lines(pending['items'])}",
+    )
+
+
 def render_notices(
     *,
     version_name: str,
@@ -232,10 +287,7 @@ def render_notices(
     js_packages: list[dict[str, str]],
 ) -> str:
     texts = verify_vendored_texts()
-    pending = read_json(NOTICES / "pending-reviews.json")
-    if pending.get("grantsApproval") is not False:
-        fail("pending-reviews.json must not grant approval.")
-    pom = load_pom_licenses()
+    _, pending = load_reviewed_inventory()
     extracted = extract_artifact_notices(artifacts)
 
     parts = [
@@ -248,12 +300,7 @@ def render_notices(
         "",
     ]
 
-    artifact_lines = []
-    for row in load_expected_artifacts():
-        artifact_lines.append(
-            f"{row['coordinate']}  {row['file']}  SHA-256 {row['sha256']}  POM {pom.get(row['coordinate'], '(missing)')}"
-        )
-    parts.append(section("1. Resolved release artifacts", "\n".join(artifact_lines)))
+    parts.append(section("1. Resolved release artifacts", artifact_lines()))
 
     extracted_blocks = []
     if not extracted:
@@ -300,16 +347,17 @@ def render_notices(
         ("Apache License 2.0", "texts/apache-2.0.txt"),
         ("AndroidX LICENSE.txt extracted from androidx.core:core:1.16.0", "texts/androidx-LICENSE.txt"),
     ]
-    vendored_blocks = []
-    for title, key in vendored_order:
-        vendored_blocks.append(f"----- {title} -----\n{texts[key].read_text().replace(chr(13)+chr(10), chr(10)).rstrip()}\n")
+    if {key for _, key in vendored_order} != set(texts):
+        fail("The packaged notice order does not match notices/manifest.json.")
+    vendored_blocks = [f"----- {title} -----\n{native_notices.notice_text(texts[key])}\n" for title, key in vendored_order]
     parts.append(
         section(
             "3. Notices for components whose published artifacts omit LICENSE files",
             "The react-android, hermes-android, Fresco, and Bolts artifacts ship no LICENSE file. "
             "The texts below are the tagged upstream notices for the versions this release resolves. "
             "Boost appears as 1.86.0 Context in Hermes and 1.83.0 headers in React Native. "
-            "fast_float is 8.0.0 in React Native and 8.1.0 in Hermes; both tags carry the same three license files.\n\n"
+            "fast_float is 8.0.0 in React Native and 8.1.0 in Hermes; both tags carry the same three license files. "
+            f"The MIT option applies.\n\n{IJG_ACKNOWLEDGMENT}\n\n"
             + "\n".join(vendored_blocks),
         )
     )
@@ -324,14 +372,7 @@ def render_notices(
         )
     parts.append(section("4. JavaScript packages in the Android bundle", "\n".join(js_blocks)))
 
-    pending_lines = [
-        "Distribution stays blocked until maintainers record a decision for every item.",
-        f"Tracking: {pending['issue']}",
-        "",
-    ]
-    for item in pending["items"]:
-        pending_lines.append(f"- {item['id']}: {item['component']}. {item['reason']}")
-    parts.append(section("5. Pending maintainer reviews", "\n".join(pending_lines)))
+    parts.append(pending_section(pending))
     parts.append(npm_notices.render())
     return "\n".join(parts).rstrip() + "\n"
 
@@ -341,16 +382,29 @@ def maven_purl(coordinate: str) -> str:
     return f"pkg:maven/{group}/{artifact}@{version}"
 
 
-def render_sbom(
-    *,
-    version_name: str,
-    version_code: str,
-    artifacts: dict[str, Path],
-    js_packages: list[dict[str, str]],
-    notices_sha256: str,
-) -> dict:
+def verify_packaged_notices(path: Path, artifacts: dict[str, Path]) -> str:
+    """Require every notice in the exact package, word for word. Returns the notice file hash."""
+    _, pending = load_reviewed_inventory()
+    entry = ("base/assets/" if path.suffix == ".aab" else "assets/") + NOTICE_ASSET
+    with zipfile.ZipFile(path) as archive:
+        if archive.namelist().count(entry) != 1:
+            fail(f"{path.name} must contain exactly one {entry}.")
+        data = archive.read(entry)
+    expected = {name: native_notices.notice_text(text) for name, text in verify_vendored_texts().items()}
+    for coordinate, name, text in extract_artifact_notices(artifacts):
+        expected[f"{coordinate} {name}"] = text.rstrip()
+    expected["the resolved artifact list"] = artifact_lines()
+    expected["the IJG acknowledgment"] = IJG_ACKNOWLEDGMENT
+    expected["the pending reviews"] = pending_section(pending).rstrip()
+    expected["the npm notices"] = npm_notices.render().rstrip()
+    native_notices.require_packaged(data.decode("utf-8"), expected, path.name)
+    return sha256_bytes(data)
+
+
+def inventory_components(artifacts: dict[str, Path]) -> list[dict]:
+    """The SBOM entries for Maven artifacts and for the native code inside them."""
     pom = load_pom_licenses()
-    pending = read_json(NOTICES / "pending-reviews.json")
+    inventory, _ = load_reviewed_inventory()
     components = []
     for row in load_expected_artifacts():
         path = artifacts[row["coordinate"]]
@@ -371,48 +425,48 @@ def render_sbom(
             }
         )
 
-    native = [
-        ("boost-1.86.0-context", "Boost.Context", "1.86.0", "BSL-1.0"),
-        ("boost-1.83.0-headers", "Boost headers", "1.83.0", "BSL-1.0"),
-        ("llvh", "LLVH Support", "hermes-v260318099.0.5", "(Apache-2.0 WITH LLVM-exception) AND NCSA"),
-        ("llvh-convertutf", "LLVH ConvertUTF", "hermes-v260318099.0.5", "Unicode 2001-2004"),
-        ("llvh-regex", "LLVH regular expressions", "hermes-v260318099.0.5", "BSD-3-Clause"),
-        ("llvh-md5", "LLVH MD5", "hermes-v260318099.0.5", "Solar Designer public domain dedication and fallback"),
-        ("dragonbox", "Dragonbox", "beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44", "Apache-2.0 WITH LLVM-exception OR BSL-1.0"),
-        ("lucent-dtoa", "Lucent dtoa", "hermes-v260318099.0.5", "Lucent"),
-        ("zip-miniz", "ZIP/miniz", "f72dce22bd25d10f8575ec54cf51bf5a5fdcb5ba", "Unlicense"),
-        ("folly", "Folly", "2024.11.18.00", "Apache-2.0"),
-        ("glog", "glog", "0.3.5", "BSD-3-Clause"),
-        ("double-conversion", "double-conversion", "1.1.6", "BSD-3-Clause"),
-        ("yoga", "Yoga", "react-native-0.88.2", "MIT"),
-        ("fmt", "fmt", "12.1.0", "MIT"),
-        ("fast_float-rn", "fast_float", "8.0.0", "Apache-2.0 OR MIT OR BSL-1.0"),
-        ("fast_float-hermes", "fast_float", "8.1.0", "Apache-2.0 OR MIT OR BSL-1.0"),
-        ("libjpeg-turbo", "libjpeg-turbo", "2.1.5.1", "IJG AND BSD-3-Clause AND Zlib"),
-        ("android-libcxx", "Android LLVM libc++", "ndk-27.1.12297006", "Apache-2.0 WITH LLVM-exception"),
-        ("okhttp-public-suffix", "Public Suffix List data in OkHttp", "okhttp-4.9.2", "MPL-2.0"),
-        ("bolts-patents", "Bolts PATENTS grant", "1.4.0", "Facebook PATENTS v2"),
-    ]
-    for ref, name, version, license_name in native:
+    for item in inventory:
+        if "artifacts" in item:
+            properties = [{"name": "drover:mavenArtifacts", "value": ", ".join(item["artifacts"])}]
+        else:
+            properties = [{"name": "drover:embeddedNative", "value": "true"}]
+        if "offered" in item:
+            properties.append({"name": "drover:offeredLicenses", "value": " OR ".join(item["offered"])})
+        if "note" in item:
+            properties.append({"name": "drover:note", "value": item["note"]})
+        properties.extend({"name": "drover:pendingReview", "value": review} for review in item.get("reviews", []))
         components.append(
             {
                 "type": "library",
-                "bom-ref": f"pkg:generic/{ref}@{version}",
-                "name": name,
-                "version": version,
-                "licenses": [{"license": {"name": license_name}}],
-                "properties": [{"name": "drover:embeddedNative", "value": "true"}],
+                "bom-ref": f"pkg:generic/{item['ref']}@{item['version']}",
+                "name": item["name"],
+                "version": item["version"],
+                "licenses": [{"license": {"name": " AND ".join(item["terms"])}}],
+                "properties": properties,
             }
         )
+    return components
 
+
+def render_sbom(
+    *,
+    version_name: str,
+    version_code: str,
+    artifacts: dict[str, Path],
+    js_packages: list[dict[str, str]],
+    notices_sha256: str,
+) -> dict:
+    _, pending = load_reviewed_inventory()
+    components = inventory_components(artifacts)
     for package in js_packages:
+        purl = f"pkg:npm/{package['name'].replace('@', '%40')}@{package['version']}"
         components.append(
             {
                 "type": "library",
-                "bom-ref": f"pkg:npm/{package['name']}@{package['version']}",
+                "bom-ref": purl,
                 "name": package["name"],
                 "version": package["version"],
-                "purl": f"pkg:npm/{package['name']}@{package['version']}",
+                "purl": purl,
                 "licenses": [{"license": {"id": package["license"]} if package["license"] in {"MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause"} else {"name": package["license"]}}],
             }
         )
@@ -440,6 +494,22 @@ def render_sbom(
     }
 
 
+def verify_sbom_inventory(path: Path, artifacts: dict[str, Path], notices_sha256: str) -> None:
+    """Tie the SBOM to the packaged notices and to the current component inventory."""
+    _, pending = load_reviewed_inventory()
+    sbom = read_json(path)
+    properties = {item["name"]: item["value"] for item in sbom["metadata"]["properties"]}
+    if properties.get("drover:noticesSha256") != notices_sha256:
+        fail("Release SBOM describes different notices from the packaged ones.")
+    if properties.get("drover:pendingReviews") != str(len(pending["items"])):
+        fail("Release SBOM review count is out of date.")
+    recorded = [item for item in sbom["components"] if not item["bom-ref"].startswith("pkg:npm/")]
+    if recorded != sorted(inventory_components(artifacts), key=lambda item: item["bom-ref"]):
+        fail("Release SBOM native or Maven components differ from the current inventory.")
+    if len(recorded) == len(sbom["components"]):
+        fail("Release SBOM lists no JavaScript package.")
+
+
 def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
@@ -461,5 +531,5 @@ def notices_required_markers() -> list[str]:
         "LLVH regular expressions",
         "LLVH MD5 attribution",
         "libjpeg-turbo Arm NEON (Zlib)",
-
+        IJG_ACKNOWLEDGMENT,
     ]

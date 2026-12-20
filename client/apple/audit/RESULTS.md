@@ -129,3 +129,21 @@ The ios-arm64 binary contains `SRWebSocket`, `SRWebSocket.m`, and `ReactNativeDe
 - No edit to `pending-reviews.json`, packaged notices, `licenses/allowed.json`, or CI.
 - No signing, upload, release, pull request, or device run.
 - No legal conclusion.
+
+## Packaging follow-up
+
+The sections above describe the package as it was inspected. The SocketRocket LICENSE, PATENTS and source header notice now ship in both Apple packages. `pending-reviews.json` now follows the merged license policy: `socketrocket-patents-v2` replaces `socketrocket-notice`, and ZIP/miniz no longer holds a review because the Unlicense is permitted and its notice ships. No approval is recorded.
+
+### Mac Catalyst slices
+
+Read from the same pinned SDK. The slice hashes match the files inside the pinned archives and a locally staged Catalyst app.
+
+| Catalyst slice (`arm64` and `x86_64`) | SHA-256 |
+| --- | --- |
+| `React` | `473600cd8f32b971042ef7dacb47827747e92bfc56a8ce8307c2fc2d4522d38d` |
+| `ReactNativeDependencies` | `d664627aab9d935dce2037a6e3f2777a51f6d95bf5a45f47b903c0b0335fc38c` |
+| Stock `hermesvm` | `df657ea8e210d47c7cb089df38861bbc096ee25c7520787462524bd4279a2cf2` |
+
+- The stock Catalyst `hermesvm` has none of the ZIP/miniz strings, CRC table, symbols or debug-map objects, in either architecture. `dtoa.c` remains as the control.
+- It exports no Boost.Context symbol, unlike the stock ios-arm64 slice.
+- `ReactNativeDependencies` contains `SRWebSocket`, so the SocketRocket review applies to Mac Catalyst too.

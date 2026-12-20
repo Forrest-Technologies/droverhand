@@ -1,43 +1,117 @@
-# iOS release and TestFlight
+# iOS and Mac releases
 
-Run **Actions → release → Run workflow** on a branch to build the Apple Silicon iOS Simulator app and the other unsigned packages. Download `ios-simulator-arm64`, unzip the inner archive, and drag the `.app` onto a booted iPhone simulator in Xcode.
+The [apple-preview workflow](../.github/workflows/apple-preview.yml) releases the shared client from `develop`. A maintainer can also release it [from their own Mac](#release-from-your-own-mac). Both use the scripts in `client/apple/tools`.
 
-## Turn on TestFlight
+**Distribution is closed today.** The signers refuse while any license gate is open, and there is no override. The workflow has never signed, uploaded or published anything.
 
-1. In Apple Developer, register the explicit App ID `com.forresttechnologies.drover.client`. Create the matching iOS app record in App Store Connect.
-2. Create an **Apple Distribution** certificate, export it with its private key as a password-protected `.p12`, and create an **App Store Connect** provisioning profile for the App ID and that certificate.
-3. Create an App Store Connect team API key with the **Developer** role for build uploads. Keep it separate from the Mac notarization key. A team key has Developer access across the team’s apps. Use the DroverHand developer team if separate app ownership is required.
-4. In **Settings → Environments**, create `apple-preview` with **Selected branches and tags** and a single tag rule `v*-ios-preview.*`. Leave required reviewers and the wait timer off. Keep the separate `release` environment restricted to `v*` tags with a required reviewer.
-5. Add the following six secrets to each environment that ships iOS. Rotate each copy when credentials change. To encode a file on a Mac, run `base64 -i /path/to/file | tr -d '\n' | pbcopy` and paste it into the GitHub secret.
+| App | Identity | Where it goes | Details |
+| --- | --- | --- | --- |
+| iOS | `ai.droverhand.client` | TestFlight | [RELEASE.md](../client/apple/RELEASE.md#sign-and-prepare-an-ipa) |
+| Mac, as a notarized DMG | `com.forresttechnologies.drover.client` | GitHub prerelease `macos-v<version>` | [CATALYST.md](../client/apple/CATALYST.md#release-from-a-maintainers-mac) |
 
-| Secret | Value |
+## What the workflow does
+
+It runs on each `develop` merge that changes the client, the brand kit or the license list.
+
+1. **Check the gates.** `apple_preview.py plan` lists every open license gate, checks the approval settings and the push configuration, and chooses the version. It reads no secret. A platform with an open gate is skipped, and the run stays green. Read its summary: a green run does not mean that anything was released.
+2. **Build unsigned.** Each open platform is built and checked without secrets. This shows that the commit builds before anyone is asked to approve it. The app is then discarded, because anyone can download a workflow artifact from a public repository.
+3. **Wait for approval.** The iOS and Mac jobs each wait for a reviewer of the `apple-preview` environment.
+4. **Sign.** The approved job builds the app again and only then receives the signing secrets, in a temporary keychain. iOS is uploaded to TestFlight. Mac is notarized, stapled and checked by Gatekeeper.
+5. **Publish the Mac app.** A job without signing secrets attests the notarized DMG and creates the prerelease.
+
+Pull requests never reach this workflow. Their `apple-signing` check uses stand-ins and no secret.
+
+Approve the newest waiting run and reject the older ones. Approving an older commit later publishes an older app.
+
+### Versions
+
+| Value | Source |
 | --- | --- |
-| `IOS_CERTIFICATE_BASE64` | Base64 of the Apple Distribution `.p12` |
-| `IOS_CERTIFICATE_PASSWORD` | Password used to export the `.p12` |
-| `IOS_PROFILE_BASE64` | Base64 of the App Store Connect `.mobileprovision` |
-| `IOS_ASC_KEY_BASE64` | Base64 of the App Store Connect `.p8` |
-| `IOS_ASC_KEY_ID` | API key ID |
-| `IOS_ASC_ISSUER_ID` | App Store Connect issuer ID |
+| Marketing version | `version` in `client/package.json` |
+| iOS build number | Workflow run number plus 100 |
+| Mac version | `<marketing version>-preview.<iOS build number>` |
 
-## Send a develop build to TestFlight
+`0.1.0-preview.4` already shipped for the Mac identity, so the count starts at 101. A rerun keeps its number. You can rerun a failed job until App Store Connect accepts the build or the Mac prerelease exists. After that, use a new run.
 
-The same tag publishes a [notarized Mac download](desktop-installers.md#macos-signing) as a GitHub prerelease. Configure both sets of credentials in `apple-preview` before tagging.
+## Before the first release
 
-After the change has merged and checks pass, choose a reviewed commit on `develop`. Confirm that the `v*` tag ruleset restricts creation to maintainers and that `apple-preview` allows only iOS preview tags. Use a new tag of the form `vMAJOR.MINOR.PATCH-ios-preview.N`. This example tags the latest fetched commit after you review its hash.
+The settings below were read from GitHub on 2026-12-19. Secret values cannot be read, so their content is not confirmed.
 
-```bash
-git fetch origin develop
-git log -1 --oneline origin/develop
-git tag -a v0.1.0-ios-preview.2 origin/develop -m "iOS TestFlight preview 2"
-git push origin refs/tags/v0.1.0-ios-preview.2
+### License reviews
+
+1. Close every item in [pending-reviews.json](../client/apple/notices/pending-reviews.json): `socketrocket-patents-v2`, `hermes-llvh-embedded-texts`, `apache-llvm-exception` and `native-supporting-documentation`. The proposed SocketRocket exception is [not in force](architecture/mobile-preview-license-decisions.md#c-and-d-provisional-acceptance-of-facebook-patents-components). It covers internal TestFlight only, so do not add external testers.
+2. For the Mac, also add [catalyst-slice-review.json](../client/apple/CATALYST.md#gates). The proposed SocketRocket exception excludes the Mac, so the Mac needs its own approval.
+3. Revise the packaged notices. They still describe an unsigned app with pending reviews.
+
+### Pinned SDK
+
+React Native and stock Hermes come from Maven Central and are checked against [frameworks.sha256](../client/apple/frameworks.sha256). iOS also needs the audited Hermes rebuild without Boost.Context, which exists only on a maintainer's Mac. A new build would have a different hash and fail the audit. Decide whether the project may host that binary, then pack it once:
+
+```sh
+python3 client/apple/tools/provision_sdk.py pack-hermes /path/to/pinned/apple-sdk /path/to/output
 ```
 
-Open **Actions → release** for the tag. The workflow checks tag protection and ancestry, then builds the simulator app. Signing and upload use `apple-preview` automatically, with no approval prompt. The workflow verifies the signed IPA and embedded profile, attests the IPA and uploads it to App Store Connect. Missing or partial signing credentials fail an iOS preview. The Mac job runs independently. A failure there does not prevent the TestFlight upload. This path skips Windows, Linux, Android, connector, source packaging, the update feed and the full solution test suite.
+The command refuses any other binary and checks the result against [hermes-ios.sha256](../client/apple/hermes-ios.sha256). Attach the file to a release with the tag `apple-sdk-hermes-260318099.0.5`. Until then, both builds stop with a download error: the packaging scripts need the complete SDK, also for the Mac.
 
-The example sets the marketing version to `0.1.0`. The Actions run number supplies the build number. After processing, verify the build in the internal TestFlight group and assign it manually if automatic distribution is off. Install it on an iPhone and check that the Connect screen opens. If Apple has accepted a build number, push a fresh preview tag for the next upload. Retry a failed job on the same tag only before acceptance.
+### GitHub environment
 
-## Full releases
+The `apple-preview` environment exists with the wrong settings. An open platform fails the run until they are right.
 
-Tags such as `v1.2.3` and `v1.2.3-preview.1` require a commit on `main`. They require `release` approval for signing and upload and also run the desktop release process. With all six iOS secrets absent, a full release skips TestFlight. A partial set fails the iOS signing job.
+| Setting | Now | Required |
+| --- | --- | --- |
+| Required reviewers | None | At least one |
+| Deployment branches and tags | Tag `v*-ios-preview.*` | Only the branch `develop` |
 
-Replace the certificate and profile together before either expires. Rotate an API key by adding the new key and ID before revoking the old key. The only application-specific entitlement is access to DroverHand's own keychain group for storing sign-in across launches. The signing check allows Apple's required App Store signing entitlements and rejects unexpected app entitlements.
+Remove the tag rule even before the reviews close. A new tag on an old commit would run the retired release workflow from that commit, and this environment would hand it the secrets without approval.
+
+### Secrets in `apple-preview`
+
+| Secret | State | Value |
+| --- | --- | --- |
+| `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD` | Present | Apple Distribution certificate and key as a `.p12` |
+| `IOS_PROFILE_BASE64` | Present, likely for the earlier app | App Store Connect profile for `ai.droverhand.client`, with that certificate |
+| `IOS_ASC_KEY_BASE64`, `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID` | Present | App Store Connect API key that may upload builds |
+| `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` | Present | Developer ID Application certificate and key as a `.p12` |
+| `MACOS_PROFILE_BASE64` | **Missing** | Developer ID profile for `com.forresttechnologies.drover.client`, with that certificate |
+| `APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID` | Present | API key for notarization |
+
+Each `.p12` must hold exactly one identity. Encode a file with `base64 -i <file> | tr -d '\n'`.
+
+### Apple account
+
+1. Register the explicit App ID `ai.droverhand.client` and create its app record in App Store Connect. The earlier iOS client used `com.forresttechnologies.drover.client`, so this is a separate app. It installs beside the earlier one and does not update it.
+2. Confirm that the Mac app may replace the last released Mac client. It uses the same identity and starts signed out. The workflow does not write the [desktop update feed](desktop-updates.md).
+3. Create an internal TestFlight group for the new app.
+
+### Push
+
+Push stays off until the repository variable `DROVER_APPLE_EXPO_PROJECT_ID` holds the Expo project UUID. Set it as a repository variable, because the unsigned build has no environment. The iOS profile must then carry production push, or signing stops. A malformed value fails the first job. The Expo project also needs an Apple push key for `ai.droverhand.client`.
+
+## Check it safely
+
+None of these commands signs, uploads or needs a credential.
+
+```sh
+# What is still closed
+python3 client/apple/tools/testflight_signing.py gate --build
+python3 client/apple/tools/catalyst_signing.py gate --build
+
+# The workflow rules and scripts, with stand-ins for every Apple tool
+python3 client/apple/tools/test-apple-preview.py
+python3 client/apple/tools/test-testflight-signing.py
+python3 client/apple/tools/test-catalyst-signing.py
+```
+
+On GitHub, choose **Actions → apple-preview → Run workflow**. A manual run builds both unsigned apps on the hosted runner, also while license gates are open. It never enters the environment. GitHub shows that button only after the workflow file reaches `main`, the default branch.
+
+For the first approved run, approve iOS alone and confirm the build in App Store Connect. Then approve the Mac job, install the DMG on a clean Mac, sign in, quit and reopen the app.
+
+## Release from your own Mac
+
+`release-testflight.sh` and `release-catalyst.sh` run every gate, build and sign. They take a keychain path, an identity fingerprint, a profile path and the name of a stored notary credential. They never take a password or a key.
+
+- Signing the Mac app contacts Apple's timestamp server.
+- Notarization uploads the DMG to Apple. It runs only when you pass the credential name from `xcrun notarytool store-credentials`.
+- Neither script uploads an IPA, publishes a download or writes an update feed.
+
+Replace a certificate and its profile together before either expires.

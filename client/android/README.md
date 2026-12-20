@@ -21,7 +21,7 @@ Debug application ID is `com.forresttechnologies.drover.client.dev` so debug ins
 - **Node.js 26** and **npm** (with `npm ci --ignore-scripts --no-audit --no-fund` run in `client/`).
 - **JDK 21** (`JAVA_HOME` pointing to OpenJDK 21).
 - **Android SDK** (`ANDROID_HOME`) with:
-  - `platforms;android-37` (`compileSdk = 37`, `targetSdk = 36`, `minSdk = 24`)
+  - `platforms;android-37.0` (`compileSdk = 37`, `targetSdk = 36`, `minSdk = 24`)
   - `build-tools;37.0.0`
 - **NDK 27.1.12297006** and **CMake 3.22.1**. The Kotlin bindings stay in `DroverModule`, but React Native 0.88 bridgeless startup loads `libappmodules.so` to register Java TurboModules such as `DeviceInfo`. Without that library the process abort on launch.
 
@@ -33,7 +33,7 @@ Debug application ID is `com.forresttechnologies.drover.client.dev` so debug ins
 - Unit test runner: `org.testng:testng:7.11.0` (Apache-2.0).
 - Every build bundles `client/index.android.js` through `client/bundle.cjs`, checking reachable JS packages against `licenses/allowed.json`.
 - `./gradlew :app:verifyAndroidDependencyLicenses` checks resolved Maven POM licenses (walking parent POMs) against `licenses/allowed.json`.
-- Bundled C++ components inside prebuilt `react-android` / `hermes-android` AARs (such as Boost, LLVM support, Dragonbox, dtoa, and ZIP) and transitive `com.parse.bolts:bolts-tasks:1.4.0` (pulled in by Fresco inside `react-android`, whose 1.4.0 tag carries BSD-3-Clause plus Facebook's legacy `PATENTS` file) remain subject to maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836); this host grants no release or license exceptions. Pass `-Pdrover.strictLicenses=true` to fail on any pending `#1836` item.
+- The C++ components inside the prebuilt AARs and their terms are listed in [notices/components.json](notices/components.json). Permissive terms need no approval and ship with their notices. The entries in [notices/pending-reviews.json](notices/pending-reviews.json), such as `com.parse.bolts:bolts-tasks:1.4.0` (pulled in by Fresco, BSD terms plus Facebook's `PATENTS` file), remain subject to maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836); this host grants no release or license exceptions. Pass `-Pdrover.strictLicenses=true` to fail on any pending `#1836` item.
 
 ## Build and test
 
@@ -44,6 +44,8 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run check
 python3 android/tools/test-packaging.py
 python3 android/tools/test-push-config.py
+python3 audit/test_native_notices.py
+python3 android/tools/test-distribution.py
 python3 android/tools/test-play-internal.py
 python3 android/tools/test-notices.py
 ```
@@ -80,13 +82,13 @@ A partial or malformed set fails the build. With none, the build is unchanged an
 
 ## Push-enabled internal test build
 
-One script builds the signed, push-enabled release bundle for `ai.droverhand.client`: `client/android/tools/build-signed-aab.sh`. The Play internal testing workflow and a local builder run this same script, so the Gradle task (`:app:bundleRelease`), the push configuration check and the upload certificate check cannot drift. It stops at a verified signed bundle. Uploading to Play is CI only.
+One script builds the signed, push-enabled release bundle for `ai.droverhand.client`: `client/android/tools/build-signed-aab.sh`. The Play internal testing workflow and a local builder run this same script, so the Gradle task (`:app:bundleRelease`), the push configuration check and the upload certificate check cannot drift. It stops at a verified signed bundle that is not approved for distribution. Uploading to Play is CI only, after the [distribution preflight](#private-google-play-internal-testing) passes.
 
 The script fails closed. It refuses to run unless all five push values are present and well formed, the upload keystore opens with the given password, and the keystore certificate SHA-256 equals the expected one. After Gradle it checks that the bundle is a signed release for `ai.droverhand.client`, carries the push values and the requested version, and that its signature certificate SHA-256 matches again. No value is printed.
 
 ### Run it in CI
 
-The `android-play-internal` workflow runs automatically on every push to `develop`, so each merge triggers a build and rollout of a new internal test bundle. You can also run it by hand (Actions, `android-play-internal`, Run workflow), or with `gh workflow run android-play-internal.yml --ref <branch>`. It never runs on a pull request or tag. It runs on a GitHub-hosted runner in the `android-play-internal` environment and needs:
+The `android-play-internal` workflow runs automatically on every push to `develop`, so each merge builds, signs and verifies a new internal test bundle. The job then runs the distribution preflight on those exact packages, before it signs in to Google. While a license review is open the preflight fails, nothing is uploaded, and the run is red. Read the build step, not the run, to see whether the signed build works. The bundle is not kept as a workflow artifact, because this repository is public. You can also run it by hand (Actions, `android-play-internal`, Run workflow), or with `gh workflow run android-play-internal.yml --ref <branch>`. It never runs on a pull request or tag. It runs on a GitHub-hosted runner in the `android-play-internal` environment and needs:
 
 | Kind | Name | Used for |
 | --- | --- | --- |
@@ -95,7 +97,7 @@ The `android-play-internal` workflow runs automatically on every push to `develo
 | Variable | `ANDROID_PLAY_UPLOAD_CERT_SHA256` | Expected upload certificate fingerprint |
 | Variable | `ANDROID_PLAY_WIF_PROVIDER`, `ANDROID_PLAY_SERVICE_ACCOUNT` | Workload Identity Federation. There is no JSON key |
 
-The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. The version name is `0.1.0-internal.<code>`. Raise the offset on a manual run if Play already holds a higher code. Manual runs can choose `release_status` `draft` while Play Console has never published the app; automatic runs and the manual default use `completed`, which rolls out to internal testers. The upload fails, with its Play edit discarded, if the internal track already has an equal or higher version code. Restrict the environment's deployment branches in repository settings to `develop` (and `main` only if you want manual runs from there), because anyone who can run the workflow from a branch can read the environment's secrets.
+The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. A run that the preflight stops still uses up its number. The version name is `0.1.0-internal.<code>`. Raise the offset on a manual run if Play already holds a higher code. Manual runs can choose `release_status` `draft` while Play Console has never published the app; automatic runs and the manual default use `completed`, which rolls out to internal testers once the preflight passes. The upload fails, with its Play edit discarded, if the internal track already has an equal or higher version code. Restrict the environment's deployment branches in repository settings to `develop` (and `main` only if you want manual runs from there), because anyone who can run the workflow from a branch can read the environment's secrets.
 
 ### Build it locally
 
@@ -111,7 +113,7 @@ DROVER_ANDROID_VERSION_CODE=42 tools/build-signed-aab.sh
 
 Environment variables win over the files. The signing names are `ANDROID_PLAY_UPLOAD_KEYSTORE_FILE` (a path; CI passes `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64` instead), `ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS` (default `droverhand-play-upload`) and `ANDROID_PLAY_UPLOAD_CERT_SHA256`. `DROVER_ANDROID_VERSION_CODE` is required; `DROVER_ANDROID_VERSION_NAME` is optional. The result is `app/build/outputs/bundle/release/app-release.aab`. Never commit `push.properties`, `play-signing.properties` or a keystore. Only the `.example` files are tracked, and the build rejects their placeholders.
 
-The script does not run the distribution preflight, which stays closed while `notices/pending-reviews.json` lists a review, and it does not run `verifyAndroidDependencyLicenses`.
+The same Gradle run also writes `app/build/outputs/apk/release/app-release.apk`, signed with the upload key, because the preflight compares the two packages. The script does not run the distribution preflight, which stays closed while `notices/pending-reviews.json` lists a review, so a local signed build still works. Do not hand either package to a tester before the preflight passes. The script does not run `verifyAndroidDependencyLicenses`.
 
 ## Private Google Play internal testing
 
@@ -154,7 +156,7 @@ python3 tools/preflight-distribution.py \
   --require-unsigned
 ```
 
-The preflight command is expected to fail until every pending review is recorded. That failure is the distribution gate.
+The preflight command is expected to fail. That failure is the distribution gate, and the Play workflow stops on it. Emptying the review list does not open it: the command also refuses an empty list, so opening distribution takes a separately reviewed change that records the approved scope.
 
 Upload signing is opt-in and reads only external configuration. Supply every value, or none:
 
@@ -191,7 +193,7 @@ The shared client maps sign-in, account appearance, inbox, live signals, opening
 5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.
 6. **Device and emulator verification**: Install a debug or internal-testing build on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
 7. **Android Expo push / Firebase.** The native `DroverPush` module, the messaging service, and the opt-in release configuration are in place. Push on a device is not verified: it needs a signed build with real Firebase and Expo values, which are not in this tree. The Google Play services licenses behind `firebase-messaging` need maintainer review, and the release audit inventory needs regenerating. See [Push/README.md](Push/README.md). Do not add `google-services.json` or a live project UUID to this tree.
-8. **Maintainer license review (#1836)**: Complete Android-target notice and native library inspection for `react-android` and `hermes-android` before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
+8. **Maintainer license review (#1836)**: Settle every entry in [notices/pending-reviews.json](notices/pending-reviews.json) before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
 9. **Play Console**: Create the `ai.droverhand.client` app, enroll Play App Signing, and upload the first signed bundle to Internal testing. This packaging change does not perform that upload.
 
 

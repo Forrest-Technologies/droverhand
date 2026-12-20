@@ -1,0 +1,326 @@
+{
+  "schema": 1,
+  "grantsApproval": false,
+  "components": [
+    {
+      "ref": "hermes",
+      "name": "Hermes",
+      "version": "260318099.0.5",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/mit-hermes.txt"
+      ]
+    },
+    {
+      "ref": "boost-1.86.0-context",
+      "name": "Boost.Context",
+      "version": "1.86.0",
+      "terms": [
+        "BSL-1.0"
+      ],
+      "texts": [
+        "texts/boost-BSL-1.0.txt"
+      ]
+    },
+    {
+      "ref": "llvh",
+      "name": "LLVH Support",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "Apache-2.0 WITH LLVM-exception",
+        "NCSA"
+      ],
+      "texts": [
+        "texts/llvh-LICENSE.txt"
+      ],
+      "reviews": [
+        "apache-llvm-exception"
+      ]
+    },
+    {
+      "ref": "llvh-convertutf",
+      "name": "LLVH ConvertUTF",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "LicenseRef-Unicode-ConvertUTF-2001-2004"
+      ],
+      "texts": [
+        "texts/llvh-unicode.txt"
+      ],
+      "reviews": [
+        "hermes-llvh-embedded-texts"
+      ]
+    },
+    {
+      "ref": "llvh-regex",
+      "name": "LLVH regular expressions",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "LicenseRef-Henry-Spencer-regex"
+      ],
+      "texts": [
+        "texts/llvh-regex.txt"
+      ],
+      "reviews": [
+        "hermes-llvh-embedded-texts"
+      ]
+    },
+    {
+      "ref": "llvh-md5",
+      "name": "LLVH MD5",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "LicenseRef-Solar-Designer-MD5"
+      ],
+      "texts": [
+        "texts/llvh-md5.txt"
+      ],
+      "reviews": [
+        "hermes-llvh-embedded-texts"
+      ]
+    },
+    {
+      "ref": "dragonbox",
+      "name": "Dragonbox",
+      "version": "beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44",
+      "terms": [
+        "Apache-2.0 WITH LLVM-exception"
+      ],
+      "texts": [
+        "texts/dragonbox-NOTICE.txt",
+        "texts/dragonbox-LLVM.txt"
+      ],
+      "reviews": [
+        "apache-llvm-exception"
+      ],
+      "offered": [
+        "Apache-2.0 WITH LLVM-exception",
+        "BSL-1.0"
+      ]
+    },
+    {
+      "ref": "lucent-dtoa",
+      "name": "Lucent dtoa",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "dtoa"
+      ],
+      "texts": [
+        "texts/dtoa-NOTICE.txt",
+        "texts/gfmt-NOTICE.txt"
+      ],
+      "reviews": [
+        "native-supporting-documentation"
+      ]
+    },
+    {
+      "ref": "zip-miniz",
+      "name": "ZIP/miniz",
+      "version": "f72dce22bd25d10f8575ec54cf51bf5a5fdcb5ba",
+      "terms": [
+        "Unlicense"
+      ],
+      "texts": [
+        "texts/zip-UNLICENSE.txt"
+      ],
+      "note": "The pinned images hold debug references and no live ZIP code or data. The notice ships all the same. Evidence: client/android/experiments/hermes/evidence/RESULTS.md."
+    },
+    {
+      "ref": "fast_float-hermes",
+      "name": "fast_float",
+      "version": "8.1.0",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/fastfloat-LICENSE-MIT.txt"
+      ],
+      "offered": [
+        "Apache-2.0",
+        "MIT",
+        "BSL-1.0"
+      ]
+    },
+    {
+      "ref": "react-native",
+      "name": "React Native",
+      "version": "0.88.2",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/mit-react-native.txt"
+      ]
+    },
+    {
+      "ref": "yoga",
+      "name": "Yoga",
+      "version": "react-native-0.88.2",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/mit-yoga.txt"
+      ]
+    },
+    {
+      "ref": "boost-1.83.0-headers",
+      "name": "Boost headers",
+      "version": "1.83.0",
+      "terms": [
+        "BSL-1.0"
+      ],
+      "texts": [
+        "texts/boost-BSL-1.0.txt"
+      ]
+    },
+    {
+      "ref": "folly",
+      "name": "Folly",
+      "version": "2024.11.18.00",
+      "terms": [
+        "Apache-2.0"
+      ],
+      "texts": [
+        "texts/folly-LICENSE.txt"
+      ]
+    },
+    {
+      "ref": "glog",
+      "name": "glog",
+      "version": "0.3.5",
+      "terms": [
+        "BSD-3-Clause"
+      ],
+      "texts": [
+        "texts/glog-COPYING.txt"
+      ]
+    },
+    {
+      "ref": "double-conversion",
+      "name": "double-conversion",
+      "version": "1.1.6",
+      "terms": [
+        "BSD-3-Clause"
+      ],
+      "texts": [
+        "texts/double-conversion-LICENSE.txt"
+      ]
+    },
+    {
+      "ref": "fmt",
+      "name": "fmt",
+      "version": "12.1.0",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/mit-fmt.txt"
+      ]
+    },
+    {
+      "ref": "fast_float-rn",
+      "name": "fast_float",
+      "version": "8.0.0",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/fastfloat-LICENSE-MIT.txt"
+      ],
+      "offered": [
+        "Apache-2.0",
+        "MIT",
+        "BSL-1.0"
+      ]
+    },
+    {
+      "ref": "android-libcxx",
+      "name": "Android LLVM libc++",
+      "version": "ndk-27.1.12297006",
+      "terms": [
+        "Apache-2.0 WITH LLVM-exception"
+      ],
+      "texts": [
+        "texts/ndk-libcxx.txt"
+      ],
+      "reviews": [
+        "apache-llvm-exception"
+      ],
+      "note": "Covers libc++_shared.so and the static copies in the Fresco libraries."
+    },
+    {
+      "ref": "libjpeg-turbo",
+      "name": "libjpeg-turbo",
+      "version": "2.1.5.1",
+      "terms": [
+        "IJG",
+        "BSD-3-Clause",
+        "Zlib"
+      ],
+      "texts": [
+        "texts/libjpeg-turbo-LICENSE.md",
+        "texts/ijg-README",
+        "texts/jpeg-neon.txt"
+      ],
+      "reviews": [
+        "native-supporting-documentation"
+      ],
+      "note": "The Zlib terms cover the Arm SIMD code, which only the two Arm libraries contain."
+    },
+    {
+      "ref": "okhttp-public-suffix",
+      "name": "Public Suffix List data in OkHttp",
+      "version": "okhttp-4.9.2",
+      "terms": [
+        "MPL-2.0"
+      ],
+      "texts": [
+        "texts/okhttp-publicsuffix-NOTICE.txt",
+        "texts/mpl-2.0.txt"
+      ],
+      "reviews": [
+        "okhttp-public-suffix-mpl"
+      ]
+    },
+    {
+      "ref": "bolts-patents",
+      "name": "Bolts PATENTS grant",
+      "version": "1.4.0",
+      "terms": [
+        "LicenseRef-Facebook-PATENTS-v2"
+      ],
+      "texts": [
+        "texts/bolts-1.4.0-LICENSE.txt",
+        "texts/bolts-1.4.0-PATENTS.txt"
+      ],
+      "reviews": [
+        "bolts-patents-v2"
+      ]
+    },
+    {
+      "ref": "firebase-play-services",
+      "name": "Google Play services and Firebase interop artifacts",
+      "version": "firebase-messaging-26.0.3",
+      "terms": [
+        "LicenseRef-Android-SDK-License"
+      ],
+      "texts": [],
+      "reviews": [
+        "firebase-play-services-sdk-license"
+      ],
+      "artifacts": [
+        "com.google.android.gms:play-services-base:18.9.0",
+        "com.google.android.gms:play-services-basement:18.9.0",
+        "com.google.android.gms:play-services-cloud-messaging:17.4.0",
+        "com.google.android.gms:play-services-stats:17.0.2",
+        "com.google.android.gms:play-services-tasks:18.4.1",
+        "com.google.firebase:firebase-iid-interop:17.1.0",
+        "com.google.firebase:firebase-measurement-connector:19.0.0"
+      ],
+      "note": "Read from the published POMs. The release audit inventory predates these artifacts."
+    }
+  ]
+}

@@ -5,7 +5,9 @@ apple_root=$(cd "$(dirname "$0")/.." && pwd)
 client_root=$(cd "$apple_root/.." && pwd)
 version=${1:-0.1.0}
 
+python3 "$apple_root/tools/test-catalyst-signing.py"
 python3 "$apple_root/tools/test-catalyst.py"
+python3 "$apple_root/tools/test-notices.py"
 
 sdk=${DROVER_APPLE_SDK:-}
 if [[ -z $sdk && -d "$apple_root/.sdk/core" ]]; then

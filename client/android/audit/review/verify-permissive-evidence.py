@@ -96,17 +96,11 @@ EXPECTED_NOTICE_TEXTS = {
 
 EXPECTED_PENDING_IDS = [
     "bolts-patents-v2",
-    "hermes-boost-context",
-    "hermes-llvh",
-    "hermes-dragonbox",
-    "hermes-lucent-dtoa",
-    "hermes-zip-unproven",
-    "reactnative-boost-headers",
     "okhttp-public-suffix-mpl",
-    "fresco-libjpeg-turbo-ijg",
-    "ndk-libcxx-llvm-exception",
-    "fast-float-boost-option",
-    "fresco-libjpeg-turbo-simd-zlib",
+    "hermes-llvh-embedded-texts",
+    "apache-llvm-exception",
+    "firebase-play-services-sdk-license",
+    "native-supporting-documentation",
 ]
 
 
@@ -177,6 +171,7 @@ def verify_all() -> dict[str, object]:
         "bzip2-1.0.6",
         "PSF-2.0",
         "Python-2.0",
+        "Python-2.0.1",
         "CNRI-Python",
         "Unicode-3.0",
         "Unicode-DFS-2016",

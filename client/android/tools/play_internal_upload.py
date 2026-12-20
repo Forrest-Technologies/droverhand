@@ -1,8 +1,9 @@
 """Upload a signed ai.droverhand.client app bundle to the Google Play internal testing track.
 
 CI only. The access token comes from Workload Identity Federation in the workflow
-(PLAY_ACCESS_TOKEN); there is no JSON key. Local builders stop at a verified signed
-bundle, see tools/build-signed-aab.sh.
+(PLAY_ACCESS_TOKEN); there is no JSON key. The workflow runs preflight-distribution.py
+first and stops there while a license review is open. Local builders stop at a verified
+signed bundle, see tools/build-signed-aab.sh.
 """
 
 from __future__ import annotations

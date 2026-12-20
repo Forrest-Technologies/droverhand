@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build an unsigned Mac Catalyst release candidate for com.forresttechnologies.drover.client.
 # Does not sign, notarize, upload, or talk to Apple. Development builds stay on tools/build.sh.
-# Default Mac DMG packaging stays on scripts/package-desktop-macos.sh.
+# tools/release-catalyst.sh is the separate, opt-in path that signs.
 set -euo pipefail
 apple_root=$(cd "$(dirname "$0")/.." && pwd)
 client_root=$(cd "$apple_root/.." && pwd)
@@ -16,7 +16,7 @@ if [[ -z $output_dir || -z $version ]]; then
   exit 1
 fi
 if [[ $# -gt 2 ]]; then
-  echo "This candidate stays unsigned. A signing identity is a later macos-finalize step." >&2
+  echo "This candidate stays unsigned. Use release-catalyst.sh to sign." >&2
   exit 1
 fi
 for secret in MACOS_CERTIFICATE_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_NOTARY_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
@@ -50,8 +50,7 @@ mkdir -p "$output_dir"
 output_dir=$(cd "$output_dir" && pwd)
 work="$apple_root/build/catalyst"
 obj="$work/obj"
-rm -rf "$work" "$output_dir/DroverHand.app" "$output_dir/Catalyst.entitlements" \
-  "$output_dir/catalyst-handoff.json" "$output_dir/catalyst-app.tar.gz"
+rm -rf "$work" "$output_dir/DroverHand.app" "$output_dir/Catalyst.entitlements"
 mkdir -p "$obj"
 
 hermesc=$(drover_hermesc "$sdk")
@@ -122,8 +121,8 @@ python3 "$apple_root/tools/package-catalyst-notices.py" \
   --version "$version" \
   --js-packages "$work/js-packages.json" \
   --app "$app"
-python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from catalyst_release import write_entitlements, write_handoff; write_entitlements(Path(sys.argv[2])); write_handoff(Path(sys.argv[3]), sys.argv[4], sys.argv[5])' \
-  "$apple_root/tools" "$output_dir/Catalyst.entitlements" "$output_dir/catalyst-handoff.json" "$version" "$architecture"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from catalyst_release import write_entitlements; write_entitlements(Path(sys.argv[2]))' \
+  "$apple_root/tools" "$output_dir/Catalyst.entitlements"
 
 python3 "$apple_root/tools/verify-catalyst.py" "$app" --version "$version" --require-unsigned \
   --entitlements "$output_dir/Catalyst.entitlements"
@@ -131,26 +130,10 @@ python3 "$apple_root/tools/verify-catalyst.py" "$app" --version "$version" --req
 dmg_name=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from catalyst_release import dmg_name; print(dmg_name(sys.argv[2], "unsigned", sys.argv[3]))' \
   "$apple_root/tools" "$version" "$architecture")
 dmg="$output_dir/$dmg_name"
-stage="$work/dmg"
-rm -rf "$stage"
-mkdir -p "$stage"
-cp -R "$app" "$stage/DroverHand.app"
-ln -s /Applications "$stage/Applications"
-for attempt in 1 2 3 4; do
-  if hdiutil create -volname DroverHand -srcfolder "$stage" -ov -format UDZO "$dmg" >&2; then
-    break
-  fi
-  if ((attempt == 4)); then
-    echo "hdiutil create failed $attempt times" >&2
-    exit 1
-  fi
-  echo "hdiutil create failed; trying again in $((attempt * 5)) s" >&2
-  sleep $((attempt * 5))
-done
+"$apple_root/tools/create-catalyst-dmg.sh" "$app" "$dmg"
 (cd "$output_dir" && shasum -a 256 "$dmg_name" > "$dmg_name.sha256")
-tar -C "$output_dir" -czf "$output_dir/catalyst-app.tar.gz" DroverHand.app Catalyst.entitlements catalyst-handoff.json
 
-rm -rf "$obj" "$work/dmg" "$apple_root/build/main.js"
+rm -rf "$obj" "$apple_root/build/main.js"
 echo "Built unsigned Catalyst candidate $app"
 echo "Distribution remains closed. Run python3 tools/preflight-catalyst.py --app $app --version $version --require-unsigned --entitlements $output_dir/Catalyst.entitlements"
 printf '%s\n' "$dmg"

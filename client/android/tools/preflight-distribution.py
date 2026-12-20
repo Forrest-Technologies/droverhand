@@ -2,7 +2,8 @@
 """Fail-closed distribution preflight for the React Android host.
 
 Unsigned local APK and bundle builds stay available. This command never signs,
-uploads, or publishes. It exits non-zero while any pending review remains.
+uploads, or publishes. It ties the notices, the SBOM and every native library to
+the exact packages, then exits non-zero while any review stays open.
 """
 from __future__ import annotations
 
@@ -13,7 +14,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from android_release import NOTICES, fail, read_json, resolve_release_artifacts, sha256_file, verify_hermes_images, verify_public_suffix
+from android_release import (
+    fail,
+    load_reviewed_inventory,
+    resolve_release_artifacts,
+    sha256_file,
+    verify_hermes_images,
+    verify_native_libraries,
+    verify_packaged_notices,
+    verify_public_suffix,
+    verify_sbom_inventory,
+)
 
 
 def load_verify_release():
@@ -35,10 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     verify = load_verify_release()
-    resolve_release_artifacts()
-    pending = read_json(NOTICES / "pending-reviews.json")
-    if pending.get("grantsApproval") is not False:
-        fail("pending-reviews.json must not grant approval.")
+    artifacts = resolve_release_artifacts()
+    _, pending = load_reviewed_inventory()
 
     apk_report = verify.inspect_package(
         args.apk,
@@ -56,13 +65,23 @@ def main(argv: list[str] | None = None) -> int:
     verify_public_suffix(args.aab)
     verify_hermes_images(args.apk)
     verify_hermes_images(args.aab)
+    app_modules = verify_native_libraries(args.apk, artifacts)
+    if verify_native_libraries(args.aab, artifacts) != app_modules:
+        fail("The APK and the Play bundle contain different app modules.")
+    notices_sha256 = verify_packaged_notices(args.apk, artifacts)
+    if verify_packaged_notices(args.aab, artifacts) != notices_sha256:
+        fail("The APK and the Play bundle contain different notices.")
     verify.inspect_sbom(args.sbom, args.version_name, args.version_code)
+    verify_sbom_inventory(args.sbom, artifacts, notices_sha256)
 
     print(f"apkSha256={sha256_file(args.apk)}")
     print(f"aabSha256={sha256_file(args.aab)}")
     print(f"sbomSha256={sha256_file(args.sbom)}")
     print(f"apkUnsigned={apk_report['unsigned']}")
     print(f"aabUnsigned={aab_report['unsigned']}")
+    print(f"noticesSha256={notices_sha256}")
+    for name, digest in app_modules.items():
+        print(f"localBuild {name}={digest}")
     print(f"pendingReviews={len(pending['items'])}")
 
     if pending["items"]:
@@ -70,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             "Distribution preflight failed closed. Pending maintainer reviews remain:",
         ]
         for item in pending["items"]:
-            lines.append(f" - {item['id']}: {item['reason']}")
+            lines.append(f" - {item['id']} ({item['kind']}): {item['reason']}")
         lines.append("Unsigned local testing is still allowed. This command grants no waiver.")
         fail("\n".join(lines))
     fail("Distribution preflight has no remaining reviews, but this change still grants no publication approval.")

@@ -1,7 +1,6 @@
 """Shared helpers for the unsigned Mac Catalyst release candidate."""
 from __future__ import annotations
 
-import json
 import os
 import plistlib
 import re
@@ -17,11 +16,7 @@ from apple_release import (
     NOTICE_ASSET,
     fail,
     load_js_packages,
-    pending_reviews,
-    npm_notices,
-    sha256_bytes,
-    sha256_file,
-    verify_vendored_texts,
+    notice_sections,
 )
 
 
@@ -35,30 +30,13 @@ IOS_RELEASE_IDENTITY = "ai.droverhand.client"
 MINIMUM_SYSTEM_VERSION = "14.0"
 MINIMUM_OS_VERSION = "17.0"
 CATALYST_SLICE = "ios-arm64_x86_64-maccatalyst"
-HANDOFF_NAME = "catalyst-handoff.json"
-ARCHIVE_NAME = "catalyst-app.tar.gz"
 ENTITLEMENTS_NAME = "Catalyst.entitlements"
-APP_NAME = "DroverHand.app"
 ICON_NAME = "DroverHand.icns"
 VERSION_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(-preview\.([0-9]+))?$")
 FORBIDDEN_ENTITLEMENTS = (
     "com.apple.security.cs.allow-jit",
     "com.apple.security.cs.allow-unsigned-executable-memory",
     "com.apple.security.cs.disable-library-validation",
-)
-SIGNING_ORDER = (
-    "nested-framework-macho",
-    "framework-bundles",
-    "main-executable",
-    "app-bundle",
-    "disk-image",
-)
-MAC_SECRETS = (
-    "MACOS_CERTIFICATE_BASE64",
-    "MACOS_CERTIFICATE_PASSWORD",
-    "APPLE_NOTARY_KEY_BASE64",
-    "APPLE_NOTARY_KEY_ID",
-    "APPLE_NOTARY_ISSUER_ID",
 )
 REQUIRED_USAGE = {
     "NSMicrophoneUsageDescription": "Use the microphone to talk to a bot on a call.",
@@ -100,14 +78,6 @@ def planned_entitlements() -> dict:
     }
 
 
-def signing_entitlements(prefix: str) -> dict:
-    if not re.fullmatch(r"[A-Z0-9]{10}", prefix):
-        raise ValueError("Provide the verified ten-character Mac App ID prefix without a trailing dot")
-    resolved = planned_entitlements()
-    resolved["keychain-access-groups"] = [f"{prefix}.{MAC_IDENTITY}"]
-    return resolved
-
-
 def write_entitlements(path: Path) -> None:
     payload = planned_entitlements()
     unexpected = [key for key in FORBIDDEN_ENTITLEMENTS if key in payload]
@@ -143,60 +113,11 @@ def write_info_plist(path: Path, version: str) -> dict[str, str]:
 
 def dmg_name(version: str, status: str = "unsigned", architecture: str = "arm64") -> str:
     parse_macos_version(version)
-    if status not in {"unsigned", "signed-notarized"}:
+    if status not in {"unsigned", "signed", "signed-notarized"}:
         fail(f"Unsupported DMG status {status}")
     if architecture not in {"arm64", "x64"}:
         fail(f"Unsupported Mac architecture {architecture}")
     return f"drover-macos-{architecture}-{version}-{status}.dmg"
-
-
-def handoff_document(version: str, architecture: str = "arm64") -> dict:
-    parsed = parse_macos_version(version)
-    return {
-        "optIn": True,
-        "defaultPipeline": "dotnet-desktop-dmg",
-        "identity": MAC_IDENTITY,
-        "executable": EXECUTABLE,
-        "app": APP_NAME,
-        "archive": ARCHIVE_NAME,
-        "entitlements": ENTITLEMENTS_NAME,
-        "handoff": HANDOFF_NAME,
-        "dmg": dmg_name(version, "unsigned", architecture),
-        "status": "unsigned",
-        "version": parsed["version"],
-        "shortVersion": parsed["shortVersion"],
-        "bundleVersion": parsed["bundleVersion"],
-        "hardenedRuntime": True,
-        "allowJit": False,
-        "signingOrder": list(SIGNING_ORDER),
-        "catalystSlice": CATALYST_SLICE,
-        "hermesSource": SDK_SLICES["hermesvm.framework"],
-        "replacesWhenOptedIn": {
-            "macosBuildPublish": "dotnet publish src/Drover.Native ... -r osx-arm64",
-            "macosBuildPackage": 'scripts/package-desktop-macos.sh artifacts/publish artifacts/package "$VERSION"',
-            "macosFinalizeUnpack": "tar -xzf unsigned/publish.tar.gz -C publish",
-            "macosFinalizePackage": 'scripts/package-desktop-macos.sh publish release "$VERSION" [signed-notarized "$identity"]',
-        },
-        "preserves": {
-            "identity": MAC_IDENTITY,
-            "dmgName": "drover-macos-$architecture-$version-$status.dmg",
-            "secrets": list(MAC_SECRETS),
-            "notarize": "xcrun notarytool submit",
-            "staple": "xcrun stapler staple",
-        },
-        "laterSigner": "client/apple/tools/sign-catalyst.sh",
-        "forbidden": [
-            "scripts/package-desktop-macos.sh",
-            "com.apple.security.cs.allow-jit",
-            "scripts/check-macos-app.sh",
-        ],
-    }
-
-
-def write_handoff(path: Path, version: str, architecture: str = "arm64") -> dict:
-    document = handoff_document(version, architecture)
-    path.write_text(json.dumps(document, indent=2) + "\n")
-    return document
 
 
 def apple_sdk() -> Path:
@@ -313,19 +234,6 @@ def nested_macho_files(root: Path) -> list[Path]:
 
 def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], sdk: Path) -> str:
     parsed = parse_macos_version(version)
-    texts = verify_vendored_texts()
-    pending = pending_reviews()
-    hermes_license = sdk / "hermes" / "LICENSE"
-    if not hermes_license.is_file():
-        fail(f"Pinned Hermes license is missing: {hermes_license}")
-    hermes_text = hermes_license.read_text().replace("\r\n", "\n")
-    if sha256_bytes(hermes_text.encode()) != sha256_file(texts["texts/mit-hermes.txt"]):
-        fail("Pinned Hermes LICENSE does not match the vendored MIT text.")
-
-    def section(title: str, body: str) -> str:
-        bar = "=" * 64
-        return f"{bar}\n{title}\n{bar}\n\n{body.rstrip()}\n"
-
     parts = [
         "DroverHand Mac Catalyst host — third-party notices",
         f"Application: {MAC_IDENTITY}",
@@ -334,70 +242,18 @@ def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], 
         "This file grants no license approval and no permission to distribute.",
         "Pending maintainer reviews remain listed at the end.",
         "",
-        section(
-            "1. Native frameworks",
-            "\n".join(
-                [
-                    f"React Native 0.88.2 React.xcframework {CATALYST_SLICE}",
-                    f"React Native 0.88.2 ReactNativeDependencies.xcframework {CATALYST_SLICE}",
-                    f"Hermes 260318099.0.5 stock hermesvm.xcframework {CATALYST_SLICE}",
-                    "Archive SHA-256 values are in client/apple/frameworks.sha256.",
-                    "The iOS local/hermesvm.xcframework rebuild is not the Catalyst copy source.",
-                ]
-            ),
+        notice_sections(
+            [
+                f"React Native 0.88.2 React.xcframework {CATALYST_SLICE}",
+                f"React Native 0.88.2 ReactNativeDependencies.xcframework {CATALYST_SLICE}",
+                f"Hermes 260318099.0.5 stock hermesvm.xcframework {CATALYST_SLICE}",
+                "Archive SHA-256 values are in client/apple/frameworks.sha256.",
+                "The iOS local/hermesvm.xcframework rebuild is not the Catalyst copy source.",
+            ],
+            js_packages,
+            sdk,
         ),
-        section("2. Hermes 260318099.0.5", hermes_text),
     ]
-    vendored_order = [
-        ("React Native 0.88.2", "texts/mit-react-native.txt"),
-        ("Yoga in React Native 0.88.2", "texts/mit-yoga.txt"),
-        ("Folly", "texts/folly-LICENSE.txt"),
-        ("glog", "texts/glog-COPYING.txt"),
-        ("double-conversion", "texts/double-conversion-LICENSE.txt"),
-        ("fmt", "texts/mit-fmt.txt"),
-        ("Boost Software License 1.0", "texts/boost-BSL-1.0.txt"),
-        ("LLVH / LLVM Support", "texts/llvh-LICENSE.txt"),
-        ("LLVH ConvertUTF", "texts/llvh-unicode.txt"),
-        ("LLVH regular expressions", "texts/llvh-regex.txt"),
-        ("LLVH MD5 attribution", "texts/llvh-md5.txt"),
-        ("Dragonbox", "texts/dragonbox-NOTICE.txt"),
-        ("Dragonbox Apache option", "texts/dragonbox-LLVM.txt"),
-        ("Lucent dtoa.c", "texts/dtoa-NOTICE.txt"),
-        ("Lucent g_fmt.c", "texts/gfmt-NOTICE.txt"),
-        ("ZIP / miniz Unlicense", "texts/zip-UNLICENSE.txt"),
-        ("fast_float MIT option", "texts/fastfloat-LICENSE-MIT.txt"),
-        ("fast_float Apache option", "texts/fastfloat-LICENSE-APACHE.txt"),
-        ("fast_float Boost option", "texts/fastfloat-LICENSE-BOOST.txt"),
-        ("Apache License 2.0", "texts/apache-2.0.txt"),
-    ]
-    vendored_blocks = []
-    for title, key in vendored_order:
-        vendored_blocks.append(
-            f"----- {title} -----\n{texts[key].read_text().replace(chr(13)+chr(10), chr(10)).rstrip()}\n"
-        )
-    parts.append(
-        section(
-            "3. Notices for components whose Apple frameworks omit LICENSE files",
-            "The pinned React Native and Hermes xcframeworks ship no LICENSE files beside the binaries. "
-            "The texts below are the tagged upstream notices already recorded for these versions.\n\n"
-            + "\n".join(vendored_blocks),
-        )
-    )
-    js_blocks = []
-    for package in js_packages:
-        js_blocks.append(
-            f"----- {package['name']} {package['version']} ({package['license']}) -----\n"
-            f"{package['licenseText'].rstrip()}\n"
-        )
-    parts.append(section("4. JavaScript packages in the Apple host bundle", "\n".join(js_blocks)))
-    pending_lines = [f"- {item['id']}: {item['reason']}" for item in pending["items"]]
-    parts.append(
-        section(
-            "5. Pending maintainer reviews",
-            "Distribution stays closed while any of these remain.\n\n" + "\n".join(pending_lines),
-        )
-    )
-    parts.append(npm_notices.render())
     return "\n".join(parts).rstrip() + "\n"
 
 

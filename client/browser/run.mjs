@@ -417,9 +417,13 @@ function json(response, status, body) {
 }
 
 async function contentSecurityPolicy() {
-    const source = await fs.readFile(path.join(repository, 'src/Drover.Server/Security/SecurityHeaders.cs'), 'utf8')
-    const definition = source.match(/private const string ContentSecurityPolicy =([\s\S]*?);\r?\n/)[1]
-    return [...definition.matchAll(/"([^"\n]*)"/g)].map((match) => match[1]).join('')
+    const source = await fs.readFile(path.join(repository, 'backend/drover/http.py'), 'utf8')
+    const definition = source.match(/^_CSP = \(\r?\n((?: +"[^"\\\r\n]*"\r?\n)+)\)/m)
+    assert.ok(definition, 'Expected the Python server CSP to be adjacent string literals')
+    // The sample server has no separate preview origin.
+    assert.ok(source.includes('self._policy = f"{_CSP}; frame-src {frames}"'))
+    const base = [...definition[1].matchAll(/"([^"]*)"/g)].map((match) => match[1]).join('')
+    return base + "; frame-src 'none'"
 }
 
 async function loadPlaywright() {

@@ -3,7 +3,10 @@
 #
 # The Play internal testing workflow and local builders both run this script, so the
 # Gradle task, the push configuration check and the signing certificate check cannot
-# drift. It stops at a verified signed bundle. Uploading to Play is CI only.
+# drift. It stops at a verified signed bundle. Uploading to Play is CI only, and only
+# after tools/preflight-distribution.py passes. A bundle from this script is for testing
+# the build. It is not approved for distribution. The release APK is built with it because
+# the preflight compares the two packages.
 #
 # Inputs come from environment variables or gitignored files. Nothing is read from
 # arguments, and no value is printed.
@@ -124,7 +127,7 @@ echo "Building ai.droverhand.client $version_name ($version_code) with push conf
   export DROVER_UPLOAD_KEY_PASSWORD="$keystore_password"
   export DROVER_UPLOAD_KEY_ALIAS="$key_alias"
   export DROVER_UPLOAD_STORE_TYPE=PKCS12
-  ./gradlew --no-daemon :app:bundleRelease \
+  ./gradlew --no-daemon :app:bundleRelease :app:assembleRelease \
     "-Pdrover.versionCode=$version_code" \
     "-Pdrover.versionName=$version_name"
 )
@@ -146,3 +149,4 @@ signed=$("$keytool_bin" -printcert -jarfile "$(native_path "$aab")" | fingerprin
 
 echo "Verified signed bundle: $aab"
 echo "certificateSha256Matches=true"
+echo "Not approved for distribution. tools/preflight-distribution.py must pass before any upload."

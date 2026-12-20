@@ -27,6 +27,10 @@ jobs:
         run: npm ci --prefix client --ignore-scripts --no-audit --no-fund
       - name: Check v1 drift, dialect, generated types, and SSE fixtures
         run: python3 -B -m unittest discover -s contracts/openapi
+      - name: Check migration coverage and generated pages
+        run: |
+          python3 -B docs/migration/register.py check
+          python3 -B docs/migration/test_register.py
 
   client:
     name: React client
@@ -40,6 +44,10 @@ jobs:
           persist-credentials: false
       - name: Install client dependencies
         run: npm ci --prefix client --ignore-scripts --no-audit --no-fund
+      - name: Check Android distribution and Play upload safeguards offline
+        run: |
+          python3 -B client/android/tools/test-distribution.py
+          python3 -B client/android/tools/test-play-internal.py
       - name: Typecheck, test, and bundle client targets
         run: npm run --prefix client check
 
@@ -60,22 +68,44 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           ../../client/android/gradlew -p . :core:test :app:verifyLicenses :app:assembleDebug :app:lintDebug --no-daemon
 
+  apple-signing:
+    name: Apple packaging and simulated signing
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check offline packaging, signing, and notarization fixtures
+        working-directory: client/apple/tools
+        run: |
+          python3 -B test-notices.py
+          python3 -B test-packaging.py
+          python3 -B test-catalyst.py
+          python3 -B test-testflight-signing.py
+          python3 -B test-catalyst-signing.py
+          python3 -B test-apple-preview.py
+
   build-test:
     name: Build, format, test
     if: always()
-    needs: [openapi-contract, client, android-companion]
+    needs: [openapi-contract, client, android-companion, apple-signing]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require OpenAPI contract, client, and Android Companion checks
+      - name: Require OpenAPI, client, Android Companion, and Apple signing checks
         env:
           OPENAPI_RESULT: ${{ needs.openapi-contract.result }}
           CLIENT_RESULT: ${{ needs.client.result }}
+          APPLE_RESULT: ${{ needs.apple-signing.result }}
           COMPANION_RESULT: ${{ needs.android-companion.result }}
         run: |
           test "$OPENAPI_RESULT" = "success"
           test "$CLIENT_RESULT" = "success"
+          test "$APPLE_RESULT" = "success"
           test "$COMPANION_RESULT" = "success"
 
   compose:

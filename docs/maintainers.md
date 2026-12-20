@@ -17,7 +17,7 @@ The reasons are in [tooling](architecture/10-tooling.md#runners).
 
 `release.yml` runs on a GitHub-hosted runner (`ubuntu-latest`), like every other workflow. Docker (the test suite starts PostgreSQL containers) and the `gh` CLI are already there, and .NET comes from `setup-dotnet`. There is no self-hosted runner for this repository.
 
-Full release signing requires the `v*` ruleset (checklist item 2) and approval from the `release` environment reviewer. Both must be in place before the first tag. For an [Apple preview with TestFlight and a notarized Mac download](ios-release.md#send-a-develop-build-to-testflight), tag a reviewed commit on `develop` with `vX.Y.Z-ios-preview.N`. The `apple-preview` environment allows only `v*-ios-preview.*` tags and has no required reviewer. Keep the `v*` ruleset active for both paths.
+Full release signing requires the `v*` ruleset (checklist item 2) and approval from the `release` environment reviewer. Both must be in place before the first tag. Apple previews have [their own workflow](ios-release.md) and the `apple-preview` environment. They stay closed while license reviews are open. Keep the `v*` ruleset active.
 
 ## Cutting a release
 

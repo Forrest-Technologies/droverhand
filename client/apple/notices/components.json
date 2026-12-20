@@ -1,0 +1,230 @@
+{
+  "schema": 1,
+  "grantsApproval": false,
+  "components": [
+    {
+      "ref": "hermes",
+      "name": "Hermes",
+      "version": "260318099.0.5",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/mit-hermes.txt"
+      ]
+    },
+    {
+      "ref": "llvh",
+      "name": "LLVH Support",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "Apache-2.0 WITH LLVM-exception",
+        "NCSA"
+      ],
+      "texts": [
+        "texts/llvh-LICENSE.txt"
+      ],
+      "reviews": [
+        "apache-llvm-exception"
+      ]
+    },
+    {
+      "ref": "llvh-convertutf",
+      "name": "LLVH ConvertUTF",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "LicenseRef-Unicode-ConvertUTF-2001-2004"
+      ],
+      "texts": [
+        "texts/llvh-unicode.txt"
+      ],
+      "reviews": [
+        "hermes-llvh-embedded-texts"
+      ]
+    },
+    {
+      "ref": "llvh-regex",
+      "name": "LLVH regular expressions",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "LicenseRef-Henry-Spencer-regex"
+      ],
+      "texts": [
+        "texts/llvh-regex.txt"
+      ],
+      "reviews": [
+        "hermes-llvh-embedded-texts"
+      ]
+    },
+    {
+      "ref": "llvh-md5",
+      "name": "LLVH MD5",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "LicenseRef-Solar-Designer-MD5"
+      ],
+      "texts": [
+        "texts/llvh-md5.txt"
+      ],
+      "reviews": [
+        "hermes-llvh-embedded-texts"
+      ]
+    },
+    {
+      "ref": "dragonbox",
+      "name": "Dragonbox",
+      "version": "beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44",
+      "terms": [
+        "Apache-2.0 WITH LLVM-exception"
+      ],
+      "texts": [
+        "texts/dragonbox-NOTICE.txt",
+        "texts/dragonbox-LLVM.txt"
+      ],
+      "reviews": [
+        "apache-llvm-exception"
+      ],
+      "offered": [
+        "Apache-2.0 WITH LLVM-exception",
+        "BSL-1.0"
+      ]
+    },
+    {
+      "ref": "lucent-dtoa",
+      "name": "Lucent dtoa",
+      "version": "hermes-v260318099.0.5",
+      "terms": [
+        "dtoa"
+      ],
+      "texts": [
+        "texts/dtoa-NOTICE.txt",
+        "texts/gfmt-NOTICE.txt"
+      ],
+      "reviews": [
+        "native-supporting-documentation"
+      ]
+    },
+    {
+      "ref": "zip-miniz",
+      "name": "ZIP/miniz",
+      "version": "f72dce22bd25d10f8575ec54cf51bf5a5fdcb5ba",
+      "terms": [
+        "Unlicense"
+      ],
+      "texts": [
+        "texts/zip-UNLICENSE.txt"
+      ],
+      "note": "The pinned iOS and Catalyst slices hold no ZIP code, data or symbols. The notice ships all the same. Evidence: client/apple/audit/RESULTS.md."
+    },
+    {
+      "ref": "fast_float",
+      "name": "fast_float",
+      "version": "React Native 0.88.2 and Hermes 260318099.0.5",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/fastfloat-LICENSE-MIT.txt"
+      ],
+      "offered": [
+        "Apache-2.0",
+        "MIT",
+        "BSL-1.0"
+      ]
+    },
+    {
+      "ref": "react-native",
+      "name": "React Native",
+      "version": "0.88.2",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/mit-react-native.txt"
+      ]
+    },
+    {
+      "ref": "yoga",
+      "name": "Yoga",
+      "version": "react-native-0.88.2",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/mit-yoga.txt"
+      ]
+    },
+    {
+      "ref": "boost-headers",
+      "name": "Boost headers",
+      "version": "1.84.0",
+      "terms": [
+        "BSL-1.0"
+      ],
+      "texts": [
+        "texts/boost-BSL-1.0.txt"
+      ]
+    },
+    {
+      "ref": "folly",
+      "name": "Folly",
+      "version": "react-native-0.88.2",
+      "terms": [
+        "Apache-2.0"
+      ],
+      "texts": [
+        "texts/folly-LICENSE.txt"
+      ]
+    },
+    {
+      "ref": "glog",
+      "name": "glog",
+      "version": "react-native-0.88.2",
+      "terms": [
+        "BSD-3-Clause"
+      ],
+      "texts": [
+        "texts/glog-COPYING.txt"
+      ]
+    },
+    {
+      "ref": "double-conversion",
+      "name": "double-conversion",
+      "version": "react-native-0.88.2",
+      "terms": [
+        "BSD-3-Clause"
+      ],
+      "texts": [
+        "texts/double-conversion-LICENSE.txt"
+      ]
+    },
+    {
+      "ref": "fmt",
+      "name": "fmt",
+      "version": "12.1.0",
+      "terms": [
+        "MIT"
+      ],
+      "texts": [
+        "texts/mit-fmt.txt"
+      ]
+    },
+    {
+      "ref": "socketrocket",
+      "name": "SocketRocket",
+      "version": "0.7.1",
+      "terms": [
+        "LicenseRef-SocketRocket-LICENSE",
+        "LicenseRef-Facebook-PATENTS-v2"
+      ],
+      "texts": [
+        "texts/socketrocket-0.7.1-LICENSE.txt",
+        "texts/socketrocket-0.7.1-PATENTS.txt",
+        "texts/socketrocket-0.7.1-HEADER.txt"
+      ],
+      "reviews": [
+        "socketrocket-patents-v2"
+      ]
+    }
+  ]
+}

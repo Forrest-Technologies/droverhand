@@ -14,8 +14,8 @@ from apple_release import (
     FORBIDDEN,
     REQUIRED_FRAMEWORKS,
     fail,
-    pending_reviews,
     sha256_file,
+    verify_packaged_notices,
 )
 from catalyst_release import (
     ENTITLEMENTS_NAME,
@@ -39,7 +39,9 @@ def inspect_app(
     version: str,
     require_unsigned: bool,
     entitlements: Path | None = None,
+    signed: bool = False,
 ) -> dict:
+    """Inspect the candidate. The signer passes signed=True, then checks the signature itself."""
     parsed = parse_macos_version(version)
     paths = inspect_layout(app)
     info = load_plist(paths["info"])
@@ -110,36 +112,18 @@ def inspect_app(
     for banned in FORBIDDEN:
         if banned in names:
             fail(f"Managed or signing payload is present: {banned}")
+    if "embedded.provisionprofile" in names and not signed:
+        fail("The unsigned Catalyst candidate must not carry a provisioning profile")
     if any(name.endswith(".dll") for name in names):
         fail("A .NET assembly is present in the Catalyst candidate")
     if "Drover.Native" in names or "libhostfxr.dylib" in names:
         fail("The Catalyst candidate must not carry the current .NET Mac payload")
-    notice_text = paths["notices"].read_text()
-    if MAC_IDENTITY not in notice_text or "Pending maintainer reviews" not in notice_text:
-        fail("Packaged notices must name the current Mac identity and remaining reviews")
-    pending_reviews()
+    heading = f"Application: {MAC_IDENTITY}\nVersion: {parsed['shortVersion']} ({parsed['bundleVersion']})\n"
+    if heading not in paths["notices"].read_text(encoding="utf-8"):
+        fail("Packaged notices must name the current Mac identity and this version")
+    verify_packaged_notices(paths["notices"])
     planned_path = entitlements or (app.parent / ENTITLEMENTS_NAME)
-    if not planned_path.is_file():
-        fail(f"Missing later signing entitlements: {planned_path}")
-    planned = load_plist(planned_path)
-    expected = planned_entitlements()
-    if planned != expected:
-        fail(f"Catalyst entitlements must match the planned signing input, found {planned}")
-    if "com.apple.security.cs.allow-jit" in planned:
-        fail("Catalyst entitlements must not carry the .NET allow-jit assumption")
-    signed = subprocess_entitlements(app)
-    if signed:
-        fail("Unsigned Catalyst candidate must not embed Keychain or hardened-runtime entitlements")
-    detail = codesign_text(app)
-    unsigned = (
-        "code object is not signed at all" in detail
-        or "Signature=adhoc" in detail
-        or "linker-signed" in detail
-    )
-    if require_unsigned and not unsigned:
-        fail("Catalyst candidate must stay unsigned")
-    if "TeamIdentifier=" in detail and "TeamIdentifier=not set" not in detail:
-        fail("Catalyst candidate must not carry a team identifier")
+    unsigned = False if signed else inspect_unsigned(app, planned_path, require_unsigned=require_unsigned)
     return {
         "identity": identity,
         "version": parsed["version"],
@@ -152,6 +136,30 @@ def inspect_app(
         "privacySha256": sha256_file(paths["privacy"]),
         "iconSha256": sha256_file(paths["icon"]),
     }
+
+
+def inspect_unsigned(app: Path, planned_path: Path, *, require_unsigned: bool) -> bool:
+    if not planned_path.is_file():
+        fail(f"Missing later signing entitlements: {planned_path}")
+    planned = load_plist(planned_path)
+    expected = planned_entitlements()
+    if planned != expected:
+        fail(f"Catalyst entitlements must match the planned signing input, found {planned}")
+    if "com.apple.security.cs.allow-jit" in planned:
+        fail("Catalyst entitlements must not carry the .NET allow-jit assumption")
+    if subprocess_entitlements(app):
+        fail("Unsigned Catalyst candidate must not embed Keychain or hardened-runtime entitlements")
+    detail = codesign_text(app)
+    unsigned = (
+        "code object is not signed at all" in detail
+        or "Signature=adhoc" in detail
+        or "linker-signed" in detail
+    )
+    if require_unsigned and not unsigned:
+        fail("Catalyst candidate must stay unsigned")
+    if "TeamIdentifier=" in detail and "TeamIdentifier=not set" not in detail:
+        fail("Catalyst candidate must not carry a team identifier")
+    return unsigned
 
 
 def subprocess_entitlements(app: Path) -> dict:

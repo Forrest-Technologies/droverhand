@@ -1,5 +1,7 @@
 # Android React release review
 
+> **Later policy change.** This record predates the [permissive license rule](../../../docs/architecture/05-dependencies.md#permissive-licenses). Its evidence still holds. Its allowlist statements and its list of blockers do not. See [REMAINING-DECISIONS.md](REMAINING-DECISIONS.md) for what is open now.
+
 **Decision requested.** Maintainers need a recorded review of every component that would ship in an Android release of the shared React host before any distribution. This document grants no approval, no allowlist change, and no exception.
 
 Scope: `client/android` `:app` `releaseRuntimeClasspath` and the unsigned release APK and Play bundle. Debug and release resolve the same 91 external modules. Release uses the `-release` AARs of `react-android` 0.88.2 and `hermes-android` 260318099.0.5. The existing license task inspects only the debug classpaths.

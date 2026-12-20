@@ -1,5 +1,7 @@
 # Android Native Permissive-License Maintainer Review Packet (#1836)
 
+> **Later policy change.** This record predates the [permissive license rule](../../../docs/architecture/05-dependencies.md#permissive-licenses). Its evidence still holds. Its allowlist statements and its list of blockers do not. See [REMAINING-DECISIONS.md](REMAINING-DECISIONS.md) for what is open now.
+
 **Audience:** Steven (`steven-forresttechnologies`) and Brian (`VelocityLabs`)  
 **Tracking issue:** [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) · Proposed policy process: PR [#1837](https://github.com/Forrest-Technologies/droverhand/pull/1837) (`docs/1836-native-license-review`)  
 **Target:** Android release of `ai.droverhand.client` (`client/android`), all 4 ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`)  

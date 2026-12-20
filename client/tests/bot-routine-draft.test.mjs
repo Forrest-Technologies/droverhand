@@ -179,7 +179,9 @@ test('policy and owner gates match the server: members read, admins turn off, ow
     assert.equal(adminGate.canRewrite, false)
     assert.equal(adminGate.canTurnOff, true)
     assert.equal(adminGate.canTurnOn, false)
-    assert.equal(adminGate.canReplaceSecret, true)
+    assert.equal(adminGate.canReplaceSecret, false)
+    assert.equal(gateOf(owner, saved).canReplaceSecret, false)
+    assert.equal(gateOf({ ...owner, role: 'admin' }, saved, options()).canReplaceSecret, true)
     assert.equal(adminGate.onlyTheMaker, 'Only the creator can edit the prompt or schedule.')
     const memberGate = gateOf(member, saved, options())
     assert.equal(memberGate.canChange, false)
@@ -201,6 +203,8 @@ test('policy and owner gates match the server: members read, admins turn off, ow
 })
 
 test('call options stay on the projection and a daily review cannot become a call', () => {
+    const existing = startEdit(callRoutine({ threadMode: 'daily_review' }), owner)
+    assert.equal(saveWrite(changeDraft(existing, { prompt: 'Review the alert.' }), options()).trigger, 'call')
     const draft = startCreate(owner, 'Europe/Berlin', true)
     const projection = projectDraft(draft, owner, options(), origin)
     assert.equal(projection.startsShown, false)
@@ -245,7 +249,8 @@ test('the secret is held once, asked about before an uncopied close, and never k
     assert.equal(left.closed, true)
     assert.equal(left.hold.revealed, null)
 
-    hold = askReplaceSecret(emptySecret(), callRoutine(), admin, options())
+    assert.throws(() => askReplaceSecret(emptySecret(), callRoutine(), admin, options()), /Only the creator/)
+    hold = askReplaceSecret(emptySecret(), callRoutine(), owner, options())
     assert.equal(hold.confirmingReplace, ids.callRoutine)
     hold = cancelReplace(hold)
     assert.equal(hold.confirmingReplace, null)

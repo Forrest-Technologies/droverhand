@@ -16,13 +16,13 @@ The first review found the profile easy to recognize but the Voice and Live avat
 | --- | --- | --- |
 | S1 | Profile, Instructions, Team and availability. Removal reviews descendants and blocks a changed team. | Show inherited instructions and handle preview. Reconcile creation, maker metadata and onboarding. |
 | S2 | Model shows supported effort, search, structured output and vision readers. Fallback models shows the effective order and edits a bot’s own list. Response limits checks the catalog maximum. | Copying the space default selects the current connection and model. Space-wide fallback administration is separate. |
-| S3 | Tool permissions disables grants above the ceiling and compares changed definitions before a space-wide confirmation. | Add tool groups, bulk changes and an ancestor approval summary. |
+| S3 | Tool permissions groups tools by source, previews bulk changes within each ceiling and compares changed definitions before a space-wide confirmation. | Add an ancestor approval summary. |
 | S4 | Look shows the draft picture, symbol or drawing. Live avatar chooses a face independently, keeping the still portrait visible. | Add generation and interactive cropping. Keep saved animations intact. |
 | S5 | Memory and initiative holds personal notes and requests. Compaction shortens model history independently. Team sets build limits and Run limits includes judged checks. | The server verifies note and judged-check ceilings that the editor cannot read. |
 | S6 | Voice expands one slot at a time. Each slot offers the space default, connected models and named or supported custom voices. | Add real audio samples when playback is available. Keep dictation in space settings. |
 | S7 | Sandbox shows policy, sharing, network, idle timeout, desktop, available status and Git access. New tool grants are staged until Save. | Preserve custom sizing until size controls ship. Add console access. |
 | S8 | Rules shows inherited checks, local status and allowed space opt-outs. Suggest rules stays under Memory and initiative. | Add rule creation, editing, removal and trial. |
-| S9 | Routines reviews schedules and supports turning time schedules off or on. Incoming calls can be disabled. | Add authoring, run once, call setup and bot export. Keep import in Crew. |
+| S9 | Routines reviews schedules and incoming calls, starts new routines off and guards one-time secrets. | Add advanced call settings, delivery history and bot export. Keep import in Crew. |
 
 ## Memory and limits
 

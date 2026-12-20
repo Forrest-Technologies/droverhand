@@ -9,6 +9,15 @@ import { Button, T, s } from './ui'
 import { useTheme } from './theme'
 import { Choices, useOptions } from './EditorChoices'
 import RuleEditor, { RuleTrial } from './RuleEditor'
+import RoutineSecret, { CallAddress } from './RoutineSecret'
+import {
+    emptySecret,
+    holdReveal,
+    projectRow,
+    replaceTitle,
+    replaceWords,
+    type SecretHold,
+} from './routineDraft'
 import RoutineEditor from './RoutineEditor'
 import { sentence } from './ruleDraft'
 import { localTime, replies, scheduleWords } from './routineSchedule'
@@ -36,6 +45,8 @@ export default function BotAutomation({
     bot,
     name,
     paused,
+    role,
+    origin,
     section,
     dirty,
     busy,
@@ -46,6 +57,8 @@ export default function BotAutomation({
     bot: string
     name: string
     paused: boolean
+    role: string
+    origin: string
     section: 'rules' | 'routines'
     dirty: boolean
     busy: boolean
@@ -66,9 +79,37 @@ export default function BotAutomation({
     const routine = item && 'trigger' in item ? item : undefined
     const rule = item && 'conditions' in item ? item : undefined
     const mine = useOptions<BotRoutine[]>(request, 'myRoutines', routine ? {} : null)
-    const owner = routine && mine.data?.some((row) => row.id === routine.id && row.botId === bot)
+    const owner = routine && mine.data?.find((row) => row.id === routine.id && row.botId === bot)
+    const actor = { role, userId: owner?.ownerUserId ?? '' }
     const call = routine?.trigger === 'call'
-    const settings = useOptions<RoutineOptions>(request, 'routineOptions', call ? { bot } : null)
+    const settings = useOptions<RoutineOptions>(
+        request,
+        'routineOptions',
+        call || (!rules && editing === 'new') ? { bot } : null,
+    )
+    const row = routine && projectRow(routine, actor, settings.data, origin)
+    const [secret, display] = useState<{ hold: SecretHold; signed: boolean }>()
+    function reveal(saved: BotRoutine) {
+        const hold = holdReveal(emptySecret(), saved, origin)
+        if (!hold.revealed) return 'The secret was unavailable. Replace it to get a new one.'
+        display({ hold, signed: !!saved.callAuth })
+        return saved.enabled ? 'Secret replaced.' : 'This routine is off until you turn it on.'
+    }
+    function replace(current: BotRoutine) {
+        review({
+            title: replaceTitle,
+            summary: [name, current.prompt, replaceWords].join('\n\n'),
+            action: 'Confirm replacement',
+            danger: true,
+            save: async () =>
+                reveal(
+                    await request<BotRoutine>('replaceRoutineSecret', {
+                        bot,
+                        routine: current.id,
+                    }),
+                ),
+        })
+    }
     const longPrompt = routine && (routine.prompt.length > 20 || routine.prompt.includes('\n'))
     const ownRule = rule && !rule.inherited && !rule.allBots && !rule.locked
     const editable = ownRule || (owner && (!call || settings.data?.allowCalls))
@@ -154,6 +195,15 @@ export default function BotAutomation({
             },
         })
     }
+    if (secret)
+        return (
+            <RoutineSecret
+                initial={secret.hold}
+                signed={secret.signed}
+                guard={guard}
+                clear={() => display(undefined)}
+            />
+        )
     const props = { request, bot, name, guard, busy, review, select, cancel: () => open() }
     const subject = editing === 'new' ? undefined : editing
     return (
@@ -168,6 +218,7 @@ export default function BotAutomation({
                     ) : (
                         <RoutineEditor
                             {...props}
+                            {...{ actor, settings, reveal }}
                             item={subject && 'trigger' in subject ? subject : undefined}
                         />
                     )
@@ -285,6 +336,7 @@ export default function BotAutomation({
                                 )}
                                 {mine.notice}
                                 {settings.notice}
+                                {!!row?.address && <CallAddress key={row.address} address={row.address} />}
                                 {mine.data && !owner && (
                                     <T kind="sub">
                                         Only the person who made this routine can edit it or turn it on.
@@ -308,6 +360,9 @@ export default function BotAutomation({
                                         title={(on(item) ? 'Turn off' : 'Turn on') + ' for this bot'}
                                         press={() => toggle(item)}
                                     />
+                                )}
+                                {routine && row?.gate.canReplaceSecret && (
+                                    <Button title="Replace secret" press={() => replace(routine)} />
                                 )}
                                 {routine && !paused && (
                                     <Button title="Run once" press={() => reviewAction(routine, true)} />

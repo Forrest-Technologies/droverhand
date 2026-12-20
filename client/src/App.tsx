@@ -682,6 +682,8 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
         <Crew
             beforeLeave={beforeLeave}
             manage={canManage}
+            role={space.role}
+            origin={address}
             configuring={configuring}
             space={space.name}
             {...{ bots, request, open, loading }}

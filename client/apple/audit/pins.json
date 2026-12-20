@@ -39,7 +39,11 @@
     "hermescSha256": "692d632cd4093b5225ed9194de0c223a9129b1f852515a0d86907e834c57950e",
     "rebuildIphoneosArchiveSha256": "072e68d3499b16bfd176abcd7a143d9c7beb183fe756b2bf382820e29e84a185",
     "rebuildIphoneosZipObjectSha256": "48cac6476d248d1b636db7f6e90cce2372ddb94614095855a7940b18f28e241f",
-    "rebuildIphonesimulatorArchiveSha256": "d363478d438498d9ab086225b314de4cfc195d12c75af1ff7e4a6da88fa99ba4"
+    "rebuildIphonesimulatorArchiveSha256": "d363478d438498d9ab086225b314de4cfc195d12c75af1ff7e4a6da88fa99ba4",
+    "stockCatalyst": {
+      "sha256": "df657ea8e210d47c7cb089df38861bbc096ee25c7520787462524bd4279a2cf2",
+      "bytes": 12766616
+    }
   },
   "upstreamSourceSha256": {
     "CMakeLists.txt": "ae124a8b50f14fece21cccc059b82cfb5d493248bf3e817c2f1321a7b0f20beb",
@@ -73,6 +77,17 @@
     "bundleInfoPlistSha256": "06f1c8179917bbcbca074638eaefbf808f756983381d91b802768d5409f04a15",
     "bundlePrivacyInfoSha256": "97e32f473284df703a5fc921076956ef84a765ca9e7ba2e7ba61350652d12727"
   },
-  "pendingReviewsSha256": "c6404e66205090bdbf0a2f82c3f152ed6ce8d3a22b43396cc6fa0322193215ff",
-  "zipUnlicenseSha256": "6a872e74952f8f332fc8eec087bf08ada61c4ef5cab5266de3a6dfb3e0ee309e"
+  "zipUnlicenseSha256": "6a872e74952f8f332fc8eec087bf08ada61c4ef5cab5266de3a6dfb3e0ee309e",
+  "shippedSlices": {
+    "ios-arm64": {
+      "React": "5c44df132abd84dc0a2d3d33af3b1c288c8cb806ec4aa889fb2a31f07ff4a4d0",
+      "ReactNativeDependencies": "22714e51389ca88f44cc38ea1466e21dcb2a9f9b32123468bcd9ba615ca19c78",
+      "hermesvm": "cfeb2bb9b95c1cc365cf09dd618244d32e54908e398029f9b2e8f94c12636ccb"
+    },
+    "ios-arm64_x86_64-maccatalyst": {
+      "React": "473600cd8f32b971042ef7dacb47827747e92bfc56a8ce8307c2fc2d4522d38d",
+      "ReactNativeDependencies": "d664627aab9d935dce2037a6e3f2777a51f6d95bf5a45f47b903c0b0335fc38c",
+      "hermesvm": "df657ea8e210d47c7cb089df38861bbc096ee25c7520787462524bd4279a2cf2"
+    }
+  }
 }

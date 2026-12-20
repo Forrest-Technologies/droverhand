@@ -23,6 +23,25 @@ Each maintainer can copy the decision IDs into a review and write **approve**, *
 
 A and N1 to N5 need no vote. An embedded text that matches no listed identifier, such as the Henry Spencer regex and Solar Designer notices in Hermes LLVH, is added to the allowlist by an ordinary pull request if it passes the permissive test, and needs approval if it does not. Decision B is MPL-2.0 data in a shipped package, so it [needs approval](05-dependencies.md#licenses-that-need-approval). If declined, retain the current block until a tested replacement preserves cookie boundaries. The permissive rule accepts no separate patent terms, so C and D need approval too.
 
+## Open on both platforms
+
+Checked on 2026-12-19 against `develop` at `3684c34cd`, issue #1836 and pull requests #1837, #1858, #1860, #1865 and #1866. This table records what is missing. It approves nothing.
+
+| Decision | Android Play internal | iOS TestFlight | Mac Catalyst |
+| --- | --- | --- | --- |
+| Facebook patent grant | Open. D covers bolts-tasks 1.4.0 and is not in force. | Open. C covers SocketRocket 0.7.1 and is not in force. | Open, with no proposal. C excludes Catalyst, so it needs its own decision or a build without SocketRocket. |
+| MPL-2.0 Public Suffix List | Open. B is not in force, and the matching source and access to it are missing. | Not an input. | Not an input. |
+| Apache-2.0 WITH LLVM-exception | Open for LLVH, Dragonbox and the NDK libc++. | Open for LLVH and Dragonbox. | Open, as iOS. |
+| Hermes LLVH embedded texts | Open. | Open. | Open. |
+| Firebase and Google Play services | Open. Seven artifacts declare the Android SDK license (#1856). The release inventory predates them. | Not an input. | Not an input. |
+| Accompanying documentation | Open for Lucent and IJG. | Open for Lucent. | Open for Lucent. |
+
+Three facts to settle these from:
+
+- **The LLVM rule was dropped without a recorded decision.** #1860 merged a policy that said the exception "only adds permission" and passes. The merge of #1858 (`7c24e1ab3`) replaced that document with a shorter one that leaves the sentence out, and its description does not mention this. Row A above still relies on the old text. The checks follow the policy as it stands, so the review stays open until maintainers restore the sentence or decide otherwise.
+- **Merging the Play workflow was not a license approval.** #1866 set the upload to run on every push to `develop`. Its description says the Android SDK license still needs maintainer approval and that the pull request does not grant it. The workflow keeps that trigger and now stops at the distribution preflight.
+- **Only Firebase has an open issue (#1856).** #1836 closed when #1837 delivered the process. The review lists of both platforms still point to it.
+
 ## Reported agreement on 2026-12-19
 
 On 2026-12-19 Brian reported agreement to proceed with targeted acceptance of the Android Public Suffix List and provisional acceptance of the Facebook patent-grant components. This section records that report.
