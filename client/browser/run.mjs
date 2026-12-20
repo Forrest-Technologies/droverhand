@@ -13,6 +13,7 @@ import { checkFirstRun } from './firstRun.mjs'
 import { checkToolServers } from './toolServers.mjs'
 import { checkDecisionModel } from './decisionModel.mjs'
 import { checkBotDefaults } from './botDefaults.mjs'
+import { checkCrewManagement } from './crewManagement.mjs'
 import { checkSpaceRules } from './spaceRules.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
@@ -122,6 +123,7 @@ async function main() {
     await checkDecisionModel(context, origin, checkLayouts)
     await checkToolServers(context, origin, checkLayouts)
     await checkBotDefaults(owned.browser, origin, await context.storageState())
+    await checkCrewManagement(owned.browser, origin, await context.storageState())
     await checkSpaceRules(context, origin, checkLayouts)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()

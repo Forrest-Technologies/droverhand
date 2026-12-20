@@ -40,6 +40,8 @@ import {
     type Definition,
 } from './crewTree'
 import Tools from './Tools'
+import { BotNotifications, ExportBot, ImportBot } from './CrewActions'
+import GeneratePortrait from './GeneratePortrait'
 import BotProfile from './BotProfile'
 import { Editor as PreferencesEditor } from './Preferences'
 import { sections, type Section } from './editorSections'
@@ -62,7 +64,7 @@ type Props = {
 }
 type Panel =
     | { view: 'create' }
-    | { view: 'edit' | 'move' | 'tools'; bot: Bot; behavior?: boolean; copied?: boolean }
+    | { view: 'edit' | 'move' | 'tools'; bot: Bot; behavior?: boolean; copied?: boolean; imported?: boolean }
 const wrap = [s.row, { gap: 6, flexWrap: 'wrap' as const }]
 export default function Crew({
     beforeLeave,
@@ -84,6 +86,9 @@ export default function Crew({
     const c = useTheme(),
         { width } = useWindowDimensions()
     const characters = React.useContext(Characters)
+    const [importing, showImport] = useState(false)
+    const [notifyId, notify] = useState<string>()
+    const recipient = bots.find(bot => bot.id === notifyId)
     const wide = width >= 1080
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
     const back = () => setPanel(undefined)
@@ -111,8 +116,25 @@ export default function Crew({
                     </T>
                 </View>
                 <Button title="Reload crew" icon="↻" press={reload} disabled={loading} />
+                {manage && (
+                    <Button title="Import bot" press={() => showImport(true)}>
+                        <T kind="name">Import</T>
+                    </Button>
+                )}
                 {manage && <Button title="New bot" primary press={() => setPanel({ view: 'create' })} />}
             </View>
+            {manage && importing && (
+                <ImportBot {...{ space, request, reload, connections }}
+                    close={() => showImport(false)}
+                    edit={bot => {
+                        showImport(false)
+                        setPanel({ view: 'edit', bot, imported: true })
+                    }}
+                />
+            )}
+            {recipient && (
+                <BotNotifications key={recipient.id} bot={recipient} request={request} close={() => notify(undefined)} />
+            )}
             <FlatList
                 contentContainerStyle={s.inset}
                 data={data}
@@ -234,8 +256,11 @@ export default function Crew({
                                                         Chat
                                                     </T>
                                                 </Button>
+                                                <Button title={'Notifications for ' + b.name} press={() => notify(b.id)}>
+                                                    <T color={c.sub}>Notifications</T>
+                                                </Button>
                                                 {manage && (
-                                                    <>
+                                                    <View style={[s.row, { flexWrap: 'wrap' }]}>
                                                         <Button
                                                             title={'Edit ' + b.name}
                                                             style={{
@@ -268,7 +293,7 @@ export default function Crew({
                                                                 <T color={c.sub}>Move</T>
                                                             </Button>
                                                         )}
-                                                    </>
+                                                    </View>
                                                 )}
                                             </View>
                                         </View>
@@ -336,6 +361,7 @@ function Profile({
     const [fallbackEdits, setFallbackEdits] = useState<DefinitionEdits>({})
     const [providers, setProviders] = useState<Connection[]>([]),
         [key, setKey] = useState('')
+    const [generating, generate] = useState(false)
     const [picture, preview] = useState<string | null>()
     const [choosing, selecting] = useState(false),
         [broken, cannotRead] = useState(false)
@@ -1095,6 +1121,20 @@ function Profile({
                                         disabled={saving || choosing}
                                         press={choosePicture}
                                     />
+                                    <Button title="Generate a picture" disabled={saving || choosing}
+                                        press={() => generate(true)} />
+                                    {generating && (
+                                        <GeneratePortrait bot={bot.id} {...{ request, connections }}
+                                            close={() => generate(false)}
+                                            stage={uri => {
+                                                preview(uri)
+                                                cannotRead(false)
+                                                setSymbol('')
+                                                setError('')
+                                                generate(false)
+                                            }}
+                                        />
+                                    )}
                                     {broken && (
                                         <T color={c.error}>
                                             Couldn’t read that picture. Choose a different file.
@@ -1411,6 +1451,7 @@ function Profile({
                                             }}
                                         />
                                     </View>
+                                    <ExportBot bot={bot} request={request} disabled={dirty || saving || choosing} />
                                     {baseline && (
                                         <Button
                                             title="Remove bot"
@@ -1438,7 +1479,7 @@ function Profile({
                                     )}
                                     {dirty && (
                                         <T kind="sub">
-                                            Save or discard edits before changing availability, copying or
+                                            Save or discard edits before changing availability, exporting, copying or
                                             removing this bot.
                                         </T>
                                     )}
@@ -1531,6 +1572,11 @@ function Profile({
                             <T center kind="sub">
                                 Pending sandbox grants — {Object.keys(staged).length}
                             </T>
+                        )) ||
+                        (panel.view === 'edit' && panel.imported && original.status === 'paused' && (
+                            <View style={s.panel} accessibilityLiveRegion="polite">
+                                <T>This bot was imported paused. Review its settings and permissions before resuming.</T>
+                            </View>
                         )) ||
                         (panel.view === 'edit' && panel.copied && (
                             <T kind="name" color={c.live}>
