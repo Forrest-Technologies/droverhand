@@ -15,7 +15,7 @@ from drover.app import create_app
 from drover.data import DatabasePool
 from drover.http import Boundary
 from drover.proxies import ProxySettingError, TrustedProxies
-from drover.throttle import Limit, RateLimits
+from drover.throttle import Limit, RateLimits, RateLimitUnavailable, SharedWindows
 from drover.vault import Vault
 from drover.voice.calls import _origin
 
@@ -245,7 +245,17 @@ async def test_one_person_cannot_spend_everyones_sign_in_allowance() -> None:
     async with _client(_app(None)) as client:
         for _ in range(10):
             await client.post("/api/sign-in", headers=attacker)
-        assert (await client.post("/api/native/refresh", headers=victim)).status_code == 429
+        assert (await client.post("/api/native/refresh", headers=victim)).status_code == 200
+
+
+async def test_native_refresh_has_a_separate_allowance() -> None:
+    options = {"limits": RateLimits(sign_in=Limit(1)), "max_native_refreshes": 2}
+    async with _client(_app(None, **options)) as client:
+        assert (await client.post("/api/sign-in")).status_code == 200
+        assert (await client.post("/api/sign-in")).status_code == 429
+        assert (await client.post("/api/native/refresh")).status_code == 200
+        assert (await client.post("/api/native/refresh")).status_code == 200
+        assert (await client.post("/api/native/refresh")).status_code == 429
 
 
 async def test_limits_keep_the_previous_partitions() -> None:
@@ -357,3 +367,22 @@ async def test_scheme_checks_pass_only_behind_a_trusted_tls_proxy(
     async with _client(app, peer="198.51.100.7") as client:
         assert (await client.get(offer, headers=secure)).status_code == 403
         assert (await client.get("/origin", headers=browser | secure)).status_code == 403
+
+
+async def test_unavailable_limiter_refuses_setup_and_bounds_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def unavailable(self: SharedWindows, key: object) -> bool:
+        raise RateLimitUnavailable
+
+    monkeypatch.setattr(SharedWindows, "permit", unavailable)
+    app = _app(
+        None,
+        rate_limit_pool=create_autospec(DatabasePool, instance=True),
+        limits=RateLimits(sign_in=Limit(1)),
+    )
+    async with _client(app) as client:
+        for path in ("/api/setup", "/api/connector/pair"):
+            assert (await client.post(path)).status_code == 429
+        assert (await client.post("/api/sign-in")).status_code == 200
+        assert (await client.post("/api/sign-in")).status_code == 429

@@ -1,3 +1,4 @@
+import asyncio
 import secrets
 import time
 from uuid import uuid4
@@ -7,7 +8,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
-from drover.accounts.credentials import Tickets, hash_password, verify_password
+from drover.accounts.credentials import Identity, Tickets, hash_password, verify_password
 from drover.app import create_app
 from drover.data import DatabasePool
 from drover.http import Problem
@@ -20,6 +21,28 @@ def test_identity_records() -> None:
     assert not verify_password(password[::-1], hashed)
     for invalid in ("", "!", "abcdefgh", "a" * 2000):
         assert not verify_password(password, invalid)
+
+
+def test_native_ticket_generations_and_legacy_tokens() -> None:
+    key = Fernet.generate_key()
+    tickets = Tickets([key])
+    identity = Identity(uuid4(), uuid4(), secrets.token_hex(20), 7)
+    assert tickets.read("access", tickets.issue("access", identity)) == identity
+    assert tickets.read("refresh", tickets.issue("refresh", identity)) == identity
+    legacy = (
+        Fernet(key)
+        .encrypt(
+            f"refresh:{identity.user_id.hex}:{identity.session_id.hex}:{identity.stamp}".encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    assert tickets.read("refresh", legacy) == Identity(
+        identity.user_id, identity.session_id, identity.stamp
+    )
+    assert tickets.read("session", tickets.issue("session", identity)) == Identity(
+        identity.user_id, identity.session_id, identity.stamp
+    )
 
 
 async def test_session_lifecycle(database: asyncpg.Connection, app_pool: DatabasePool) -> None:
@@ -130,6 +153,104 @@ async def test_password_and_single_use_recovery(app_pool: DatabasePool) -> None:
     with pytest.raises(Problem):
         await service.redeem_reset(email, code, second)
     assert await service.sign_in(email, third, None)
+
+
+async def test_native_refresh_rotation_and_absolute_expiry(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from drover.accounts.service import Accounts
+
+    accounts = Accounts(app_pool)
+    email = f"{uuid4()}@example.test"
+    password = secrets.token_urlsafe(24)
+    identity = await accounts.create_first(email, "Sample", password)
+    first = await accounts.start_native_session(identity)
+    assert first and first.refresh_generation == 1
+    rotations = await asyncio.gather(accounts.rotate_refresh(first), accounts.rotate_refresh(first))
+    assert all(item and item.refresh_generation == 2 for item in rotations)
+    current = rotations[0]
+    assert current
+    assert (
+        await database.fetchval(
+            "SELECT refresh_generation FROM user_sessions WHERE id=$1", identity.session_id
+        )
+        == 2
+    )
+    assert not await database.fetchval(
+        "SELECT refresh_confirmed FROM user_sessions WHERE id=$1", identity.session_id
+    )
+    assert (await accounts.check_session(first, confirm_refresh=True))[0]
+    assert not await database.fetchval(
+        "SELECT refresh_confirmed FROM user_sessions WHERE id=$1", identity.session_id
+    )
+    assert (await accounts.check_session(current, confirm_refresh=True))[0]
+    assert await database.fetchval(
+        "SELECT refresh_confirmed FROM user_sessions WHERE id=$1", identity.session_id
+    )
+    assert await accounts.rotate_refresh(first) is None
+    assert not await accounts.current(current)
+
+    renewed = await accounts.sign_in(email, password, None)
+    assert renewed
+    await database.execute(
+        """UPDATE user_sessions SET created_at=now() - interval '15 days',last_seen_at=now()
+           WHERE id=$1""",
+        renewed.session_id,
+    )
+    assert not await accounts.current(renewed)
+    assert await accounts.start_native_session(renewed) is None
+
+
+async def test_legacy_refresh_and_second_native_exchange(app_pool: DatabasePool) -> None:
+    from drover.accounts.service import Accounts
+
+    accounts = Accounts(app_pool)
+    identity = await accounts.create_first(
+        f"{uuid4()}@example.test", "Sample", secrets.token_urlsafe(24)
+    )
+    legacy = await accounts.rotate_refresh(identity)
+    assert legacy and legacy.refresh_generation == 1
+    assert (await accounts.check_session(legacy, confirm_refresh=True))[0]
+    second = await accounts.start_native_session(identity)
+    assert second and second.refresh_generation == 2
+    retry = await accounts.rotate_refresh(legacy)
+    assert retry and retry.refresh_generation == 2
+    assert (await accounts.check_session(second, confirm_refresh=True))[0]
+    assert await accounts.rotate_refresh(legacy) is None
+    assert not await accounts.current(second)
+
+
+async def test_reset_code_storage_and_attempt_limit(
+    database: asyncpg.Connection, app_pool: DatabasePool
+) -> None:
+    from drover.accounts.service import Accounts
+
+    accounts = Accounts(app_pool)
+    email = f"{uuid4()}@example.test"
+    first = secrets.token_urlsafe(24)
+    identity = await accounts.create_first(email, "Sample", first)
+    code = await accounts.issue_reset(email)
+    assert code
+    stored = await database.fetchval(
+        """SELECT value FROM user_tokens WHERE user_id=$1 AND login_provider='Drover'
+           AND name='PasswordReset'""",
+        identity.user_id,
+    )
+    assert len(stored.split(":")) == 4
+    assert code.replace("-", "") not in stored
+    for _ in range(5):
+        with pytest.raises(Problem):
+            await accounts.redeem_reset(email, code[::-1], secrets.token_urlsafe(24))
+    with pytest.raises(Problem):
+        await accounts.redeem_reset(email, code, secrets.token_urlsafe(24))
+    assert (
+        await database.fetchval(
+            """SELECT value FROM user_tokens WHERE user_id=$1 AND login_provider='Drover'
+               AND name='PasswordReset'""",
+            identity.user_id,
+        )
+        is None
+    )
 
 
 async def test_preferences(database: asyncpg.Connection, app_pool: DatabasePool) -> None:

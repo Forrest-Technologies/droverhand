@@ -241,7 +241,7 @@ class ModelSignIns:
         self,
         attempt_id: UUID,
         answer: str,
-        caller_user_id: UUID | None,
+        caller_user_id: UUID,
     ) -> SignInResult | None:
         self._expire()
         attempt = self._attempts.get(attempt_id)
@@ -252,7 +252,7 @@ class ModelSignIns:
             or attempt.redirect_uri != _server_return(attempt_id)
             or attempt.result.state != "waiting"
             or attempt.finishing
-            or (caller_user_id is not None and caller_user_id != attempt.user_id)
+            or caller_user_id != attempt.user_id
         ):
             return None
         return await self._finish(

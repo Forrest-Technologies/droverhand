@@ -21,7 +21,7 @@ def test_preset_round_trip(preset: str) -> None:
     source = Path(__file__).parents[1] / "drover" / "catalog" / f"{preset}.json"
     reference = json.loads(source.read_bytes())
     overrides = {r["rule"]: r["setting"] for r in reference["rules"]}
-    assert len(overrides) == 110
+    assert len(overrides) == 111
     assert Policy.resolve(preset, overrides, protected_keys=True, terms="1").status() == reference
 
 
@@ -129,6 +129,7 @@ MATRIX = (
     ("MaxGeneratedLookOptions", "4", "4"),
     ("MaxLookFramesPerState", "24", "12"),
     ("MaxLookFrameEdgePixels", "512", "256"),
+    ("MaxNativeRefreshesPerMinute", "120", "120"),
     ("MaxPushTestsPerMinute", "5", "3"),
     ("MaxVoiceRecordingBytes", "26214400", "10485760"),
     ("MaxReadAloudCharacters", "No limit", "8000"),
@@ -561,3 +562,11 @@ def test_deployment_override_limits_and_disabled_capabilities() -> None:
             assert loaded.limit(name) == 2147483647
     with pytest.raises(ValueError):
         Policy.load({**settings, "drover__policy__rules__allowlocalscreen": "true"})
+
+
+def test_native_refresh_limit_is_independent_and_hosted_can_only_tighten() -> None:
+    rule = "MaxNativeRefreshesPerMinute"
+    assert _self_hosted({rule: "240"}).limit(rule) == 240
+    assert _hosted({rule: "60"}).limit(rule) == 60
+    with pytest.raises(PolicyError):
+        _hosted({rule: "121"})

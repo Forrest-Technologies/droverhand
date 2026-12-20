@@ -909,5 +909,13 @@
     "selfHostedMayLoosen": false,
     "choices": [],
     "type": "Limit"
+  },
+  {
+    "name": "MaxNativeRefreshesPerMinute",
+    "isLocked": true,
+    "isLimit": true,
+    "selfHostedMayLoosen": false,
+    "choices": [],
+    "type": "Limit"
   }
 ]

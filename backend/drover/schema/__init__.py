@@ -36,6 +36,9 @@ _PYTHON = (
     ("20261219120000_RunsByThread", False),
     ("20261219140000_SandboxPointerHolds", True),
     ("20261219160000_MessagesNewestByThread", False),
+    ("20261220100000_UserSessionRefreshGeneration", True),
+    ("20261220103000_ConnectorRefreshRotation", True),
+    ("20261220110000_SharedRateLimits", True),
 )
 PYTHON_MIGRATIONS = tuple(name for name, _ in _PYTHON)
 

@@ -1,13 +1,17 @@
-"""Fixed-window limits kept in this process, one window per key.
+"""Bounded local limits and PostgreSQL-backed limits shared by API processes."""
 
-Each API process counts on its own, so several processes behind one address each allow the limit.
-"""
+from __future__ import annotations
 
+import hashlib
 import re
 from collections import OrderedDict
 from collections.abc import Callable, Hashable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from time import monotonic
+from typing import Protocol
+
+import asyncpg
 
 _SPAN = re.compile(
     r"(?:(?P<days>[0-9]{1,8})\.)?(?P<hours>[0-9]{1,2}):(?P<minutes>[0-9]{1,2})"
@@ -18,8 +22,8 @@ _SPAN = re.compile(
 class FixedWindows:
     """A key's window opens at its first request and allows a fixed number of requests.
 
-    The table is bounded. A new key always gets a window: when the table is full the oldest
-    window is dropped to make room, so filling the table never refuses anyone.
+    The table is bounded. A live window is never evicted to admit a new key because that would
+    reset its allowance.
     """
 
     __slots__ = ("_capacity", "_clock", "_permits", "_window", "_windows")
@@ -52,7 +56,7 @@ class FixedWindows:
         found = windows.get(key)
         if found is None:
             if len(windows) >= self._capacity:
-                windows.popitem(last=False)
+                return False
             windows[key] = now + self._window, 1
             return True
         deadline, count = found
@@ -60,6 +64,81 @@ class FixedWindows:
             return False
         windows[key] = deadline, count + 1
         return True
+
+
+class _GlobalPool(Protocol):
+    def acquire(
+        self,
+    ) -> AbstractAsyncContextManager[asyncpg.pool.PoolConnectionProxy[asyncpg.Record]]: ...
+
+
+class RateLimitUnavailable(RuntimeError):
+    """The shared limit store could not decide whether a request is allowed."""
+
+
+class SharedWindows:
+    """Fixed windows persisted in PostgreSQL and shared by every API process."""
+
+    __slots__ = ("_bucket", "_fallback", "_limit", "_pool")
+
+    def __init__(self, pool: _GlobalPool, bucket: str, limit: Limit) -> None:
+        if not bucket or len(bucket) > 64 or limit.permits < 1 or limit.window <= 0:
+            raise ValueError("Invalid rate limit bucket")
+        self._pool = pool
+        self._bucket = bucket
+        self._limit = limit
+        self._fallback = limit.windows()
+
+    def fallback(self, key: Hashable) -> bool:
+        """Use a bounded process-local allowance while the shared store is unavailable."""
+        return self._fallback.permit(key)
+
+    async def permit(self, key: Hashable) -> bool:
+        key_hash = hashlib.sha256(f"{self._bucket}\0{key!r}".encode()).digest()
+        try:
+            # Each bucket has 256 partitions of at most 256 keys. Serialize admission
+            # within one partition so two replicas cannot both take its last place.
+            async with self._pool.acquire() as connection, connection.transaction():
+                await connection.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))",
+                    "rate-limit:" + self._bucket,
+                    key_hash[0],
+                )
+                allowed = await connection.fetchval(
+                    """
+                WITH pruned AS (
+                    DELETE FROM rate_limit_windows
+                    WHERE bucket=$1 AND get_byte(key_hash,0)=$5 AND key_hash <> $2
+                      AND expires_at <= statement_timestamp()
+                )
+                INSERT INTO rate_limit_windows(bucket,key_hash,expires_at,requests)
+                SELECT $1,$2,statement_timestamp() + $3 * interval '1 second',1
+                WHERE EXISTS (SELECT FROM rate_limit_windows WHERE bucket=$1 AND key_hash=$2)
+                   OR (SELECT count(*) FROM rate_limit_windows
+                       WHERE bucket=$1 AND get_byte(key_hash,0)=$5
+                         AND expires_at > statement_timestamp()) < 256
+                ON CONFLICT (bucket,key_hash) DO UPDATE SET
+                    expires_at = CASE
+                        WHEN rate_limit_windows.expires_at <= statement_timestamp() THEN EXCLUDED.expires_at
+                        ELSE rate_limit_windows.expires_at
+                    END,
+                    requests = CASE
+                        WHEN rate_limit_windows.expires_at <= statement_timestamp() THEN 1
+                        ELSE rate_limit_windows.requests + 1
+                    END
+                WHERE rate_limit_windows.expires_at <= statement_timestamp()
+                   OR rate_limit_windows.requests < $4
+                RETURNING true
+                    """,
+                    self._bucket,
+                    key_hash,
+                    self._limit.window,
+                    self._limit.permits,
+                    key_hash[0],
+                )
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as exc:
+            raise RateLimitUnavailable from exc
+        return allowed is True
 
 
 def _span(text: str, setting: str) -> float:
@@ -96,7 +175,7 @@ class RateLimits:
     connector_output: Limit = Limit(120)
 
     @classmethod
-    def load(cls, env: Mapping[str, str]) -> "RateLimits":
+    def load(cls, env: Mapping[str, str]) -> RateLimits:
         """Reads Drover__SignInRateLimit__PermitLimit and __Window, and the same two settings of
         Drover__RoutineCallRateLimit and Drover__ConnectorOutputRateLimit."""
         settings = {key.lower(): value for key, value in env.items()}

@@ -211,7 +211,7 @@ def secret(setting: str) -> str:
     if bool(value) == bool(path):
         raise ValueError(f"Supply exactly one of {setting} and {setting}File")
     if path:
-        value = Path(path).read_text(encoding="utf-8")
+        value = private_bytes(Path(path)).decode("utf-8")
     if not value or not value.strip():
         raise ValueError(f"Empty {setting}")
     return value.strip()

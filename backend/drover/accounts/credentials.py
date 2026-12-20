@@ -76,6 +76,7 @@ class Identity:
     user_id: UUID
     session_id: UUID
     stamp: str = field(repr=False)
+    refresh_generation: int = 0
 
 
 class Tickets:
@@ -84,6 +85,8 @@ class Tickets:
 
     def issue(self, purpose: Purpose, identity: Identity) -> str:
         payload = f"{purpose}:{identity.user_id.hex}:{identity.session_id.hex}:{identity.stamp}"
+        if purpose in {"access", "refresh"}:
+            payload += f":{identity.refresh_generation}"
         return self._keys.encrypt(payload.encode()).decode().rstrip("=")
 
     def read(self, purpose: Purpose, token: str | None) -> Identity | None:
@@ -93,9 +96,18 @@ class Tickets:
             plaintext = self._keys.decrypt(
                 (token + "=" * (-len(token) % 4)).encode(), ttl=LIFETIME[purpose]
             )
-            kind, user, session, stamp = plaintext.decode().split(":", 3)
-            if kind == purpose and stamp:
-                return Identity(UUID(user), UUID(session), stamp)
+            parts = plaintext.decode().split(":")
+            if len(parts) not in {4, 5}:
+                return None
+            kind, user, session, stamp = parts[:4]
+            generation = int(parts[4]) if len(parts) == 5 else 0
+            if (
+                kind == purpose
+                and stamp
+                and (purpose in {"access", "refresh"} or len(parts) == 4)
+                and 0 <= generation <= 2_147_483_647
+            ):
+                return Identity(UUID(user), UUID(session), stamp, generation)
         except (InvalidToken, ValueError):
             return None
         return None

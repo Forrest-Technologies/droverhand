@@ -12,3 +12,4 @@ __EFMigrationsHistory                # EF Core bookkeeping. The app role has no 
 spaces  Space                        # The tenant itself. Policy: id = current space. Named tests: SpecialPolicyTests.
 users   User                         # A person. Policy: own authentication row only. Named tests: SpecialPolicyTests.
 user_profiles UserProfile # Safe shared display fields; self-only insert/update, no delete, same-space member reads. Named tests: UserProfileTests.
+rate_limit_windows SharedWindows     # Hashed request-source windows shared by API processes. Named tests: test_throttle_postgres.py.

@@ -116,11 +116,11 @@ async def run() -> int:
                     connection, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS
                 )
                 problem = migration_readiness_problem(state)
-            except (asyncpg.PostgresError, OSError):
+            except (asyncpg.PostgresError, OSError, TimeoutError):
                 problem = "The database migration state could not be checked."
             if problem:
                 sys.stderr.write(problem + "\n")
-                if args.worker:
+                if args.worker or args.reset_password:
                     return 1
         if args.worker:
             await serve(Runtime(pool, Vault.load(protection), policy))
@@ -162,6 +162,7 @@ async def run() -> int:
                 ticket_keys(protection),
                 vault=vault,
                 policy=policy,
+                schema_ready=problem is None,
                 setup_code=setup.value if setup else None,
                 sandbox_provider=provider,
                 push=Channel.load(vault),

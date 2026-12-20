@@ -20,12 +20,13 @@ from starlette.responses import JSONResponse
 from drover.accounts.credentials import Identity, Tickets
 from drover.accounts.routes import Authentication
 from drover.connectors import ConnectorBroker, ScreenPreviews, connector_routes
-from drover.connectors.auth import ConnectorAuthentication
+from drover.connectors.auth import ACCESS_SECONDS, ConnectorAuthentication
 from drover.connectors.contracts import (
     ConnectorBotsRequest,
     ConnectorFolder,
     ConnectorJobOutputRequest,
     ConnectorJobResultRequest,
+    ConnectorRefreshRequest,
     ConnectorScreen,
     ConnectorStateRequest,
     PairConnectorRequest,
@@ -221,6 +222,62 @@ async def _paired(
     return paired, ConnectorAuthentication(pool, tickets).issue(paired.identity)
 
 
+async def test_connector_refresh_rotates_allows_a_retry_and_replay_revokes_credentials(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    tickets = Tickets([Fernet.generate_key()])
+    paired, issued = await _paired(app_pool, tickets, seed)
+    authentication = ConnectorAuthentication(app_pool, tickets)
+
+    with pytest.raises(Problem) as malformed:
+        await authentication.refresh(ConnectorRefreshRequest(refreshToken="not-a-ticket"))
+    assert malformed.value.status == 401
+    assert await database.fetchval("SELECT count(*) FROM connectors") == 1
+
+    refresh = ConnectorRefreshRequest(refreshToken=str(issued["refreshToken"]))
+    first, retried = await asyncio.gather(
+        authentication.refresh(refresh),
+        authentication.refresh(refresh),
+    )
+    first_identity = authentication._read(
+        "connector.access", str(first["accessToken"]), ACCESS_SECONDS
+    )
+    assert first_identity is not None
+    assert not await authentication._current(paired.identity)
+    retried_identity = authentication._read(
+        "connector.access", str(retried["accessToken"]), ACCESS_SECONDS
+    )
+    assert retried_identity == first_identity
+    assert all(
+        await asyncio.gather(
+            authentication._current(first_identity),
+            authentication._current(first_identity),
+        )
+    )
+    second = await authentication.refresh(
+        ConnectorRefreshRequest(refreshToken=str(first["refreshToken"]))
+    )
+    assert not await authentication._current(first_identity)
+    second_identity = authentication._read(
+        "connector.access", str(second["accessToken"]), ACCESS_SECONDS
+    )
+    assert second_identity is not None
+    assert await authentication._current(second_identity)
+
+    with pytest.raises(Problem) as replayed:
+        await authentication.refresh(
+            ConnectorRefreshRequest(refreshToken=str(first["refreshToken"]))
+        )
+    with pytest.raises(Problem) as revoked:
+        await authentication.refresh(
+            ConnectorRefreshRequest(refreshToken=str(second["refreshToken"]))
+        )
+
+    assert replayed.value.status == revoked.value.status == 401
+    assert await database.fetchval("SELECT count(*) FROM connectors") == 1
+
+
 async def test_pair_state_grants_revocation_and_abuse_are_tenant_safe(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:
@@ -250,7 +307,7 @@ async def test_pair_state_grants_revocation_and_abuse_are_tenant_safe(
             "/api/connector/refresh", json={"refreshToken": pair.json()["refreshToken"]}
         )
         assert refreshed.status_code == 200 and refreshed.json()["accessToken"]
-        token = pair.json()["accessToken"]
+        token = refreshed.json()["accessToken"]
         connector_id = UUID(pair.json()["connectorId"])
         connector_headers = {"Authorization": f"Bearer {token}"}
         state = await client.put(

@@ -18,6 +18,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 import asyncpg
+import httpx
 import pytest
 from agent_framework import Content, Message
 from aiohttp import web
@@ -267,6 +268,12 @@ async def test_model_sign_in_http_state_and_revocation(
         attempt, callback, answer = await begin()
         assert (await other.get(attempt)).status_code == 404
         assert (await other.get(callback + "?" + answer)).status_code == 404
+        assert (await client.get(attempt)).json()["status"] == "waiting"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://app.example.test",
+        ) as anonymous:
+            assert (await anonymous.get(callback + "?" + answer)).status_code == 401
         assert (await client.get(attempt)).json()["status"] == "waiting"
         result = await client.get(callback + "?" + answer)
         assert result.status_code == 200 and result.headers["cache-control"] == "no-store"

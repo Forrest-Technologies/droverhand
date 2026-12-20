@@ -46,11 +46,11 @@ def signin_routes(
         response_class=HTMLResponse,
     )
     async def provider_return(request: Request, attempt_id: UUID) -> HTMLResponse:
-        identity = await auth.identify(request)
+        identity = await auth.require(request)
         outcome = await available().finish_from_return(
             attempt_id,
             request.url.query,
-            None if identity is None else identity.user_id,
+            identity.user_id,
         )
         if outcome is None:
             raise Problem(404)

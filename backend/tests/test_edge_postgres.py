@@ -60,7 +60,7 @@ async def test_sign_in_flood_behind_the_proxy_locks_out_only_its_own_address(
         for _ in range(10):
             await client.post("/api/sign-in", json=attempt, headers=attacker)
         shared = await client.post("/api/native/refresh", json=refresh, headers=person)
-        assert shared.status_code == 429
+        assert shared.status_code == 200
         assert "strict-transport-security" not in shared.headers
 
 
@@ -155,7 +155,8 @@ async def test_signed_in_attempts_are_counted_once_the_session_is_known(
     wrong = {"currentPassword": secrets.token_urlsafe(24), "newPassword": secrets.token_urlsafe(24)}
     app = create_app(app_pool, tickets, limits=RateLimits(sign_in=Limit(3)))
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="https://localhost"
+        transport=httpx.ASGITransport(app=app, client=("198.51.100.18", 4000)),
+        base_url="https://localhost",
     ) as client:
         path = "/api/account/password"
         for _ in range(6):
@@ -191,6 +192,25 @@ async def test_signed_in_attempts_are_counted_once_the_session_is_known(
         assert all(response.status_code == 200 for response in started)
         refused = await client.post("/api/native/session", headers=proof)
         assert refused.status_code == 429 and not refused.content
+
+
+async def test_native_refresh_uses_its_shared_allowance_without_spending_sign_in(
+    app_pool: DatabasePool,
+) -> None:
+    app = create_app(app_pool, Tickets([Fernet.generate_key()]))
+    body = {"refreshToken": "not-a-refresh-token"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("198.51.100.19", 4000)),
+        base_url="https://localhost",
+    ) as client:
+        attempts = [await client.post("/api/native/refresh", json=body) for _ in range(120)]
+        assert all(response.status_code == 401 for response in attempts)
+        refused = await client.post("/api/native/refresh", json=body)
+        assert refused.status_code == 429 and not refused.content
+        sign_in = await client.post(
+            "/api/sign-in", json={"email": "x@example.test", "password": "wrong"}
+        )
+        assert sign_in.status_code != 429
 
 
 async def test_the_api_fallback_answers_a_signed_in_native_client(
