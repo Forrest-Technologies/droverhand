@@ -235,8 +235,9 @@ class PreviewApprovalTest(unittest.TestCase):
         self.assertIn("approval by", self.missing("ios", name))
         shutil.copy(apple_release.NOTICES / "texts.sha256", hashes)
         self.assertEqual(self.missing("ios", name), "")
+        alternatives = {**preview_approvals.PLATFORMS["mac"], "application": "com.forresttechnologies.drover.client"}
         for key in ("application", "channel", "slice"):
-            changed = {**preview_approvals.PLATFORMS["ios"], key: preview_approvals.PLATFORMS["mac"][key]}
+            changed = {**preview_approvals.PLATFORMS["ios"], key: alternatives[key]}
             with self.subTest(key), patch.dict(preview_approvals.PLATFORMS, ios=changed):
                 self.assertIn("approval by", self.missing("ios", name))
 

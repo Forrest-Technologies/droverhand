@@ -35,7 +35,7 @@ PLATFORMS = {
         "slice": "ios-arm64",
     },
     "mac": {
-        "application": "com.forresttechnologies.drover.client",
+        "application": "ai.droverhand.client",
         "channel": "Notarized disk image in a public GitHub prerelease",
         "slice": "ios-arm64_x86_64-maccatalyst",
     },

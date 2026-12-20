@@ -14,6 +14,7 @@ from apple_release import (
     DISPLAY_NAME,
     EXECUTABLE,
     NOTICE_ASSET,
+    RELEASE_IDENTITY,
     fail,
     load_js_packages,
     notice_sections,
@@ -24,9 +25,8 @@ APPLE_ROOT = Path(__file__).resolve().parents[1]
 CLIENT_ROOT = APPLE_ROOT.parent
 REPO_ROOT = CLIENT_ROOT.parent
 FIXTURES = Path(__file__).resolve().parent / "catalyst-fixtures"
-MAC_IDENTITY = "com.forresttechnologies.drover.client"
+MAC_IDENTITY = RELEASE_IDENTITY
 DEV_IDENTITY = "ai.droverhand.client.dev"
-IOS_RELEASE_IDENTITY = "ai.droverhand.client"
 MINIMUM_SYSTEM_VERSION = "14.0"
 MINIMUM_OS_VERSION = "17.0"
 CATALYST_SLICE = "ios-arm64_x86_64-maccatalyst"
@@ -268,10 +268,9 @@ def package_notices(*, version: str, js_packages: Path, app: Path, sdk: Path) ->
         js_packages=load_js_packages(js_packages),
         sdk=sdk,
     )
-    if MAC_IDENTITY not in notices or "5. Maintainer reviews" not in notices:
+    if f"Application: {MAC_IDENTITY}" not in notices.splitlines() or "5. Maintainer reviews" not in notices:
         fail("Catalyst notices must name the current Mac identity and the maintainer reviews")
-    if IOS_RELEASE_IDENTITY in notices.split("Application:", 1)[-1][:80]:
-        fail("Catalyst notices must not use the iOS production identity")
+
     path = resources / NOTICE_ASSET
     path.write_text(notices)
     return path

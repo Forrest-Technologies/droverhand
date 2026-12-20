@@ -30,7 +30,7 @@ from catalyst_release import CATALYST_SLICE, MAC_IDENTITY, parse_macos_version
 
 ENVIRONMENT = "apple-preview"
 RELEASE_REF = "refs/heads/develop"
-# 0.1.0-preview.4 already shipped for the Mac identity, so a run number alone would repeat or go back.
+# 0.1.0-preview.4 already shipped under the earlier Mac identity, so a run number alone would repeat or go back.
 BUILD_OFFSET = 100
 MAXIMUM_PREVIEW = 99998
 SLICES = {"ios": "ios-arm64", "mac": CATALYST_SLICE}

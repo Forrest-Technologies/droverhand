@@ -7,7 +7,7 @@ The [apple-preview workflow](../.github/workflows/apple-preview.yml) releases th
 | App | Identity | Where it goes | Details |
 | --- | --- | --- | --- |
 | iOS | `ai.droverhand.client` | TestFlight | [RELEASE.md](../client/apple/RELEASE.md#sign-and-prepare-an-ipa) |
-| Mac, as a notarized DMG | `com.forresttechnologies.drover.client` | GitHub prerelease `macos-v<version>` | [CATALYST.md](../client/apple/CATALYST.md#release-from-a-maintainers-mac) |
+| Mac, as a notarized DMG | `ai.droverhand.client` | GitHub prerelease `macos-v<version>` | [CATALYST.md](../client/apple/CATALYST.md#release-from-a-maintainers-mac) |
 
 ## What the workflow does
 
@@ -31,7 +31,7 @@ Approve the newest waiting run and reject the older ones. Approving an older com
 | iOS build number | Workflow run number plus 100 |
 | Mac version | `<marketing version>-preview.<iOS build number>` |
 
-`0.1.0-preview.4` already shipped for the Mac identity, so the count starts at 101. A rerun keeps its number. You can rerun a failed job until App Store Connect accepts the build or the Mac prerelease exists. After that, use a new run.
+`0.1.0-preview.4` already shipped under the earlier Mac identity, so the count starts at 101. A rerun keeps its number. You can rerun a failed job until App Store Connect accepts the build or the Mac prerelease exists. After that, use a new run.
 
 ## Before the first release
 
@@ -65,7 +65,7 @@ The `apple-preview` environment accepts only the `develop` branch. Either `Veloc
 | `IOS_PROFILE_BASE64` | Present, contents unverified | App Store Connect profile for `ai.droverhand.client`, with that certificate |
 | `IOS_ASC_KEY_BASE64`, `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID` | Present | App Store Connect API key that may upload builds |
 | `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` | Present | Developer ID Application certificate and key as a `.p12` |
-| `MACOS_PROFILE_BASE64` | **Missing** | Developer ID profile for `com.forresttechnologies.drover.client`, with that certificate |
+| `MACOS_PROFILE_BASE64` | **Missing** | Developer ID profile for `ai.droverhand.client`, with that certificate |
 | `APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID` | Present | API key for notarization |
 
 Each `.p12` must hold exactly one identity. Encode a file with `base64 -i <file> | tr -d '\n'`.
@@ -73,8 +73,16 @@ Each `.p12` must hold exactly one identity. Encode a file with `base64 -i <file>
 ### Apple account
 
 1. Register the explicit App ID `ai.droverhand.client` and create its app record in App Store Connect. The earlier iOS client used `com.forresttechnologies.drover.client`, so this is a separate app. It installs beside the earlier one and does not update it.
-2. Confirm that the Mac app may replace the last released Mac client. It uses the same identity and starts signed out. The workflow does not write the [desktop update feed](desktop-updates.md).
+2. Install the Mac preview as a new app and sign in again. Move or rename the older DroverHand.app first if you want to keep it. The workflow does not write the [desktop update feed](desktop-updates.md).
 3. Create an internal TestFlight group for the new app.
+
+### Create the Mac profile
+
+1. In [Apple Developer Profiles](https://developer.apple.com/account/resources/profiles/list), click **+** and choose **Developer ID** under Distribution.
+2. Select **Mac Catalyst** and the explicit App ID `ai.droverhand.client`. The Mac and iOS releases share the identifier and use separate profiles.
+3. Select the **Developer ID Application** certificate that matches the signing identity in `MACOS_CERTIFICATE_BASE64`. If several are listed, verify the certificate before proceeding.
+4. Name the profile **DroverHand Mac Catalyst Developer ID**, generate it and download the `.provisionprofile`. Keep the file outside the repository.
+5. Verify the team, identifier, Keychain group, certificate and expiry before storing the base64-encoded profile as `MACOS_PROFILE_BASE64` in the protected `apple-preview` environment.
 
 ### Push
 
