@@ -30,6 +30,10 @@ test('the disposable server smoke stays opt-in and out of npm test', () => {
     assert.match(smoke, /drover-1854-/)
     assert.match(smoke, /sample\.1854@example\.test/)
     assert.match(smoke, /createProject/)
+    assert.match(smoke, /uploadProjectFile/)
+    assert.match(smoke, /downloadProjectFile/)
+    assert.match(smoke, /removeProjectFile/)
+    assert.match(smoke, /removeProject/)
     assert.match(smoke, /retryRun/)
     assert.match(smoke, /createRule/)
     assert.match(smoke, /tryRules/)
@@ -49,6 +53,26 @@ test('the sample file host keeps export bytes in memory', async () => {
     assert.equal(files.saved[0].name, 'sample-1854.md')
     assert.equal(new TextDecoder().decode(files.saved[0].bytes), 'Sample 1854 export')
     assert.equal(await files.pick(), null)
+})
+
+test('the sample file host serves queued project picks in order and copies saved bytes', async () => {
+    const files = sampleFiles()
+    const first = { localId: 'pick-1', name: 'first.bin', size: 2 }
+    const second = { localId: 'pick-2', name: 'second.txt', size: 3 }
+    files.queuePick(first)
+    files.queuePick(second)
+    assert.equal(await files.pick({ purpose: 'project' }), first)
+    assert.equal(await files.pick({ purpose: 'project', ticket: 7 }), second)
+    assert.equal(await files.pick({ purpose: 'project' }), null)
+    assert.deepEqual(files.pickRequests, [
+        { purpose: 'project' },
+        { purpose: 'project', ticket: 7 },
+        { purpose: 'project' },
+    ])
+    const mutable = new Uint8Array([0, 1, 255])
+    await files.save({ name: 'exact.bin', contentType: 'application/octet-stream', bytes: mutable })
+    mutable[0] = 99
+    assert.deepEqual([...files.saved[0].bytes], [0, 1, 255])
 })
 
 test('the smoke runs the database image the deployment runs', () => {
