@@ -41,7 +41,7 @@ Almost every package that adds a screen registers actions in `client/src/actions
 
 - [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
 - [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
-- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.
+- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
 - [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 
 Check before closing:
@@ -101,7 +101,7 @@ Tracking: None. Related: [#513](https://github.com/Forrest-Technologies/droverha
 
 - [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. React lists saved connections and their tools. It cannot add or change one, or finish a tool sign-in.
 - [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
-- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. No React screen.
+- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. The shared client supports extension review, import, connection and removal. React still needs a management screen.
 
 Check before closing:
 
@@ -270,8 +270,8 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): missing. A bot's voice can be chosen, but React never plays a reply.
-- [Dictate a message](capabilities.md#chatdictation): missing. No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.
+- [Read a reply aloud](capabilities.md#chatread-aloud): missing. The client can request audio. Reply playback and controls are still missing.
+- [Dictate a message](capabilities.md#chatdictation): missing. The client can send recordings for transcription. The composer needs capture controls. #1823 tracks on-device dictation separately.
 
 Check before closing:
 

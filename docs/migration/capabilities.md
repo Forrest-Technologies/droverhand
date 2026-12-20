@@ -300,22 +300,26 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot's voice can be chosen, but React never plays a reply.
+- Gap: The client can request audio. Reply playback and controls are still missing.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs)
 - Server operations: `SpeakText`
+- Client actions: `speakText`
 - Related issues: [#413](https://github.com/Forrest-Technologies/droverhand/issues/413)
 
 ### chat.dictation
 
 **Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.
+- Gap: The client can send recordings for transcription. The composer needs capture controls. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs)
 - Server operations: `TranscribeRecording`
+- Client actions: `transcribeRecording`
 - Related issues: [#1823](https://github.com/Forrest-Technologies/droverhand/issues/1823), [#413](https://github.com/Forrest-Technologies/droverhand/issues/413)
 
 ## Files and sharing
@@ -884,11 +888,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.
+- Gap: The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Tests: [client/tests/catalog-settings.test.mjs](../../client/tests/catalog-settings.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Current source: [client/src/catalogSettings.ts](../../client/src/catalogSettings.ts), [client/src/catalogSettingsHandlers.ts](../../client/src/catalogSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Models/ModelCatalogList.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelCatalogList.cs)
 - Server operations: `SetModelFavorite`, `ListSpaceModels`, `SetModelSettings`, `ClearModelSettings`, `SetModelVision`, `SetModelVoice`
+- Client actions: `spaceModels`, `setModelFavorite`, `setModelSettings`, `clearModelSettings`, `setModelVision`, `setModelVoice`
 - Related issues: [#581](https://github.com/Forrest-Technologies/droverhand/issues/581)
 
 ### models.decision-model
@@ -938,12 +944,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Import, connect and remove extensions.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen.
+- Gap: The shared client supports extension review, import, connection and removal. React still needs a management screen.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Tests: [client/tests/extensions.test.mjs](../../client/tests/extensions.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Current source: [client/src/extensions.ts](../../client/src/extensions.ts), [client/src/extensionHandlers.ts](../../client/src/extensionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs), [src/Drover.Native/Pages/Extensions/ExtensionReview.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionReview.cs), [src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs)
 - Old routes: `/extensions`
 - Server operations: `ListExtensions`, `ImportExtension`, `PreviewExtension`, `RemoveExtension`, `ConnectExtension`
+- Client actions: `extensions`, `previewExtension`, `importExtension`, `connectExtension`, `removeExtension`
 - Related issues: [#241](https://github.com/Forrest-Technologies/droverhand/issues/241)
 
 ## Appearance

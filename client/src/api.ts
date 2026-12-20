@@ -32,6 +32,7 @@ import { createChatTyping, handleTyping } from './chatTyping.ts'
 import { handleToolConnections } from './toolConnectionHandlers.ts'
 import { handleGitConnections } from './gitConnectionHandlers.ts'
 import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
+import { handleCatalogSettings } from './catalogSettingsHandlers.ts'
 import { handleModelConnections } from './modelConnectionHandlers.ts'
 import { handleDecisionModel } from './decisionModelHandlers.ts'
 import { handleBotDefaults } from './botDefaultsHandlers.ts'
@@ -48,6 +49,7 @@ import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import { handleSpaceRules } from './spaceRulesHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import { handleVoiceSettings } from './voiceSettingsHandlers.ts'
+import { handleSpeech } from './speechHandlers.ts'
 import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
 import { createExtensionHandlers } from './extensionHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
@@ -257,6 +259,15 @@ export function createDroverClient(options: DroverClientOptions) {
         async catalogRefresh(action: string, args: Record<string, unknown> = {}) {
             return handleCatalogRefresh(scopedHttp(), action, args)
         },
+        async catalogSettings(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleCatalogSettings(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
         async modelConnections(action: string, args: Record<string, unknown> = {}) {
             const generation = session.generation
             try {
@@ -303,6 +314,15 @@ export function createDroverClient(options: DroverClientOptions) {
             const generation = session.generation
             try {
                 return await handleVoiceSettings(scopedHttp(), filesGateway, action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async speech(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleSpeech(filesGateway, action, args)
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
