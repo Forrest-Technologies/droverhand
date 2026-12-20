@@ -59,9 +59,16 @@ A failed assertion reports the step and expectation, then exits non-zero. The ha
 
 Cleanup runs after a pass, a failure, Ctrl-C, or SIGTERM: the server and worker processes, the sample model, the named PostgreSQL container, and the temporary directory. It does not stop other containers, other PostgreSQL instances, or a server already listening on 8080.
 
+## Related device harnesses
+
+Two sibling opt-in harnesses share the same Python server bootstrap (`client/integration/python-server.mjs`), pinned PostgreSQL digest, loopback-only binding, private temporary keys, and single-worker isolation:
+
+- **Duo live simulator stack** ([duo-README.md](duo-README.md)): `node client/integration/duo-host.mjs` starts a disposable loopback Python API, one worker, and two-model loopback sample server, seeds a labeled sample space, writes credentials to a `0600` `state.json`, and waits until `SIGINT` or `SIGTERM`. It does not launch a simulator or device.
+- **Android live-entry smoke**: `node client/integration/android-live.mjs` starts a disposable loopback Python API, one worker, and loopback sample model, then exercises `createAndroidEntryTransport({ live: true })` through the Node Android HTTP and storage harness ports (`client/tests/helpers/androidLiveHarness.mjs`), including non-loopback HTTP refusal, sign-in, cold-restart session restore, bot creation, SSE streaming, history, and sign-out. It does not launch an emulator or device and never weakens `client/android/app/src/main/res/xml/network_security_config.xml` (cleartext stays disabled in the Android app and only system trust anchors are accepted).
+
 ## Gaps this harness does not cover
 
-- The Duo host ([duo-README.md](duo-README.md)) and `android-live.mjs`, which still start the retired .NET server
+- Launching an Apple simulator, Android emulator, or physical device, or exercising Android's native `StreamingHttpClient` / OkHttp TLS trust store on device (`duo-host.mjs` and `android-live.mjs` are host-side harnesses only)
 - A real browser engine inside `client/integration/run.mjs` (its browser-mode check runs `createBrowserEntryTransport` in Node over a cookie-jar fetch wrapper that enforces `HttpOnly` and hides `Set-Cookie`; for the real Chromium check against the disposable Python API serving the static React build, run `node client/browser/live.mjs`, documented in [../browser/README.md](../browser/README.md))
 - Native device hosts, push, and live calls
 - A second space, a second account, or tenant isolation
