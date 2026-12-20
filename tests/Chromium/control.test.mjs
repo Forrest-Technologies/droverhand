@@ -1046,7 +1046,7 @@ test("pilot accepts current Python step shapes including null on and key aliases
     }
 });
 
-test("an aborted pilot batch stops before the next step and sends no later input", async () => {
+test("an aborted pilot batch preserves the confirmed step and sends no later input", async () => {
     const browser = fakeChrome();
     globalThis.chrome = browser;
     try {
@@ -1062,12 +1062,175 @@ test("an aborted pilot batch stops before the next step and sends no later input
             }
             return result;
         };
-        await assert.rejects(driver.execute({
+        const result = await driver.execute({
             ...identity, action: "pilot", tab: 1, settleMs: 0,
             steps: [{ do: "click", element: "e19" }, { do: "click", element: "e19" }],
-        }, controller.signal), { name: "AbortError" });
+        }, controller.signal);
+        assert.equal(result.ran, 1);
+        assert.equal(result.stop, "refused");
+        assert.equal(result.reason, "paused");
+        assert.equal("tree" in result, false);
+        assert.equal("picture" in result, false);
         assert.equal(browser.calls.filter(([method, , params]) =>
             method === "Input.dispatchMouseEvent" && params.type === "mousePressed").length, 1);
+        assert.equal(browser.calls.filter(([method]) => method === "Accessibility.getFullAXTree").length, 0,
+            "an aborted pilot must not read the page again");
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a withdrawn pilot keeps its confirmed step count without page text or later input", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?pilot-withdraw=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        let withdrawn = false;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (!withdrawn && args[1] === "Input.dispatchMouseEvent" && args[2].type === "mouseReleased") {
+                withdrawn = true;
+                browser.setGroup(1, -1);
+            }
+            return result;
+        };
+        const result = await driver.execute({
+            ...identity, action: "pilot", tab: 1, settleMs: 0,
+            steps: [{ do: "click", element: "e19" }, { do: "click", element: "e19" }],
+        });
+        assert.equal(result.ran, 1);
+        assert.equal(result.stop, "refused");
+        assert.equal(result.reason, "needs_person");
+        assert.match(result.note, /left its Drover control group/u);
+        assert.equal("tree" in result, false);
+        assert.equal(JSON.stringify(result).includes("secret"), false);
+        assert.equal(browser.calls.filter(([method, , params]) =>
+            method === "Input.dispatchMouseEvent" && params.type === "mousePressed").length, 1);
+        assert.equal(browser.calls.filter(([method]) => method === "Accessibility.getFullAXTree").length, 0,
+            "a withdrawn pilot must not read the page again");
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a session release during a pilot preserves the confirmed count without page data", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?pilot-release=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        let released;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (!released && args[1] === "Input.dispatchMouseEvent" && args[2].type === "mouseReleased") {
+                released = driver.release();
+            }
+            return result;
+        };
+        const result = await driver.execute({
+            ...identity, action: "pilot", tab: 1, settleMs: 0,
+            steps: [{ do: "click", element: "e19" }, { do: "click", element: "e19" }],
+        });
+        assert.equal(result.ran, 1);
+        assert.equal(result.stop, "refused");
+        assert.equal(result.reason, "paused");
+        assert.equal("tree" in result, false);
+        assert.equal("picture" in result, false);
+        assert.equal(browser.calls.filter(([method, , params]) =>
+            method === "Input.dispatchMouseEvent" && params.type === "mousePressed").length, 1);
+        assert.equal(browser.calls.filter(([method]) => method === "Accessibility.getFullAXTree").length, 0,
+            "a released pilot must not read the page again");
+        await released;
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("pilot preserves the text tree when an optional screenshot fails after the read", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?pilot-picture-fail=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Page.captureScreenshot") throw new Error("No surface");
+            return send(...args);
+        };
+        const result = await driver.execute({
+            ...identity, action: "pilot", tab: 1, picture: true, settleMs: 0,
+            steps: [{ do: "click", element: "e19" }],
+        });
+        assert.equal(result.ran, 1);
+        assert.equal(result.stop, "done");
+        assert.match(result.tree, /^\[e19\] button "Continue"/mu);
+        assert.equal(result.truncated, false);
+        assert.equal("picture" in result, false);
+        assert(browser.calls.some(([method, , params]) => method === "Runtime.evaluate"
+            && params.expression === "globalThis.__droverCapture(false)"));
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("pilot returns a fresh filtered tree for an authorized partial stop", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?pilot-partial-tree=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const result = await driver.execute({
+            ...identity, action: "pilot", tab: 1, settleMs: 0,
+            steps: [
+                { do: "click", element: "e19" },
+                { do: "type", element: "e22", text: "must not enter" },
+            ],
+        });
+        assert.equal(result.ran, 1);
+        assert.equal(result.stop, "refused");
+        assert.equal(result.reason, "needs_person");
+        assert.match(result.note, /password|protected|sensitive/u);
+        assert.equal(typeof result.tree, "string");
+        assert.match(result.tree, /^\[e19\] button "Continue"/mu);
+        assert.equal(result.tree.includes("secret"), false);
+        assert.equal(result.truncated, false);
+        assert.equal(browser.calls.filter(([method]) => method === "Accessibility.getFullAXTree").length, 1,
+            "a partial stop reads the page once after it stops");
+        assert.equal(browser.calls.filter(([method, , params]) =>
+            method === "Input.insertText" && params.text === "must not enter").length, 0);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("pilot refuses a type step without element or on before any queued click", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?pilot-invalid-type=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        for (const typeStep of [
+            { do: "type", text: "must not enter" },
+            { do: "type", on: null, text: "must not enter" },
+        ]) {
+            const before = browser.calls.length;
+            const result = await driver.execute({
+                ...identity, action: "pilot", tab: 1, settleMs: 0,
+                steps: [{ do: "click", element: "e19" }, typeStep],
+            });
+            assert.equal(result.ran, 0);
+            assert.equal(result.stop, "refused");
+            assert.equal(result.reason, "needs_person");
+            assert.match(result.note, /type needs an element ref or an on target/u);
+            assert.equal(browser.calls.slice(before).filter(([method]) => method.startsWith("Input.")).length, 0);
+        }
         await driver.release();
     } finally {
         globalThis.chrome = chrome;

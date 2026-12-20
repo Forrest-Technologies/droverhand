@@ -1081,8 +1081,15 @@ function pilotSteps(value) {
         if (step.strokes !== undefined || step.ms !== undefined && step.do !== "wait") {
             throw new Error("This browser does not support touch or held pilot actions.");
         }
+        if (step.do === "type" && !pilotHasTarget(step.element) && !pilotHasTarget(step.on)) {
+            throw new Error("type needs an element ref or an on target so password fields stay protected.");
+        }
         return step;
     });
+}
+
+function pilotHasTarget(value) {
+    return typeof value === "string" && value.trim() !== "";
 }
 
 // A plan step counts wheel increments (1 to 20), and each increment is 100 CSS pixels.
@@ -1177,6 +1184,18 @@ async function pilotTarget(tab, step, owner, signal, generation, deadline) {
     return { stop: "timeout", note: "The browser pilot wait ended before the page matched the step." };
 }
 
+async function pilotFreshTree(tab, owner, signal, generation) {
+    if (signal?.aborted) return {};
+    try {
+        await ensureAccess(tab.id, owner, generation);
+        const screen = await pilotRead(tab, owner, signal, generation);
+        if (signal?.aborted) return {};
+        return { tree: screen.tree, truncated: screen.truncated };
+    } catch {
+        return {};
+    }
+}
+
 async function pilotAction(tab, step, element, owner, signal, generation) {
     const action = step.do === "click" && step.twice ? "doubleClick" : step.do;
     const request = {
@@ -1209,17 +1228,24 @@ async function pilot(tab, request, owner, signal, generation) {
         const deadline = Date.now() + MaxPilotMs;
         for (const step of steps) {
             checkAbort(signal);
-            if (Date.now() >= deadline) return { ran, stop: "timeout", note: "The browser pilot reached its 90 second limit." };
+            if (Date.now() >= deadline) {
+                return { ran, stop: "timeout", note: "The browser pilot reached its 90 second limit.",
+                    ...(await pilotFreshTree(tab, owner, signal, generation)) };
+            }
             const target = await pilotTarget(tab, step, owner, signal, generation, deadline);
             if (target.stop) {
                 return { ran, stop: target.stop, note: target.note,
-                    ...(target.stop === "refused" ? { reason: "needs_person" } : {}) };
+                    ...(target.stop === "refused" ? { reason: "needs_person" } : {}),
+                    ...(await pilotFreshTree(tab, owner, signal, generation)) };
             }
             checkAbort(signal);
             await ensureAccess(tab.id, owner, generation);
             if (step.do === "wait") {
                 const ms = Number.isInteger(step.ms) && step.ms >= 0 && step.ms <= 30_000 ? step.ms : 0;
-                if (Date.now() + ms > deadline) return { ran, stop: "timeout", note: "The browser pilot reached its 90 second limit." };
+                if (Date.now() + ms > deadline) {
+                    return { ran, stop: "timeout", note: "The browser pilot reached its 90 second limit.",
+                        ...(await pilotFreshTree(tab, owner, signal, generation)) };
+                }
                 if (ms) await waitMilliseconds(ms, signal);
             } else {
                 await pilotAction(tab, step, target.element, owner, signal, generation);
@@ -1231,15 +1257,28 @@ async function pilot(tab, request, owner, signal, generation) {
         if (settleMs) await waitMilliseconds(settleMs, signal);
         const screen = await pilotRead(tab, owner, signal, generation);
         if (request.picture === true && supportsDebugger()) {
-            await ensureDrawn(tab.id);
-            const shot = await screenshot(tab.id, request);
-            await ensureAccess(tab.id, owner, generation);
-            return { ran, stop: "done", tree: screen.tree, truncated: screen.truncated, ...shot };
+            try {
+                await ensureDrawn(tab.id);
+                const shot = await screenshot(tab.id, request);
+                await ensureAccess(tab.id, owner, generation);
+                checkAbort(signal);
+                return { ran, stop: "done", tree: screen.tree, truncated: screen.truncated, ...shot };
+            } catch (error) {
+                if (error?.name === "AbortError" || signal?.aborted) throw error;
+                await ensureAccess(tab.id, owner, generation);
+                checkAbort(signal);
+                return { ran, stop: "done", tree: screen.tree, truncated: screen.truncated };
+            }
         }
+        checkAbort(signal);
         return { ran, stop: "done", tree: screen.tree, truncated: screen.truncated };
     } catch (error) {
-        return { ran, stop: "refused", note: error instanceof Error ? error.message : "The browser refused the pilot action.",
-            reason: error?.name === "AbortError" ? "paused" : "needs_person" };
+        const note = error instanceof Error ? error.message : "The browser refused the pilot action.";
+        if (error?.name === "AbortError" || signal?.aborted) {
+            return { ran, stop: "refused", note, reason: "paused" };
+        }
+        return { ran, stop: "refused", note, reason: "needs_person",
+            ...(await pilotFreshTree(tab, owner, signal, generation)) };
     }
 }
 
@@ -1911,7 +1950,14 @@ export async function execute(request, caller) {
         activeSignal = signal;
         try {
             const result = await perform(request, owner, signal);
-            checkAbort(signal);
+            if (signal?.aborted) {
+                if (request.action === "pilot" && Number.isInteger(result?.ran)) {
+                    const stopped = { ran: result.ran, stop: "refused", reason: "paused" };
+                    if (typeof result.note === "string") stopped.note = result.note;
+                    return stopped;
+                }
+                checkAbort(signal);
+            }
             return result;
         } finally {
             // Never send key-up or mouse-up to a replacement document.

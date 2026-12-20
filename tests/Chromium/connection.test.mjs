@@ -345,6 +345,49 @@ test("heartbeat, result and disconnect match the server wire contract", async ()
     assert.equal(storage.value, null);
 });
 
+test("result and heartbeat outcomes distinguish delivery from terminal cancellation and retryable failures", async () => {
+    const storage = memoryStorage({ origin: "https://drover.example", refreshToken: "R0", connectorId: "c1" });
+    const heartbeats = [
+        json({ cancel: false }),
+        json({ cancel: true }),
+        new Response(null, { status: 410 }),
+        new Response(null, { status: 503 }),
+        json({ cancel: false }),
+    ];
+    const results = [
+        new Response(null, { status: 204 }),
+        new Response(null, { status: 410 }),
+        new Response(null, { status: 409 }),
+        new Response(null, { status: 503 }),
+        new Response(null, { status: 400 }),
+        new Response(null, { status: 410 }),
+    ];
+    const client = new ConnectorClient({
+        storage,
+        fetcher: async (url) => {
+            if (url.endsWith("/refresh")) return json({ accessToken: "A1", refreshToken: "R1", expiresIn: 600 });
+            if (url.endsWith("/heartbeat")) return heartbeats.shift();
+            if (url.endsWith("/result")) return results.shift();
+            return json({});
+        },
+    });
+    await client.load();
+    const job = { id: "job-1", claimId: "claim-1" };
+
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "continue" });
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "cancelled" });
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "terminal", status: 410 });
+    assert.deepEqual(await client.heartbeatOutcome(job), { state: "failed", status: 503 });
+    assert.equal(await client.heartbeat(job), true);
+
+    assert.deepEqual(await client.resultOutcome(job, { ok: true }), { state: "delivered", status: 204 });
+    assert.deepEqual(await client.resultOutcome(job, { ok: true }), { state: "terminal", status: 410 });
+    assert.deepEqual(await client.resultOutcome(job, { ok: true }), { state: "terminal", status: 409 });
+    assert.deepEqual(await client.resultOutcome(job, { ok: true }), { state: "retryable", status: 503 });
+    assert.deepEqual(await client.resultOutcome(job, { ok: true }), { state: "refused", status: 400 });
+    assert.equal(await client.result(job, { ok: true }), false);
+});
+
 test("approval is scoped to one bot and conversation and bounded", () => {
     let settings = defaultSettings();
     const request = { bot: "Atlas", botId: randomUUID(), conversation: randomUUID() };

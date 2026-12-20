@@ -13,7 +13,7 @@ Download `droverhand-chromium.zip` and `droverhand-chromium.zip.sha256` from the
 - **Desktop Chromium 120 or later (Chrome and Edge first)**. Extract the ZIP into a folder you will keep at the same path. Open the browser's extensions page, turn on Developer mode and choose **Load unpacked**. Select the folder containing `manifest.json`. Pin DroverHand Browser so you can always reach Pause.
 - **Quetta for Android**. In a version that supports local extensions, open the extensions manager and use its ZIP import option. Select the original ZIP. See [Quetta's installation and troubleshooting guide](https://www.quetta.net/solutions/fix-browser-extension-not-working-quetta-android). Android can suspend background work. Open the browser again to let it reconnect.
 
-The current package is version 1.0.7. It pairs as the browser connector platform the Python server expects, scales fast-plan scroll steps by 100 CSS pixels per increment, accepts the key names the Python planner sends, and records a claimed job before acting so work interrupted by worker suspension or a browser restart fails closed instead of replaying input.
+The current package is version 1.0.8. It pairs as the browser connector platform the Python server expects, scales fast-plan scroll steps by 100 CSS pixels per increment, accepts the key names the Python planner sends, and records a claimed job before acting so work interrupted by worker suspension or a browser restart fails closed instead of replaying input.
 
 ## Pair and choose bots
 
@@ -48,7 +48,7 @@ With the debugger API it can also inspect accessibility information, follow hist
 
 `type` replaces the contents of an editable text or number field using its reference from `read`. Use a decimal point for fractional numbers. Use `select` for a named option. The `key` action accepts Backspace, Ctrl+A as `["control", "a"]`, and names such as `esc`, `return`, `space`, `Down`, `ArrowDown` and `arrow_down`. Ctrl+digit sends a shortcut on browsers with debugger support. Enter numbers with `type`. Clipboard shortcuts remain blocked.
 
-Version 1.0.7 supports [fast plans for a shared tab](architecture/25-screen-pilot.md#a-paired-chromium-tab). When the space has Fast computer use enabled, the bot can queue routine actions and use the decision model to choose the next action from the page and a permitted tab screenshot. Each pilot scroll increment moves 100 CSS pixels. Typed texts still come only from the plan, a commit step stays with the bot's model, and an interrupted batch stops before its next action. Reload the updated extension to use it.
+Version 1.0.8 supports [fast plans for a shared tab](architecture/25-screen-pilot.md#a-paired-chromium-tab). When the space has Fast computer use enabled, the bot can queue routine actions and use the decision model to choose the next action from the page and a permitted tab screenshot. Each pilot scroll increment moves 100 CSS pixels. Typed texts still come only from the plan, a commit step stays with the bot's model, and an interrupted batch stops before its next action. Reload the updated extension to use it.
 
 Version 1.0.5 looks for deeply nested controls, including menus and controls in open web components. A read waits briefly for late page content. Link destinations omit query strings and fragments. If a page changes, read again before using an old reference. If the browser reports an interrupted action, check what changed before repeating it. A page dialog may require your attention.
 

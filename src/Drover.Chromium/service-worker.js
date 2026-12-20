@@ -8,6 +8,9 @@ const POLL_ALARM = "drover-browser-poll";
 const HEARTBEAT_MS = 15_000;
 const RETRY_MS = 5_000;
 const MAX_ATTEMPTED_JOBS = 64;
+const RESULT_ATTEMPTS = 2;
+const RESULT_RETRY_MS = 200;
+const WITHDRAW_GRACE_MS = 2_000;
 const POPUP_URL = chrome.runtime.getURL("popup.html");
 const client = new ConnectorClient({ storage: extensionStorage });
 
@@ -159,17 +162,21 @@ async function handleJob(job) {
     }
 
     const controller = new AbortController();
+    const finished = deferred();
     active = {
         job,
         controller,
+        finished,
         stopReason: null,
         failure: null,
+        terminal: false,
         decision: null,
         notificationId: null,
     };
     let heartbeat = Promise.resolve();
     let attempted = false;
-    let delivered = false;
+    let executed = false;
+    let settled = null;
     try {
         if (!await client.heartbeat(job, controller.signal)) {
             controller.abort();
@@ -208,9 +215,12 @@ async function handleJob(job) {
         status = `${botName(job.request)} is controlling this browser`;
         await updateAction();
         const result = await execute({ ...job.request, origin: client.credential.origin }, controller.signal);
-        const picture = typeof result?.picture === "string" ? result.picture : null;
-        const answer = picture ? { ...result, picture: undefined } : result;
-        delivered = await client.result(job, answer, false, picture, controller.signal);
+        executed = true;
+        if (!active?.terminal) {
+            const picture = typeof result?.picture === "string" ? result.picture : null;
+            const answer = picture ? { ...result, picture: undefined } : result;
+            settled = await deliverResult(job, answer, false, picture);
+        }
     } catch (error) {
         if (error instanceof ConnectorError && error.code === "removed") {
             throw error;
@@ -218,24 +228,77 @@ async function handleJob(job) {
         if (error?.name === "AbortError" && active?.failure) {
             throw active.failure;
         }
-        if (error?.name === "AbortError" && active?.stopReason) {
-            delivered = await client.result(job, { error: active.stopReason }, true).catch(() => false);
-        } else if (error?.name !== "AbortError") {
-            delivered = await client.result(job, { error: visibleError(error) }, true).catch(() => false);
+        if (!active?.terminal) {
+            if (executed) {
+                // Input may already have run. Never replace its result with a synthetic error.
+                settled ??= { state: "ambiguous" };
+            } else if (error?.name === "AbortError" && active?.stopReason) {
+                settled = await deliverResult(job, { error: active.stopReason, reason: "paused" }, true, null);
+            } else if (error?.name !== "AbortError") {
+                settled = await deliverResult(job, { error: visibleError(error) }, true, null);
+            }
         }
     } finally {
         controller.abort();
         await heartbeat.catch(() => undefined);
-        if (attempted && delivered) {
-            await finishAttempt(job).catch(() => undefined);
+        try {
+            const clearMarker = active?.terminal === true
+                || settled?.state === "delivered" || settled?.state === "terminal";
+            if (attempted && clearMarker) {
+                await finishAttempt(job).catch(() => undefined);
+            }
+            if (active?.notificationId) {
+                await chrome.notifications?.clear?.(active.notificationId).catch(() => undefined);
+            }
+        } finally {
+            active = null;
+            if (!settings.paused && !settings.blocked) status = "Connected";
+            await updateAction().catch(() => undefined);
+            finished.resolve();
         }
-        if (active?.notificationId) {
-            await chrome.notifications?.clear?.(active.notificationId).catch(() => undefined);
-        }
-        active = null;
-        if (!settings.paused && !settings.blocked) status = "Connected";
-        await updateAction();
     }
+}
+
+async function deliverResult(job, result, isError, picture) {
+    for (let attempt = 1; attempt <= RESULT_ATTEMPTS; attempt++) {
+        let outcome;
+        try {
+            // Withdrawal also fences a retry scheduled before the person pressed Stop.
+            // Only a progress acknowledgement may cross that boundary.
+            if (active?.terminal) return { state: "terminal" };
+            if (active?.controller.signal.aborted) {
+                if (!active.stopReason) return { state: "ambiguous" };
+                const stopped = job.request.action === "pilot" && Number.isInteger(result?.ran)
+                    ? { ran: result.ran, stop: "refused", reason: "paused" }
+                    : { reason: "paused", error: active.stopReason };
+                outcome = await client.resultOutcome(job, stopped, !Number.isInteger(stopped.ran), null);
+            } else {
+                outcome = await client.resultOutcome(job, result, isError, picture, active?.controller.signal);
+            }
+        } catch (error) {
+            if (error instanceof ConnectorError && error.code === "removed") {
+                throw error;
+            }
+            if (error instanceof ConnectorError && error.code === "changed") {
+                return { state: "ambiguous" };
+            }
+            if (attempt < RESULT_ATTEMPTS) {
+                await pause(RESULT_RETRY_MS);
+                continue;
+            }
+            return { state: "ambiguous" };
+        }
+        if (outcome.state === "retryable" && attempt < RESULT_ATTEMPTS) {
+            await pause(RESULT_RETRY_MS);
+            continue;
+        }
+        return outcome.state === "retryable" ? { state: "ambiguous", status: outcome.status } : outcome;
+    }
+    return { state: "ambiguous" };
+}
+
+function pause(milliseconds) {
+    return new Promise(resolve => setTimeout(resolve, milliseconds));
 }
 
 async function markAttempted(job) {
@@ -243,7 +306,7 @@ async function markAttempted(job) {
     if (jobs.some(item => item?.id === job.id)) {
         return false;
     }
-    // Never evict an unresolved job. Its lease may be reissued after a lost result.
+    // Never evict an ambiguous attempt. A restarted worker or lost reply could otherwise replay input.
     if (jobs.length >= MAX_ATTEMPTED_JOBS) {
         throw new Error("Too many interrupted jobs. Disconnect and pair this browser again.");
     }
@@ -285,11 +348,21 @@ async function keepAlive(job, controller) {
     try {
         while (!controller.signal.aborted) {
             await delay(HEARTBEAT_MS, controller.signal);
-            if (!await client.heartbeat(job, controller.signal)) {
-                controller.abort();
-                await release();
-                return;
+            const outcome = await client.heartbeatOutcome(job, controller.signal);
+            if (outcome.state === "continue") {
+                continue;
             }
+            if (active?.job.id === job.id) {
+                if (outcome.state === "cancelled" || outcome.state === "terminal") {
+                    active.terminal = true;
+                } else {
+                    active.failure = new ConnectorError(
+                        `The server refused this browser job heartbeat (${outcome.status}).`, "network");
+                }
+            }
+            controller.abort();
+            await release();
+            return;
         }
     } catch (error) {
         if (error?.name !== "AbortError") {
@@ -318,21 +391,39 @@ function stopAccess(reason, block = false) {
 
 async function withdraw(reason, block) {
     settings = block ? { ...defaultSettings(), paused: true, blocked: true } : { ...settings, paused: true };
-    if (active) {
-        active.stopReason = reason;
-        active.decision?.resolve(false);
-        active.decision = null;
-        active.controller.abort();
+    const current = active;
+    if (current) {
+        current.stopReason = reason;
+        current.decision?.resolve(false);
+        current.decision = null;
+        current.controller.abort();
     }
     pollController?.abort();
     clearTimeout(retryTimer);
     nextWakeDelay = null;
     status = "Stopping";
+    await extensionStorage.saveSettings(settings);
+    const locallyStopped = block ? forgetAll() : release();
+    // The server ends unfinished browser jobs when browserEnabled becomes false.
+    // Give the active job a bounded chance to deliver its confirmed result first.
+    if (current) await waitForSettlement(current);
     const withdrawn = reportState(false).catch(() => undefined);
-    await Promise.all([extensionStorage.saveSettings(settings), block ? forgetAll() : release()]);
+    await Promise.all([locallyStopped, withdrawn]);
     status = settings.blocked ? "Blocked" : "Paused";
     await updateAction();
     await withdrawn;
+}
+
+async function waitForSettlement(current) {
+    let timer;
+    try {
+        await Promise.race([
+            current.finished.promise,
+            new Promise(resolve => { timer = setTimeout(resolve, WITHDRAW_GRACE_MS); }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 async function resumeAccess() {

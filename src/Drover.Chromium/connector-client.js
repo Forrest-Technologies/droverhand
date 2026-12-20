@@ -113,26 +113,46 @@ export class ConnectorClient {
         return readJson(response, "The server's answer was not a browser job.");
     }
 
-    async heartbeat(job, signal) {
+    async heartbeatOutcome(job, signal) {
         const response = await this.#send(`/api/connector/jobs/${encodeURIComponent(job.id)}/heartbeat`, {
             method: "POST",
             body: { claimId: job.claimId },
             signal,
         });
-        if (!response.ok) {
-            return false;
+        if (response.ok) {
+            const result = await readJson(response, "The server's heartbeat answer was invalid.");
+            return { state: result.cancel === false ? "continue" : "cancelled" };
         }
-        const result = await readJson(response, "The server's heartbeat answer was invalid.");
-        return result.cancel === false;
+        if (response.status === 409 || response.status === 410) {
+            return { state: "terminal", status: response.status };
+        }
+        return { state: "failed", status: response.status };
     }
 
-    async result(job, result, isError = false, picture = null, signal) {
+    async heartbeat(job, signal) {
+        return (await this.heartbeatOutcome(job, signal)).state === "continue";
+    }
+
+    async resultOutcome(job, result, isError = false, picture = null, signal) {
         const response = await this.#send(`/api/connector/jobs/${encodeURIComponent(job.id)}/result`, {
             method: "POST",
             body: { claimId: job.claimId, result, isError, picture },
             signal,
         });
-        return response.ok;
+        if (response.ok) {
+            return { state: "delivered", status: response.status };
+        }
+        if (response.status === 404 || response.status === 409 || response.status === 410) {
+            return { state: "terminal", status: response.status };
+        }
+        if (response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500) {
+            return { state: "retryable", status: response.status };
+        }
+        return { state: "refused", status: response.status };
+    }
+
+    async result(job, result, isError = false, picture = null, signal) {
+        return (await this.resultOutcome(job, result, isError, picture, signal)).state === "delivered";
     }
 
     async disconnect() {
