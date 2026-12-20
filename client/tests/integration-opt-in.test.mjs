@@ -137,6 +137,26 @@ test('the smoke never passes the caller settings to its processes', () => {
     }
 })
 
+test('open registration is off unless asked for, and forbids private addresses when it is', () => {
+    const settings = { pgPort: 1, appPassword: 'c', serverPort: 2, keys: '/k', files: '/f' }
+    const rules = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith('Drover__Policy__')))
+    assert.deepEqual(rules(servingSettings(settings)), {})
+    assert.deepEqual(rules(servingSettings({ ...settings, openRegistration: true })), {
+        Drover__Policy__Rules__OpenRegistration: 'true',
+        Drover__Policy__Rules__AllowPrivateAddresses: 'false',
+    })
+})
+
+test('the second-space phase uses public routes and runs after the first space checks', () => {
+    const smoke = fs.readFileSync(path.join(root, 'integration/run.mjs'), 'utf8')
+    const helper = fs.readFileSync(path.join(root, 'integration/second-space.mjs'), 'utf8')
+    assert.ok(smoke.indexOf('await exerciseSecondSpace(') > smoke.indexOf("'server and worker stayed up'"))
+    assert.match(helper, /\/api\/register/)
+    assert.match(helper, /createApiTransport/)
+    assert.match(helper, /createBrowserEntryTransport/)
+    assert.doesNotMatch(helper, /\b(INSERT INTO|UPDATE \w+ SET|DELETE FROM|SELECT .+ FROM)\b|psql|docker|DATABASE_URL/)
+})
+
 test('the smoke generates separate private server keys', async () => {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'drover-1854-keys-'))
     try {

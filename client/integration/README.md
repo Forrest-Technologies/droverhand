@@ -8,7 +8,7 @@ It starts its own resources, then drives the real `createApiTransport` against a
 - the one-off `--initialize-database` step, which alone holds the superuser and owner passwords
 - the API process and one worker process running one root run at a time, both signed in as `drover_app`
 - a loopback OpenAI-compatible sample model that returns `Sample 1854 reply`, offers `sample-1854-model` and `sample-1854-model-alt`, and fails the labeled prompt `Sample 1854 fail` until the smoke lets that retry succeed
-- a first-run sample account labeled `Sample 1854`
+- a first-run sample account labeled `Sample 1854`, and at the end a second registered account labeled `Sample 1854 second` with its own space
 - a sample bot labeled `Sample bot 1854`
 - in-memory file picks and saves labeled for this run
 
@@ -56,8 +56,13 @@ Through `createApiTransport` in device mode and `createBrowserEntryTransport` in
 25. Marking the thread seen
 26. Export the sample bot to memory, preview its file, confirm import and verify a distinct paused copy with the original instructions
 27. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
+28. A second space (`second-space.mjs`). Registration answers `404` by default. After every check above, only the API restarts with `OpenRegistration` on and `AllowPrivateAddresses` off (the server refuses the two together, and the loopback sample model needs private addresses), and `POST /api/register` makes a second account with its own space. One device transport then signs in to the first space, the second, and the first again:
+    - `extensions` and `spaceThemes` in each space list only that space's install, although both use the same package and theme ids; removing the first space's extension leaves the second's
+    - `spaceThemes`, `previewExtension`, `importExtension` and `removeExtension` naming the space that is no longer chosen are refused without sending a request
+    - a review taken in the first space cannot be imported in the second, or after switching back, and the second space cannot remove the first's extension by id (`404`)
+    - each account gets `404` from the other's space, theme and extension routes, including preview, import and removal; browser mode lists the first space's theme
 
-No direct HTTP seeding remains. Setup, first-account creation, model connection management, catalog refresh, catalog settings and favorites, status reads, inert extension import/removal, space theme discovery, bot editing, rules, routines, and chat all run through the real shared transport; the only direct HTTP calls are the `/health/ready` readiness probe and two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, connect an extension, or call a live provider.
+No direct HTTP seeding of space content remains. Setup, first-account creation, model connection management, catalog refresh, catalog settings and favorites, status reads, inert extension import/removal, space theme discovery, bot editing, rules, routines, and chat all run through the real shared transport. The direct HTTP calls are the `/health/ready` readiness probe, two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400, and in the second-space phase `POST /api/register` with its antiforgery request (the shared client has no registration action), the closed-registration check, and the non-member refusals with their own-space controls (the shared client stops those requests itself). Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, connect an extension, or call a live provider.
 
 ## Failures and cleanup
 
@@ -77,10 +82,11 @@ Two sibling opt-in harnesses share the same Python server bootstrap (`client/int
 - Launching an Apple simulator, Android emulator, or physical device, or exercising Android's native `StreamingHttpClient` / OkHttp TLS trust store on device (`duo-host.mjs` and `android-live.mjs` are host-side harnesses only)
 - A real browser engine inside `client/integration/run.mjs` (its browser-mode check runs `createBrowserEntryTransport` in Node over a cookie-jar fetch wrapper that enforces `HttpOnly` and hides `Set-Cookie`; for the real Chromium check against the disposable Python API serving the static React build, run `node client/browser/live.mjs`, documented in [../browser/README.md](../browser/README.md))
 - Native device hosts, push, and live calls
-- A second space, a second account, or tenant isolation
+- Member or admin permissions inside one space: no v1 route invites or adds a member, so the second account is only ever the owner of its own space and a non-member of the first
+- Tenant isolation beyond the space, extension and theme routes above (`backend/tests/` covers row-level security), or one account that belongs to two spaces
 - Chat attachments, cancellation, and bot lifecycle actions such as pause or move
 - Connecting an extension's tool server (`connectExtension`), or applying or drawing a space theme; the smoke stays on an inert rule-only extension and an inert theme-only one
-- `spaceThemes` in browser mode or for a member who is not the owner
+- `spaceThemes` for a member who is not the owner
 - Sentence-rule drafting, judged dry-runs, enabling a schedule, run-once, and incoming-call routines
 - Device and browser host verification before maintainers retire the rollback `index.js` entry
 - npm test and npm run check, which stay offline and never start this harness
