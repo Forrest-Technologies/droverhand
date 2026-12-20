@@ -1,4 +1,6 @@
 export type Space = { id: string; name: string; role: string }
+/** A closed server has no first account to create, so it asks for no code. */
+export type SetupStatus = { open: boolean; requiresCode: boolean }
 export type Person = { sessionOnly: boolean; account: string; displayName: string; spaces: Space[] }
 export type Bot = {
     id: string

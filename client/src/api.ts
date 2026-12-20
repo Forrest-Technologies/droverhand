@@ -53,7 +53,7 @@ import { createExpoPush, type ExpoPushOptions, type ExpoPushState } from './push
 import type { NotificationOpen, NotificationState } from './pushHandlers.ts'
 import { builtinThemes } from './palette.ts'
 import { ApiError } from './http.ts'
-import { createSession, type ClientOptions } from './session.ts'
+import { createSession, type ClientOptions, type WireSession } from './session.ts'
 import { followRun, followSignals, type RunEnvelope } from './sse.ts'
 import {
     activityOf,
@@ -141,6 +141,15 @@ export function createDroverClient(options: DroverClientOptions) {
             else await pictures.rollbackSave(prepared)
             throw error
         }
+    }
+
+    async function enter(authenticate: () => Promise<WireSession>) {
+        const previous = session.person
+        const current = session.origin
+        const signed = await authenticate()
+        if (current && previous && previous.userId !== signed.userId) await local.forget(current, previous.userId)
+        if (push) await push.sync().catch(() => {})
+        return projectPerson(signed)
     }
 
     return {
@@ -255,14 +264,10 @@ export function createDroverClient(options: DroverClientOptions) {
             return calls.end(thread)
         },
         origin: () => session.address(),
-        signIn: async (email: string, password: string) => {
-            const previous = session.person
-            const current = session.origin
-            const signed = await session.signIn(email, password)
-            if (current && previous && previous.userId !== signed.userId) await local.forget(current, previous.userId)
-            if (push) await push.sync().catch(() => {})
-            return projectPerson(signed)
-        },
+        setupStatus: (address: string) => session.setupStatus(address),
+        signIn: (email: string, password: string) => enter(() => session.signIn(email, password)),
+        createFirstAccount: (email: string, displayName: string, password: string, setupCode: string | null) =>
+            enter(() => session.createFirstAccount(email, displayName, password, setupCode)),
         restore: async () => {
             const signed = await session.restore()
             if (signed && push) await push.sync().catch(() => {})
