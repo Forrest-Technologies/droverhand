@@ -29,6 +29,7 @@ from drover.connector_cli.models import (
     ConnectorFolder,
     ConnectorSettings,
 )
+from drover.connector_cli.screens import ScreenHost
 from drover.connector_cli.store import (
     FileTokenStore,
     default_config_folder,
@@ -42,7 +43,7 @@ VERSION: Final = "0.1.0"
 USAGE: Final = """Pair this computer, run in the folder to share:
   drover-connector <server address> <code> [--folder <path>]... [--name <name>]
 Start again later:
-  drover-connector [--folder <path>]... [--allow-routines] [--allow-shared]
+  drover-connector [--folder <path>]... [--allow-routines] [--allow-shared] [--allow-screen]
 Disconnect this computer:
   drover-connector --disconnect
 
@@ -50,6 +51,7 @@ Disconnect this computer:
   --name <name>       The name Drover shows for this computer (pairing only).
   --allow-routines    Let routines you set up use this computer while it runs.
   --allow-shared      Take work from conversations other people can write in.
+  --allow-screen      Offer this computer's screen with interactive controls here.
   --disconnect        Remove this computer from Drover and forget its credential.
 """
 
@@ -63,6 +65,7 @@ class CliArguments:
     allow_routines: bool = False
     allow_shared: bool = False
     disconnect: bool = False
+    allow_screen: bool = False
 
 
 def parse_arguments(args: list[str] | tuple[str, ...]) -> CliArguments:
@@ -72,6 +75,7 @@ def parse_arguments(args: list[str] | tuple[str, ...]) -> CliArguments:
     allow_routines = False
     allow_shared = False
     disconnect = False
+    allow_screen = False
     values = list(args)
     index = 0
     while index < len(values):
@@ -90,6 +94,8 @@ def parse_arguments(args: list[str] | tuple[str, ...]) -> CliArguments:
             allow_routines = True
         elif option == "--allow-shared":
             allow_shared = True
+        elif option == "--allow-screen":
+            allow_screen = True
         elif option == "--disconnect":
             disconnect = True
         elif option.startswith("--"):
@@ -98,7 +104,7 @@ def parse_arguments(args: list[str] | tuple[str, ...]) -> CliArguments:
             positional.append(option)
         index += 1
 
-    if disconnect and (positional or folders or name is not None):
+    if disconnect and (positional or folders or name is not None or allow_screen):
         raise CliUsageError("Give --disconnect on its own.")
     if len(positional) == 0:
         return CliArguments(
@@ -106,6 +112,7 @@ def parse_arguments(args: list[str] | tuple[str, ...]) -> CliArguments:
             allow_routines=allow_routines,
             allow_shared=allow_shared,
             disconnect=disconnect,
+            allow_screen=allow_screen,
         )
     if len(positional) == 2:
         return CliArguments(
@@ -115,6 +122,7 @@ def parse_arguments(args: list[str] | tuple[str, ...]) -> CliArguments:
             folders=tuple(folders),
             allow_routines=allow_routines,
             allow_shared=allow_shared,
+            allow_screen=allow_screen,
         )
     raise CliUsageError("Give the server address and the code together, or neither.")
 
@@ -126,7 +134,12 @@ async def execute(
     stop: asyncio.Event,
     *,
     config_folder: Path | None = None,
+    screen: ScreenHost | None = None,
 ) -> int:
+    if arguments.allow_screen:
+        from drover.connector_cli.desktop import require_interactive_terminal
+
+        require_interactive_terminal(terminal, answers)
     config = config_folder or default_config_folder()
     tokens = FileTokenStore(config / "credential.json")
     settings_path = config / "connector.json"
@@ -213,7 +226,38 @@ async def execute(
             f"Connected to {origin_host(origin)}. Offering: {offering}. Ctrl+C stops it.\n"
         )
         terminal.flush()
-        loop = ConnectorLoop(api, settings, guard, tokens, logger)
+        if arguments.allow_screen:
+            from drover.connector_cli.desktop import DesktopSession, create_desktop_host
+
+            paired_credential = await tokens.load()
+            if paired_credential is None:
+                raise ConnectorRefusedError("This computer is not paired yet.")
+            session = DesktopSession(
+                create_desktop_host(),
+                connector_id=paired_credential.connector_id,
+                user_id=paired_credential.account_name,
+                terminal=terminal,
+                answers=answers,
+            )
+            try:
+                await session.open()
+                await session.enable()
+
+                def make_loop() -> ConnectorLoop:
+                    return ConnectorLoop(
+                        api,
+                        settings,
+                        guard,
+                        tokens,
+                        logger,
+                        screen=session.bridge,
+                    )
+
+                await session.run_loop(make_loop, stop)
+            finally:
+                await session.close()
+            return 0
+        loop = ConnectorLoop(api, settings, guard, tokens, logger, screen=screen)
         await loop.run(stop)
         return 0
 
@@ -226,6 +270,7 @@ async def run_async(
     answers: TextIO,
     stop: asyncio.Event,
     config_folder: Path | None = None,
+    screen: ScreenHost | None = None,
 ) -> int:
     if list(argv) in (["--help"], ["-h"]):
         terminal.write(USAGE)
@@ -243,6 +288,7 @@ async def run_async(
             answers,
             stop,
             config_folder=config_folder,
+            screen=screen,
         )
     except CliUsageError as usage:
         errors.write(f"{usage}\n\n{USAGE}")

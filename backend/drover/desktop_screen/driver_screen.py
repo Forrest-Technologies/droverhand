@@ -130,7 +130,7 @@ def default_screen_system() -> ScreenSystem:
     """A host system with nothing refused and no codec or opener; for tests and smoke use.
 
     A real host supplies OS facts for app identity, lock and elevation, a picture codec, and
-    an opener, none of which are implemented by this package.
+    an opener through platform_host.create_host.
     """
     return ScreenSystem(
         app_of=lambda pid: None,

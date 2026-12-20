@@ -328,7 +328,9 @@ Built: `ScreenChoices` in `ScreenLimits.cs` (four flags, all true in `ScreenChoi
 
 ## Python desktop host
 
-Status: built in `backend/drover/desktop_screen/` for the Python connector CLI (built separately) as an opt-in desktop screen host adapter ported from the `dotnet-final` references, and covered by scripted offline tests (`backend/tests/test_desktop_screen_*.py`). It is not the main React client and holds no HTTP, database or UI code. It is package code the CLI imports; it does not start a screen, child process or download until the host's person turns the screen switch on. It has not been run against the real `cua-driver` package or a real desktop; every test uses a fake `Screen` or a stand-in MCP child script.
+The Python connector offers screen access only for an interactive invocation with `--allow-screen`. For a paired computer run `uv run drover-connector --allow-screen` from the backend folder. Starting the connector without the flag leaves screen access off.
+
+The terminal shows the bot and app requesting access. Enter `y` to allow once, `a` to remember the app for this session, or `n` to deny. Enter `p` to pause, `r` to resume, or `d` to stop the connector. Closing the terminal ends the session. The separate `--disconnect` option removes the pairing. Input stays in the background unless the person enters `foreground on`. Enter `foreground off` to withdraw that permission.
 
 | Module | What it holds |
 | --- | --- |
@@ -339,7 +341,7 @@ Status: built in `backend/drover/desktop_screen/` for the Python connector CLI (
 
 ### Integration API
 
-The CLI owns the connector's HTTP loop, credential store, secure storage, tray/window and process lifecycle. One `DesktopScreenHost` belongs to the computer and signed-in person, and its single `ScreenJobs` is shared by every space's connector loop so one conversation holds the screen and Pause stops them all.
+The CLI owns the HTTP loop, credentials, terminal prompts and shutdown. The bridge binds one desktop host to the paired connector ID. Screen preferences and app approvals stay in memory for this invocation. The driver cache lives under the connector settings folder.
 
 - **Construct.** `DesktopScreenHost(source, storage, apps_file, *, logger=None, open_test_window=None, restart=None, system=None, answer_wait=60.0, session_idle=120.0, watch_every=0.08, max_queue_time=90.0)`. `storage` implements `SettingsStore` (`async get(key)`, `async set(key, value)`) and keeps the string under `SETTINGS_KEY` (`drover.connector.screen`) in the CLI's per-person secure storage; `apps_file` is a local JSON path for "Always allowed" apps (pass `None` to keep them in memory only). `system` is `windows`, `macos` or `linux` and decides the `ScreenLimits` platform.
 - **Sign in and out.** `await host.open(user_id)` on sign-in reads that person's kept switches (another person's kept switches are not inherited) and calls `await source.check()`; `await host.close()` on sign-out stops the screen and keeps the stored switches. `host.state` returns `ScreenState` (`readiness`, `allowed`, `take_over`, `apps`, `in_use`, `paused`, `bot`, `app`, `asking` (`ScreenAppRequest` list), `esc_stops`, `problem`, `starting`, `freedoms`, `checks`, `system`, `self_test`). `host.add_changed(callback)` is called when state changes; the CLI re-renders and, when `host.reconnect` is set, reconnects loops so they send their connector state.
@@ -365,12 +367,14 @@ The CLI owns the connector's HTTP loop, credential store, secure storage, tray/w
 - **Source and driver.** `DriverScreenSource(pin, store, system, stop_key, client_version, *, logger=None, facts=None, inherited=None, open_url=None, probes=None, process_factory=None)` implements `ScreenSource` (`esc_stops`, `check()`, `request()`, `fix(fix)`, `start(stop)`, `hold(held)`, `dispose()`). Pass it as `source`; `DesktopScreenHost` hands `host.pause` to `source.start`, so a supplied `StopKey` calls Pause when pressed, and `DriverScreenSource` holds/releases the stop key only while a bot holds the screen and it is not paused. `DriverProcess.start(program, arguments, switches, ...)` is async. `CuaDriverScreen` maps the driver's MCP tools to `Screen`; `ScreenSystem` carries the callbacks a platform host must supply: `app_of(pid)`, `locked()`, `elevated(pid)`, optional `as_png(picture, side)`, optional `as_jpeg(picture, side, quality)`, and optional `opening` (`DesktopOpening.resolve`/`start` with `DesktopProgram`). `default_screen_system()` is for scripted tests and smoke use only.
 - **Driver pin and fetch.** `DriverPin.read()` loads `driver.json`; `DriverStore(pin, system, folder, fetch=None, logger=None)` verifies package size/SHA-256, extracts only pinned program files without running an install script, checks every kept file's size/SHA-256 before each start, removes a mismatched file and raises `ScreenStartError(DRIVER_WRONG_FILE_SENTENCE)`. The default `https_fetch` is a plain HTTPS GET with no cookie or credential; tests inject a scripted async chunk iterator and never touch the network.
 
-### Gaps in the Python adapter
+### Platform checks and verification
 
-- **No OS interop callbacks are implemented here.** `ScreenSystem.app_of`, `locked`, `elevated`, `as_png` and `as_jpeg` must be supplied by the CLI/platform host. `read_screen_facts` assumes an interactive session and does not detect Windows session 0, the secure desktop, elevated windows, macOS code signing/permissions or Linux AT-SPI; those checks exist as pure report logic and injection points only. Without a codec callback, a driver picture larger than the requested side fails as unreadable and JPEG requests fall back to PNG at the driver's size.
-- **No OS stop-key backend.** `StopKey` is a protocol and `NoStopKey` reports `works=False`; Windows `RegisterHotKey` and X11 passive grab are not ported, so `esc_stops` is false and the card should name Pause unless the CLI supplies a native backend.
-- **No app-opening record resolver.** `DesktopOpening` is a protocol; Linux desktop entries, macOS LaunchServices/plists and Windows Start Menu/URL association rules from `DesktopOpening.cs`/`DesktopPrograms.cs` are not ported. Without an opener, `screen_open` is refused with `DRIVER_OPEN_REFUSED_SENTENCE`.
-- **No real-driver verification.** The pinned 0.73.1 driver is never fetched or started by the tests; MCP tool names and argument shapes come from the `dotnet-final` reference. The default HTTPS fetch is not exercised live. Wayland is reported as not supported (the X11 report and Linux desktop detection are pure logic).
+- Windows uses Win32 session, secure desktop, process and elevation checks. Windows and X11 can register Escape during active control. Keep the terminal Pause command available when registration is unavailable.
+- Linux requires X11 and AT-SPI. Wayland is refused. A missing lock-state response prevents input.
+- macOS checks the runtime signature, active session, accessibility and screen recording permissions. Use the terminal to pause on macOS.
+- The host resolves app records locally and rejects unsupported targets. The image codec limits output size and removes metadata when re-encoding.
+- [Driver verification](../verification/computer-performance.md) records the Linux fixture run. Windows and macOS still require live checks.
+
 - **Desktop notifications and touch.** `CuaDriverScreen` inherits `ScreenBase.notifications` (refuses as not on this computer, matching a desktop); queue touch is accepted by `ScreenJobs` and a fake `Screen` in tests, while `CuaDriverScreen` takes no touches (base refusal). Android companion behavior is outside this package.
 - **Host lifecycle.** `DesktopScreenHost.dispose()` is synchronous like `DesktopScreen.Dispose`; stop the screen with awaited `set_allowed(False)`/`close()` first so the driver child closes cleanly. `DesktopScreenHost` has no async `aclose`; its `ScreenJobs.dispose()`/`Screen.dispose` handle cancellation and cleanup in the running loop.
 

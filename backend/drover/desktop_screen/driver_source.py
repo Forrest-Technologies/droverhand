@@ -1,7 +1,7 @@
 """ScreenSource protocol, stop-key protocol, and the pinned-driver screen source.
 
 Port of Drover.Native/Platforms/Desktop/Screen/IScreenSource.cs, DriverScreenSource.cs and
-StopKey.cs (protocol only; OS-specific stop-key registration is not part of this package).
+StopKey.cs. The platform modules provide native registration where supported.
 """
 
 from __future__ import annotations

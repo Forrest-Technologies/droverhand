@@ -113,22 +113,15 @@ Optional `notes` is a string. Unknown fields and wrong types are rejected with t
 
 Analysis computes per flow: trial and failure counts, success rate, total wrong actions, median and nearest-rank p95 end-to-end time, median successful end-to-end time, median metrics for per-successful-action time, calls, jobs, bytes, capture/upload/claim/inference/execution/stop-to-last-input, and median/total cost. Failed trials remain in the overall median/p95 and are reported separately. The speed comparison uses only pairs where both runs succeeded without wrong actions. A claim requires at least `--min-pairs` such pairs after warmup (default 30), no drop in overall success rate, zero candidate wrong actions across measured trials and positive medians. The comparison uses unrounded medians for the 50% threshold. The displayed percentage is rounded. Otherwise the report says `No speed claim` or `Does not meet` and states why.
 
-## Live measurements collected here
+## What the integration checks establish
 
-None. No live measurements file was supplied or produced in this environment, so there is no live median/p95, live call/job count, live cost, or hardware latency claim here. The analyzer has been tested only against synthetic test records in `tests/test_computer_benchmark.py`.
+The offline figures above count work. No paired hardware trials with real decision and planner providers have been recorded. There is no measured latency, cost, accuracy or speedup claim.
 
-## Verification performed and not performed
+The integration branch was exercised on 20 December 2026.
 
-Performed offline:
+- The browser pilot used an actual PostgreSQL tenant, a browser-only grant and a paired connector. The broker queued a click, the test peer claimed it and returned its result, and the pilot accepted that result. A different tab and a revoked grant were refused. This check uses a simulated peer.
+- A separate Chromium smoke test exercised the extension on a local test page. The connector client also paired with the Python API over loopback.
+- On Linux ARM64, the driver store fetched and verified the pinned 0.73.1 package. An isolated Xvfb display measured 936 by 688 pixels. The driver listed and captured a disposable 320 by 180 Tk window. With no window manager it refused foreground delivery because focus was unconfirmed. Under Fluxbox, clicking the fixture button at (150, 80) changed the window title as expected. This exercised the driver directly, separate from CLI consent.
+- The synthetic failure cases cover partial refusal, ambiguous delivery, timeout and disconnection. The caller stops after a partial result and never assumes the unacknowledged suffix ran. Only an explicit unsupported-job response on an older screen peer permits single-job fallback.
 
-- `python -m ruff check`, `python -m ruff format --check` on the harness and test file: clean.
-- `python -m pytest -q tests/test_computer_benchmark.py`: 15 passed.
-- `python -m mypy` reports no errors in the new harness or test file; the full Windows run still reports unrelated pre-existing platform errors in `drover` (`os`/`asyncio` Unix attributes) and other files.
-- Offline CLI run captured in the table above.
-
-Not run or not checked:
-
-- Real Android, desktop, or Chromium device runs; Android build/emulator; signed package upgrade.
-- Real model/decision provider calls, live latency, live cost, and vision accuracy; watcher behavior under live timing.
-- Real connector transport, PostgreSQL/RLS engine suite, and device-side queue interruption; the one pre-existing Windows `test_pilot.py` picture test failed on a platform `select` error unrelated to this harness.
-- Browser/client checks and unrelated backend suites were not run for this verification fixture.
+Remaining checks include signed Android build and upgrade, local pause during a live queue, native Windows and macOS sessions, the whole browser and desktop path from a planner through the worker, and paired timing trials on each target. Keep unsuccessful trials and wrong actions in the record.

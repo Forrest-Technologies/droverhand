@@ -19,6 +19,7 @@ from drover.connectors.contracts import (
     PairConnectorRequest,
 )
 from drover.connectors.pilot import (
+    LocalPilot,
     PilotAction,
     PilotComputer,
     PilotContext,
@@ -279,6 +280,11 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
         seed.run, seed.space, seed.owner, "worker-1", 1, seed.thread, seed.bot, seed.owner
     )
     async with claim.begin(app_pool) as work:
+        governor = Governor(app_pool, claim)
+        grants = await governor.grants(work)
+        assert "local_browser" in grants and "local_pilot" not in grants
+        assert governor.browser_pilot_ready
+        assert governor.browser_names == ("Chromium",)
         prepared = await prepare_browser_pilot(work, context, args, DEFAULT)
     authority = _DatabaseAuthority(
         app_pool, prepared, DEFAULT, Decisions(app_pool, DEFAULT, None, seed.space, seed.owner)
@@ -286,9 +292,9 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
     actions = (PilotAction("local.click", {"do": "click", "on": "One"}),)
     assert await authority.check_batch(actions) == "allow"
     broker = ConnectorBroker(app_pool, ScreenPreviews())
-    peer = _BrokerTransport(broker, prepared)
+    pilot = LocalPilot(app_pool, broker, DEFAULT, None)
     async with asyncio.TaskGroup() as group:
-        pending = group.create_task(peer.batch("7", actions))
+        pending = group.create_task(pilot.invoke(prepared))
         job = await broker.claim(paired.identity, wait_seconds=2)
         assert job is not None and job.kind == "browser"
         assert isinstance(job.request, dict) and job.request["tab"] == 7
@@ -300,7 +306,9 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
                 claimId=job.claimId, result={"ran": 1, "stop": "done", "tree": "ok"}
             ),
         )
-    assert pending.result().done
+    outcome = pending.result()
+    assert not outcome.is_error and isinstance(outcome.result, dict)
+    assert outcome.result["reason"] == "done" and outcome.result["actions"] == 1
     await broker.queue(
         seed.space,
         seed.owner,
