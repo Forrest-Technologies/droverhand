@@ -54,6 +54,9 @@ test('sign-in enforces HTTPS, persists session per origin, and logout clears cre
 
     const scopeA = { account: person.account, space: person.spaces[0].id }
     const scopeB = { account: person.account, space: person.spaces[1].id }
+    for (const service of ['simliSettings', 'talkingAvatarSettings']) {
+        assert.deepEqual(await request(service, scopeA), { available: false, connected: false })
+    }
 
     await request('saveDraft', { ...scopeA, thread: 'sample-thread-main', text: 'Ops draft' })
     await request('saveDraft', { ...scopeB, thread: 'sample-thread-main', text: 'Staging draft' })

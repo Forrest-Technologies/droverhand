@@ -133,11 +133,10 @@ export function nextSubscription() {
     return ++subscription
 }
 export type Params = Record<string, unknown>
-export type Request = <T>(
-    action: string,
-    args?: Params,
-    onEvent?: (a: Activity | Signal) => void,
-) => Promise<T>
+export type Request = {
+    <T>(action: string, args?: Params, onEvent?: (a: Activity | Signal) => void): Promise<T>
+    speech?: import('./speechControls').SpeechControls
+}
 export type Scope = { account: string; space: string }
 
 let transport: Request | undefined
@@ -146,6 +145,10 @@ let transport: Request | undefined
 export function configureTransport(request: Request) {
     if (transport) throw new Error('Transport already configured')
     transport = request
+}
+
+export function speechControls() {
+    return transport?.speech
 }
 
 export const call: Request = <T>(action: string, args?: Params, onEvent?: (event: Activity | Signal) => void) => {

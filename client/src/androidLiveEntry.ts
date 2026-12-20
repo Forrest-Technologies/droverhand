@@ -14,6 +14,7 @@ export type AndroidEntryHost = AndroidFixtureHost & {
     attachmentFetch?: AttachmentFetch
     files?: HostFileOperations
     push?: PushHostOptions
+    speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
 }
 
@@ -71,6 +72,7 @@ export function createAndroidEntryTransport(host: AndroidEntryHost): Request {
         files: host.files,
         push: host.push,
         call: host.call,
+        speech: host.speech,
     })
 }
 
