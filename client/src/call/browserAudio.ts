@@ -512,7 +512,7 @@ function disconnectNode(node: BrowserAudioNode) {
     }
 }
 
-function stopTracks(stream: BrowserMediaStream) {
+export function stopTracks(stream: BrowserMediaStream) {
     try {
         for (const track of stream.getTracks()) {
             try {
@@ -543,7 +543,7 @@ function closeContext(context: BrowserAudioContext) {
     }
 }
 
-function defaultGetUserMedia(): BrowserAudioHost['getUserMedia'] | undefined {
+export function defaultGetUserMedia(): BrowserAudioHost['getUserMedia'] | undefined {
     const mediaDevices = (
         globalThis as {
             navigator?: {
