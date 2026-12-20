@@ -69,7 +69,7 @@ test('the notification phase fails when a mute stays in the session that made it
     await assert.rejects(exercise((id, session) => `${session} ${id}`), /second session reads the mute/)
 })
 
-test('the smoke runs the notification phase last with the imported copy as the sibling', () => {
+test('the smoke runs the notification phase after the computers phase with the imported copy as the sibling', () => {
     const smoke = fs.readFileSync(new URL('../integration/run.mjs', import.meta.url), 'utf8')
     assert.ok(smoke.indexOf('await exerciseBotNotify(') > smoke.indexOf('await exerciseConnectors('))
     assert.match(smoke, /bot: bot\.id,\s+sibling: copy\.id,/)

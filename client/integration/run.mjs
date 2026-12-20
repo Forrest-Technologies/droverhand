@@ -17,6 +17,7 @@ import { ApiError } from '../src/http.ts'
 import { ProjectProblem } from '../src/projects.ts'
 import { memoryStore } from '../src/session.ts'
 import { SystemStatusProblem } from '../src/systemStatus.ts'
+import { exerciseBotInitiative } from './bot-initiative.mjs'
 import { exerciseBotNotify } from './bot-notify.mjs'
 import { createBrowserSession } from './browser-session.mjs'
 import { exerciseConnectors } from './connectors.mjs'
@@ -348,6 +349,18 @@ async function main() {
     })
     check(notifying.exitCode === null && worker.exitCode === null, 'notification phase server and worker stayed up', true)
     evidence.push('muted and unmuted one bot across two sessions; the sibling kept its own choice and a missing bot answered 404')
+
+    // The imported copy is paused and has never chatted. One more sign-in fits this window.
+    await exerciseBotInitiative({
+        origin,
+        account: { email: sampleEmail, password: samplePassword },
+        bot: copy.id,
+        sibling: bot.id,
+        check,
+        refuse,
+    })
+    check(notifying.exitCode === null && worker.exitCode === null, 'initiative phase server and worker stayed up', true)
+    evidence.push('saved, paused, resumed and partly edited one paused bot initiative at level off; read, edited and removed its plan')
 }
 
 async function exerciseFirstAccount({ origin, setupCode, password, store, request, browser, browserRequest }) {
