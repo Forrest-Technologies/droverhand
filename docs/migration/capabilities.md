@@ -14,10 +14,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Work package: [first-run](work-packages.md#first-run)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
 - Evidence, 2026-12-19: README.md tells a new owner to open /setup. [README.md](../../README.md)
-- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py)
+- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/first-account.test.mjs](../../client/tests/first-account.test.mjs)
 - Old source: [src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs)
 - Old routes: `/setup`
 - Server operations: `GetSetupStatus`, `CreateFirstAccount`
+- Client actions: `setupStatus`, `createFirstAccount`
 - Related issues: [#578](https://github.com/Forrest-Technologies/droverhand/issues/578), [#980](https://github.com/Forrest-Technologies/droverhand/issues/980), [#1825](https://github.com/Forrest-Technologies/droverhand/issues/1825)
 
 ### access.sign-in

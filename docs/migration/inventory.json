@@ -527,9 +527,10 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
       "operations": ["GetSetupStatus", "CreateFirstAccount"],
+      "actions": ["setupStatus", "createFirstAccount"],
       "legacyRoutes": ["/setup"],
       "legacySources": ["src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs"],
-      "tests": ["backend/tests/test_accounts.py"],
+      "tests": ["backend/tests/test_accounts.py", "client/tests/first-account.test.mjs"],
       "evidence": ["compose-e2e", "readme-setup"],
       "issues": [
         {"number": 578, "role": "related"},
