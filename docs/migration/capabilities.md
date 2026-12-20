@@ -924,12 +924,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Phone provider and cellular voice settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen.
+- Gap: The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [backend/tests/test_phone_http.py](../../backend/tests/test_phone_http.py), [backend/tests/test_phone_authority_postgres.py](../../backend/tests/test_phone_authority_postgres.py)
+- Tests: [client/tests/phone-connections.test.mjs](../../client/tests/phone-connections.test.mjs), [backend/tests/test_phone_http.py](../../backend/tests/test_phone_http.py), [backend/tests/test_phone_authority_postgres.py](../../backend/tests/test_phone_authority_postgres.py)
+- Current source: [client/src/phoneConnections.ts](../../client/src/phoneConnections.ts), [client/src/phoneConnectionHandlers.ts](../../client/src/phoneConnectionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs)
 - Old routes: `/tools/phone`
 - Server operations: `GetPhoneConnections`, `ConnectPhoneConnection`, `DisconnectPhoneConnection`, `ReplacePhoneConnectionKey`, `TestPhoneConnection`, `SaveCellularVoice`
+- Client actions: `phoneConnections`, `connectPhoneConnection`, `disconnectPhoneConnection`, `replacePhoneConnectionKey`, `testPhoneConnection`, `saveCellularVoice`
 - Related issues: [#1267](https://github.com/Forrest-Technologies/droverhand/issues/1267), [#1748](https://github.com/Forrest-Technologies/droverhand/issues/1748)
 
 ### tools.extensions

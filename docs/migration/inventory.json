@@ -1760,12 +1760,14 @@
       "operations": ["GetPhoneConnections", "ConnectPhoneConnection", "DisconnectPhoneConnection", "ReplacePhoneConnectionKey", "TestPhoneConnection", "SaveCellularVoice"],
       "legacyRoutes": ["/tools/phone"],
       "legacySources": ["src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs"],
-      "tests": ["backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
+      "actions": ["phoneConnections", "connectPhoneConnection", "disconnectPhoneConnection", "replacePhoneConnectionKey", "testPhoneConnection", "saveCellularVoice"],
+      "sources": ["client/src/phoneConnections.ts", "client/src/phoneConnectionHandlers.ts"],
+      "tests": ["client/tests/phone-connections.test.mjs", "backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
       "issues": [
         {"number": 1267, "role": "related"},
         {"number": 1748, "role": "related"}
       ],
-      "gap": "No React screen.",
+      "gap": "The shared client supports phone connections and cellular voice settings. React still needs a settings screen.",
       "package": "tools-admin"
     },
     {
