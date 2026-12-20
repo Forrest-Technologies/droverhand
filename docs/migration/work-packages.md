@@ -42,7 +42,7 @@ Almost every package that adds a screen registers actions in `client/src/actions
 - [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React.
 - [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
 - [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.
-- [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Sentence rules depend on this model, and React cannot connect one.
+- [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 
 Check before closing:
 
@@ -61,8 +61,8 @@ Tracking: None. Related: [#52](https://github.com/Forrest-Technologies/droverhan
 
 **First-run setup.** A new owner goes from an empty server to a first reply without leaving React.
 
-- [Create the first account on a new server](capabilities.md#accessfirst-run-setup): missing. The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.
-- [Meet the first bot](capabilities.md#botsonboarding): missing. After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.
+- [Create the first account on a new server](capabilities.md#accessfirst-run-setup): missing. Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
+- [Meet the first bot](capabilities.md#botsonboarding): missing. Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
 
 Check before closing:
 
@@ -138,7 +138,7 @@ Tracking: None. Related: [#1831](https://github.com/Forrest-Technologies/droverh
 
 - [Sandbox size](capabilities.md#botssandbox-size): preserved. Saving keeps the stored size. React neither shows nor changes it.
 - [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. React shows sandbox settings, not whether the machine runs.
-- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): missing. No React page opens a sandbox.
+- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): missing. Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets): missing. Server operations only. The old client had no screen either.
 
 Check before closing:
@@ -155,7 +155,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 
 **Computers and takeover.** A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.
 
-- [Take over a bot screen and hand it back](capabilities.md#chattakeover): missing. Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.
+- [Take over a bot screen and hand it back](capabilities.md#chattakeover): missing. Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
 - [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client.
 
 Check before closing:
@@ -173,7 +173,7 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 
 **Conversation cards.** Every message part a bot can send has a readable result, and every request for input can be answered.
 
-- [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.
+- [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
 - [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
 - [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. No dismiss or feedback control.

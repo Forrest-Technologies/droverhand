@@ -10,11 +10,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Create the first account on a new server.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.
+- Gap: Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
 - Work package: [first-run](work-packages.md#first-run)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
 - Evidence, 2026-12-19: README.md tells a new owner to open /setup. [README.md](../../README.md)
+- Evidence, 2026-12-19: Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px. [client/browser/firstRun.mjs](../../client/browser/firstRun.mjs)
+- Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
 - Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/first-account.test.mjs](../../client/tests/first-account.test.mjs)
+- Current source: [client/src/FirstAccount.tsx](../../client/src/FirstAccount.tsx)
 - Old source: [src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs)
 - Old routes: `/setup`
 - Server operations: `GetSetupStatus`, `CreateFirstAccount`
@@ -215,9 +218,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Take over a bot screen and hand it back.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.
+- Gap: Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
 - Work package: [computers-page](work-packages.md#computers-page)
-- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Current source: [client/src/ScreenRequest.tsx](../../client/src/ScreenRequest.tsx), [client/src/ScreenTarget.tsx](../../client/src/ScreenTarget.tsx)
 - Old source: [src/Drover.Native/Chat/ScreenPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/ScreenPanel.cs), [src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs)
 - Server operations: `TakeOverScreen`, `HandBackScreen`, `GetScreenPreview`
 - Client actions: `takeOver`, `handBack`
@@ -227,9 +231,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Give a bot a secret on a card.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.
+- Gap: Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Current source: [client/src/SecretRequest.tsx](../../client/src/SecretRequest.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs)
 - Server operations: `SendBotSandboxSecretInput`, `GetBotSandboxSecretInput`
 - Client actions: `secretCard`, `sendSecret`
@@ -647,10 +652,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.onboarding
 
-**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app, server only.
 
-- Gap: After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.
+- Gap: Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
 - Work package: [first-run](work-packages.md#first-run)
+- Evidence, 2026-12-19: Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px. [client/browser/firstRun.mjs](../../client/browser/firstRun.mjs)
+- Current source: [client/src/FirstBot.tsx](../../client/src/FirstBot.tsx)
 - Old source: [src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs)
 - Old routes: `/setup/bot`
 - Bot settings: `secondary.meet_bot_onboarding`
@@ -697,12 +704,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Sandbox console, screen and controls.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React page opens a sandbox.
+- Gap: Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.
 - Work package: [sandbox](work-packages.md#sandbox)
-- Tests: [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
+- Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
+- Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotSandboxPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotSandboxPage.cs)
 - Old routes: `/bots/{BotId}/sandbox`
 - Server operations: `GetBotSandbox`, `RunBotSandboxCommand`, `SendBotSandboxInput`, `PauseBotSandbox`, `RebuildBotSandbox`, `RestartBotSandbox`, `ResumeBotSandbox`, `GetBotSandboxScreen`, `TurnOffBotSandbox`
+- Client actions: `screenStatus`, `screenFrame`, `screenInput`
 - Bot settings: `secondary.bot_sandbox_console`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#650](https://github.com/Forrest-Technologies/droverhand/issues/650), [#651](https://github.com/Forrest-Technologies/droverhand/issues/651), [#663](https://github.com/Forrest-Technologies/droverhand/issues/663), [#666](https://github.com/Forrest-Technologies/droverhand/issues/666), [#667](https://github.com/Forrest-Technologies/droverhand/issues/667), [#668](https://github.com/Forrest-Technologies/droverhand/issues/668), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669), [#671](https://github.com/Forrest-Technologies/droverhand/issues/671)
 
@@ -872,10 +881,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Decision model and fast computer use.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Sentence rules depend on this model, and React cannot connect one.
+- Gap: Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
-- Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts)
+- Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [client/tests/decision-model-form.test.mjs](../../client/tests/decision-model-form.test.mjs), [client/browser/decisionModel.mjs](../../client/browser/decisionModel.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
+- Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts), [client/src/DecisionModelEditor.tsx](../../client/src/DecisionModelEditor.tsx), [client/src/DecisionModelSettings.tsx](../../client/src/DecisionModelSettings.tsx)
 - Old source: [src/Drover.Native/Pages/Models/RuleChecksSection.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/RuleChecksSection.cs)
 - Server operations: `DisconnectDecisionModel`, `GetDecisionModel`, `SetDecisionModel`, `SetFastComputerUse`, `ReplaceDecisionModelKey`, `TestDecisionModel`
 - Client actions: `decisionModel`, `setDecisionModel`, `testDecisionModel`, `rekeyDecisionModel`, `removeDecisionModel`, `setFastComputerUse`

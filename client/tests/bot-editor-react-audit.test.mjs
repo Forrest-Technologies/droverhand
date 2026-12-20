@@ -115,10 +115,10 @@ test('audit covers every inventory id once and totals match the counted statuses
         counted.editable + counted.preserved + counted.pilot_only + counted.missing,
         74,
     )
-    assert.match(auditDoc, /\| `editable` \| 54 \|/)
+    assert.match(auditDoc, /\| `editable` \| 55 \|/)
     assert.match(auditDoc, /\| `preserved` \| 3 \|/)
     assert.match(auditDoc, /\| `pilot_only` \| 0 \|/)
-    assert.match(auditDoc, /\| `missing` \| 17 \|/)
+    assert.match(auditDoc, /\| `missing` \| 16 \|/)
     assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*74\*\* \|/)
 })
 
