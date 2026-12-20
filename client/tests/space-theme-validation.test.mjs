@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { readSpaceThemes } from '../src/spaceThemes.ts'
+import { extensionChoices, readSpaceThemes } from '../src/spaceThemes.ts'
 
 const fixture = JSON.parse(readFileSync(new URL('../assets/daybreak.json', import.meta.url), 'utf8'))
 
@@ -154,4 +154,35 @@ test('a bad record does not hide the others, and the first valid copy of an id i
             ['sample-dawn', 'Sample extension'],
         ],
     )
+})
+
+test('only validated files become choices, with the checked black surfaces, contrast roles and layout', () => {
+    const theme = sample()
+    const bad = sample(t => { t.dark.color.ember = t.dark.color['bg-0'] }, 'bad')
+    const choices = extensionChoices([record(bad), record(theme, { name: 'Untrusted label' }), record(theme)])
+    assert.equal(choices.length, 1)
+    assert.equal(choices[0].source, 'Sample extension')
+    assert.equal(choices[0].name, theme.name)
+    const { light, dark, black } = choices[0].variants[0]
+    assert.equal(black.base, '#000000')
+    assert.deepEqual([black.panel, black.card, black.over], [dark.base, dark.panel, dark.card])
+    assert.equal(black.light, false)
+    for (const [palette, colors] of [[light, theme.light.color], [dark, theme.dark.color], [black, theme.dark.color]]) {
+        assert.equal(palette.ink, colors.text)
+        assert.equal(palette.on, colors['on-accent'])
+        assert.equal(palette.intent, colors.ember)
+        assert.equal(palette.live, colors.ion)
+        assert.equal(palette.delegation, colors.violet)
+        assert.equal(palette.error, colors.danger)
+        assert.equal(palette.warning, colors.warn)
+        assert.equal(palette.success, colors.ok)
+        assert.equal(palette.document, false)
+        assert.notEqual(palette.mine, palette.card)
+    }
+    theme.surfaces.conversation = 'document'
+    const variant = extensionChoices([record(theme)])[0].variants[0]
+    for (const palette of [variant.light, variant.dark, variant.black]) {
+        assert.equal(palette.document, true)
+        assert.equal(palette.mine, palette.card)
+    }
 })

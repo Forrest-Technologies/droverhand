@@ -27,9 +27,8 @@ export default function FallbackEditor({
 }: Props) {
     const c = useTheme()
     const [adding, showChoices] = useState(false)
-    const { primary, inheritsSpace, inherit, rows, chain, dirty, choices, problem } = projection
+    const { primary, inheritsSpace, inherit, rows, chain, dirty, problem } = projection
     const draft = dirty || primaryChanged
-    const available = choices.filter(choice => !rows.some(row => row.key === choice.value))
     const isPrimary = (item: { connectionId: string | null; model: string }) =>
         item.connectionId === primary.connectionId && item.model === primary.model
     const models = chain?.models ?? []
@@ -94,29 +93,7 @@ export default function FallbackEditor({
                     )
                 })}
             </View>
-            {projection.canAdd && (
-                !catalog ? <T kind="sub">Couldn’t load available models.</T>
-                : !available.length ? <T kind="sub">No other models are available to add.</T>
-                : adding ? (
-                    <>
-                        <Choices
-                            title="Add a fallback"
-                            value=""
-                            disabled={disabled}
-                            items={available.map(item => ({
-                                value: item.value,
-                                label: item.label,
-                                detail: [item.connectionName, item.label !== item.model && item.model].filter(Boolean).join(' — '),
-                            }))}
-                            choose={add => {
-                                showChoices(false)
-                                change({ add })
-                            }}
-                        />
-                        <Button title="Cancel" disabled={disabled} press={() => showChoices(false)} />
-                    </>
-                ) : <Button title="Add fallback" disabled={disabled} press={() => showChoices(true)} />
-            )}
+            {projection.canAdd && <FallbackPicker {...{ projection, catalog, adding, showChoices, change, disabled }} />}
             {projection.listEditable && !projection.canAdd && (
                 <T kind="sub">Remove a fallback to add another. The limit is {projection.maxFallbacks}.</T>
             )}
@@ -137,7 +114,42 @@ function ChainNotes({ entry }: { entry: ModelChainEntry }) {
     )
 }
 
-function RowActions({ row, count, change, disabled }: Pick<Props, 'change' | 'disabled'> & {
+export function FallbackPicker({ projection, catalog, adding, showChoices, change, disabled }:
+    Pick<Props, 'change' | 'disabled' | 'catalog'> & {
+        projection: Pick<BotFallbackProjection, 'rows' | 'choices'>
+        adding: boolean
+        showChoices: (value: boolean) => void
+    }) {
+    const available = projection.choices.filter(choice => !projection.rows.some(row => row.key === choice.value))
+    return (
+        <>
+            {!catalog ? <T kind="sub">Couldn’t load available models.</T>
+                : !available.length ? <T kind="sub">No other models are available to add.</T>
+                : adding ? (
+                    <>
+                        <Choices
+                            title="Add a fallback"
+                            value=""
+                            disabled={disabled}
+                            items={available.map(item => ({
+                                value: item.value,
+                                label: item.label,
+                                detail: [item.connectionName, item.label !== item.model && item.model].filter(Boolean).join(' — '),
+                            }))}
+                            choose={add => {
+                                showChoices(false)
+                                change({ add })
+                            }}
+                        />
+                        <Button title="Cancel" disabled={disabled} press={() => showChoices(false)} />
+                    </>
+                ) : <Button title="Add fallback" disabled={disabled} press={() => showChoices(true)} />
+            }
+        </>
+    )
+}
+
+export function RowActions({ row, count, change, disabled }: Pick<Props, 'change' | 'disabled'> & {
     row: FallbackRow
     count: number
 }) {

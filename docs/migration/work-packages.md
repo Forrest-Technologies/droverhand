@@ -200,7 +200,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 - [Rules for every bot in a space](capabilities.md#spacerules): missing. Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. Verify paging and member turn-off with multiple live accounts and on native devices.
 - [Defaults for new and existing bots](capabilities.md#spacebot-defaults): missing. Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.
-- [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): missing. The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order.
+- [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): missing. Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
 
 Check before closing:
 
@@ -351,8 +351,8 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Status, About and small preferences.** A person sees server status, app version and notices, and the remaining display choices.
 
 - [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
-- [Themes added by an extension](capabilities.md#accountextension-themes): missing. The client can list extension theme files for the active space. The smoke validates files returned by the server. React still needs to use the validator for Appearance choices, local persistence and fallback when a theme leaves the space.
-- [Server status and health checks](capabilities.md#systemstatus): missing. The client can read policy and stored health observations. React still needs a status screen.
+- [Themes added by an extension](capabilities.md#accountextension-themes): missing. Verify the Appearance flow against a running server and check native storage on restart. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults.
+- [Server status and health checks](capabilities.md#systemstatus): missing. Check the rendered policy and health reports against a running server and on native devices.
 - [About, version and licenses in the app](capabilities.md#systemabout): missing. No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
 
 Files: [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx), [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/actions.ts](../../client/src/actions.ts)

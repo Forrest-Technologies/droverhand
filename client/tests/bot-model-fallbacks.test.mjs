@@ -455,3 +455,15 @@ test('Crew saves the fallback order and other profile changes in a single defini
     assert.equal(body.memorySettings, null)
     assert.deepEqual(state.space, spaceList)
 })
+
+test('retrying a space save after an unconfirmed write accepts the matching order without writing twice', async () => {
+    const state = { bot: detail(), space: spaceList, writes: [] }
+    const http = fallbackHttp(state)
+    const view = await handleBotModelFallbacks(http, 'spaceFallbacks')
+    const args = { saved: view.saved, fallbacks: [] }
+    await handleBotModelFallbacks(http, 'saveSpaceFallbacks', args)
+    const retry = await handleBotModelFallbacks(http, 'saveSpaceFallbacks', args)
+    assert.deepEqual(retry.saved, [])
+    assert.equal(retry.projection.dirty, false)
+    assert.deepEqual(state.writes.map(item => item.path), [spaceFallbacksPath])
+})

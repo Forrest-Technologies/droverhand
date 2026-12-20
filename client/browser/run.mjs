@@ -20,6 +20,7 @@ import { checkServiceConnections } from './serviceConnections.mjs'
 import { checkSpaceRules } from './spaceRules.mjs'
 import { checkProjectRemoval } from './projectRemoval.mjs'
 import { checkConversationCards } from './conversationCards.mjs'
+import { checkWorkspaceSettings } from './workspaceSettings.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
 const speechProof = process.argv.includes('--speech')
@@ -134,6 +135,7 @@ async function main() {
     await page.getByText(keyboardMessage).waitFor({ timeout: 5000 })
     await page.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
     await checkNotificationPreference(page)
+    await checkWorkspaceSettings(owned.browser, origin, await context.storageState())
     await checkWaitingRuns(page)
     await checkDecisionModel(context, origin, checkLayouts)
     await checkModelManagement(context, origin, checkLayouts)
@@ -311,6 +313,7 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     const space = `/api/spaces/${fixture.spaceId}`
+    if (url.pathname === `${space}/themes`) return json(response, 200, [])
     if (url.pathname === `${space}/voice/options`) {
         const empty = { sources: [] }
         return json(response, 200, { listen: empty, speak: empty, live: empty, limits: {} })

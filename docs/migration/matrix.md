@@ -126,7 +126,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [All routines in a space, and turning off your own](capabilities.md#spaceroutines) | Implemented | Missing | Missing | Sample in an app | No | None | [space-automation](work-packages.md#space-automation) |
 | [Defaults for new and existing bots](capabilities.md#spacebot-defaults) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 | [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Implemented | Missing | Missing | Sample in an app | No | None | [models-admin](work-packages.md#models-admin) |
-| [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
+| [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Sample in an app | No | None | [space-automation](work-packages.md#space-automation) |
 
 ## Models
 
@@ -149,14 +149,14 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Theme, light or dark, and saved appearance](capabilities.md#accountappearance) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Themes added by an extension](capabilities.md#accountextension-themes) | Implemented | Missing | Missing | Running server, server only | No | None | [settings-status](work-packages.md#settings-status) |
+| [Themes added by an extension](capabilities.md#accountextension-themes) | Implemented | Missing | Missing | Running server | No | None | [settings-status](work-packages.md#settings-status) |
 
 ## Status and usage
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Usage by bot and the costliest runs](capabilities.md#systemusage) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
-| [Server status and health checks](capabilities.md#systemstatus) | Implemented | Missing | Missing | Running server, server only | No | None | [settings-status](work-packages.md#settings-status) |
+| [Server status and health checks](capabilities.md#systemstatus) | Implemented | Missing | Missing | Running server | No | None | [settings-status](work-packages.md#settings-status) |
 | [About, version and licenses in the app](capabilities.md#systemabout) | Implemented | Missing | Missing | None | No | None | [settings-status](work-packages.md#settings-status) |
 
 ## Navigation

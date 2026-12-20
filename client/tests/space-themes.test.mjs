@@ -676,3 +676,22 @@ test('spaceThemes refuses redirects and surfaces HTTP, network, and timeout erro
         assert.equal(calls.length, 1)
     }
 })
+
+test('device theme stores only the selection, never crosses spaces or sends it to the server', async () => {
+    const { request, calls, store } = await signedInTransport(() => problem(404, 'Unexpected HTTP call.'))
+    const choice = { themeId: 'sample-dusk', mode: 'black', accent: 'theme', liveness: 'trail' }
+    await request('deviceTheme', { ...scopeA, choice: { ...choice, file: 'discard this field' } })
+    assert.deepEqual(await request('deviceTheme', scopeA), choice)
+    assert.equal(store.writes.some(write => write.value.includes('discard this field')), false)
+    await assert.rejects(request('deviceTheme', { ...scopeA, choice: { ...choice, mode: 'unknown' } }))
+    await request('bots', scopeB)
+    assert.equal(await request('deviceTheme', scopeB), null)
+    for (const action of ['deviceTheme', 'spaceFallbacks', 'saveSpaceFallbacks']) {
+        await assert.rejects(request(action, { ...scopeA, choice: null }), /belongs to another space/)
+    }
+    await request('bots', scopeA)
+    assert.deepEqual(await request('deviceTheme', scopeA), choice)
+    await request('deviceTheme', { ...scopeA, choice: null })
+    assert.equal(await request('deviceTheme', scopeA), null)
+    assert.deepEqual(calls, [])
+})

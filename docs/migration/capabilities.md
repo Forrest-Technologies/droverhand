@@ -890,11 +890,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.model-fallbacks
 
-**Fallback models for a whole space.** .NET: missing. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Fallback models for a whole space.** .NET: missing. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order.
+- Gap: Verify the space editor and conflicting saves against a running server and check native navigation with a draft.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [client/tests/bot-model-fallbacks.test.mjs](../../client/tests/bot-model-fallbacks.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Evidence, 2026-12-20: Chromium with loopback fixtures exercises extension theme validation, local selection, space changes and removal, independent policy and health reads, member restrictions, fallback editing, failed writes and stale orders. Pointer and keyboard checks cover 360 and 1280 px in light and dark. No native device or live provider. [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs)
+- Tests: [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs), [client/tests/bot-model-fallbacks.test.mjs](../../client/tests/bot-model-fallbacks.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Current source: [client/src/WorkspaceSettings.tsx](../../client/src/WorkspaceSettings.tsx), [client/src/SpaceFallbacks.tsx](../../client/src/SpaceFallbacks.tsx), [client/src/FallbackEditor.tsx](../../client/src/FallbackEditor.tsx), [client/src/botModelFallbacks.ts](../../client/src/botModelFallbacks.ts), [client/src/botModelFallbacksHandlers.ts](../../client/src/botModelFallbacksHandlers.ts)
 - Server operations: `GetSpaceModelFallbacks`, `UpdateSpaceModelFallbacks`
 - Client actions: `spaceFallbacks`, `saveSpaceFallbacks`
 - Related issues: [#400](https://github.com/Forrest-Technologies/droverhand/issues/400)
@@ -1009,16 +1011,17 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### account.extension-themes
 
-**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The client can list extension theme files for the active space. The smoke validates files returned by the server. React still needs to use the validator for Appearance choices, local persistence and fallback when a theme leaves the space.
+- Gap: Verify the Appearance flow against a running server and check native storage on restart. The shared renderer uses the validated palettes and conversation layout. Other extension tokens, including type and motion, still use app defaults.
 - Work package: [settings-status](work-packages.md#settings-status)
+- Evidence, 2026-12-20: Chromium with loopback fixtures exercises extension theme validation, local selection, space changes and removal, independent policy and health reads, member restrictions, fallback editing, failed writes and stale orders. Pointer and keyboard checks cover 360 and 1280 px in light and dark. No native device or live provider. [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs)
 - Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/second-space.mjs](../../client/integration/second-space.mjs), [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [client/tests/space-theme-validation.test.mjs](../../client/tests/space-theme-validation.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
-- Current source: [client/src/actions.ts](../../client/src/actions.ts), [client/src/api.ts](../../client/src/api.ts), [client/src/view.ts](../../client/src/view.ts), [client/src/spaceThemes.ts](../../client/src/spaceThemes.ts)
+- Tests: [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/second-space.mjs](../../client/integration/second-space.mjs), [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [client/tests/space-theme-validation.test.mjs](../../client/tests/space-theme-validation.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Current source: [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/useAppearance.ts](../../client/src/useAppearance.ts), [client/src/palette.ts](../../client/src/palette.ts), [client/src/theme.ts](../../client/src/theme.ts), [client/src/App.tsx](../../client/src/App.tsx), [client/src/actions.ts](../../client/src/actions.ts), [client/src/api.ts](../../client/src/api.ts), [client/src/view.ts](../../client/src/view.ts), [client/src/spaceThemes.ts](../../client/src/spaceThemes.ts)
 - Server operations: `ListSpaceThemes`
-- Client actions: `spaceThemes`
+- Client actions: `spaceThemes`, `deviceTheme`
 - Related issues: [#778](https://github.com/Forrest-Technologies/droverhand/issues/778), [#779](https://github.com/Forrest-Technologies/droverhand/issues/779), [#782](https://github.com/Forrest-Technologies/droverhand/issues/782)
 
 ## Status and usage
@@ -1037,13 +1040,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.status
 
-**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The client can read policy and stored health observations. React still needs a status screen.
+- Gap: Check the rendered policy and health reports against a running server and on native devices.
 - Work package: [settings-status](work-packages.md#settings-status)
+- Evidence, 2026-12-20: Chromium with loopback fixtures exercises extension theme validation, local selection, space changes and removal, independent policy and health reads, member restrictions, fallback editing, failed writes and stale orders. Pointer and keyboard checks cover 360 and 1280 px in light and dark. No native device or live provider. [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs)
 - Evidence, 2026-12-20: Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server. [client/integration/run.mjs](../../client/integration/run.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/system-status.test.mjs](../../client/tests/system-status.test.mjs), [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
-- Current source: [client/src/systemStatus.ts](../../client/src/systemStatus.ts), [client/src/systemStatusHandlers.ts](../../client/src/systemStatusHandlers.ts)
+- Tests: [client/browser/workspaceSettings.mjs](../../client/browser/workspaceSettings.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/system-status.test.mjs](../../client/tests/system-status.test.mjs), [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
+- Current source: [client/src/WorkspaceSettings.tsx](../../client/src/WorkspaceSettings.tsx), [client/src/SystemStatusPanel.tsx](../../client/src/SystemStatusPanel.tsx), [client/src/systemStatus.ts](../../client/src/systemStatus.ts), [client/src/systemStatusHandlers.ts](../../client/src/systemStatusHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Status/StatusPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Status/StatusPage.cs)
 - Old routes: `/status`
 - Server operations: `GetSpaceStatus`, `GetStatus`

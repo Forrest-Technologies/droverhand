@@ -27,8 +27,11 @@ import {
     type Space,
     type Thread,
 } from './client'
-import AppearancePanel, { type StyleProps } from './AppearancePanel'
-import { Theme, palette, useTheme, initial, type Appearance, type Choice } from './theme'
+import AppearancePanel from './AppearancePanel'
+import { useAppearance } from './useAppearance'
+import { builtinThemes } from './palette'
+import WorkspaceSettings from './WorkspaceSettings'
+import { Theme, palette, useTheme, initial, type Choice } from './theme'
 import { Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } from './ui'
 import Crew from './Crew'
 import { charactersFor } from './poses'
@@ -61,22 +64,10 @@ function serverAddress(address: string) {
 export default function App({ sessionChanged = false }: { sessionChanged?: boolean } = {}) {
     const scheme = useColorScheme()
     const [catalog, setCatalog] = useState<Choice[]>([])
-    const [appearance, choose] = useState<Appearance>(initial),
-        [saved, committed] = useState<Appearance>()
-    const [appearanceError, setAppearanceError] = useState('')
     useEffect(() => {
-        call<Choice[]>('themes')
-            .then(setCatalog)
-            .catch(() => setAppearanceError('Couldn’t load themes.'))
+        call<Choice[]>('themes').then(setCatalog).catch(() => setCatalog(builtinThemes()))
     }, [])
-    const c = useMemo(
-        () => palette(appearance, catalog, scheme === 'light'),
-        [appearance, catalog, scheme],
-    )
-    useEffect(() => {
-        syncSystemBars(c.light)
-    }, [c.light])
-    const styles = { catalog, appearance, saved, choose, committed, appearanceError }
+    const c = useMemo(() => palette(initial, catalog, scheme === 'light'), [catalog, scheme])
     const [person, setPerson] = useState<Person>()
     const [address, setAddress] = useState('')
     const [busy, setBusy] = useState(true),
@@ -97,29 +88,6 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
             setBusy(false)
         }
     }
-    useEffect(() => {
-        setAppearanceError('')
-        choose(initial)
-        committed(undefined)
-        if (!person || !person.spaces.length) return
-        let active = true
-        call<Appearance | null>('appearance', { account: person.account, space: person.spaces[0].id })
-            .then((value) => {
-                if (active) {
-                    choose(value ?? initial)
-                    committed(value ?? initial)
-                }
-            })
-            .catch(() => {
-                if (active)
-                    setAppearanceError(
-                        'Couldn’t read your account settings. Changes stay on this device.',
-                    )
-            })
-        return () => {
-            active = false
-        }
-    }, [person])
     function enter(account: Person) {
         setPerson(account)
         setSpace(account.spaces[0])
@@ -147,6 +115,16 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
         setSpace(undefined)
         setPerson(undefined)
     }
+    useEffect(() => {
+        if (!person || !space) syncSystemBars(c.light)
+    }, [c.light, person, space])
+    if (!busy && person && space) return (
+        <ThemedWorkspace
+            key={JSON.stringify([address, person.account, space.id])}
+            firstRun={!!setup?.open && space === person.spaces[0]}
+            {...{ space, person, setSpace, logout, address, catalog, scheme }}
+        />
+    )
     return (
         <Theme.Provider value={c}>
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
@@ -175,7 +153,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                                 : () => checkSetup(serverAddress(address), true)
                         }
                     />
-                ) : !space ? (
+                ) : (
                     <View style={s.page}>
                         <T kind="title">No spaces available</T>
                         <T>Ask a space administrator to invite you.</T>
@@ -185,12 +163,6 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                         />
                         {!!error && <Problem text={error} />}
                     </View>
-                ) : (
-                    <Workspace
-                        key={person.account + space.id}
-                        firstRun={!!setup?.open && space === person.spaces[0]}
-                        {...{ space, person, setSpace, logout, address, styles }}
-                    />
                 )}
             </SafeAreaView>
         </Theme.Provider>
@@ -364,17 +336,45 @@ type WorkspaceProps = {
     setSpace: (v: Space) => void
     logout: () => Promise<void>
     address: string
-    styles: StyleProps
 }
-function Workspace({ firstRun, person, space, setSpace, logout, address, styles }: WorkspaceProps) {
+function ThemedWorkspace({ catalog, scheme, ...props }: WorkspaceProps & {
+    catalog: Choice[]
+    scheme: ReturnType<typeof useColorScheme>
+}) {
+    const { person, space } = props
+    const scoped = useCallback<Request>(
+        (action, args, onEvent) => call(action, { ...args, space: space.id, account: person.account }, onEvent),
+        [person.account, space.id],
+    )
+    const styles = useAppearance(scoped, catalog)
+    const { refresh } = styles
+    const request = useCallback<Request>(<T,>(...args: Parameters<Request>) => {
+        const [action] = args
+        const response = scoped<T>(...args)
+        if (action === 'importExtension' || action === 'removeExtension') {
+            void response.then(() => refresh(action === 'removeExtension'), () => {})
+        }
+        return response
+    }, [scoped, refresh])
+    const c = palette(styles.appearance, styles.catalog, scheme === 'light')
+    useEffect(() => { syncSystemBars(c.light) }, [c.light])
+    return (
+        <Theme.Provider value={c}>
+            <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
+                <StatusBar barStyle={c.light ? 'dark-content' : 'light-content'} />
+                <Workspace {...props} {...{ styles, request }} />
+            </SafeAreaView>
+        </Theme.Provider>
+    )
+}
+
+function Workspace({ firstRun, person, space, setSpace, logout, address, styles, request }: WorkspaceProps & {
+    request: Request
+    styles: ReturnType<typeof useAppearance>
+}) {
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions(),
         wide = width >= 800
-    const request = useCallback<Request>(
-        (action, args, onEvent) =>
-            call(action, { ...args, space: space.id, account: person.account }, onEvent),
-        [person.account, space.id],
-    )
     const canManage = space.role === 'owner' || space.role === 'admin'
     const [guide, setGuide] = useState(firstRun && canManage)
     const display = useChatDisplay(request)
@@ -796,6 +796,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
                     last until sign-out or quit.
                 </T>
             )}
+            <WorkspaceSettings request={request} manage={canManage} space={space.name} />
             <Usage request={request} manage={canManage} bots={bots} show={show} />
             <SpaceRoutines
                 request={request}
@@ -814,7 +815,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
                 connections={() => load('Connections')}
             />
             <ChatDisplay {...display} />
-            <AppearancePanel {...styles} request={request} />
+            <AppearancePanel {...styles} />
             <Button title="Sign out" disabled={loading} press={() => work(logout, () => {})} />
         </ScrollView>
     ) : canManage && !loading && !error && !bots.length && !recent.length ? (

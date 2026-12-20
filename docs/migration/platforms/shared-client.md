@@ -75,7 +75,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | Missing | Missing | Missing | Sample in an app |
-| [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Missing | Missing | Missing | Missing | Running server |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Missing | Missing | Missing | Missing | Offline tests, server only |
@@ -83,9 +83,9 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Missing | Missing | Missing | Missing | Running server |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Themes added by an extension](../capabilities.md#accountextension-themes) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Themes added by an extension](../capabilities.md#accountextension-themes) | Missing | Missing | Missing | Missing | Running server |
 | [Usage by bot and the costliest runs](../capabilities.md#systemusage) | Implemented | Implemented | Implemented | Implemented | Offline tests |
-| [Server status and health checks](../capabilities.md#systemstatus) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Server status and health checks](../capabilities.md#systemstatus) | Missing | Missing | Missing | Missing | Running server |
 | [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | Missing | Missing | Missing | None |
 | [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | Missing | Missing | Missing | None |
 | [Tabs, side panels, back and wide layouts](../capabilities.md#navshell) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

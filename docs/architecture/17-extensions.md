@@ -130,12 +130,11 @@ A sign-in connection (`oauth`) is made the same way, and each person signs in on
 
 `GET /api/spaces/{spaceId}/themes` answers with the theme files of the space's installed extensions, each with the name of the extension it came from. It is read from the kept files (`ExtensionService.ListThemes`): there is no table of themes, so removing an extension takes its themes with it.
 
-The device does not take the server's check on trust. `ThemeModel.Offer` runs `ThemeGates.CheckFile` on each file and offers only those that pass and take none of DroverHand's own ids. The Appearance choices list them under "From this space's extensions", each with its extension's name. Choosing one is the same choice as any theme: it applies at once, is kept on the device, and follows the person's account ([18-native-client.md](18-native-client.md)).
+In the shared React client, **Settings → Appearance → Choose theme** lists valid themes with the name of the extension that offers each one. The client checks the closed format, contrast, derived black mode, reserved ids and duplicates in `client/src/spaceThemes.ts`. The renderer uses the checked palettes, conversation layout and bubble tint. Type, density, shape, motion and character artwork keep the shared client defaults.
 
-- The file of the theme in use is kept on the device (`drover.theme.file`), so the next start draws it before the server answers. It is checked again when it is read back.
-- Once the space has answered, a theme it no longer offers is no longer drawn: the app goes back to the default look, and the person's stored choice is left as it is.
-- A theme is offered in the space that imported its extension. A person in another space sees the default look there.
-- What the space offers is read when a person signs in, before their account's choice is applied, and again each time the Appearance choices open.
+Choosing a theme previews it. **Save on this device** stores the selection under the server origin, user id and space id. It uses the existing local store, which uses tab session storage in the browser and device storage on native hosts. Sign-out clears those choices. An account preference alone cannot activate an extension with the same id. **Use account theme** clears the local choice without writing to the account. **Save for account** writes a built-in preference and clears the current space’s local override.
+
+The client fetches files on entry to a space, when the picker opens and after an extension import or removal. It only renders files validated in the active workspace. While a saved choice is unavailable, the app uses Daybreak in the selected mode and keeps the preference. An unsuccessful read offers a retry.
 
 No theme can change an invariant of the design, because the theme format has no way to say one ([09-design-direction.md](09-design-direction.md#the-invariants)).
 

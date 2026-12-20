@@ -59,6 +59,7 @@ What the live Chromium smoke checks:
 6. At 360 and 1280 px, both the email field and chat composer stay visible, their text color changes with the system color scheme, and the page fits horizontally.
 7. With the viewport reduced to 360 × 375 px and to 360 × 240 px for a sign-in retry, the focused field and action stay visible. The check tests the button center before clicking can scroll it into view. It also checks the sample chat title for clipping.
 8. Settings → Notifications reports that mobile push is unavailable on this host. Escape returns focus to the Notifications row.
+9. [Workspace settings](workspaceSettings.mjs) covers extension theme preview, scoped storage and removal, policy and health permissions, and space fallback edits, retries and conflicts. It uses pointer and keyboard input in both color schemes at both widths.
 
 The sample server is a labeled fixture for this proof. The reduced viewport checks layout only. A native keyboard still needs a device or simulator check.
 

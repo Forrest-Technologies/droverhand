@@ -1,3 +1,4 @@
+import { projectAppearance } from './view.ts'
 import { botRoutineActions } from './botRoutinesHandlers.ts'
 import { botInitiativeActions } from './botInitiativeHandlers.ts'
 import { botRuleActions } from './botRulesHandlers.ts'
@@ -128,6 +129,7 @@ export const implementedActions = [
     'setupStatus',
     'signals',
     'spaceThemes',
+    'deviceTheme',
     'stop',
     'themes',
     'unwatch',
@@ -219,6 +221,9 @@ async function dispatch(
         ...chatCardActions,
         ...systemStatusSpaceBound,
         'spaceThemes',
+        'deviceTheme',
+        'spaceFallbacks',
+        'saveSpaceFallbacks',
     ]
     if (spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
@@ -276,6 +281,14 @@ async function dispatch(
     if (botPictureOptionsActions.some((name) => name === action)) return client.botPictureOptions(action, args)
     if (action === 'appearance') return client.appearance()
     if (action === 'spaceThemes') return client.listSpaceThemes()
+    if (action === 'deviceTheme') {
+        if (args.choice === undefined) {
+            const raw = await client.readLocal('appearance', 'theme')
+            return raw ? projectAppearance(JSON.parse(raw)) : null
+        }
+        const value = args.choice === null ? '' : JSON.stringify(projectAppearance(args.choice))
+        return client.writeLocal('appearance', 'theme', value)
+    }
     if (action === 'setAppearance') {
         return client.setAppearance({
             themeId: text(args, 'themeId', 'Choose a theme, mode, accent, and liveness.'),
