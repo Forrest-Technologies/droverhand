@@ -379,22 +379,8 @@ export function createDroverClient(options: DroverClientOptions) {
                 }
                 session.useSpace(account, space)
             }
-            const generation = session.generation
-            const userId = person.userId
-            const activeSpace = session.spaceId
-            const check = () => {
-                if (session.origin !== initialOrigin) {
-                    throw new Error('The server changed before the request was sent.')
-                }
-                if (
-                    session.generation !== generation ||
-                    session.person?.userId !== userId ||
-                    session.spaceId !== activeSpace
-                ) {
-                    throw new Error('The session changed. Try again.')
-                }
-            }
-            const http: StatusHttp = { spaceId: activeSpace, request: session.request }
+            const check = holdSession()
+            const http: StatusHttp = { spaceId: session.spaceId, request: session.request }
             try {
                 return await handleSystemStatus(http, action)
             } finally {
@@ -564,8 +550,14 @@ export function createDroverClient(options: DroverClientOptions) {
             return body
         },
         async listSpaceThemes(): Promise<SpaceThemeFile[]> {
-            const result = await session.request('GET', spacePath('/themes'))
-            return projectSpaceThemes(result.value)
+            const check = holdSession()
+            const path = spacePath('/themes')
+            try {
+                const result = await session.request('GET', path)
+                return projectSpaceThemes(result.value)
+            } finally {
+                check()
+            }
         },
         async listBots(): Promise<Bot[]> {
             const result = await session.request('GET', spacePath('/bots'))
@@ -735,6 +727,27 @@ export function createDroverClient(options: DroverClientOptions) {
     async function thisListThreads() {
         const result = await session.request('GET', spacePath('/threads'))
         return projectThreads(result.value)
+    }
+
+    function holdSession() {
+        const initialOrigin = session.origin
+        const person = session.person
+        if (!person || !initialOrigin) throw new Error('Sign in before continuing.')
+        const generation = session.generation
+        const userId = person.userId
+        const activeSpace = session.spaceId
+        return () => {
+            if (session.origin !== initialOrigin) {
+                throw new Error('The server changed before the request was sent.')
+            }
+            if (
+                session.generation !== generation ||
+                session.person?.userId !== userId ||
+                session.spaceId !== activeSpace
+            ) {
+                throw new Error('The session changed. Try again.')
+            }
+        }
     }
 
     function scopedHttp() {

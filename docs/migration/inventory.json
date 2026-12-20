@@ -1839,13 +1839,15 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "offline",
       "operations": ["ListSpaceThemes"],
-      "tests": ["backend/tests/test_extensions.py"],
+      "actions": ["spaceThemes"],
+      "sources": ["client/src/actions.ts", "client/src/api.ts", "client/src/view.ts"],
+      "tests": ["client/tests/space-themes.test.mjs", "backend/tests/test_extensions.py"],
       "issues": [
         {"number": 778, "role": "related"},
         {"number": 779, "role": "related"},
         {"number": 782, "role": "related"}
       ],
-      "gap": "React uses built-in themes only.",
+      "gap": "The client can list extension theme files for the active space. React still needs file validation, Appearance choices, local persistence and fallback when a theme leaves the space.",
       "package": "settings-status"
     },
     {
