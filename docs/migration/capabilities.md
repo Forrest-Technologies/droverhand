@@ -908,13 +908,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### models.catalog-settings
 
-**Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
+- Gap: Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
 - Work package: [models-admin](work-packages.md#models-admin)
+- Evidence, 2026-12-20: Chromium fixtures cover searching and favoriting models in Connections and the picker, member access, administrator edits to capabilities, prices and voice, stale changes and confirmed resets at 360 and 1280 px in light and dark. [client/browser/modelManagement.mjs](../../client/browser/modelManagement.mjs)
 - Evidence, 2026-12-20: The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model. [client/integration/run.mjs](../../client/integration/run.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/catalog-settings.test.mjs](../../client/tests/catalog-settings.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
-- Current source: [client/src/catalogSettings.ts](../../client/src/catalogSettings.ts), [client/src/catalogSettingsHandlers.ts](../../client/src/catalogSettingsHandlers.ts)
+- Tests: [client/browser/modelManagement.mjs](../../client/browser/modelManagement.mjs), [client/tests/model-management.test.mjs](../../client/tests/model-management.test.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/catalog-settings.test.mjs](../../client/tests/catalog-settings.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ModelPicker.tsx](../../client/src/ModelPicker.tsx), [client/src/ModelList.tsx](../../client/src/ModelList.tsx), [client/src/ModelDetail.tsx](../../client/src/ModelDetail.tsx), [client/src/ModelSettingsForm.tsx](../../client/src/ModelSettingsForm.tsx), [client/src/catalogSettings.ts](../../client/src/catalogSettings.ts), [client/src/catalogSettingsHandlers.ts](../../client/src/catalogSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Models/ModelCatalogList.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelCatalogList.cs)
 - Server operations: `SetModelFavorite`, `ListSpaceModels`, `SetModelSettings`, `ClearModelSettings`, `SetModelVision`, `SetModelVoice`
 - Client actions: `spaceModels`, `setModelFavorite`, `setModelSettings`, `clearModelSettings`, `setModelVision`, `setModelVoice`

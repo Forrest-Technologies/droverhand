@@ -228,6 +228,12 @@
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
     },
+    "react-model-management": {
+      "level": "sample",
+      "shows": "Chromium fixtures cover searching and favoriting models in Connections and the picker, member access, administrator edits to capabilities, prices and voice, stale changes and confirmed resets at 360 and 1280 px in light and dark.",
+      "source": "client/browser/modelManagement.mjs",
+      "date": "2026-12-20"
+    },
     "react-crew-management": {
       "level": "sample",
       "shows": "Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes.",
@@ -1801,16 +1807,16 @@
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-catalog-roundtrip"],
+      "evidence": ["react-model-management", "python-catalog-roundtrip"],
       "operations": ["SetModelFavorite", "ListSpaceModels", "SetModelSettings", "ClearModelSettings", "SetModelVision", "SetModelVoice"],
       "legacySources": ["src/Drover.Native/Pages/Models/ModelCatalogList.cs"],
       "actions": ["spaceModels", "setModelFavorite", "setModelSettings", "clearModelSettings", "setModelVision", "setModelVoice"],
-      "sources": ["client/src/catalogSettings.ts", "client/src/catalogSettingsHandlers.ts"],
-      "tests": ["client/integration/run.mjs", "client/tests/catalog-settings.test.mjs", "backend/tests/test_models.py"],
+      "sources": ["client/src/Connections.tsx", "client/src/ModelPicker.tsx", "client/src/ModelList.tsx", "client/src/ModelDetail.tsx", "client/src/ModelSettingsForm.tsx", "client/src/catalogSettings.ts", "client/src/catalogSettingsHandlers.ts"],
+      "tests": ["client/browser/modelManagement.mjs", "client/tests/model-management.test.mjs", "client/integration/run.mjs", "client/tests/catalog-settings.test.mjs", "backend/tests/test_models.py"],
       "issues": [
         {"number": 581, "role": "related"}
       ],
-      "gap": "The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.",
+      "gap": "Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.",
       "package": "models-admin"
     },
     {
