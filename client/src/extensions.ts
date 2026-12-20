@@ -141,6 +141,7 @@ export type ExtensionScopeArgs = {
 }
 
 export type PreviewExtensionArgs = ExtensionScopeArgs & {
+    signal?: AbortSignal
     package?: string
     source?: 'text' | 'file'
     handle?: unknown

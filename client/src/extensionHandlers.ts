@@ -122,8 +122,13 @@ export function createExtensionHandlers(
     async function previewExtension(args: Record<string, unknown>): Promise<ExtensionPreview | null> {
         const scope = openScope(gateway)
         rejectRemoteAddress(args)
-        const source = await resolvePackageSource(scope, args)
-        if (source === null) return null
+        const signal = args.signal
+        if (signal !== undefined && !(signal instanceof AbortSignal)) {
+            throw new ExtensionProblem('The cancel signal could not be read.')
+        }
+        if (signal?.aborted) return null
+        const source = await resolvePackageSource(scope, args, signal)
+        if (source === null || signal?.aborted) return null
         const packageText = validateExtensionText(source.raw)
         ensureScope(gateway, scope)
         // Clear any earlier staged preview before requesting a new review so a failure cannot leave stale state.
@@ -137,6 +142,7 @@ export function createExtensionHandlers(
                 { package: packageText },
             )
             ensureScope(gateway, scope)
+            if (signal?.aborted) return null
             const reviewId = `extension-import-${++reviewSeq}`
             const preview = readExtensionPreview(value, reviewId, source.fileName)
             staged = {
@@ -145,8 +151,12 @@ export function createExtensionHandlers(
                 packageText,
                 canImport: preview.canImport,
             }
+            signal?.addEventListener('abort', () => {
+                if (staged?.reviewId === reviewId) staged = null
+            }, { once: true })
             return preview
         } catch (error) {
+            if (signal?.aborted) return null
             throw settle(error, gateway, scope, 'previewExtension')
         }
     }
@@ -238,6 +248,7 @@ export function createExtensionHandlers(
     async function resolvePackageSource(
         scope: AttachmentScope,
         args: Record<string, unknown>,
+        signal?: AbortSignal,
     ): Promise<{ raw: string; fileName?: string } | null> {
         if (args.source !== undefined && args.source !== 'file' && args.source !== 'text') {
             throw new ExtensionProblem("source is 'text' or 'file'.")
@@ -257,13 +268,20 @@ export function createExtensionHandlers(
             throw new ExtensionProblem('Choose an extension file or paste its text first.')
         }
         const picked = await pickExtensionHandle(args)
-        ensureScope(gateway, scope)
+        const current = gateway.scope()
+        if (signal?.aborted || !current || !sameScope(scope, current)) {
+            if (isFileHandle(picked)) await Promise.resolve(picked.release()).catch(() => {})
+            if (signal?.aborted) return null
+            throw new Error(sessionChanged)
+        }
         if (picked === null) return null
         if (isPickProblem(picked)) throw new ExtensionProblem(picked.problem)
         if (!isFileHandle(picked)) throw new ExtensionProblem('The extension file could not be read.')
         const bound = bindFileHandle(picked, scope, () => gateway.scope())
         const controller = new AbortController()
-        const unsubscribe = gateway.onReset(() => controller.abort())
+        const cancel = () => controller.abort()
+        signal?.addEventListener('abort', cancel)
+        const unsubscribe = gateway.onReset(cancel)
         const timer = setTimeout(() => controller.abort(), timeoutMs)
         try {
             if (!Number.isSafeInteger(bound.size) || bound.size < 0) {
@@ -278,9 +296,11 @@ export function createExtensionHandlers(
             const fileName = safeExtensionFileName(bound.name)
             return fileName ? { raw, fileName } : { raw }
         } catch (error) {
+            if (signal?.aborted) return null
             throw settle(error, gateway, scope, 'previewExtension')
         } finally {
             clearTimeout(timer)
+            signal?.removeEventListener('abort', cancel)
             unsubscribe()
             await Promise.resolve(bound.release()).catch(() => {})
         }
