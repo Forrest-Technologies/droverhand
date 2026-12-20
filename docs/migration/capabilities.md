@@ -697,12 +697,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Sandbox console, screen and controls.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React page opens a sandbox.
+- Gap: Wave 5 maps sandbox status, snapshots and input. The React screen and console are still missing. Takeover does not guarantee exclusive control.
 - Work package: [sandbox](work-packages.md#sandbox)
-- Tests: [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
+- Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
+- Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotSandboxPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotSandboxPage.cs)
 - Old routes: `/bots/{BotId}/sandbox`
 - Server operations: `GetBotSandbox`, `RunBotSandboxCommand`, `SendBotSandboxInput`, `PauseBotSandbox`, `RebuildBotSandbox`, `RestartBotSandbox`, `ResumeBotSandbox`, `GetBotSandboxScreen`, `TurnOffBotSandbox`
+- Client actions: `screenStatus`, `screenFrame`, `screenInput`
 - Bot settings: `secondary.bot_sandbox_console`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#650](https://github.com/Forrest-Technologies/droverhand/issues/650), [#651](https://github.com/Forrest-Technologies/droverhand/issues/651), [#663](https://github.com/Forrest-Technologies/droverhand/issues/663), [#666](https://github.com/Forrest-Technologies/droverhand/issues/666), [#667](https://github.com/Forrest-Technologies/droverhand/issues/667), [#668](https://github.com/Forrest-Technologies/droverhand/issues/668), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669), [#671](https://github.com/Forrest-Technologies/droverhand/issues/671)
 

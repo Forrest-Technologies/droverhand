@@ -138,7 +138,7 @@ Tracking: None. Related: [#1831](https://github.com/Forrest-Technologies/droverh
 
 - [Sandbox size](capabilities.md#botssandbox-size): preserved. Saving keeps the stored size. React neither shows nor changes it.
 - [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. React shows sandbox settings, not whether the machine runs.
-- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): missing. No React page opens a sandbox.
+- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): missing. Wave 5 maps sandbox status, snapshots and input. The React screen and console are still missing. Takeover does not guarantee exclusive control.
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets): missing. Server operations only. The old client had no screen either.
 
 Check before closing:

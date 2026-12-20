@@ -1436,9 +1436,11 @@
       "tested": "offline",
       "botInventory": ["secondary.bot_sandbox_console"],
       "operations": ["GetBotSandbox", "RunBotSandboxCommand", "SendBotSandboxInput", "PauseBotSandbox", "RebuildBotSandbox", "RestartBotSandbox", "ResumeBotSandbox", "GetBotSandboxScreen", "TurnOffBotSandbox"],
+      "actions": ["screenStatus", "screenFrame", "screenInput"],
+      "sources": ["client/src/screenAccess.ts", "client/src/screenAccessHandlers.ts"],
       "legacyRoutes": ["/bots/{BotId}/sandbox"],
       "legacySources": ["src/Drover.Native/Pages/Bots/BotSandboxPage.cs"],
-      "tests": ["backend/tests/test_sandbox_execution_postgres.py", "backend/tests/test_sandbox_live_output.py"],
+      "tests": ["client/tests/screen-access.test.mjs", "backend/tests/test_sandbox_execution_postgres.py", "backend/tests/test_sandbox_live_output.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 650, "role": "related"},
@@ -1450,7 +1452,7 @@
         {"number": 669, "role": "related"},
         {"number": 671, "role": "related"}
       ],
-      "gap": "No React page opens a sandbox.",
+      "gap": "Wave 5 maps sandbox status, snapshots and input. The React screen and console are still missing. Takeover does not guarantee exclusive control.",
       "package": "sandbox"
     },
     {

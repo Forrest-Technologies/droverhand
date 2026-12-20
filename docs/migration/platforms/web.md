@@ -38,7 +38,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Missing | React can allow initiative in memory settings. It cannot show, pause or steer it. | [space-automation](../work-packages.md#space-automation) |
 | [Choose when a bot notifies you](../capabilities.md#botsnotify) | Missing | No per-bot notification choice. | [push](../work-packages.md#push) |
 | [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | React shows sandbox settings, not whether the machine runs. | [sandbox](../work-packages.md#sandbox) |
-| [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Missing | No React page opens a sandbox. | [sandbox](../work-packages.md#sandbox) |
+| [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Missing | Wave 5 maps sandbox status, snapshots and input. The React screen and console are still missing. Takeover does not guarantee exclusive control. | [sandbox](../work-packages.md#sandbox) |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Server operations only. The old client had no screen either. | [sandbox](../work-packages.md#sandbox) |
 | [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | Missing | React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client. | [computers-page](../work-packages.md#computers-page) |
 | [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | Missing | No React screen. Saved connections still work on the server. | [git](../work-packages.md#git) |
