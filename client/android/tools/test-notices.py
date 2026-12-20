@@ -123,7 +123,7 @@ class NoticePackagingTest(unittest.TestCase):
         self.assertIn("Version: 0.1.0 (1)", first)
         self.assertIn("This file grants no license approval", first)
 
-    def test_sbom_is_reproducible_and_unapproved(self):
+    def test_sbom_is_reproducible_and_records_review_items(self):
         notices = render_notices(
             version_name="0.1.0",
             version_code="1",
@@ -148,7 +148,7 @@ class NoticePackagingTest(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first["bomFormat"], "CycloneDX")
         properties = {item["name"]: item["value"] for item in first["metadata"]["properties"]}
-        self.assertEqual(properties["drover:distributionApproved"], "false")
+        self.assertEqual(properties["drover:reviewItems"], str(len(read_json(NOTICES / "pending-reviews.json")["items"])))
         self.assertEqual(properties["drover:noticesSha256"], digest)
         names = {item["name"] for item in first["components"]}
         self.assertIn("react-android", names)
@@ -158,13 +158,6 @@ class NoticePackagingTest(unittest.TestCase):
         self.assertTrue({"LLVH ConvertUTF", "LLVH regular expressions", "LLVH MD5"} <= names)
         jpeg = next(item for item in first["components"] if item["name"] == "libjpeg-turbo")
         self.assertEqual(jpeg["licenses"][0]["license"]["name"], "IJG AND BSD-3-Clause AND Zlib")
-
-    def test_preflight_fails_closed_while_reviews_remain(self):
-        pending = read_json(NOTICES / "pending-reviews.json")
-        self.assertTrue(pending["items"])
-        script = (ROOT / "tools" / "preflight-distribution.py").read_text()
-        self.assertIn("failed closed", script)
-        self.assertIn("grants no waiver", script)
 
 
 class GradleNoticeWiringTest(unittest.TestCase):

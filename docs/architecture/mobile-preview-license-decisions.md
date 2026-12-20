@@ -1,5 +1,7 @@
 # Mobile preview license decisions
 
+The [Android Play internal policy](05-dependencies.md#android-play-internal) governs the reviewed `develop` bundle on that track. The proposals and reports below describe the review that preceded it.
+
 For [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836), the [dependency policy](05-dependencies.md#licenses-that-need-approval) records the exceptions. DroverHand stays Apache-2.0.
 
 ## Record the votes

@@ -30,6 +30,14 @@ PUBLIC_SUFFIX_SOURCE_NOTICE = (
     "https://raw.githubusercontent.com/square/okhttp/3edf17ca8a5048912d19e84d0fc2a7941a97c07d/"
     "okhttp/src/test/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat"
 )
+ANDROID_SDK_TERMS_NOTICE = (
+    "The Maven POMs for the listed Google Play services and Firebase interop artifacts identify "
+    "the Android Software Development Kit License at https://developer.android.com/studio/terms.html."
+)
+ANDROID_SUPPORTING_DOCUMENTATION = (
+    "Supporting documentation for the Android client, including the Lucent notices and JPEG acknowledgment, is at\n"
+    "https://github.com/Forrest-Technologies/droverhand/blob/develop/client/android/README.md#native-component-notices"
+)
 
 
 def fail(message: str) -> None:
@@ -280,8 +288,10 @@ def artifact_lines() -> str:
 
 def pending_section(pending: dict) -> str:
     return section(
-        "5. Pending maintainer reviews",
-        "Distribution stays blocked until maintainers record a decision for every item.\n"
+        "5. Android distribution review record",
+        "For distribution decisions and scope, see\n"
+        "https://github.com/Forrest-Technologies/droverhand/blob/develop/"
+        "docs/architecture/05-dependencies.md#android-play-internal\n\n"
         f"Tracking: {pending['issue']}\n\n{native_notices.review_lines(pending['items'])}",
     )
 
@@ -303,7 +313,7 @@ def render_notices(
         f"Version: {version_name} ({version_code})",
         "These notices ship with the APK and Play bundle.",
         "This file grants no license approval and no permission to distribute.",
-        "Pending maintainer reviews remain listed at the end.",
+        "The Android distribution review record appears at the end.",
         "",
     ]
 
@@ -365,6 +375,7 @@ def render_notices(
             "Boost appears as 1.86.0 Context in Hermes and 1.83.0 headers in React Native. "
             "fast_float is 8.0.0 in React Native and 8.1.0 in Hermes; both tags carry the same three license files. "
             f"The MIT option applies.\n\n{IJG_ACKNOWLEDGMENT}\n\n{PUBLIC_SUFFIX_SOURCE_NOTICE}\n\n"
+            f"{ANDROID_SDK_TERMS_NOTICE}\n\n{ANDROID_SUPPORTING_DOCUMENTATION}\n\n"
             + "\n".join(vendored_blocks),
         )
     )
@@ -403,6 +414,8 @@ def verify_packaged_notices(path: Path, artifacts: dict[str, Path]) -> str:
     expected["the resolved artifact list"] = artifact_lines()
     expected["the IJG acknowledgment"] = IJG_ACKNOWLEDGMENT
     expected["the OkHttp Public Suffix List source link"] = PUBLIC_SUFFIX_SOURCE_NOTICE
+    expected["the Android SDK terms link"] = ANDROID_SDK_TERMS_NOTICE
+    expected["the Android supporting documentation link"] = ANDROID_SUPPORTING_DOCUMENTATION
     expected["the pending reviews"] = pending_section(pending).rstrip()
     expected["the npm notices"] = npm_notices.render().rstrip()
     native_notices.require_packaged(data.decode("utf-8"), expected, path.name)
@@ -494,8 +507,7 @@ def render_sbom(
             "properties": [
                 {"name": "drover:versionCode", "value": str(version_code)},
                 {"name": "drover:noticesSha256", "value": notices_sha256},
-                {"name": "drover:distributionApproved", "value": "false"},
-                {"name": "drover:pendingReviews", "value": str(len(pending["items"]))},
+                {"name": "drover:reviewItems", "value": str(len(pending["items"]))},
             ],
         },
         "components": components,
@@ -509,7 +521,7 @@ def verify_sbom_inventory(path: Path, artifacts: dict[str, Path], notices_sha256
     properties = {item["name"]: item["value"] for item in sbom["metadata"]["properties"]}
     if properties.get("drover:noticesSha256") != notices_sha256:
         fail("Release SBOM describes different notices from the packaged ones.")
-    if properties.get("drover:pendingReviews") != str(len(pending["items"])):
+    if properties.get("drover:reviewItems") != str(len(pending["items"])):
         fail("Release SBOM review count is out of date.")
     recorded = [item for item in sbom["components"] if not item["bom-ref"].startswith("pkg:npm/")]
     if recorded != sorted(inventory_components(artifacts), key=lambda item: item["bom-ref"]):

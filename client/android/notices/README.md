@@ -30,6 +30,6 @@ It writes a deterministic `THIRD-PARTY-NOTICES.txt`. A release build also writes
 - Both packages carry every notice text word for word, the current review list and the same notice file.
 - The SBOM names that notice file by hash and matches the current inventory.
 
-Pending items stay in [pending-reviews.json](pending-reviews.json). Distribution preflight fails while that list is non-empty. Unsigned local APK and bundle builds still succeed.
+The review record stays in [pending-reviews.json](pending-reviews.json). The [Android Play internal policy](../../../docs/architecture/05-dependencies.md#android-play-internal) governs distribution. Preflight verifies the signed bundle against the release inventory. Unsigned local APK and bundle builds still succeed.
 
 Run `python3 client/android/tools/test-distribution.py` and `python3 client/audit/test_native_notices.py` for the offline checks. They need no Gradle cache and no npm packages.

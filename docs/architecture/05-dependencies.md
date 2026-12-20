@@ -20,6 +20,21 @@ For React Native 0.88.2 and stock Hermes 260318099.0.5, accept SocketRocket 0.7.
 
 [Preview pins](../../client/apple/notices/preview-approvals.json) bind this decision to each channel, its audited slices, the upstream archives, component inventory and notices. Changes require review in the same PR as the updated pins. The protected environment still requires release approval. See [decision C](mobile-preview-license-decisions.md#apple-preview-reviews) for the risk and review reminder.
 
+### Android Play internal
+
+On 2026-12-20, Steven Forrest and Brian Lehmann agreed to remove the additional workflow approval gate for the push-enabled `ai.droverhand.client` bundle built from `develop` for Google Play Internal testing. [Maintainer discussion](https://forresttechnologiesco.slack.com/archives/D0BEQJG475L/p1797802165320329)
+
+The internal release decision covers the six entries in the [Android review record](../../client/android/notices/pending-reviews.json):
+
+- Accept the separate Facebook patent grant that accompanies Bolts Tasks 1.4.0 for this channel. The release ships its copyright and patent texts.
+- Accept the exact MPL-2.0 Public Suffix List data used by OkHttp 4.9.2. The packaged notices include the MPL text and the verified link to the matching editable source.
+- Accept the embedded LLVH ConvertUTF, regular-expression and MD5 terms in Hermes 260318099.0.5.
+- Accept Apache-2.0 WITH LLVM-exception for LLVH and Dragonbox in that Hermes build and libc++ from Android NDK 27.1.12297006.
+- Accept the Android Software Development Kit License for the exact Google Play services and Firebase interop dependencies identified in the audited release inventory. The packaged notices identify the upstream terms.
+- Distribute the Lucent notices and IJG acknowledgment in the package and in the accompanying [Android README](../../client/android/README.md#native-component-notices).
+
+This decision supersedes the proposed Android Bolts exception process for this scope. The Play Internal testing workflow verifies the signed bundle, release inventory, native libraries, notices and SBOM before requesting a Play token. Dependency changes follow the standard review process above. Production, open testing, closed testing and other distribution channels require their own decisions.
+
 ## Bundled component review
 
 A bundled third-party component under different permissive terms requires review and explicit notice verification before adoption (see `client/audit/run.sh` for reviewed npm inputs).
@@ -67,4 +82,4 @@ Resolved Maven artifacts are checked by `./gradlew :app:verifyAndroidDependencyL
 | --- | --- | --- |
 | `com.google.firebase:firebase-messaging` 26.0.3 | Apache-2.0 | FCM token and wake messages for opt-in Expo push (#1856, [ADR 0054](../adr/0054-expo-push-is-an-opt-in-channel-for-independent-servers.md)). Pinned exactly. `FirebaseApp` is built from build-time options; no Google Services plugin and no `google-services.json`. |
 
-**Pending approval.** `firebase-messaging` itself is Apache-2.0, but five `com.google.android.gms:play-services-*` artifacts and `com.google.firebase:firebase-iid-interop` and `firebase-measurement-connector` in its dependency closure declare the Android Software Development Kit License, which is not in `licenses/allowed.json`. This change does not approve them and does not edit the allowlist. `verifyAndroidDependencyLicenses` reports them as pending (and fails under `-Pdrover.strictLicenses=true`), `client/android/notices/pending-reviews.json` lists them so distribution preflight stays closed, and approval from a maintainer other than the author is still to be recorded here. Details: [android-license-decisions.md](android-license-decisions.md#firebase-cloud-messaging-1856).
+`firebase-messaging` itself is Apache-2.0. Five `com.google.android.gms:play-services-*` artifacts and `com.google.firebase:firebase-iid-interop` and `firebase-measurement-connector` in its dependency closure declare the Android Software Development Kit License. The [Android Play internal decision](#android-play-internal) covers the audited versions on that track. The general allowlist and strict Gradle license check remain applicable outside that scope. [Android license review](android-license-decisions.md#firebase-cloud-messaging-1856)
