@@ -24,6 +24,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
+import { toolConnectionWrites } from '../src/toolConnectionHandlers.ts'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { pushActions } from '../src/pushHandlers.ts'
 import { callActions } from '../src/callHandlers.ts'
@@ -487,6 +488,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...spaceRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
         'setupStatus', 'createFirstAccount',
+        ...toolConnectionWrites,
         ...modelConnectionActions,
         ...decisionModelActions,
         ...botDefaultsActions,

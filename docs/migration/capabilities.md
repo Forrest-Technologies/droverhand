@@ -934,16 +934,17 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### tools.connections
 
-**Add, sign in to, refresh and remove tool connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: offline tests.
+**Add, sign in to, refresh and remove tool connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
 
-- Gap: React lists saved connections and their tools. It cannot add or change one, or finish a tool sign-in.
+- Gap: Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [client/tests/tool-connections.test.mjs](../../client/tests/tool-connections.test.mjs), [backend/tests/test_mcp_postgres.py](../../backend/tests/test_mcp_postgres.py)
-- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx)
+- Evidence, 2026-12-20: Offline Chromium fixtures exercised tool discovery, editing, header replacement, changed definitions, removal and personal sign-in with keyboard and pointer at 360 and 1280 px in both themes. No live accounts or native callbacks. [client/browser/toolServers.mjs](../../client/browser/toolServers.mjs)
+- Tests: [client/browser/toolServers.mjs](../../client/browser/toolServers.mjs), [client/tests/tool-connections.test.mjs](../../client/tests/tool-connections.test.mjs), [backend/tests/test_mcp_postgres.py](../../backend/tests/test_mcp_postgres.py)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ToolServers.tsx](../../client/src/ToolServers.tsx), [client/src/ToolConnectionEditor.tsx](../../client/src/ToolConnectionEditor.tsx), [client/src/toolConnections.ts](../../client/src/toolConnections.ts), [client/src/toolConnectionHandlers.ts](../../client/src/toolConnectionHandlers.ts), [client/src/toolReturn.ts](../../client/src/toolReturn.ts), [client/src/toolReturn.ios.ts](../../client/src/toolReturn.ios.ts), [client/src/toolReturn.web.ts](../../client/src/toolReturn.web.ts), [client/apple/Networking/DroverToolSignIn.mm](../../client/apple/Networking/DroverToolSignIn.mm)
 - Old source: [src/Drover.Native/Pages/Tools/ToolConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Tools/ToolConnectionsPage.cs)
 - Old routes: `/tools`
 - Server operations: `ListToolConnections`, `CreateToolConnection`, `RemoveToolConnection`, `UpdateToolConnection`, `ReplaceToolHeader`, `RefreshToolConnection`, `RemoveToolSignIn`, `BeginToolSignIn`, `ListConnectionTools`, `FinishToolSignIn`
-- Client actions: `toolConnections`, `connectionTools`
+- Client actions: `toolConnections`, `connectionTools`, `createToolConnection`, `updateToolConnection`, `replaceToolHeader`, `refreshToolConnection`, `removeToolConnection`, `beginToolSignIn`, `finishToolSignIn`, `removeToolSignIn`, `reviewConnectionTool`
 - Related issues: [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#1831](https://github.com/Forrest-Technologies/droverhand/issues/1831)
 
 ### tools.phone

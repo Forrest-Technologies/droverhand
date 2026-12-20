@@ -1,16 +1,18 @@
+import { randomUUID } from 'node:crypto'
 import { implementedActions, createApiTransport } from '../src/actions.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ApiError } from '../src/http.ts'
 import {
     ToolConnectionProblem,
+    toolScheme, toolTicket, readSignInStart,
     connectionIdOf,
     readListedConnectionTool,
     readListedConnectionTools,
     readToolConnection,
     readToolConnections,
 } from '../src/toolConnections.ts'
-import { handleToolConnections, toolConnectionActions } from '../src/toolConnectionHandlers.ts'
+import { handleToolConnections, toolConnectionActions, toolConnectionWrites } from '../src/toolConnectionHandlers.ts'
 
 const ids = {
     connection: '22222222-2222-4222-8222-222222222222',
@@ -250,4 +252,131 @@ test('unreadable tool connection answers fail closed and unknown actions stay un
     await assert.rejects(handleToolConnections(http, 'connections'), /no HTTP mapping/)
     assert.throws(() => readToolConnections({}), ToolConnectionProblem)
     assert.throws(() => readListedConnectionTools([tool({ name: '' })]), ToolConnectionProblem)
+})
+
+test('the editor projects only public fields and ties review snapshots to the selected connection', async () => {
+    const http = client(async ({ path }) => ({ status: 200, value: path.endsWith('/tools') ? [tool()] : [connection()] }))
+    const [server] = await handleToolConnections(http, 'toolConnections', { view: 'editor' })
+    assert.equal(server.url, connection().url)
+    assert.equal(server.authKind, 'header')
+    for (const field of ['headerName', 'headerValue', 'lastError', 'issuer', 'clientSecret', 'signIn']) {
+        assert.ok(!(field in server))
+    }
+    const [item] = await handleToolConnections(http, 'connectionTools', { connection: ids.connection, view: 'editor' })
+    assert.equal(item.change.definitionHash, tool().definitionHash)
+    assert.equal(item.change.reviewed.title, 'Old')
+    await assert.rejects(handleToolConnections(http, 'connectionTools', { connection: ids.otherConnection, view: 'editor' }))
+})
+
+test('create posts exactly the selected authentication fields, even with stale draft fields', async () => {
+    const key = randomUUID()
+    const base = { name: 'Sample', url: 'https://tools.example.test/mcp', protocolMode: 'automatic', trust: 'untrusted' }
+    const fixed = { issuer: 'https://issuer.example.test', clientId: 'sample', clientSecret: key }
+    const header = { headerName: 'Authorization', headerValue: key }
+    const http = client(async ({ body }) => ({
+        status: 201, value: { connection: connection({ authKind: body.authKind }), tools: [], problem: key },
+    }))
+    for (const [registered, chosen] of [
+        [true, { authKind: 'none' }],
+        [true, { authKind: 'header', ...header }],
+        [false, { authKind: 'oauth', signInScope: 'per_user' }],
+        [true, { authKind: 'oauth', signInScope: 'space', ...fixed }],
+    ]) {
+        const saved = await handleToolConnections(http, 'createToolConnection', {
+            ...base, ...fixed, ...header, ...chosen, registered, extra: key,
+        })
+        assert.deepEqual(http.calls.at(-1), {
+            method: 'POST', path: '/api/spaces/' + ids.space + '/tool-connections', body: { ...base, ...chosen },
+        })
+        assert.equal(saved.failed, true)
+        assert.equal(JSON.stringify(saved).includes(key), false)
+    }
+    for (const bad of [
+        { url: 'https://user:' + key + '@example.test/' }, { url: base.url + '?' + key },
+        { url: base.url + '#' + key }, { authKind: 'header', ...header, headerValue: key + '\n' },
+        { authKind: 'oauth', registered: true, signInScope: 'space', clientId: 'sample' },
+        { authKind: 'oauth', signInScope: 'other' }, { trust: 'yes' }, { protocolMode: 'legacy' },
+    ]) {
+        await assert.rejects(handleToolConnections(http, 'createToolConnection', { ...base, authKind: 'none', ...bad }),
+            (error) => error instanceof ToolConnectionProblem && !error.message.includes(key))
+    }
+    assert.equal(http.calls.length, 4)
+})
+
+test('edits are partial, discovery posts to refresh, and review accepts only the shown hash', async () => {
+    const args = { connection: ids.connection, headerName: 'Authorization', headerValue: randomUUID() }
+    const root = '/api/spaces/' + ids.space + '/tool-connections/' + ids.connection
+    const http = client(async ({ method, path }) => {
+        if (method === 'DELETE') return { status: 204 }
+        if (path.endsWith('/refresh')) return { status: 200, value: { connection: connection(), tools: [tool()] } }
+        if (path.endsWith('/review')) return { status: 200, value: tool({ needsReview: false }) }
+        return { status: 200, value: connection() }
+    })
+    await handleToolConnections(http, 'updateToolConnection', { ...args, trust: 'trusted' })
+    await handleToolConnections(http, 'replaceToolHeader', args)
+    const listed = await handleToolConnections(http, 'refreshToolConnection', args)
+    assert.equal(listed.tools[0].needsReview, true)
+    await handleToolConnections(http, 'reviewConnectionTool', { ...args, tool: ids.tool, definitionHash: 'shown' })
+    await handleToolConnections(http, 'removeToolSignIn', args)
+    await handleToolConnections(http, 'removeToolConnection', args)
+    assert.deepEqual(http.calls, [
+        { method: 'PUT', path: root, body: { trust: 'trusted' } },
+        { method: 'PUT', path: root + '/header', body: { headerName: args.headerName, headerValue: args.headerValue } },
+        { method: 'POST', path: root + '/refresh', body: undefined },
+        { method: 'POST', path: root + '/tools/' + ids.tool + '/review', body: { definitionHash: 'shown' } },
+        { method: 'DELETE', path: root + '/sign-in', body: undefined },
+        { method: 'DELETE', path: root, body: undefined },
+    ])
+    await assert.rejects(handleToolConnections(http, 'updateToolConnection', args), /Change a setting/)
+    await assert.rejects(handleToolConnections(http, 'reviewConnectionTool', { ...args, tool: ids.tool }), /snapshot/)
+    await assert.rejects(handleToolConnections(http, 'refreshToolConnection', { connection: ids.otherConnection }))
+})
+
+test('native callbacks accept only tool tickets, finish once per request and verify both returned IDs', async () => {
+    const ticket = randomUUID()
+    const callback = toolScheme + '://tool-sign-in?ticket=' + ticket
+    assert.equal(toolTicket(callback), ticket)
+    for (const bad of [callback + '&extra', callback + '#test', callback.replace('tool-sign-in', 'elsewhere'),
+        callback.replace(toolScheme, 'https'), callback.replace('ticket=', 'code=')]) {
+        assert.equal(toolTicket(bad), undefined)
+    }
+    const args = { connection: ids.connection, native: true, ticket }
+    let result = { connected: true, connectionId: ids.connection, spaceId: ids.space }
+    const http = client(async ({ path }) => ({ status: 200, value: path.endsWith('/finish') ? result : {
+        step: 'redirect', authorizationUrl: 'https://signin.example.test/start?state=' + randomUUID(),
+    } }))
+    const started = await handleToolConnections(http, 'beginToolSignIn', args)
+    assert.equal(started.host, 'signin.example.test')
+    assert.deepEqual(http.calls[0].body, { returnTo: toolScheme })
+    await handleToolConnections(http, 'finishToolSignIn', args)
+    assert.deepEqual(http.calls[1], { method: 'POST', path: '/api/tool-sign-ins/finish', body: { ticket } })
+    for (const mismatch of [{ connected: false }, { spaceId: ids.otherSpace }, { connectionId: ids.otherConnection }]) {
+        result = { connected: true, connectionId: ids.connection, spaceId: ids.space, ...mismatch }
+        await assert.rejects(handleToolConnections(http, 'finishToolSignIn', args), /didn’t finish/)
+    }
+    assert.deepEqual(readSignInStart({ step: 'connected' }), { step: 'connected' })
+    for (const url of ['file:///test', 'javascript:alert(1)', 'https://x:y@example.test/', 'http://example.test']) {
+        assert.throws(() => readSignInStart({ step: 'redirect', authorizationUrl: url }), /start sign-in/)
+    }
+})
+
+test('a stale editor cannot send credentials into a different space or echo a server refusal', async () => {
+    const key = randomUUID()
+    const writes = []
+    const request = await signedIn(async (url, init) => {
+        const path = new URL(url).pathname
+        if (path === '/api/antiforgery') return Response.json({})
+        if (path === '/api/sign-in') return Response.json(ownerSession('admin'))
+        if (init.method === 'GET') return Response.json([])
+        writes.push(path)
+        return problem(403, key)
+    })
+    const args = { account: 'owner@example.com', space: ids.space, connection: ids.connection,
+        headerName: 'Authorization', headerValue: key }
+    await request('toolConnections', args)
+    await assert.rejects(request('replaceToolHeader', args),
+        (error) => error.status === 403 && !error.message.includes(key))
+    await request('toolConnections', { ...args, space: ids.otherSpace })
+    for (const action of toolConnectionWrites) await assert.rejects(request(action, args), /another space/)
+    assert.equal(writes.length, 1)
 })
