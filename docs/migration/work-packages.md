@@ -352,7 +352,7 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 
 - [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
 - [Themes added by an extension](capabilities.md#accountextension-themes): missing. React uses built-in themes only.
-- [Server status and health checks](capabilities.md#systemstatus): missing. No React screen shows which server parts work.
+- [Server status and health checks](capabilities.md#systemstatus): missing. The client can read policy and stored health observations. React still needs a status screen.
 - [About, version and licenses in the app](capabilities.md#systemabout): missing. No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
 
 Files: [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx), [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/actions.ts](../../client/src/actions.ts)

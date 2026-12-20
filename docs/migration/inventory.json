@@ -1866,11 +1866,13 @@
       "operations": ["GetSpaceStatus", "GetStatus"],
       "legacyRoutes": ["/status"],
       "legacySources": ["src/Drover.Native/Pages/Status/StatusPage.cs"],
-      "tests": ["backend/tests/test_worker.py"],
+      "actions": ["policyStatus", "spaceStatus"],
+      "sources": ["client/src/systemStatus.ts", "client/src/systemStatusHandlers.ts"],
+      "tests": ["client/tests/system-status.test.mjs", "backend/tests/test_worker.py"],
       "issues": [
         {"number": 460, "role": "related"}
       ],
-      "gap": "No React screen shows which server parts work.",
+      "gap": "The client can read policy and stored health observations. React still needs a status screen.",
       "package": "settings-status"
     },
     {

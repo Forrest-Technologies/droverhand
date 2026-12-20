@@ -16,6 +16,7 @@ import { extensionActions } from '../src/extensionHandlers.ts'
 import { catalogSettingsActions } from '../src/catalogSettingsHandlers.ts'
 import { projectRemovalActions } from '../src/projectRemovalHandlers.ts'
 import { chatCardActions } from '../src/chatCardHandlers.ts'
+import { systemStatusActions } from '../src/systemStatusHandlers.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -498,6 +499,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...catalogSettingsActions,
         ...projectRemovalActions,
         ...chatCardActions,
+        ...systemStatusActions,
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {
