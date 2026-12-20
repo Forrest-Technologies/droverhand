@@ -40,6 +40,7 @@ import Connections from './Connections'
 import FirstAccount from './FirstAccount'
 import FirstBot from './FirstBot'
 import ProjectView from './ProjectView'
+import { detachProject } from './project'
 import type { ReadingPosition } from './reading'
 import Chat from './Chat'
 import Inbox from './Inbox'
@@ -404,6 +405,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
         [loading, setLoading] = useState(!guide)
     const [projects, setProjects] = useState<Project[]>([])
     const [project, setProject] = useState<Project>()
+    const [removedProject, setRemovedProject] = useState('')
     const [short, setShort] = useState(false)
     const [name, setName] = useState(''),
         [creating, setCreating] = useState(false)
@@ -427,6 +429,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
             })
     }
     function load(next: Tab) {
+        setRemovedProject('')
         configure(undefined)
         setTab(next)
         setError('')
@@ -744,6 +747,13 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
         <FlatList
             data={projects}
             contentContainerStyle={s.inset}
+            ListHeaderComponent={
+                removedProject ? (
+                    <View accessibilityLiveRegion="polite">
+                        <T>Removed “{removedProject}”. Conversations were kept.</T>
+                    </View>
+                ) : undefined
+            }
             keyExtractor={(p) => p.id}
             renderItem={({ item: p }) => (
                 <Row title={p.name} detail={p.description} icon="▱" press={() => explore(p)} />
@@ -868,6 +878,13 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
                             <Connections request={request} space={space.name} manage={canManage} />
                         ) : project && tab === 'Projects' ? (
                             <ProjectView
+                                key={project.id + space.role}
+                                removed={(name) => {
+                                    setProjects((rows) => rows.filter((p) => p.id !== project.id))
+                                    setRecent((rows) => detachProject(rows, project.id))
+                                    load('Projects')
+                                    setRemovedProject(name)
+                                }}
                                 short={short}
                                 beforeLeave={beforeLeave}
                                 crewPage={() => load('Crew')}

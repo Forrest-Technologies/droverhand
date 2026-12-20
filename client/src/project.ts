@@ -1,4 +1,5 @@
-import type { Bot, Project } from './client'
+import type { Bot, Project, Request, StoredFile, Thread } from './client'
+import type { ProjectFileDownloadReceipt, RemovedProject, RemovedProjectFile } from './projectRemoval'
 
 export function projectChanges(p: Project, next: Project) {
     const result: Partial<Project> = {}
@@ -25,4 +26,42 @@ export function acceptsBot(project: Project, botId: string) {
 
 export function projectChatBots(project: Project, crew: Bot[]) {
     return crew.filter((bot) => bot.status === 'active' && acceptsBot(project, bot.id))
+}
+
+// A removed project leaves the conversations and their reading positions intact.
+export function detachProject(threads: Thread[], project: string) {
+    return threads.map((thread) => {
+        if (thread.projectId !== project) return thread
+        const { projectId, ...detached } = thread
+        return detached
+    })
+}
+
+export async function downloadFile(request: Request, project: string, file: StoredFile, signal: AbortSignal) {
+    const saved = await request<ProjectFileDownloadReceipt>('downloadProjectFile', {
+        project, file: file.id, name: file.name, signal,
+    })
+    if (saved?.projectId !== project || saved.fileId !== file.id || !saved.receipt) {
+        throw new Error('Couldn’t verify the download. Check your saved files.')
+    }
+    return saved.receipt
+}
+
+export async function removeConfirmed(
+    request: Request,
+    project: string,
+    file: StoredFile | undefined,
+    signal: AbortSignal,
+) {
+    const args = { project, confirmed: true, signal }
+    const result = file
+        ? await request<RemovedProjectFile>('removeProjectFile', { ...args, file: file.id })
+        : await request<RemovedProject>('removeProject', args)
+    if (
+        result?.projectId !== project ||
+        result.removed !== true ||
+        ('fileId' in result ? result.fileId : undefined) !== file?.id
+    ) {
+        throw new Error('Couldn’t verify the removal.')
+    }
 }
