@@ -11,9 +11,11 @@ import { createApiTransport } from '../src/actions.ts'
 import { bytesHandle } from '../src/attachmentHost.ts'
 import { createBrowserEntryTransport } from '../src/browserLiveEntry.ts'
 import { StaleModelCatalogSettings } from '../src/catalogSettings.ts'
+import { ExtensionProblem } from '../src/extensions.ts'
 import { ApiError } from '../src/http.ts'
 import { ProjectProblem } from '../src/projects.ts'
 import { memoryStore } from '../src/session.ts'
+import { SystemStatusProblem } from '../src/systemStatus.ts'
 import { createBrowserSession } from './browser-session.mjs'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
 import { sampleFiles } from './sample-files.mjs'
@@ -45,6 +47,27 @@ const sampleRoutine = 'Sample 1854 review overnight notes'
 const sampleRoutineEdited = 'Sample 1854 review overnight notes in Berlin'
 const sampleCron = '0 8 * * 1-5'
 const sampleCronEdited = '30 9 * * 1-5'
+const sampleExtensionId = 'sample.1854.inert'
+const sampleExtensionName = 'Sample 1854 extension'
+const sampleExtensionDescription = 'Inert sample extension for the #1854 roundtrip.'
+const sampleExtensionRuleName = 'Sample 1854 extension rule'
+const sampleExtensionPhrase = 'Sample 1854 extension phrase'
+const sampleExtensionFile = 'sample-1854.extension.json'
+const sampleExtensionPackage = JSON.stringify({
+    version: 2,
+    id: sampleExtensionId,
+    name: sampleExtensionName,
+    description: sampleExtensionDescription,
+    contents: [
+        {
+            kind: 'rule',
+            name: sampleExtensionRuleName,
+            checkpoint: 'before_reply',
+            effect: 'block',
+            conditions: [{ kind: 'text_contains', entries: [sampleExtensionPhrase] }],
+        },
+    ],
+})
 // The image compose.yaml runs, pinned to the same digest.
 const postgresImage =
     'pgvector/pgvector:0.8.2-pg17-bookworm@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966'
@@ -137,6 +160,10 @@ async function main() {
     const connection = await exerciseModelConnections(request, scope, owned.model)
 
     await exerciseModelCatalogSettings(request, scope, owned.model, connection)
+
+    await exerciseStatusReads(request, scope, origin)
+
+    await exerciseExtensions(request, scope, { restored, files: hostFiles })
 
     await exerciseBrowserSession({
         origin,
@@ -1063,6 +1090,283 @@ async function exerciseModelCatalogSettings(request, scope, model, primaryConnec
     evidence.push('verified clearModelSettings, voice clearing, and disposable catalog connection cleanup')
 }
 
+async function exerciseStatusReads(request, scope, origin) {
+    const accountPolicy = await request('policyStatus', { account: scope.account, origin })
+    check(accountPolicy.preset === 'self_hosted', 'policyStatus preset', 'self_hosted', accountPolicy.preset)
+    check(Array.isArray(accountPolicy.rules) && accountPolicy.rules.length > 0, 'policyStatus rules listed', 'non-empty array', accountPolicy.rules?.length)
+    const serverStatusRule = accountPolicy.rules.find((item) => item.rule === 'SpaceAdminsSeeServerStatus')
+    const keyRingRule = accountPolicy.rules.find((item) => item.rule === 'KeyRingProtection')
+    const toolConnectionsRule = accountPolicy.rules.find((item) => item.rule === 'AllowToolConnections')
+    check(
+        serverStatusRule?.setting === 'true' && serverStatusRule?.isEnforced === true,
+        'policyStatus includes enforced SpaceAdminsSeeServerStatus',
+        true,
+    )
+    check(
+        keyRingRule?.setting === 'FilePermissions' && keyRingRule?.isEnforced === true,
+        'policyStatus includes enforced KeyRingProtection',
+        true,
+    )
+    check(
+        toolConnectionsRule?.setting === 'true' && toolConnectionsRule?.isEnforced === true,
+        'policyStatus includes enforced AllowToolConnections',
+        true,
+    )
+
+    const scopedPolicy = await request('policyStatus', { ...scope, origin })
+    check(
+        scopedPolicy.preset === accountPolicy.preset && scopedPolicy.rules.length === accountPolicy.rules.length,
+        'scoped policyStatus matches account policyStatus',
+        true,
+    )
+
+    const status = await request('spaceStatus', { ...scope, origin })
+    check(status.serverRowsShown === true, 'spaceStatus shows server rows on self_hosted', true, status.serverRowsShown)
+    check(Array.isArray(status.rows) && status.rows.length > 0, 'spaceStatus rows listed', 'non-empty array', status.rows?.length)
+    const dbRow = status.rows.find((row) => row.area === 'server' && row.name === 'Database')
+    const migrationsRow = status.rows.find((row) => row.area === 'server' && row.name === 'Migrations')
+    const keyRingRow = status.rows.find((row) => row.area === 'server' && row.name === 'Key ring')
+    const modelRow = status.rows.find((row) => row.area === 'space' && row.name === 'Sample 1854 model')
+    check(
+        dbRow?.state === 'ok' && dbRow?.summary === 'Row isolation enforced.' && dbRow?.checkedAt === null,
+        'spaceStatus Database row ok',
+        true,
+    )
+    check(migrationsRow?.state === 'ok' && migrationsRow?.checkedAt === null, 'spaceStatus Migrations row ok', true)
+    check(keyRingRow?.state === 'ok' && keyRingRow?.checkedAt === null, 'spaceStatus Key ring row ok', true)
+    check(
+        modelRow?.state === 'ok' && typeof modelRow?.checkedAt === 'string' && modelRow.checkedAt.length > 0,
+        'spaceStatus space model connection row ok',
+        true,
+    )
+
+    const serverOverride = await refuse(
+        request('policyStatus', { account: scope.account, server: 'https://other.example' }),
+        'policyStatus server override refused locally',
+    )
+    check(
+        serverOverride instanceof SystemStatusProblem,
+        'policyStatus server override threw SystemStatusProblem',
+        true,
+        serverOverride instanceof SystemStatusProblem,
+    )
+    await refuse(
+        request('spaceStatus', { ...scope, origin: 'https://other.example' }),
+        'spaceStatus foreign origin refused locally',
+    )
+    evidence.push(
+        `verified policyStatus (${accountPolicy.preset}, ${accountPolicy.rules.length} rules) and spaceStatus (${status.rows.length} rows)`,
+    )
+}
+
+async function exerciseExtensions(request, scope, { restored, files }) {
+    const initial = await request('extensions', scope)
+    check(Array.isArray(initial) && initial.length === 0, 'initial extensions list empty', 0, initial.length)
+
+    const remoteErr = await refuse(
+        request('previewExtension', { ...scope, url: 'https://other.example/sample-1854.extension.json' }),
+        'remote extension URL preview refused locally',
+    )
+    check(
+        remoteErr instanceof ExtensionProblem,
+        'remote extension URL threw ExtensionProblem',
+        true,
+        remoteErr instanceof ExtensionProblem,
+    )
+    const badVersion = await refuse(
+        request('previewExtension', { ...scope, package: '{"version":99}' }),
+        'unsupported extension version preview refused locally',
+    )
+    check(
+        badVersion instanceof ExtensionProblem,
+        'unsupported extension version threw ExtensionProblem',
+        true,
+        badVersion instanceof ExtensionProblem,
+    )
+
+    // Stage a pre-import review on the second device transport to exercise the server's duplicate refusal too.
+    const racingPreview = await restored('previewExtension', { ...scope, package: sampleExtensionPackage })
+    check(
+        racingPreview.packageId === sampleExtensionId &&
+            racingPreview.alreadyInstalled === false &&
+            racingPreview.canImport === true,
+        'second transport pre-import extension preview ready',
+        true,
+    )
+
+    const preview = await request('previewExtension', { ...scope, package: sampleExtensionPackage })
+    check(typeof preview.reviewId === 'string' && preview.reviewId.length > 0, 'extension preview reviewId', 'review id')
+    check(preview.packageId === sampleExtensionId, 'extension preview packageId', sampleExtensionId, preview.packageId)
+    check(preview.name === sampleExtensionName, 'extension preview name', sampleExtensionName, preview.name)
+    check(
+        preview.description === sampleExtensionDescription,
+        'extension preview description',
+        sampleExtensionDescription,
+        preview.description,
+    )
+    check(preview.alreadyInstalled === false, 'extension preview starts not installed', false, preview.alreadyInstalled)
+    check(preview.canImport === true, 'extension preview allows import', true, preview.canImport)
+    check(preview.connection === null, 'inert extension preview has no connection', null, preview.connection)
+    check(
+        preview.parts.settings.length === 0 &&
+            preview.parts.themes.length === 0 &&
+            preview.parts.rules.length === 1 &&
+            preview.parts.rules[0]?.name === sampleExtensionRuleName &&
+            preview.parts.rules[0]?.checkpoint === 'before_reply' &&
+            preview.parts.rules[0]?.effect === 'block',
+        'extension preview parts match inert sample rule',
+        true,
+    )
+    check((await request('extensions', scope)).length === 0, 'extension preview stored nothing', 0)
+
+    const unconfirmed = await refuse(
+        request('importExtension', { ...scope, reviewId: preview.reviewId, confirmed: false }),
+        'unconfirmed extension import refused locally',
+    )
+    check(
+        unconfirmed instanceof ExtensionProblem,
+        'unconfirmed extension import threw ExtensionProblem',
+        true,
+        unconfirmed instanceof ExtensionProblem,
+    )
+    const tampered = await refuse(
+        request('importExtension', {
+            ...scope,
+            reviewId: preview.reviewId,
+            confirmed: true,
+            package: sampleExtensionPackage.replace(sampleExtensionName, 'Tampered sample extension'),
+        }),
+        'tampered extension import refused locally',
+    )
+    check(
+        tampered instanceof ExtensionProblem,
+        'tampered extension import threw ExtensionProblem',
+        true,
+        tampered instanceof ExtensionProblem,
+    )
+    check((await request('extensions', scope)).length === 0, 'refused extension imports stored nothing', 0)
+
+    const imported = await request('importExtension', {
+        ...scope,
+        reviewId: preview.reviewId,
+        confirmed: true,
+        package: sampleExtensionPackage,
+    })
+    check(typeof imported.id === 'string' && imported.id.length > 0, 'imported extension id', 'uuid')
+    check(imported.packageId === sampleExtensionId, 'imported extension packageId', sampleExtensionId, imported.packageId)
+    check(imported.name === sampleExtensionName, 'imported extension name', sampleExtensionName, imported.name)
+    check(
+        imported.description === sampleExtensionDescription,
+        'imported extension description',
+        sampleExtensionDescription,
+        imported.description,
+    )
+    check(
+        typeof imported.installedAt === 'string' && imported.installedAt.length > 0,
+        'imported extension installedAt',
+        'timestamp',
+    )
+    check(imported.connection === null, 'imported inert extension has no connection', null, imported.connection)
+    check(
+        Object.keys(imported.filledSettings).length === 0,
+        'imported inert extension has empty filledSettings',
+        0,
+        Object.keys(imported.filledSettings).length,
+    )
+    check(
+        imported.parts.settings.length === 0 &&
+            imported.parts.themes.length === 0 &&
+            imported.parts.rules.length === 1 &&
+            imported.parts.rules[0]?.name === sampleExtensionRuleName,
+        'imported extension preserved inert rule part',
+        true,
+    )
+
+    const replayed = await refuse(
+        request('importExtension', { ...scope, reviewId: preview.reviewId, confirmed: true }),
+        'single-use extension reviewId replay refused',
+    )
+    check(
+        replayed instanceof ExtensionProblem,
+        'single-use extension reviewId threw ExtensionProblem',
+        true,
+        replayed instanceof ExtensionProblem,
+    )
+
+    const listed = await request('extensions', scope)
+    check(listed.length === 1, 'extensions list includes imported extension', 1, listed.length)
+    check(
+        listed[0]?.id === imported.id &&
+            listed[0]?.packageId === sampleExtensionId &&
+            listed[0]?.name === sampleExtensionName &&
+            listed[0]?.connection === null &&
+            listed[0]?.parts.rules.length === 1 &&
+            listed[0]?.parts.rules[0]?.name === sampleExtensionRuleName,
+        'listed extension matches imported summary',
+        true,
+    )
+
+    files.queuePick(
+        bytesHandle({
+            localId: 'sample-1854-extension-file',
+            name: sampleExtensionFile,
+            bytes: new TextEncoder().encode(sampleExtensionPackage),
+            contentType: 'application/json',
+        }),
+    )
+    const dupPreview = await request('previewExtension', { ...scope, source: 'file' })
+    check(dupPreview.packageId === sampleExtensionId, 'duplicate file preview packageId', sampleExtensionId, dupPreview.packageId)
+    check(dupPreview.fileName === sampleExtensionFile, 'duplicate file preview fileName', sampleExtensionFile, dupPreview.fileName)
+    check(dupPreview.alreadyInstalled === true, 'duplicate preview flags alreadyInstalled', true, dupPreview.alreadyInstalled)
+    check(dupPreview.canImport === false, 'duplicate preview clears canImport', false, dupPreview.canImport)
+
+    const localDuplicate = await refuse(
+        request('importExtension', { ...scope, reviewId: dupPreview.reviewId, confirmed: true }),
+        'duplicate extension import blocked locally after preview',
+    )
+    check(
+        localDuplicate instanceof ExtensionProblem,
+        'local duplicate extension import threw ExtensionProblem',
+        true,
+        localDuplicate instanceof ExtensionProblem,
+    )
+    await refuse(
+        restored('importExtension', { ...scope, reviewId: racingPreview.reviewId, confirmed: true }),
+        'server refused duplicate extension import',
+        { status: 400 },
+    )
+    const afterDuplicates = await request('extensions', scope)
+    check(
+        afterDuplicates.length === 1 && afterDuplicates[0]?.id === imported.id,
+        'duplicate handling kept single installed extension',
+        true,
+    )
+
+    await refuse(
+        request('removeExtension', { ...scope, extension: '00000000-0000-4000-8000-000000000004' }),
+        'missing extension removal refused',
+        { status: 404 },
+    )
+    const removed = await request('removeExtension', { ...scope, extension: imported.id })
+    check(removed === undefined, 'removeExtension result', undefined, removed)
+    const afterRemove = await request('extensions', scope)
+    check(afterRemove.length === 0, 'extensions list empty after removal', 0, afterRemove.length)
+    await refuse(
+        request('removeExtension', { ...scope, extensionId: imported.id }),
+        'repeat extension removal refused',
+        { status: 404 },
+    )
+    const afterRemovePreview = await request('previewExtension', { ...scope, package: sampleExtensionPackage })
+    check(
+        afterRemovePreview.alreadyInstalled === false && afterRemovePreview.canImport === true,
+        'extension preview reports not installed again after removal',
+        true,
+    )
+    evidence.push(
+        `verified inert extension ${sampleExtensionId} list, preview, confirmed import, duplicate handling, and removal (${imported.id})`,
+    )
+}
+
 async function exerciseBrowserSession({ origin, password, scope, connection, model, browser, browserRequest, preLoginXsrf }) {
     const person = await browserRequest('login', { address: origin, email: sampleEmail, password })
     check(person.account === sampleEmail, 'browser login account', sampleEmail, person.account)
@@ -1087,6 +1391,20 @@ async function exerciseBrowserSession({ origin, password, scope, connection, mod
 
     const listed = await browserRequest('connections', scope)
     check(listed.some((item) => item.id === connection), 'browser cookie read listed connection', true)
+
+    const browserPolicy = await browserRequest('policyStatus', { account: scope.account, origin })
+    check(
+        browserPolicy.preset === 'self_hosted' && browserPolicy.rules.length > 0,
+        'browser cookie read policyStatus',
+        true,
+    )
+    const browserStatus = await browserRequest('spaceStatus', { ...scope, origin })
+    check(
+        browserStatus.serverRowsShown === true &&
+            browserStatus.rows.some((row) => row.area === 'space' && row.name === 'Sample 1854 model' && row.state === 'ok'),
+        'browser cookie read spaceStatus',
+        true,
+    )
 
     const probeUrl = `${origin}/api/spaces/${encodeURIComponent(scope.space)}/model-connections`
     const probeBody = JSON.stringify({

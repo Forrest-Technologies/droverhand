@@ -34,6 +34,14 @@ test('the disposable server smoke stays opt-in and out of npm test', () => {
     assert.match(smoke, /setModelVision/)
     assert.match(smoke, /setModelVoice/)
     assert.match(smoke, /StaleModelCatalogSettings/)
+    assert.match(smoke, /policyStatus/)
+    assert.match(smoke, /spaceStatus/)
+    assert.match(smoke, /SystemStatusProblem/)
+    assert.match(smoke, /extensions/)
+    assert.match(smoke, /previewExtension/)
+    assert.match(smoke, /importExtension/)
+    assert.match(smoke, /removeExtension/)
+    assert.match(smoke, /ExtensionProblem/)
     assert.match(smoke, /drover-1854-/)
     assert.match(smoke, /sample\.1854@example\.test/)
     assert.match(smoke, /createProject/)
@@ -49,7 +57,7 @@ test('the disposable server smoke stays opt-in and out of npm test', () => {
     assert.match(smoke, /cleanup/)
     assert.match(smoke, /--initialize-database/)
     assert.match(smoke, /--worker/)
-    assert.doesNotMatch(smoke, /dotnet|Drover\.Server|seedSampleSpace/)
+    assert.doesNotMatch(smoke, /dotnet|Drover\.Server|seedSampleSpace|connectExtension/)
 })
 
 test('the sample file host keeps export bytes in memory', async () => {
