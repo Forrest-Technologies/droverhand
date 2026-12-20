@@ -15,6 +15,7 @@ import { projectActions } from './projectHandlers.ts'
 import { toolConnectionActions } from './toolConnectionHandlers.ts'
 import { gitConnectionActions, gitConnectionSpaceBound } from './gitConnectionHandlers.ts'
 import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
+import { catalogSettingsActions } from './catalogSettingsHandlers.ts'
 import { modelConnectionActions, modelConnectionWrites } from './modelConnectionHandlers.ts'
 import { decisionModelActions, decisionModelWrites } from './decisionModelHandlers.ts'
 import { botDefaultsActions, botDefaultsAdminActions } from './botDefaultsHandlers.ts'
@@ -60,6 +61,7 @@ export const implementedActions = [
     ...toolConnectionActions,
     ...gitConnectionActions,
     ...catalogRefreshActions,
+    ...catalogSettingsActions,
     ...modelConnectionActions,
     ...decisionModelActions,
     ...botDefaultsActions,
@@ -187,6 +189,7 @@ async function dispatch(
         ...voiceSettingsActions,
         ...speechActions,
         ...phoneConnectionActions,
+        ...catalogSettingsActions,
     ]
     if (spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
@@ -212,6 +215,7 @@ async function dispatch(
     if (toolConnectionActions.some((name) => name === action)) return client.toolConnections(action, args)
     if (gitConnectionActions.some((name) => name === action)) return client.gitConnections(action, args)
     if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)
+    if (catalogSettingsActions.some((name) => name === action)) return client.catalogSettings(action, args)
     if (modelConnectionActions.some((name) => name === action)) return client.modelConnections(action, args)
     if (decisionModelActions.some((name) => name === action)) return client.decisionModel(action, args)
     if (botDefaultsActions.some((name) => name === action)) return client.botDefaults(action, args)
