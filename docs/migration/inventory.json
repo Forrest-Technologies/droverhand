@@ -1632,11 +1632,11 @@
       "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
       "tested": "offline",
       "operations": ["ListModelProviderKinds", "ListModelConnections", "CreateModelConnection", "StartModelSignIn", "CancelModelSignIn", "ReadModelSignIn", "FinishModelSignIn", "DeleteModelConnection", "ReplaceModelKey", "ListModels", "RefreshModels", "TestModelConnection", "SignOutOfModelConnection"],
-      "actions": ["fetchCatalog"],
+      "actions": ["fetchCatalog", "modelProviderKinds", "createModelConnection", "testModelConnection", "rekeyModelConnection", "removeModelConnection"],
       "legacyRoutes": ["/models", "/setup/model"],
       "legacySources": ["src/Drover.Native/Pages/Models/ModelConnectionsPage.cs", "src/Drover.Native/Pages/Models/ModelSignInPanel.cs", "src/Drover.Native/Pages/Models/ModelCatalogList.cs", "src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs", "src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs", "src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs"],
       "sources": ["client/src/Connections.tsx"],
-      "tests": ["client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
+      "tests": ["client/tests/model-connections.test.mjs", "client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
       "issues": [
         {"number": 850, "role": "related"},
         {"number": 52, "role": "related"},

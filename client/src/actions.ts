@@ -12,6 +12,7 @@ import { memoryActions } from './memoryHandlers.ts'
 import { projectActions } from './projectHandlers.ts'
 import { toolConnectionActions } from './toolConnectionHandlers.ts'
 import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
+import { modelConnectionActions, modelConnectionWrites } from './modelConnectionHandlers.ts'
 import { crewUsageActions } from './crewUsageHandlers.ts'
 import { exchangeActions } from './exchangeHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
@@ -45,6 +46,7 @@ export const implementedActions = [
     ...projectActions,
     ...toolConnectionActions,
     ...catalogRefreshActions,
+    ...modelConnectionActions,
     ...crewUsageActions,
     ...exchangeActions,
     ...runDetailActions,
@@ -150,6 +152,11 @@ async function dispatch(
         if (typeof subscription === 'number') client.cancel(subscription)
         return undefined
     }
+    if (modelConnectionWrites.some((name) => name === action)) {
+        // A form left open in another space must not switch the workspace back or send its key.
+        const current = client.chosenSpace()
+        if (current && current !== args.space) throw new Error('This request belongs to another space.')
+    }
     scope(client, args)
     if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
@@ -165,6 +172,7 @@ async function dispatch(
     if (projectActions.some((name) => name === action)) return client.projects(action, args)
     if (toolConnectionActions.some((name) => name === action)) return client.toolConnections(action, args)
     if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)
+    if (modelConnectionActions.some((name) => name === action)) return client.modelConnections(action, args)
     if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
     if (exchangeActions.some((name) => name === action)) return client.exchanges(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
