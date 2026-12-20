@@ -19,6 +19,7 @@ import { exchangeActions } from './exchangeHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
 import { runDetailActions } from './runDetailHandlers.ts'
 import { waitingResponseActions, waitingResponseWrites } from './waitingResponseHandlers.ts'
+import { screenAccessActions } from './screenAccessHandlers.ts'
 import { conversationModelActions } from './conversationModelHandlers.ts'
 import { threadActions } from './threadHandlers.ts'
 import { turnActions } from './turnActionHandlers.ts'
@@ -54,6 +55,7 @@ export const implementedActions = [
     ...exchangeActions,
     ...runDetailActions,
     ...waitingResponseActions,
+    ...screenAccessActions,
     ...conversationModelActions,
     ...threadActions,
     ...turnActions,
@@ -156,8 +158,10 @@ async function dispatch(
         if (typeof subscription === 'number') client.cancel(subscription)
         return undefined
     }
-    if ([...modelConnectionWrites, ...decisionModelWrites, ...waitingResponseWrites].some((name) => name === action)) {
-        // A form left open in another space must not switch the workspace back or send its key or secret.
+    const spaceBound = [...modelConnectionWrites, ...decisionModelWrites, ...waitingResponseWrites, ...screenAccessActions]
+    if (spaceBound.some((name) => name === action)) {
+        // A form or screen view left open in another space must not switch the workspace back,
+        // send its key, secret or input there, or read that space's screen.
         const current = client.chosenSpace()
         if (current && current !== args.space) throw new Error('This request belongs to another space.')
     }
@@ -185,6 +189,7 @@ async function dispatch(
     if (voiceOptionActions.some((name) => name === action)) return client.voiceOptions(action)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
     if (waitingResponseActions.some((name) => name === action)) return client.waitingResponse(action, args)
+    if (screenAccessActions.some((name) => name === action)) return client.screenAccess(action, args)
     if (threadActions.some((name) => name === action)) return client.threadAction(action, args)
     if (conversationModelActions.some((name) => name === action)) return client.conversationModel(action, args)
     if (turnActions.some((name) => name === action)) return client.turnAction(action, args)

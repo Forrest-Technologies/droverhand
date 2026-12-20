@@ -37,6 +37,7 @@ import { handleExchanges } from './exchangeHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
 import { handleWaitingResponse } from './waitingResponseHandlers.ts'
+import { createScreenAccess } from './screenAccessHandlers.ts'
 import { handleConversationModel } from './conversationModelHandlers.ts'
 import { handleThread } from './threadHandlers.ts'
 import { handleTurnActions } from './turnActionHandlers.ts'
@@ -115,6 +116,7 @@ export function createDroverClient(options: DroverClientOptions) {
         timeoutMs: options.timeoutMs,
     })
     const attachments = createAttachmentHandlers(filesGateway)
+    const screen = createScreenAccess(session, filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
     const projectFiles = createProjectFileHandlers(filesGateway, options.files)
     const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
@@ -246,7 +248,14 @@ export function createDroverClient(options: DroverClientOptions) {
             return handleRunDetail(scopedHttp(), action, args)
         },
         async waitingResponse(action: string, args: Record<string, unknown>) {
+            // A screen handed back is the bot's again: input aimed at an earlier picture stops here.
+            if (action === 'handBack') screen.revoke()
             return handleWaitingResponse(scopedHttp(), action, args)
+        },
+        async screenAccess(action: string, args: Record<string, unknown>) {
+            if (action === 'screenStatus') return screen.status(args)
+            if (action === 'screenFrame') return screen.frame(args)
+            return screen.input(args)
         },
         async threadAction(action: string, args: Record<string, unknown>) {
             return handleThread(scopedHttp(), action, args)
