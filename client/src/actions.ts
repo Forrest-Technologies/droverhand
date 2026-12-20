@@ -137,7 +137,7 @@ export const implementedActions = [
 export function createApiTransport(options: DroverClientOptions): Request {
     const client = createDroverClient(options)
     const implemented = new Set<string>(implementedActions)
-    return async function transport<T>(
+    async function transport<T>(
         action: string,
         args: Params = {},
         onEvent?: (event: Activity | Signal) => void,
@@ -147,6 +147,7 @@ export function createApiTransport(options: DroverClientOptions): Request {
         }
         return dispatch(client, action, args, onEvent) as Promise<T>
     }
+    return Object.assign(transport, { speech: client.controls })
 }
 
 async function dispatch(

@@ -880,3 +880,35 @@ test('a slower overlapping generate request cannot overwrite a newer batch and t
         await server.close()
     }
 })
+
+test('closing the generator aborts the request and leaves the prior choices intact', async () => {
+    const started = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const server = await lookServer({
+        async onRequest(req, res, url) {
+            if (!url.pathname.endsWith('/look/generate')) return false
+            if (!this.generateBodies?.length) return false
+            started.resolve()
+            await release.promise
+            return false
+        },
+    })
+    const request = await signedIn(server)
+    const scope = { account: user.email, space, bot }
+    const controller = new AbortController()
+    try {
+        const prior = await request('generateBotPictures', { ...scope, description: 'Pine', count: 1 })
+        const pending = request('generateBotPictures', {
+            ...scope, description: 'Birch', count: 1, signal: controller.signal,
+        })
+        await started.promise
+        controller.abort()
+        await assert.rejects(pending, { name: 'AbortError' })
+        await assert.rejects(request('botPictureOptions', { ...scope, signal: controller.signal }), { name: 'AbortError' })
+        const chosen = await request('chooseGeneratedPortrait', { ...scope, optionId: prior.options[0].id })
+        assert.equal(chosen.uri, prior.options[0].uri)
+    } finally {
+        release.resolve()
+        await server.close()
+    }
+})

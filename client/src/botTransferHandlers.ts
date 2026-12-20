@@ -109,7 +109,10 @@ export function createBotTransferHandlers(
     async function previewBotImport(args: Record<string, unknown>): Promise<BotImportPreview | null> {
         const scope = openScope(gateway)
         rejectRemoteAddress(args)
+        const sequence = ++reviewSeq
+        staged = null
         const source = await resolveImportSource(scope, args)
+        if (sequence !== reviewSeq) return null
         if (source === null) return null
         const file = validateBotFileText(source.raw)
         ensureScope(gateway, scope)
@@ -118,7 +121,8 @@ export function createBotTransferHandlers(
         try {
             const value = await call(http, 'POST', path, { file }, 'import')
             ensureScope(gateway, scope)
-            const reviewId = `bot-import-${++reviewSeq}`
+            if (sequence !== reviewSeq) return null
+            const reviewId = `bot-import-${sequence}`
             const preview = readBotImportPreview(value, reviewId, source.fileName)
             staged = {
                 reviewId,

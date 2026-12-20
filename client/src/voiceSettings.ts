@@ -268,7 +268,7 @@ function voiceOf(value: unknown): string | null {
     return voice || null
 }
 
-function sameChoice(left: VoiceChoice | null, right: VoiceChoice | null): boolean {
+export function sameChoice(left: VoiceChoice | null, right: VoiceChoice | null): boolean {
     if (!left || !right) return left === right
     return (
         left.connectionId.toLowerCase() === right.connectionId.toLowerCase() &&

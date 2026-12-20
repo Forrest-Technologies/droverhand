@@ -1,5 +1,7 @@
 import { createAppleFileOperations } from './src/appleFiles'
 import { AppRegistry, NativeEventEmitter, NativeModules } from 'react-native'
+import { createAppleRecorder } from './src/nativeRecorder'
+import { createAppleSpeechPlayback } from './src/nativeSpeechPlayback'
 import App from './src/App'
 import { configureTransport } from './src/client'
 import { createAppleEntryTransport } from './src/appleLiveEntry'
@@ -16,14 +18,20 @@ bindAppleHttp(NativeModules.DroverHttp)
 bindAppleSocket(NativeModules.DroverSocket)
 bindExpoNative(NativeModules.DroverPush, { projectId: appleExpoProjectId(NativeModules.DroverPush) })
 const mediaModule = NativeModules.DroverMedia
+const media = appleCallMedia(mediaModule, mediaModule ? new NativeEventEmitter(mediaModule) : undefined)
 const request = createAppleEntryTransport({
+    speech: mediaModule ? (session) => ({
+        platform: 'device',
+        recorder: (maxBytes) => createAppleRecorder(session, media, { maxBytes }),
+        playback: createAppleSpeechPlayback(session, media),
+    }) : undefined,
     secureStorage: createAppleSecureStorage(),
     fetch: appleFetch,
     attachmentFetch: appleAttachmentFetch,
     files: createAppleFileOperations(NativeModules.DroverFiles),
     push: applePushOptions(NativeModules.DroverPush),
     call: createAppleCallHost({
-        media: appleCallMedia(mediaModule, mediaModule ? new NativeEventEmitter(mediaModule) : undefined),
+        media,
         available: Boolean(mediaModule),
     }),
 })

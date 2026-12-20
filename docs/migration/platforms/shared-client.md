@@ -6,7 +6,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 
 | Capability | Web | Android | iOS | Mac Catalyst | Tested |
 | --- | --- | --- | --- | --- | --- |
-| [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | Missing | Missing | Missing | Missing | Running server |
 | [Sign in, restore a session and sign out](../capabilities.md#accesssign-in) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Create an account where registration is open](../capabilities.md#accessregistration) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Change a password or use a reset code](../capabilities.md#accesspassword) | Missing | Missing | Missing | Missing | Offline tests, server only |
@@ -32,8 +32,8 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Partial | Partial | Partial | Offline tests |
-| [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Missing | Missing | Missing | Running server, server only |
-| [Dictate a message](../capabilities.md#chatdictation) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Missing | Missing | Missing | Running server |
+| [Dictate a message](../capabilities.md#chatdictation) | Missing | Missing | Missing | Missing | Running server |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Partial | Partial | Partial | Offline tests |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Implemented | Offline tests |
@@ -45,10 +45,10 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Read-only details of a bot](../capabilities.md#botsread-only-details) | Preserved | Preserved | Preserved | Preserved | Sample in an app |
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | Missing | Missing | Missing | Running server |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Bot picture and emoji](../capabilities.md#botslook) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | Retired | Retired | Retired | Retired | Offline tests |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Choose how a bot sounds](../capabilities.md#botsvoice) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
@@ -61,9 +61,9 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Preserved | Preserved | Preserved | Offline tests |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Meet the first bot](../capabilities.md#botsonboarding) | Missing | Missing | Missing | Missing | Sample in an app, server only |
+| [Meet the first bot](../capabilities.md#botsonboarding) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Missing | Missing | Missing | Missing | Running server, server only |
-| [Choose when a bot notifies you](../capabilities.md#botsnotify) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Choose when a bot notifies you](../capabilities.md#botsnotify) | Missing | Missing | Missing | Missing | Running server |
 | [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Missing | Missing | Missing | None |
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Missing | Missing | Missing | Offline tests, server only |
@@ -74,10 +74,10 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Rules for every bot in a space](../capabilities.md#spacerules) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
-| [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Missing | Missing | Missing | Missing | Running server |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Missing | Missing | Missing | Missing | Offline tests, server only |

@@ -9,6 +9,9 @@
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
 import { ApiError } from './http.ts'
 import {
+    StaleModelCatalogSettings,
+    modelAbilityOverrideFields,
+    modelPriceOverrideFields,
     catalogConnectionIdOf,
     catalogModelNameOf,
     checkStaleModelVision,
@@ -82,6 +85,18 @@ export async function handleCatalogSettings(
     if (action === 'clearModelSettings') {
         const connectionId = catalogConnectionIdOf(args)
         const model = catalogModelNameOf(args.model)
+        const previous = previousCatalogEntryOf(args.previous, model)
+        if (previous) {
+            const catalog = readModelCatalogList(
+                await call(http, action, 'GET', connectionPath(http, connectionId, '/models')),
+            )
+            const current = catalog.entries.find(entry => entry.model === model)
+            if (!current) throw new ApiError(404, notFoundMessage(action))
+            const known: readonly string[] = [...modelAbilityOverrideFields, ...modelPriceOverrideFields]
+            const unknown = current.operatorSet.filter(field => !known.includes(field))
+            if (unknown.length) throw new StaleModelCatalogSettings(unknown, current)
+            mergeModelSettings(model, current, previous, { capabilities: null, pricing: null })
+        }
         await call(
             http,
             action,

@@ -8,10 +8,10 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 55 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 60 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 16 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
+| `missing` | 11 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
@@ -19,9 +19,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 60 |
+| Current React screen present (`yes` or `partial`) | 63 |
 | All required TypeScript actions registered | 69 |
-| Reachable on a live `createApiTransport` host | 55 |
+| Reachable on a live `createApiTransport` host | 60 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -49,7 +49,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `bot.lifecycle.parent` | editable | yes | yes | yes | Crew Move and Reports to. `moveBot`. Does not reload tools after the move. |
 | `bot.lifecycle.duplicate` | editable | yes | yes | yes | Team Duplicate. `duplicateBot`. |
 | `bot.lifecycle.remove` | editable | yes | yes | yes | Team requires a clean draft, an explicit decision about reports and a separate confirmation. The handler checks the reviewed crew again. |
-| `bot.lifecycle.export` | missing | no | yes | no | `exportBot` saves the file. No React control. |
+| `bot.lifecycle.export` | editable | yes | yes | yes | Export from Team and availability. |
 | `model.connection_and_model` | editable | partial | yes | yes | Crew can copy the current space default and shows when both connection and model match. Future changes do not follow automatically. No favorites or space-wide picker. |
 | `model.temperature` | editable | yes | yes | yes | Response limits; decimal comma and `0` accepted in `crewTree.modelLimits`. |
 | `model.max_output_tokens` | editable | yes | yes | yes | Response limits checks the catalog ceiling as well as the global range and offers a clear-to-default field. |
@@ -59,7 +59,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `model.screen_reader` | editable | yes | yes | yes | The desktop and space policy gate a vision reader across connections. Returning to the bot model clears the override. |
 | `model.fallbacks_and_chain` | editable | yes | yes | yes | Crew reads the effective chain and space list with `botFallbacks`. Save writes the bot’s ordered list and inheritance with `updateBot` or `saveSandbox`. |
 | `look.picture_upload` | editable | partial | yes | yes | Requires a host file picker and binary transfer. Apple and Android supply these ports. Android device verification remains pending. The server crops the image. |
-| `look.picture_generate` | missing | no | yes | no | TypeScript can request options, generate pictures and stage a choice for save. No React control. |
+| `look.picture_generate` | editable | yes | yes | yes | Choose a generated picture and save the staged portrait. |
 | `look.avatar_emoji` | editable | yes | yes | yes | Look symbol presets and custom input. Hidden when `sheetFileId` or `liveFace` is set. |
 | `look.retired_sprite_animation` | preserved | partial | yes | no | Look editor stays closed when `sheetFileId` is set. Save copies the stored sheet. Create/start/accept remain `410 Gone`. |
 | `look.live_avatar_simli` | editable | yes | yes | yes | Live avatar lists connected faces and accepts an ID. Voice only clears the live identity. The still look remains visible. |
@@ -94,16 +94,16 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `limits.run_limits` | editable | yes | yes | yes | Set calls, tokens and handoffs within the lower of the known space and locked limits. |
 | `limits.max_judged_checks` | editable | yes | yes | yes | Run limits accepts zero or an empty field. The server checks its own ceiling. |
 | `limits.accepts_bot_requests` | editable | yes | yes | yes | Memory and initiative switch. |
-| `secondary.bot_list_import` | missing | partial | yes | no | Crew lists bots. Preview and confirmed import have transport only. |
+| `secondary.bot_list_import` | editable | yes | yes | yes | Review the file and hidden characters before confirming a paused import. |
 | `secondary.meet_bot_onboarding` | editable | yes | yes | yes | Wave 5 FirstBot uses a ready connection and opens the new bot’s main chat. Tested with offline Chromium fixtures. |
 | `secondary.space_bot_defaults` | missing | no | no | no | Editor loads defaults only as fail-open locks. No Bot Defaults screen. |
 | `secondary.space_approvals` | editable | yes | yes | yes | Settings Approvals. `approvals` and `setApprovals`. |
 | `secondary.space_instructions` | editable | yes | yes | yes | Settings can load and save shared instructions and reply style. |
 | `secondary.space_rules` | missing | no | no | no | Server space-rule routes remain. |
-| `secondary.space_voice_and_avatars` | missing | partial | yes | no | Space voice options remain read-only on screen. The transport supports voice settings, samples and avatar keys. |
+| `secondary.space_voice_and_avatars` | editable | yes | yes | yes | Settings → Voice lets admins choose models and voices, play samples and manage avatar keys. |
 | `secondary.space_routines` | missing | no | yes | no | No space or mine routine lists. |
 | `secondary.chat_rule_suggestion` | missing | no | yes | no | The client can answer suggestions. Chat still needs the card. |
-| `secondary.chat_bot_notify` | missing | no | yes | no | The transport reads and saves a personal preference. Chat still lacks a toggle. |
+| `secondary.chat_bot_notify` | editable | yes | yes | yes | Change personal notifications on the Crew card. |
 | `secondary.chat_thread_model_override` | editable | yes | yes | yes | Chat settings Options lists models across connections and can choose or clear a thread override. |
 | `secondary.chat_bot_memory_notes` | editable | yes | yes | yes | Memory can load, add, change, forget and restore notes. Show in chat still requires thread. |
 | `secondary.bot_initiative_and_plan` | missing | no | yes | no | Shared actions cover initiative settings, pause and plan entries. No initiative or plan screen. |
@@ -163,6 +163,14 @@ A person can see which models follow the primary and choose whether this bot fol
 
 Single-worker Chromium at 360 and 1280 px in Daybreak and Front Office, dark and light, kept Save above the scrolling list. The picker shortened a long model identifier without widening the pane. The earlier device results do not cover fallback editing. The sample did not run a model or change a space setting.
 
+### Wave 31 Crew controls
+
+At `963522a80`, the [Chromium sample](browser/crewManagement.mjs) checks import review and confirmation, export contents, portrait staging before Save, and personal notifications without device registration. It uses touch, keyboard and pointer at 360 and 1280 px in light and dark. The earlier simulator results do not cover these controls.
+
+### Wave 32 space voice controls
+
+At `d6373afec`, the [Chromium speech sample](browser/chatSpeech.mjs) exercises voice edits, sample playback, avatar key replacement and confirmed removal with synthetic responses. It checks that members cannot edit space settings. No live keys or devices were used.
+
 ## 6. Verification limits
 
 The fixture holds its data in memory. The TypeScript tests exercise handler paths with offline responses, including stale edits, refusal and partial success. No physical device, Android emulator, legacy native editor, production pilot gateway, live provider or real server was exercised. The inventory’s historical pilot coverage is unchanged.
@@ -180,14 +188,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 55,
+    "editable": 60,
     "preserved": 3,
     "pilot_only": 0,
-    "missing": 16,
+    "missing": 11,
     "serverPresent": 74,
-    "screenPresent": 60,
+    "screenPresent": 63,
     "tsComplete": 69,
-    "liveReachable": 55
+    "liveReachable": 60
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -201,7 +209,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"bot.lifecycle.parent","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["moveBot"]},
     {"id":"bot.lifecycle.duplicate","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["duplicateBot"]},
     {"id":"bot.lifecycle.remove","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["removeBot"]},
-    {"id":"bot.lifecycle.export","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["exportBot"]},
+    {"id":"bot.lifecycle.export","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["exportBot"]},
     {"id":"model.connection_and_model","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["connections","catalog","modelOptions","updateBot","makeBot"]},
     {"id":"model.temperature","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"model.max_output_tokens","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
@@ -211,7 +219,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"model.screen_reader","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
     {"id":"model.fallbacks_and_chain","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","botFallbacks","updateBot","saveSandbox"]},
     {"id":"look.picture_upload","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["choosePortrait","updateBot"]},
-    {"id":"look.picture_generate","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["botPictureOptions", "generateBotPictures", "chooseGeneratedPortrait"]},
+    {"id":"look.picture_generate","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["botPictureOptions", "generateBotPictures", "chooseGeneratedPortrait"]},
     {"id":"look.avatar_emoji","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"look.retired_sprite_animation","status":"preserved","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["definition","updateBot"]},
     {"id":"look.live_avatar_simli","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","botAvatar","listSimliFaces","updateBot"]},
@@ -246,16 +254,16 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"limits.run_limits","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"limits.max_judged_checks","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"limits.accepts_bot_requests","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
-    {"id":"secondary.bot_list_import","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["bots","previewBotImport","importBot"]},
+    {"id":"secondary.bot_list_import","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["bots","previewBotImport","importBot"]},
     {"id":"secondary.meet_bot_onboarding","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["connections","modelProviderKinds","createModelConnection","testModelConnection","fetchCatalog","catalog","newBot","makeBot","bots","open"]},
     {"id":"secondary.space_bot_defaults","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.space_approvals","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["approvals","setApprovals"]},
     {"id":"secondary.space_instructions","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
     {"id":"secondary.space_rules","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"secondary.space_voice_and_avatars","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
+    {"id":"secondary.space_voice_and_avatars","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
     {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
     {"id":"secondary.chat_rule_suggestion","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["answerRuleSuggestion"]},
-    {"id":"secondary.chat_bot_notify","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["botNotify","setBotNotify"]},
+    {"id":"secondary.chat_bot_notify","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["botNotify","setBotNotify"]},
     {"id":"secondary.chat_thread_model_override","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["models","choose"]},
     {"id":"secondary.chat_bot_memory_notes","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["memory","addNote","changeNote","forgetNote","restoreNote"]},
     {"id":"secondary.bot_initiative_and_plan","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["botInitiative","setBotInitiative","pauseBotInitiative","botPlan","addBotPlanEntry","changeBotPlanEntry","removeBotPlanEntry"]},
