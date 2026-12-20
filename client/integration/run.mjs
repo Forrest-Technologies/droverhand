@@ -24,6 +24,7 @@ import { exerciseConnectors } from './connectors.mjs'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
 import { sampleFiles } from './sample-files.mjs'
 import { exerciseSecondSpace } from './second-space.mjs'
+import { exerciseSpeech, startSampleSpeech } from './speech.mjs'
 import { sampleTheme, sampleThemeExtension } from './sample-theme.mjs'
 import { databaseSettings, python, servingSettings, writeKeys } from './python-server.mjs'
 
@@ -84,6 +85,7 @@ const owned = {
     starting: null,
     processes: [],
     model: null,
+    speech: null,
 }
 
 const evidence = []
@@ -252,6 +254,19 @@ async function main() {
     const seenThread = seenInbox.find((thread) => thread.id === opened.id)
     check(seenThread?.attention?.hasNew !== true, 'seen cleared hasNew', false, seenThread?.attention?.hasNew)
     evidence.push('marked the main thread seen')
+
+    owned.speech = await startSampleSpeech()
+    await exerciseSpeech({
+        request,
+        scope,
+        bot: bot.id,
+        thread: opened.id,
+        speech: owned.speech,
+        settle: (run) => watchRun(request, scope, run, 'completed', 'run to read aloud'),
+        check,
+        refuse,
+    })
+    evidence.push('read sample text and two messages aloud and transcribed two sample recordings through a temporary model')
 
     const receipt = await request('exportBot', { ...scope, bot: bot.id })
     const exported = hostFiles.saved.find((file) => file.name === receipt.fileName)
@@ -2040,6 +2055,7 @@ function cleanup() {
 async function removeOwned() {
     await Promise.all(owned.processes.map(stopProcess))
     if (owned.model) await owned.model.close().catch(() => {})
+    if (owned.speech) await owned.speech.close().catch(() => {})
     if (owned.container) {
         // Docker may still be making it when a signal arrives.
         await owned.starting?.catch(() => {})
