@@ -36,6 +36,7 @@ import { handleCrewUsage } from './crewUsageHandlers.ts'
 import { handleExchanges } from './exchangeHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
+import { handleWaitingResponse } from './waitingResponseHandlers.ts'
 import { handleConversationModel } from './conversationModelHandlers.ts'
 import { handleThread } from './threadHandlers.ts'
 import { handleTurnActions } from './turnActionHandlers.ts'
@@ -243,6 +244,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)
+        },
+        async waitingResponse(action: string, args: Record<string, unknown>) {
+            return handleWaitingResponse(scopedHttp(), action, args)
         },
         async threadAction(action: string, args: Record<string, unknown>) {
             return handleThread(scopedHttp(), action, args)

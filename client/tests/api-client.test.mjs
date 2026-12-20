@@ -1,3 +1,4 @@
+import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
 import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
 import { decisionModelActions } from '../src/decisionModelHandlers.ts'
 import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
@@ -471,6 +472,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         'setupStatus', 'createFirstAccount',
         ...modelConnectionActions,
         ...decisionModelActions,
+        ...waitingResponseActions,
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {
