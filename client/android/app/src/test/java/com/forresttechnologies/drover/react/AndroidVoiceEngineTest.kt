@@ -214,7 +214,16 @@ class AndroidVoiceEngineTest {
 
     @Test
     fun aLateFailureFromAClosedCaptureLeavesTheNextOneRecording() {
-        val stale = StalledCaptureDevice(releasedByStop = false, throws = false)
+        checkLateRead(null)
+    }
+
+    @Test
+    fun aLateFrameFromAClosedCaptureIsNotDeliveredToTheNextOne() {
+        checkLateRead(pcm16Samples(8, 9))
+    }
+
+    private fun checkLateRead(frame: ByteArray?) {
+        val stale = StalledCaptureDevice(releasedByStop = false, throws = false, frame = frame)
         val next = FakeCaptureDevice(sampleRate = AndroidVoiceEngine.SAMPLE_RATE, cancelsEcho = false)
         val opens = LinkedBlockingQueue<VoiceCaptureDevice>(listOf(stale, next))
         val heard = CountDownLatch(1)
@@ -231,9 +240,11 @@ class AndroidVoiceEngineTest {
         assertTrue(callbacks.interruptions.isEmpty())
         assertTrue(engine.snapshot().microphoneOpen)
         assertEquals(next.releases.get(), 0)
-        next.feed(pcm16Samples(3, 4))
+        val expected = pcm16Samples(3, 4)
+        next.feed(expected)
         assertTrue(heard.await(2, TimeUnit.SECONDS))
         engine.closeMicrophone()
+        assertTrue(callbacks.captured.single().contentEquals(expected))
     }
 
     @Test
@@ -354,6 +365,7 @@ class AndroidVoiceEngineTest {
     private class StalledCaptureDevice(
         private val releasedByStop: Boolean,
         private val throws: Boolean,
+        private val frame: ByteArray? = null,
     ) : VoiceCaptureDevice {
         override val sampleRate: Int = AndroidVoiceEngine.SAMPLE_RATE
         override val cancelsEcho: Boolean = false
@@ -384,6 +396,10 @@ class AndroidVoiceEngineTest {
                 } catch (_: InterruptedException) {
                     // A native read does not wake for an interrupt.
                 }
+            }
+            if (frame != null) {
+                frame.copyInto(buffer, offset)
+                return frame.size
             }
             check(!throws) { "synthetic read after stop" }
             return ERROR_DEAD_OBJECT

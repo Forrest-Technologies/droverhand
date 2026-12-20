@@ -79,7 +79,6 @@ class AndroidVoiceEngine(
     private var captureDevice: VoiceCaptureDevice? = null
     private var captureReadThread: Thread? = null
     private var captureDispatchThread: Thread? = null
-    private val captureQueue = LinkedBlockingQueue<ByteArray>(MAX_CAPTURE_QUEUE_CHUNKS)
 
     private var playbackDevice: VoicePlaybackDevice? = null
     private var playbackThread: Thread? = null
@@ -214,7 +213,6 @@ class AndroidVoiceEngine(
         if (status != AVAILABILITY_OK) return status
         synchronized(micLock) {
             if (microphoneOpen) return AVAILABILITY_OK
-            captureQueue.clear()
             val device = try {
                 hardware.openCapture()
             } catch (_: SecurityException) {
@@ -233,10 +231,12 @@ class AndroidVoiceEngine(
             }
             captureDevice = device
             microphoneOpen = true
-            val dispatcher = Thread({ runCaptureDispatchLoop() }, "drover-voice-dispatch").apply {
+            // A delayed reader or dispatcher must never share a queue with the next capture.
+            val queue = LinkedBlockingQueue<ByteArray>(MAX_CAPTURE_QUEUE_CHUNKS)
+            val dispatcher = Thread({ runCaptureDispatchLoop(device, queue) }, "drover-voice-dispatch").apply {
                 isDaemon = true
             }
-            val reader = Thread({ runCaptureReadLoop(device) }, "drover-voice-capture").apply {
+            val reader = Thread({ runCaptureReadLoop(device, queue) }, "drover-voice-capture").apply {
                 isDaemon = true
             }
             captureDispatchThread = dispatcher
@@ -258,7 +258,6 @@ class AndroidVoiceEngine(
     /** Returns the interrupted capture threads, to be joined outside [micLock]. */
     private fun releaseCaptureLocked(): List<Thread> {
         microphoneOpen = false
-        captureQueue.clear()
         val device = captureDevice
         captureDevice = null
         val threads = listOfNotNull(captureReadThread, captureDispatchThread)
@@ -288,7 +287,7 @@ class AndroidVoiceEngine(
         closeSpeaker()
     }
 
-    private fun runCaptureReadLoop(device: VoiceCaptureDevice) {
+    private fun runCaptureReadLoop(device: VoiceCaptureDevice, captureQueue: LinkedBlockingQueue<ByteArray>) {
         val downsample = device.sampleRate == FALLBACK_CAPTURE_RATE
         val readSize = if (downsample) CHUNK_BYTES * 2 else CHUNK_BYTES
         val buffer = ByteArray(readSize)
@@ -319,19 +318,21 @@ class AndroidVoiceEngine(
         }
     }
 
-    private fun runCaptureDispatchLoop() {
-        while (microphoneOpen && !Thread.currentThread().isInterrupted) {
+    private fun runCaptureDispatchLoop(device: VoiceCaptureDevice, captureQueue: LinkedBlockingQueue<ByteArray>) {
+        while (captureDevice === device && !Thread.currentThread().isInterrupted) {
             val chunk = try {
                 captureQueue.poll(DISPATCH_POLL_MS, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 break
             } ?: continue
-            if (!microphoneOpen) break
-            try {
-                callbacks.onCapture(chunk)
-            } catch (_: Exception) {
-                // Keep draining; JS side may be tearing down.
+            synchronized(micLock) {
+                if (captureDevice !== device) return
+                try {
+                    callbacks.onCapture(chunk)
+                } catch (_: Exception) {
+                    // Keep draining during JS teardown.
+                }
             }
         }
     }
