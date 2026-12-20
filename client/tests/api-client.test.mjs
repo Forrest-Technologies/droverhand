@@ -14,6 +14,7 @@ import { speechActions } from '../src/speechHandlers.ts'
 import { phoneConnectionActions } from '../src/phoneConnectionHandlers.ts'
 import { extensionActions } from '../src/extensionHandlers.ts'
 import { catalogSettingsActions } from '../src/catalogSettingsHandlers.ts'
+import { projectRemovalActions } from '../src/projectRemovalHandlers.ts'
 import { chatCardActions } from '../src/chatCardHandlers.ts'
 import { systemStatusActions } from '../src/systemStatusHandlers.ts'
 import test from 'node:test'
@@ -496,6 +497,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...phoneConnectionActions,
         ...extensionActions,
         ...catalogSettingsActions,
+        ...projectRemovalActions,
         ...chatCardActions,
         ...systemStatusActions,
     ])

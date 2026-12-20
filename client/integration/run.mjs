@@ -8,8 +8,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createApiTransport } from '../src/actions.ts'
+import { bytesHandle } from '../src/attachmentHost.ts'
 import { createBrowserEntryTransport } from '../src/browserLiveEntry.ts'
 import { ApiError } from '../src/http.ts'
+import { ProjectProblem } from '../src/projects.ts'
 import { memoryStore } from '../src/session.ts'
 import { createBrowserSession } from './browser-session.mjs'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
@@ -26,7 +28,14 @@ const sampleEdited = 'Sample 1854 edited hello'
 const sampleProject = 'Sample project 1854'
 const sampleProjectEdited = 'Sample project 1854 edited'
 const sampleProjectOther = 'Sample project 1854 other'
+const sampleProjectFile = 'sample-1854-bytes.bin'
+const sampleProjectBytes = new Uint8Array([
+    0x00, 0x53, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x20, 0x31, 0x38, 0x35, 0x34, 0x0d, 0x0a, 0x80, 0xfe, 0xff,
+])
+const sampleProjectCleanupFile = 'sample-1854-cleanup.txt'
+const sampleProjectCleanupBytes = new TextEncoder().encode('Sample 1854 project file cleaned up with project\n')
 const sampleSide = 'Sample 1854 project chat'
+const sampleProjectPrompt = 'Sample 1854 retained project chat'
 const sampleRetryChat = 'Sample 1854 retry chat'
 const sampleRule = 'Sample 1854 hold sample phrase'
 const sampleRuleEdited = 'Sample 1854 hold edited phrase'
@@ -1117,6 +1126,14 @@ async function exerciseMappedActions(request, scope, { bot, thread, connection, 
     check(unfiled.projectId == null, 'moved thread out of projects', null, unfiled.projectId)
     evidence.push('created a project thread, moved it, and filed it out again')
 
+    await exerciseProjectFilesAndRemoval(request, scope, {
+        bot,
+        project: created,
+        other,
+        projectThread,
+        files,
+    })
+
     const retryThread = await request('create', { ...scope, bot: bot.id, name: sampleRetryChat })
     owned.model.refuseFailPrompt = true
     const failedSend = await request('send', { ...scope, thread: retryThread.id, text: sampleFailPrompt })
@@ -1135,6 +1152,259 @@ async function exerciseMappedActions(request, scope, { bot, thread, connection, 
     check(retryTexts.includes(sampleFailPrompt), 'retry history has fail prompt', sampleFailPrompt, retryTexts.join(' | '))
     check(retryTexts.includes(sampleReply), 'retry history has sample reply', sampleReply, retryTexts.join(' | '))
     evidence.push('retried a labeled failed run and received the sample reply')
+}
+
+async function exerciseProjectFilesAndRemoval(request, scope, { bot, project, other, projectThread, files }) {
+    files.queuePick(
+        bytesHandle({
+            localId: 'sample-1854-project-file-1',
+            name: sampleProjectFile,
+            bytes: sampleProjectBytes,
+            contentType: 'application/octet-stream',
+        }),
+    )
+    const uploaded = await request('uploadProjectFile', { ...scope, project: project.id })
+    check(
+        files.pickRequests.at(-1)?.purpose === 'project',
+        'project upload requested project picker',
+        'project',
+        files.pickRequests.at(-1)?.purpose,
+    )
+    check(typeof uploaded?.file?.id === 'string' && uploaded.file.id.length > 0, 'uploaded project file id', 'uuid')
+    check(uploaded.file.name === sampleProjectFile, 'uploaded project file name', sampleProjectFile, uploaded.file.name)
+    check(
+        uploaded.file.size === sampleProjectBytes.byteLength,
+        'uploaded project file size',
+        sampleProjectBytes.byteLength,
+        uploaded.file.size,
+    )
+    check(
+        uploaded.file.contentType === 'application/octet-stream',
+        'uploaded project file content type',
+        'application/octet-stream',
+        uploaded.file.contentType,
+    )
+    check(uploaded.file.kind === 'other', 'uploaded project file kind', 'other', uploaded.file.kind)
+    check(
+        typeof uploaded.uploadedAt === 'string' && uploaded.uploadedAt.length > 0,
+        'uploaded project file timestamp',
+        'timestamp',
+    )
+
+    const listedFiles = await request('projectFiles', { ...scope, project: project.id })
+    check(
+        listedFiles.some(
+            (item) =>
+                item.file.id === uploaded.file.id &&
+                item.file.name === sampleProjectFile &&
+                item.file.size === sampleProjectBytes.byteLength,
+        ),
+        'project files listed uploaded file',
+        true,
+    )
+
+    const savedBefore = files.saved.length
+    const receipt = await request('downloadProjectFile', {
+        ...scope,
+        project: project.id,
+        file: uploaded.file.id,
+    })
+    check(receipt.projectId === project.id, 'project download receipt project', project.id, receipt.projectId)
+    check(receipt.fileId === uploaded.file.id, 'project download receipt file', uploaded.file.id, receipt.fileId)
+    check(receipt.name === sampleProjectFile, 'project download receipt name', sampleProjectFile, receipt.name)
+    check(
+        receipt.contentType === 'application/octet-stream',
+        'project download receipt content type',
+        'application/octet-stream',
+        receipt.contentType,
+    )
+    check(
+        receipt.size === sampleProjectBytes.byteLength,
+        'project download receipt size',
+        sampleProjectBytes.byteLength,
+        receipt.size,
+    )
+    check(
+        receipt.receipt === `Saved ${sampleProjectFile}.`,
+        'project download receipt message',
+        `Saved ${sampleProjectFile}.`,
+        receipt.receipt,
+    )
+    check(!('bytes' in receipt), 'project download receipt omits raw bytes', true)
+    check(files.saved.length === savedBefore + 1, 'project download saved through host', savedBefore + 1, files.saved.length)
+    const saved = files.saved[savedBefore]
+    check(saved.name === sampleProjectFile, 'saved project file name', sampleProjectFile, saved.name)
+    check(
+        saved.contentType === 'application/octet-stream',
+        'saved project file content type',
+        'application/octet-stream',
+        saved.contentType,
+    )
+    check(sameBytes(saved.bytes, sampleProjectBytes), 'saved project file bytes match upload exactly', true)
+    evidence.push(`uploaded and downloaded ${sampleProjectFile} (${sampleProjectBytes.byteLength} exact bytes) through fake host save`)
+
+    const unconfirmedFile = await refuse(
+        request('removeProjectFile', { ...scope, project: project.id, file: uploaded.file.id }),
+        'unconfirmed project file removal refused',
+    )
+    check(
+        unconfirmedFile instanceof ProjectProblem,
+        'unconfirmed project file removal refused locally',
+        true,
+        unconfirmedFile instanceof ProjectProblem,
+    )
+    const falseConfirmedFile = await refuse(
+        request('removeProjectFile', { ...scope, project: project.id, file: uploaded.file.id, confirmed: false }),
+        'false-confirmed project file removal refused',
+    )
+    check(
+        falseConfirmedFile instanceof ProjectProblem,
+        'false-confirmed project file removal refused locally',
+        true,
+        falseConfirmedFile instanceof ProjectProblem,
+    )
+    const afterUnconfirmedFile = await request('projectFiles', { ...scope, project: project.id })
+    check(
+        afterUnconfirmedFile.some((item) => item.file.id === uploaded.file.id),
+        'unconfirmed file removal kept project file',
+        true,
+    )
+
+    const removedFile = await request('removeProjectFile', {
+        ...scope,
+        project: project.id,
+        file: uploaded.file.id,
+        confirmed: true,
+    })
+    check(removedFile.projectId === project.id, 'removed project file project', project.id, removedFile.projectId)
+    check(removedFile.fileId === uploaded.file.id, 'removed project file id', uploaded.file.id, removedFile.fileId)
+    check(removedFile.removed === true, 'removed project file flag', true, removedFile.removed)
+    const afterFileRemove = await request('projectFiles', { ...scope, project: project.id })
+    check(afterFileRemove.every((item) => item.file.id !== uploaded.file.id), 'removed project file gone from list', true)
+    const savedBeforeMissing = files.saved.length
+    await refuse(
+        request('downloadProjectFile', { ...scope, project: project.id, file: uploaded.file.id }),
+        'download removed project file refused',
+        { status: 404 },
+    )
+    check(
+        files.saved.length === savedBeforeMissing,
+        'refused project download saved nothing',
+        savedBeforeMissing,
+        files.saved.length,
+    )
+    await refuse(
+        request('removeProjectFile', { ...scope, project: project.id, file: uploaded.file.id, confirmed: true }),
+        'repeat project file removal refused',
+        { status: 404 },
+    )
+    evidence.push(`refused unconfirmed project file removal and confirmed removal of ${uploaded.file.id}`)
+
+    const refiled = await request('move', { ...scope, thread: projectThread.id, project: project.id })
+    check(refiled.projectId === project.id, 'refiled thread into project before removal', project.id, refiled.projectId)
+    const projectSent = await request('send', { ...scope, thread: projectThread.id, text: sampleProjectPrompt })
+    check(typeof projectSent.run === 'string' && projectSent.run.length > 0, 'project thread send returned a run', 'run id')
+    await watchRun(request, scope, projectSent.run, 'completed', 'project thread run')
+
+    files.queuePick(
+        bytesHandle({
+            localId: 'sample-1854-project-file-2',
+            name: sampleProjectCleanupFile,
+            bytes: sampleProjectCleanupBytes,
+            contentType: 'text/plain',
+        }),
+    )
+    const cleanupFile = await request('uploadProjectFile', { ...scope, project: project.id })
+    check(
+        cleanupFile.file.name === sampleProjectCleanupFile && cleanupFile.file.kind === 'text',
+        'uploaded second project file before project removal',
+        true,
+    )
+
+    const unconfirmedProject = await refuse(
+        request('removeProject', { ...scope, project: project.id }),
+        'unconfirmed project removal refused',
+    )
+    check(
+        unconfirmedProject instanceof ProjectProblem,
+        'unconfirmed project removal refused locally',
+        true,
+        unconfirmedProject instanceof ProjectProblem,
+    )
+    const falseConfirmedProject = await refuse(
+        request('removeProject', { ...scope, project: project.id, confirmed: false }),
+        'false-confirmed project removal refused',
+    )
+    check(
+        falseConfirmedProject instanceof ProjectProblem,
+        'false-confirmed project removal refused locally',
+        true,
+        falseConfirmedProject instanceof ProjectProblem,
+    )
+    const stillThere = await request('getProject', { ...scope, project: project.id })
+    check(stillThere.id === project.id, 'unconfirmed project removal kept project', project.id, stillThere.id)
+    const stillHasFile = await request('projectFiles', { ...scope, project: project.id })
+    check(
+        stillHasFile.some((item) => item.file.id === cleanupFile.file.id),
+        'unconfirmed project removal kept project file',
+        true,
+    )
+    const stillAttached = await request('thread', { ...scope, thread: projectThread.id })
+    check(stillAttached.projectId === project.id, 'unconfirmed project removal kept thread attached', project.id, stillAttached.projectId)
+
+    const removedProject = await request('removeProject', { ...scope, project: project.id, confirmed: true })
+    check(removedProject.projectId === project.id, 'removed project id', project.id, removedProject.projectId)
+    check(removedProject.removed === true, 'removed project flag', true, removedProject.removed)
+
+    const remainingProjects = await request('projects', scope)
+    check(remainingProjects.every((item) => item.id !== project.id), 'removed project gone from list', true)
+    check(remainingProjects.some((item) => item.id === other.id), 'other project kept after removal', true)
+    await refuse(
+        request('getProject', { ...scope, project: project.id }),
+        'removed project lookup refused',
+        { status: 404 },
+    )
+    await refuse(
+        request('projectFiles', { ...scope, project: project.id }),
+        'removed project files list refused',
+        { status: 404 },
+    )
+    await refuse(
+        request('downloadProjectFile', { ...scope, project: project.id, file: cleanupFile.file.id }),
+        'download file from removed project refused',
+        { status: 404 },
+    )
+    await refuse(
+        request('removeProject', { ...scope, project: project.id, confirmed: true }),
+        'repeat project removal refused',
+        { status: 404 },
+    )
+
+    const retained = await request('thread', { ...scope, thread: projectThread.id })
+    check(retained.id === projectThread.id, 'retained conversation id', projectThread.id, retained.id)
+    check(retained.projectId == null, 'retained conversation detached from removed project', null, retained.projectId)
+    check(retained.title === sampleSide, 'retained conversation kept title', sampleSide, retained.title)
+    check(retained.botId === bot.id, 'retained conversation kept bot', bot.id, retained.botId)
+    const inboxAfterRemoval = await request('inbox', scope)
+    const retainedInbox = inboxAfterRemoval.find((item) => item.id === projectThread.id)
+    check(Boolean(retainedInbox), 'retained conversation stays in inbox', projectThread.id)
+    check(retainedInbox?.projectId == null, 'retained inbox conversation has no project', null, retainedInbox?.projectId)
+    const retainedHistory = await request('history', { ...scope, thread: projectThread.id })
+    const retainedTexts = retainedHistory.messages.map((message) => message.text)
+    check(retainedHistory.summary.projectId == null, 'retained history summary detached', null, retainedHistory.summary.projectId)
+    check(retainedTexts.includes(sampleProjectPrompt), 'retained conversation kept user message', sampleProjectPrompt)
+    check(retainedTexts.includes(sampleReply), 'retained conversation kept sample reply', sampleReply)
+    evidence.push(
+        `refused unconfirmed project removal, confirmed removal of ${project.id}, and verified detached conversation ${projectThread.id} retained its messages`,
+    )
+}
+
+function sameBytes(actual, expected) {
+    if (!(actual instanceof Uint8Array) || actual.byteLength !== expected.byteLength) return false
+    for (let index = 0; index < expected.byteLength; index += 1) {
+        if (actual[index] !== expected[index]) return false
+    }
+    return true
 }
 
 async function watchRun(request, scope, run, status, step) {

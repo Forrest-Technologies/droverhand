@@ -411,20 +411,24 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 **Project files: list and upload.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
 
 - Evidence, 2026-12-19: Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out. [client/browser/README.md](../../client/browser/README.md)
-- Tests: [client/browser/live.mjs](../../client/browser/live.mjs), [client/tests/browserLiveEntry.test.mjs](../../client/tests/browserLiveEntry.test.mjs), [client/tests/projects.test.mjs](../../client/tests/projects.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/browser/live.mjs](../../client/browser/live.mjs), [client/tests/browserLiveEntry.test.mjs](../../client/tests/browserLiveEntry.test.mjs), [client/tests/projects.test.mjs](../../client/tests/projects.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
 - Current source: [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx)
 - Server operations: `ListProjectFiles`, `UploadProjectFile`
 - Client actions: `projectFiles`, `uploadProjectFile`
 
 ### projects.removal
 
-**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No remove or download control. The old client could remove but not download.
+- Gap: The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
 - Work package: [files-projects](work-packages.md#files-projects)
-- Tests: [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/project-removal.test.mjs](../../client/tests/project-removal.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Current source: [client/src/projectRemoval.ts](../../client/src/projectRemoval.ts), [client/src/projectRemovalHandlers.ts](../../client/src/projectRemovalHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Projects/ProjectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectPage.cs)
 - Server operations: `RemoveProject`, `RemoveProjectFile`, `DownloadProjectFile`
+- Client actions: `downloadProjectFile`, `removeProjectFile`, `removeProject`
 
 ## Bots
 
@@ -1550,6 +1554,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
 - Evidence, 2026-12-19: Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out. [client/browser/README.md](../../client/browser/README.md)
 - Evidence, 2026-12-19: With disposable PostgreSQL and Python 3.13, Android Node ports passed login, restore, streamed reply, history and logout. Duo reached ready and shut down on SIGTERM. Neither run launched a device. [client/integration/README.md](../../client/integration/README.md)
+- Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs), [client/tests/android-live-stack.test.mjs](../../client/tests/android-live-stack.test.mjs)
 - Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)

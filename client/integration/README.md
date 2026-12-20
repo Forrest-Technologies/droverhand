@@ -10,7 +10,7 @@ It starts its own resources, then drives the real `createApiTransport` against a
 - a loopback OpenAI-compatible sample model that returns `Sample 1854 reply`, offers `sample-1854-model` and `sample-1854-model-alt`, and fails the labeled prompt `Sample 1854 fail` until the smoke lets that retry succeed
 - a first-run sample account labeled `Sample 1854`
 - a sample bot labeled `Sample bot 1854`
-- in-memory file saves labeled for this run
+- in-memory file picks and saves labeled for this run
 
 It does not use a real model provider, an existing account, or another worktree. Production registration of `createApiTransport` stays unchanged.
 
@@ -47,10 +47,11 @@ Through `createApiTransport` in device mode and `createBrowserEntryTransport` in
 16. Conversation model override to the alternate sample model, then clear back to the bot
 17. Rewrite of the sample reply, then edit-and-resend of the sample hello
 18. Create and edit a project, including bot scope, then create a thread in that project and move it
-19. A labeled failed run, then retry until the sample reply arrives
-20. Marking the thread seen
-21. Export the sample bot to memory, preview its file, confirm import and verify a distinct paused copy with the original instructions
-22. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
+19. Project file and removal roundtrip: upload binary and text project files through the shared transport (`uploadProjectFile`), verify exact downloaded bytes through the fake host `save` port (`downloadProjectFile`), refuse unconfirmed `removeProjectFile` and `removeProject` locally without mutating server state, confirm file removal (`removeProjectFile` with `confirmed: true`) and 404 on repeat download/removal, confirm project removal (`removeProject` with `confirmed: true`) with an attached conversation and remaining file, and verify the unrelated project stays while the detached conversation retains its messages in `thread`, `inbox`, and `history`
+20. A labeled failed run, then retry until the sample reply arrives
+21. Marking the thread seen
+22. Export the sample bot to memory, preview its file, confirm import and verify a distinct paused copy with the original instructions
+23. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
 
 No direct HTTP seeding remains. Setup, first-account creation, model connection management, catalog refresh, bot editing, rules, routines, and chat all run through the real shared transport; the only direct HTTP calls are the `/health/ready` readiness probe and two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, or call a live provider.
 
@@ -73,7 +74,7 @@ Two sibling opt-in harnesses share the same Python server bootstrap (`client/int
 - A real browser engine inside `client/integration/run.mjs` (its browser-mode check runs `createBrowserEntryTransport` in Node over a cookie-jar fetch wrapper that enforces `HttpOnly` and hides `Set-Cookie`; for the real Chromium check against the disposable Python API serving the static React build, run `node client/browser/live.mjs`, documented in [../browser/README.md](../browser/README.md))
 - Native device hosts, push, and live calls
 - A second space, a second account, or tenant isolation
-- Attachments, cancellation, and bot lifecycle actions such as pause or move
+- Chat attachments, cancellation, and bot lifecycle actions such as pause or move
 - Sentence-rule drafting, judged dry-runs, enabling a schedule, run-once, and incoming-call routines
 - Device and browser host verification before maintainers retire the rollback `index.js` entry
 - npm test and npm run check, which stay offline and never start this harness
