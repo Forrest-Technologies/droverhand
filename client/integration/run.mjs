@@ -8,7 +8,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createApiTransport } from '../src/actions.ts'
+import { createBrowserEntryTransport } from '../src/browserLiveEntry.ts'
+import { ApiError } from '../src/http.ts'
 import { memoryStore } from '../src/session.ts'
+import { createBrowserSession } from './browser-session.mjs'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
 import { sampleFiles } from './sample-files.mjs'
 import { databaseSettings, python, servingSettings, writeKeys } from './python-server.mjs'
@@ -100,28 +103,50 @@ async function main() {
     await waitForReady(origin, server)
     const worker = startProcess(['--worker'], serving, path.join(owned.work, 'worker.log'))
     const setupCode = await waitForSetupCode(serverLog)
-    const connection = await seedSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
 
     const store = memoryStore()
     const hostFiles = sampleFiles()
     const request = createApiTransport({ mode: 'device', store, files: hostFiles })
-    const person = await request('login', { address: origin, email: sampleEmail, password: samplePassword })
-    check(person.account === sampleEmail, 'login account', sampleEmail, person.account)
-    check(person.displayName === sampleName, 'login display name', sampleName, person.displayName)
-    check(person.sessionOnly === false, 'login stored a device session', false, person.sessionOnly)
-    check(Array.isArray(person.spaces) && person.spaces.length === 1, 'login space count', 1, person.spaces?.length)
-    const space = person.spaces[0].id
-    const scope = { account: person.account, space }
-    evidence.push(`signed in as ${person.displayName} <${person.account}>`)
+    const browser = createBrowserSession(origin)
+    const browserRequest = createBrowserEntryTransport({
+        pageOrigin: origin,
+        fetch: browser.fetch,
+        readCookie: browser.readCookie,
+    })
 
-    const restored = createApiTransport({ mode: 'device', store })
-    const address = await restored('address')
-    check(address === origin, 'restored origin', origin, address)
-    const again = await restored('resume', { address })
-    check(again?.account === sampleEmail, 'session restore account', sampleEmail, again?.account)
-    evidence.push('session restore returned the sample account')
+    const { person, scope, restored, preLoginXsrf } = await exerciseFirstAccount({
+        origin,
+        setupCode,
+        password: samplePassword,
+        store,
+        request,
+        browser,
+        browserRequest,
+    })
+
+    const connection = await exerciseModelConnections(request, scope, owned.model)
+
+    await exerciseBrowserSession({
+        origin,
+        password: samplePassword,
+        scope,
+        connection,
+        model: owned.model,
+        browser,
+        browserRequest,
+        preLoginXsrf,
+    })
 
     await exerciseEditor(request, scope, connection)
+    await refuse(
+        request('removeModelConnection', { ...scope, connection }),
+        'in-use model connection removal refused',
+        { status: 409 },
+    )
+    const afterInUse = await request('connections', scope)
+    check(afterInUse.some((item) => item.id === connection), 'in-use model connection kept', true)
+    evidence.push('refused removing the model connection while the sample bot uses it')
+
     const bots = await request('bots', scope)
     const bot = bots.find((item) => item.name === sampleBot)
     check(Boolean(bot), 'sample bot listed', sampleBot, bots.map((item) => item.name).join(', ') || '(none)')
@@ -187,59 +212,313 @@ async function main() {
     await request('logout', scope)
     const afterLogout = await restored('resume', { address: origin })
     check(afterLogout == null, 'restore after sign-out', null, afterLogout)
-    let inboxAfter = 'inbox still ran'
-    try {
-        await request('inbox', scope)
-    } catch (error) {
-        inboxAfter = error instanceof Error ? error.message : String(error)
-    }
-    check(inboxAfter !== 'inbox still ran', 'inbox after sign-out refused', 'an error', inboxAfter)
-    evidence.push('sign-out cleared the session')
+    await refuse(request('inbox', scope), 'inbox after sign-out refused')
+    evidence.push('sign-out cleared the device session')
+
+    const signedBackIn = await request('login', { address: origin, email: sampleEmail, password: samplePassword })
+    check(signedBackIn.account === sampleEmail, 'device login account', sampleEmail, signedBackIn.account)
+    check(signedBackIn.displayName === sampleName, 'device login display name', sampleName, signedBackIn.displayName)
+    check(signedBackIn.sessionOnly === false, 'device login stored a session', false, signedBackIn.sessionOnly)
+    check(Array.isArray(signedBackIn.spaces) && signedBackIn.spaces.length === 1, 'device login space count', 1, signedBackIn.spaces?.length)
+    await request('logout', scope)
+    const freshAfterSignOut = createApiTransport({ mode: 'device', store })
+    const afterSecondLogout = await freshAfterSignOut('resume', { address: origin })
+    check(afterSecondLogout == null, 'restore after device login sign-out', null, afterSecondLogout)
+    evidence.push(`signed in again via device login as ${person.displayName} <${person.account}> and signed out`)
     check(server.exitCode === null && worker.exitCode === null, 'server and worker stayed up', true)
 }
 
-async function seedSampleSpace(origin, setupCode, password, modelBaseUrl) {
-    const jar = new Map()
-    const antiforgery = await issueAntiforgery(origin, jar)
-    const setup = await call(origin, 'POST', '/api/setup', {
-        jar,
-        antiforgery,
-        body: { email: sampleEmail, displayName: sampleName, password, setupCode },
+async function exerciseFirstAccount({ origin, setupCode, password, store, request, browser, browserRequest }) {
+    const account = (server, code = setupCode) => ({
+        server,
+        email: sampleEmail,
+        displayName: sampleName,
+        password,
+        setupCode: code,
     })
-    check(setup.status === 201, 'setup status', 201, setup.status, setup.value)
-    // Setup signs the sample account in and issues a fresh antiforgery token for that person.
-    const signedAntiforgery = jar.get('XSRF-TOKEN')
-    check(Boolean(signedAntiforgery) && signedAntiforgery !== antiforgery, 'setup refreshed antiforgery', 'a new XSRF-TOKEN', signedAntiforgery)
-    const session = await call(origin, 'POST', '/api/native/session', { jar, antiforgery: signedAntiforgery })
-    check(session.status === 200, 'native session status', 200, session.status, session.value)
-    const bearer = session.value.accessToken
-    const spaces = setup.value.spaces
-    check(Array.isArray(spaces) && spaces[0]?.id, 'setup space', 'space id', spaces)
-    const space = spaces[0].id
 
-    const created = await call(origin, 'POST', `/api/spaces/${space}/model-connections`, {
-        bearer,
-        body: {
-            kind: 'openai_compatible',
-            name: 'Sample 1854 model',
-            baseUrl: modelBaseUrl,
-            apiKey: null,
-            defaultModel: sampleModelId,
+    await refuse(browserRequest('setupStatus', { server: 'https://other.example' }), 'browser foreign setupStatus refused')
+    await refuse(
+        browserRequest('createFirstAccount', account('https://other.example')),
+        'browser foreign createFirstAccount refused',
+    )
+    check(browser.calls.length === 0, 'browser foreign origin sent nothing', 0, browser.calls.length)
+
+    const browserOpen = await browserRequest('setupStatus', { server: origin })
+    check(browserOpen.open === true, 'browser setup status open', true, browserOpen.open)
+    check(browserOpen.requiresCode === true, 'browser setup status requires code', true, browserOpen.requiresCode)
+
+    const deviceOpen = await request('setupStatus', { server: origin })
+    check(deviceOpen.open === true, 'device setup status open', true, deviceOpen.open)
+    check(deviceOpen.requiresCode === true, 'device setup status requires code', true, deviceOpen.requiresCode)
+    check((await request('address')) === null, 'setupStatus remembers no server', null, await request('address'))
+
+    await refuse(
+        request('createFirstAccount', account(origin, null)),
+        'createFirstAccount without setup code refused',
+        { status: 403, secrets: [password, setupCode] },
+    )
+    const stillOpen = await request('setupStatus', { server: origin })
+    check(stillOpen.open === true, 'setup stays open after refusal', true, stillOpen.open)
+    const afterRefusal = createApiTransport({ mode: 'device', store })
+    check((await afterRefusal('address')) === null, 'refused setup stores no server', null, await afterRefusal('address'))
+    evidence.push('verified open setup status and refused setup without the code')
+
+    const person = await request('createFirstAccount', account(origin))
+    check(person.account === sampleEmail, 'first account email', sampleEmail, person.account)
+    check(person.displayName === sampleName, 'first account display name', sampleName, person.displayName)
+    check(person.sessionOnly === false, 'first account stored a device session', false, person.sessionOnly)
+    check(Array.isArray(person.spaces) && person.spaces.length === 1, 'first account space count', 1, person.spaces?.length)
+    check(person.spaces[0]?.role === 'owner', 'first account space role', 'owner', person.spaces[0]?.role)
+    const serializedPerson = JSON.stringify(person)
+    check(!serializedPerson.includes(password), 'first account answer hides password', true)
+    check(!serializedPerson.includes(setupCode), 'first account answer hides setup code', true)
+    const space = person.spaces[0].id
+    const scope = { account: person.account, space }
+    evidence.push(`created first account ${person.displayName} <${person.account}> via createFirstAccount`)
+
+    const deviceClosed = await request('setupStatus', { server: origin })
+    check(deviceClosed.open === false, 'device setup status closed', false, deviceClosed.open)
+    check(deviceClosed.requiresCode === false, 'device closed setup requires no code', false, deviceClosed.requiresCode)
+
+    const browserClosed = await browserRequest('setupStatus', { server: origin })
+    check(browserClosed.open === false, 'browser setup status closed', false, browserClosed.open)
+    check(browserClosed.requiresCode === false, 'browser closed setup requires no code', false, browserClosed.requiresCode)
+
+    await refuse(
+        browserRequest('createFirstAccount', account(origin)),
+        'closed createFirstAccount refused in browser mode',
+        { status: 404, secrets: [password, setupCode] },
+    )
+    const preLoginXsrf = browser.xsrf()
+    check(Boolean(preLoginXsrf), 'browser received anonymous XSRF cookie', true)
+    check(browser.isHttpOnly('__Host-Drover.Antiforgery'), 'antiforgery cookie is HttpOnly', true)
+    check(!browser.isHttpOnly('XSRF-TOKEN'), 'XSRF-TOKEN cookie is readable by page', true)
+    evidence.push('verified closed setup status and 404 refusal on repeat setup')
+
+    const restored = createApiTransport({ mode: 'device', store })
+    const address = await restored('address')
+    check(address === origin, 'restored origin', origin, address)
+    const again = await restored('resume', { address })
+    check(again?.account === sampleEmail, 'session restore account', sampleEmail, again?.account)
+    evidence.push('session restore returned the first account from the stored refresh token')
+
+    return { person, scope, restored, preLoginXsrf }
+}
+
+async function exerciseModelConnections(request, scope, model) {
+    const kinds = await request('modelProviderKinds', scope)
+    check(Array.isArray(kinds) && kinds.length > 0, 'model provider kinds listed', 'non-empty array', kinds.length)
+    const compatible = kinds.find((item) => item.kind === 'openai_compatible')
+    check(Boolean(compatible), 'openai_compatible kind offered', true)
+    check(compatible?.addressRule === 'required', 'openai_compatible address rule', 'required', compatible?.addressRule)
+    check(compatible?.keyRule === 'optional', 'openai_compatible key rule', 'optional', compatible?.keyRule)
+    check(kinds.every((item) => item.kind !== 'openai_signin' && item.signIn !== true), 'provider kinds omit sign-in kinds', true)
+
+    const initial = await request('connections', scope)
+    check(Array.isArray(initial) && initial.length === 0, 'initial model connections empty', 0, initial.length)
+
+    const primary = await request('createModelConnection', {
+        ...scope,
+        name: 'Sample 1854 model',
+        kind: 'openai_compatible',
+        baseUrl: model.baseUrl,
+        apiKey: null,
+        defaultModel: sampleModelId,
+    })
+    check(typeof primary.id === 'string' && primary.id.length > 0, 'created model connection id', 'uuid', primary.id)
+    check(primary.name === 'Sample 1854 model', 'created model connection name', 'Sample 1854 model', primary.name)
+    check(primary.kind === 'openai_compatible', 'created model connection kind', 'openai_compatible', primary.kind)
+    check(primary.status === 'pending', 'created model connection starts pending', 'pending', primary.status)
+    check(primary.hasKey === false, 'unkeyed model connection hasKey', false, primary.hasKey)
+    check(!('apiKey' in primary), 'created model connection omits apiKey', true)
+
+    const tested = await request('testModelConnection', { ...scope, connection: primary.id })
+    check(tested.succeeded === true, 'primary model connection test succeeded', true, tested.succeeded)
+    check(tested.failure === null, 'primary model connection test failure', null, tested.failure)
+    check(typeof tested.message === 'string' && tested.message.length > 0, 'primary model connection test message', 'non-empty string')
+    check(tested.connection.id === primary.id, 'primary test connection id', primary.id, tested.connection.id)
+    check(tested.connection.status === 'ready', 'primary model connection status ready', 'ready', tested.connection.status)
+
+    const refreshed = await request('fetchCatalog', { ...scope, connection: primary.id })
+    check(refreshed.succeeded === true, 'catalog refresh succeeded', true, refreshed.succeeded)
+    check(refreshed.models.some((item) => item.model === sampleModelId), 'refreshed catalog has sample model', true)
+    check(refreshed.models.some((item) => item.model === sampleAltModelId), 'refreshed catalog has alternate model', true)
+
+    const catalog = await request('catalog', { ...scope, connection: primary.id })
+    check(catalog.some((item) => item.model === sampleModelId), 'saved catalog has sample model', true)
+    check(catalog.some((item) => item.model === sampleAltModelId), 'saved catalog has alternate model', true)
+    evidence.push(`created, tested, and refreshed primary model connection ${primary.id}`)
+
+    const sampleKey1 = `sample-1854-key-${secret()}`
+    const sampleKey2 = `sample-1854-key-${secret()}`
+    const keyed = await request('createModelConnection', {
+        ...scope,
+        name: 'Sample 1854 keyed model',
+        kind: 'openai_compatible',
+        baseUrl: model.baseUrl,
+        apiKey: sampleKey1,
+        defaultModel: sampleModelId,
+    })
+    check(keyed.hasKey === true, 'keyed model connection hasKey', true, keyed.hasKey)
+    check(keyed.status === 'pending', 'keyed model connection starts pending', 'pending', keyed.status)
+    check(!JSON.stringify(keyed).includes(sampleKey1), 'keyed create answer hides key', true)
+
+    const keyedTest = await request('testModelConnection', { ...scope, connection: keyed.id })
+    check(keyedTest.succeeded === true, 'keyed model connection test succeeded', true, keyedTest.succeeded)
+    check(keyedTest.connection.status === 'ready', 'keyed model connection ready', 'ready', keyedTest.connection.status)
+    check(model.hasBearerHit(sampleKey1), 'sample model received initial bearer key', true)
+    check(!JSON.stringify(keyedTest).includes(sampleKey1), 'keyed test answer hides key', true)
+
+    const rekeyed = await request('rekeyModelConnection', {
+        ...scope,
+        connection: keyed.id,
+        apiKey: sampleKey2,
+    })
+    check(rekeyed.id === keyed.id, 'rekeyed connection id', keyed.id, rekeyed.id)
+    check(rekeyed.hasKey === true, 'rekeyed connection hasKey', true, rekeyed.hasKey)
+    check(rekeyed.status === 'pending', 'rekeyed connection resets to pending', 'pending', rekeyed.status)
+    check(!JSON.stringify(rekeyed).includes(sampleKey1), 'rekey answer hides previous key', true)
+    check(!JSON.stringify(rekeyed).includes(sampleKey2), 'rekey answer hides new key', true)
+
+    const rekeyedTest = await request('testModelConnection', { ...scope, connection: keyed.id })
+    check(rekeyedTest.succeeded === true, 'rekeyed model connection test succeeded', true, rekeyedTest.succeeded)
+    check(rekeyedTest.connection.status === 'ready', 'rekeyed model connection ready', 'ready', rekeyedTest.connection.status)
+    check(model.hasBearerHit(sampleKey2), 'sample model received rotated bearer key', true)
+
+    const badKey = `bad ${sampleKey2}`
+    await refuse(
+        request('rekeyModelConnection', { ...scope, connection: keyed.id, apiKey: badKey }),
+        'whitespace model key refused',
+        { status: 400, secrets: [badKey, sampleKey2] },
+    )
+
+    const removedKeyed = await request('removeModelConnection', { ...scope, connection: keyed.id })
+    check(removedKeyed === undefined, 'removed keyed model connection', undefined, removedKeyed)
+
+    const unreachable = await request('createModelConnection', {
+        ...scope,
+        name: 'Sample 1854 unreachable model',
+        kind: 'openai_compatible',
+        baseUrl: `${model.origin}/unreachable/v1`,
+        apiKey: null,
+    })
+    const failedTest = await request('testModelConnection', { ...scope, connection: unreachable.id })
+    check(failedTest.succeeded === false, 'unreachable model test failed', false, failedTest.succeeded)
+    check(failedTest.failure === 'unreachable', 'unreachable model test reason', 'unreachable', failedTest.failure)
+    check(failedTest.connection.status === 'failed', 'unreachable model connection status', 'failed', failedTest.connection.status)
+    await request('removeModelConnection', { ...scope, connection: unreachable.id })
+
+    await refuse(
+        request('removeModelConnection', { ...scope, connection: '00000000-0000-4000-8000-000000000002' }),
+        'missing model connection removal refused',
+        { status: 404 },
+    )
+
+    const listed = await request('connections', scope)
+    check(listed.length === 1 && listed[0]?.id === primary.id, 'only primary model connection remains', true)
+    evidence.push('verified keyed create, test, rekey, unreachable test failure, and removal')
+    return primary.id
+}
+
+async function exerciseBrowserSession({ origin, password, scope, connection, model, browser, browserRequest, preLoginXsrf }) {
+    const person = await browserRequest('login', { address: origin, email: sampleEmail, password })
+    check(person.account === sampleEmail, 'browser login account', sampleEmail, person.account)
+    check(person.displayName === sampleName, 'browser login display name', sampleName, person.displayName)
+    check(person.sessionOnly === false, 'browser login sessionOnly', false, person.sessionOnly)
+    check(browser.calls.every((item) => item.path !== '/api/native/session'), 'browser never calls native session', true)
+    check(browser.hasCookie('__Host-Drover.Session'), 'browser received session cookie', true)
+    check(browser.isHttpOnly('__Host-Drover.Session'), 'session cookie is HttpOnly', true)
+    check(browser.hasCookie('__Host-Drover.Known'), 'browser received known-browser cookie', true)
+    check(browser.isHttpOnly('__Host-Drover.Known'), 'known-browser cookie is HttpOnly', true)
+    check(browser.hasCookie('__Host-Drover.Antiforgery'), 'browser received antiforgery cookie', true)
+    check(browser.isHttpOnly('__Host-Drover.Antiforgery'), 'browser antiforgery cookie is HttpOnly', true)
+    check(browser.hasCookie('XSRF-TOKEN') && !browser.isHttpOnly('XSRF-TOKEN'), 'browser XSRF-TOKEN readable', true)
+
+    const signInCall = [...browser.calls].reverse().find((item) => item.method === 'POST' && item.path === '/api/sign-in')
+    const rotatedXsrfHash = browser.xsrfHash()
+    check(Boolean(signInCall?.xsrfHash), 'browser sign-in sent X-XSRF-TOKEN', true)
+    check(Boolean(rotatedXsrfHash) && rotatedXsrfHash !== signInCall.xsrfHash, 'browser login rotated XSRF-TOKEN', true)
+
+    const resumed = await browserRequest('resume', { address: origin })
+    check(resumed?.account === sampleEmail, 'browser cookie resume account', sampleEmail, resumed?.account)
+
+    const listed = await browserRequest('connections', scope)
+    check(listed.some((item) => item.id === connection), 'browser cookie read listed connection', true)
+
+    const probeUrl = `${origin}/api/spaces/${encodeURIComponent(scope.space)}/model-connections`
+    const probeBody = JSON.stringify({
+        name: 'Sample 1854 missing xsrf',
+        kind: 'openai_compatible',
+        baseUrl: model.baseUrl,
+        apiKey: null,
+        defaultModel: sampleModelId,
+    })
+    const missingXsrf = await fetch(probeUrl, {
+        method: 'POST',
+        headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            cookie: browser.cookieHeader(),
         },
+        body: probeBody,
+        redirect: 'manual',
     })
-    check(created.status === 201, 'model connection status', 201, created.status, created.value)
-    const connectionId = created.value.id
+    check(missingXsrf.status === 400, 'browser write without X-XSRF-TOKEN refused', 400, missingXsrf.status)
 
-    const tested = await call(origin, 'POST', `/api/spaces/${space}/model-connections/${connectionId}/test`, { bearer })
-    check(tested.status === 200, 'model test status', 200, tested.status, tested.value)
-    check(tested.value?.succeeded === true, 'model test succeeded', true, tested.value)
-
-    const refreshed = await call(origin, 'POST', `/api/spaces/${space}/model-connections/${connectionId}/models/refresh`, {
-        bearer,
+    const staleXsrf = await fetch(probeUrl, {
+        method: 'POST',
+        headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            cookie: browser.cookieHeader(),
+            'x-xsrf-token': preLoginXsrf,
+        },
+        body: probeBody,
+        redirect: 'manual',
     })
-    check(refreshed.status === 200, 'model refresh status', 200, refreshed.status, refreshed.value)
+    check(staleXsrf.status === 400, 'browser write with stale pre-login X-XSRF-TOKEN refused', 400, staleXsrf.status)
 
-    return connectionId
+    const created = await browserRequest('createModelConnection', {
+        ...scope,
+        name: 'Sample 1854 browser model',
+        kind: 'openai_compatible',
+        baseUrl: model.baseUrl,
+        apiKey: null,
+        defaultModel: sampleModelId,
+    })
+    check(created.name === 'Sample 1854 browser model', 'browser cookie write created model connection', true)
+    const tested = await browserRequest('testModelConnection', { ...scope, connection: created.id })
+    check(tested.succeeded === true, 'browser cookie write tested model connection', true, tested.succeeded)
+    await browserRequest('removeModelConnection', { ...scope, connection: created.id })
+
+    const writeCalls = browser.calls.filter(
+        (item) => item.path.startsWith(`/api/spaces/${scope.space}/model-connections`) && item.method !== 'GET',
+    )
+    check(writeCalls.length === 3, 'browser performed 3 mutating connection requests', 3, writeCalls.length)
+    check(
+        writeCalls.every((item) => item.xsrfHash === rotatedXsrfHash),
+        'browser writes sent rotated X-XSRF-TOKEN',
+        true,
+    )
+
+    await browserRequest('logout')
+    const signOutCall = [...browser.calls].reverse().find((item) => item.method === 'POST' && item.path === '/api/sign-out')
+    check(signOutCall?.xsrfHash === rotatedXsrfHash, 'browser sign-out sent rotated X-XSRF-TOKEN', true)
+    check(browser.hasCookie('__Host-Drover.Session') === false, 'browser sign-out cleared session cookie', false, browser.hasCookie('__Host-Drover.Session'))
+
+    const afterSignOut = await browserRequest('resume', { address: origin })
+    check(afterSignOut === null, 'browser resume after sign-out', null, afterSignOut)
+    await refuse(browserRequest('connections', scope), 'browser read after sign-out refused')
+
+    check(
+        browser.calls.every(
+            (item) => item.credentials === 'include' && item.scriptCookie === null && item.scriptAuthorization === null,
+        ),
+        'browser transport used credentials include without script cookie or bearer',
+        true,
+    )
+    evidence.push('verified browser-mode HttpOnly cookies, XSRF rotation, 400 antiforgery refusals, writes, and sign-out')
 }
 
 async function exerciseAutomation(request, scope, bot) {
@@ -532,14 +811,25 @@ async function exerciseAutomation(request, scope, bot) {
     evidence.push('removed the sample routine without enabling it or starting a run')
 }
 
-async function refuse(promise, step) {
-    let thrown = 'the request succeeded'
+async function refuse(promise, step, { status, secrets = [] } = {}) {
+    let caught
     try {
         await promise
     } catch (error) {
-        thrown = error instanceof Error ? error.message : String(error)
+        caught = error
     }
-    check(thrown !== 'the request succeeded', step, 'an error', thrown)
+    check(caught !== undefined, step, 'an error', 'the request succeeded')
+    if (status !== undefined) {
+        const observed = caught instanceof ApiError ? caught.status : undefined
+        check(observed === status, `${step} status`, status, observed)
+    }
+    if (secrets.length > 0) {
+        const text = caught instanceof Error ? `${caught.message}\n${caught.stack ?? ''}` : String(caught)
+        for (const value of secrets) {
+            check(!text.includes(value), `${step} hides secret`, true, !text.includes(value))
+        }
+    }
+    return caught
 }
 
 async function exerciseEditor(request, scope, connection) {
@@ -563,49 +853,6 @@ async function exerciseEditor(request, scope, connection) {
     check(reloaded.modelConnectionId === connection, 'preserved connection', connection, reloaded.modelConnectionId)
     check(reloaded.model === sampleModelId, 'preserved model', sampleModelId, reloaded.model)
     evidence.push('created, edited and reloaded the sample bot through the shared client')
-}
-
-async function issueAntiforgery(origin, jar) {
-    const response = await fetch(`${origin}/api/antiforgery`, { redirect: 'manual' })
-    storeCookies(jar, response)
-    const token = jar.get('XSRF-TOKEN')
-    check(Boolean(token), 'antiforgery cookie', 'XSRF-TOKEN', [...jar.keys()].join(', '))
-    return token
-}
-
-async function call(origin, method, path, { jar, antiforgery, bearer, body } = {}) {
-    const headers = { accept: 'application/json' }
-    if (body !== undefined) headers['content-type'] = 'application/json'
-    if (jar && jar.size > 0) headers.cookie = [...jar].map(([name, value]) => `${name}=${value}`).join('; ')
-    if (antiforgery && method !== 'GET') headers['x-xsrf-token'] = antiforgery
-    if (bearer) headers.authorization = `Bearer ${bearer}`
-    const response = await fetch(`${origin}${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        redirect: 'manual',
-    })
-    if (jar) storeCookies(jar, response)
-    const text = await response.text()
-    let value
-    if (text) {
-        try {
-            value = JSON.parse(text)
-        } catch {
-            value = text
-        }
-    }
-    return { status: response.status, value }
-}
-
-function storeCookies(jar, response) {
-    const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : []
-    for (const cookie of cookies) {
-        const pair = cookie.split(';')[0]
-        const eq = pair.indexOf('=')
-        if (eq <= 0) continue
-        jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim())
-    }
 }
 
 async function startPostgres(port, password) {

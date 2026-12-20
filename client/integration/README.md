@@ -27,27 +27,31 @@ It needs no client packages. The script installs nothing itself: it runs `backen
 
 ## What it checks
 
-Through `createApiTransport` in device mode:
+Through `createApiTransport` in device mode and `createBrowserEntryTransport` in browser mode:
 
-1. Sign-in of the sample account
-2. Session restore from the stored refresh token
-3. Inbox, including after the main thread is opened
-4. Manual sample rule creation, dry-run, update, toggle, removal, and safe refusals
-5. Disabled sample schedule creation, time-zone update, listing, removal, and safe refusals
-6. Opening the sample bot's main thread
-7. History before and after a send
-8. Send of `Sample 1854 hello`
-9. The run event stream until the sample reply arrives
-10. Replay of that same run from sequence 0
-11. Search, reactions, and Markdown export of the sample conversation
-12. Conversation model override to the alternate sample model, then clear back to the bot
-13. Rewrite of the sample reply, then edit-and-resend of the sample hello
-14. Create and edit a project, including bot scope, then create a thread in that project and move it
-15. A labeled failed run, then retry until the sample reply arrives
-16. Marking the thread seen
-17. Sign-out, after which restore returns no session
+1. Open setup status (`setupStatus`), foreign-origin refusal in browser mode, and 403 refusal without the setup code
+2. First-account creation (`createFirstAccount`) with native session exchange and closed setup status (`404` on repeat setup)
+3. Session restore from the stored refresh token (`resume`)
+4. Model provider kinds (`modelProviderKinds`), model connection creation (`createModelConnection`), testing (`testModelConnection`), catalog refresh (`fetchCatalog`) and catalog listing (`catalog`), key rotation (`rekeyModelConnection`), unreachable test failure, safe refusals, and removal (`removeModelConnection`)
+5. Browser-mode cookie and antiforgery flow through `createBrowserEntryTransport`: `HttpOnly` session and antiforgery cookies, `XSRF-TOKEN` rotation on sign-in, 400 refusals on missing or stale `X-XSRF-TOKEN`, cookie-authenticated reads and writes, and sign-out clearing the session cookie
+6. Bot creation, instructions edit/reload, and 409 refusal when removing a connection used by a bot
+7. Manual sample rule creation, dry-run, update, toggle, removal, and safe refusals
+8. Disabled sample schedule creation, time-zone update, listing, removal, and safe refusals
+9. Inbox, including after the main thread is opened
+10. Opening the sample bot's main thread
+11. History before and after a send
+12. Send of `Sample 1854 hello`
+13. The run event stream until the sample reply arrives
+14. Replay of that same run from sequence 0
+15. Search, reactions, and Markdown export of the sample conversation
+16. Conversation model override to the alternate sample model, then clear back to the bot
+17. Rewrite of the sample reply, then edit-and-resend of the sample hello
+18. Create and edit a project, including bot scope, then create a thread in that project and move it
+19. A labeled failed run, then retry until the sample reply arrives
+20. Marking the thread seen
+21. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
 
-Only initial setup and model connection provisioning use direct HTTP. Before opening chat, the shared transport lists connections, checks catalog and approval choices, creates a bot, edits its instructions and reloads it to verify the instructions, model and connection. It then authors a sample rule and a disabled time routine through the same request shapes the Crew editor sends: manual rule creation, dry-run, update, toggle, removal, disabled schedule creation, a time-zone update, listing, removal, and safe refusals. Each mapped action is checked against the shape `createApiTransport` returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, or call a live provider.
+No direct HTTP seeding remains. Setup, first-account creation, model connection management, catalog refresh, bot editing, rules, routines, and chat all run through the real shared transport; the only direct HTTP calls are the `/health/ready` readiness probe and two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, or call a live provider.
 
 ## Failures and cleanup
 
@@ -58,7 +62,7 @@ Cleanup runs after a pass, a failure, Ctrl-C, or SIGTERM: the server and worker 
 ## Gaps this harness does not cover
 
 - The Duo host ([duo-README.md](duo-README.md)) and `android-live.mjs`, which still start the retired .NET server
-- Browser-mode cookies and antiforgery as a page would send them
+- A real browser engine (the browser-mode check runs `createBrowserEntryTransport` in Node over a cookie-jar fetch wrapper that enforces `HttpOnly` and hides `Set-Cookie`)
 - Native device hosts, push, and live calls
 - A second space, a second account, or tenant isolation
 - Attachments, cancellation, and bot lifecycle actions such as pause or move
