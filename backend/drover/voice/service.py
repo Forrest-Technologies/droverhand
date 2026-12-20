@@ -235,6 +235,7 @@ class VoiceService:
         media_type = _FORMATS.get(output)
         if media_type is None:
             raise Problem(400, "Choose mp3, wav, opus or pcm audio.")
+        chosen_voice = None
         if connection_id is not None or model is not None:
             if connection_id is None or model is None:
                 raise Problem(400, "Name both the connection and model for a speech sample.")
@@ -251,8 +252,7 @@ class VoiceService:
                 raise Problem(404, "That model is not marked to speak in this space.")
         else:
             candidate, chosen_voice = await self._selected(space, user, "speak", bot_choice)
-            voice = voice or chosen_voice
-        spoken = _voice(voice)
+        spoken = _voice(voice) or _voice(chosen_voice)
         provider, owned = await self._speech_provider(
             space,
             user,

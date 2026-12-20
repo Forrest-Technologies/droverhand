@@ -685,6 +685,8 @@ async def test_a_bots_message_is_read_in_that_bots_voice(
 
         message = {"messageId": str(reply)}
         assert await heard(message) == ("bot-speech-model", "bot-voice")
+        assert await heard(message | {"voice": "   "}) == ("bot-speech-model", "bot-voice")
+        assert await heard({"text": "Hello.", "voice": "  "}) == ("speech-model", "space-voice")
         assert await heard(message | {"voice": "asked-voice"}) == (
             "bot-speech-model",
             "asked-voice",
