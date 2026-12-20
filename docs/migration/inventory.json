@@ -258,6 +258,12 @@
       "source": "client/integration/run.mjs",
       "date": "2026-12-19"
     },
+    "python-bot-notify": {
+      "level": "server",
+      "shows": "Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised.",
+      "source": "client/integration/bot-notify.mjs",
+      "date": "2026-12-20"
+    },
     "python-connector-smoke": {
       "level": "server",
       "shows": "A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved.",
@@ -1496,13 +1502,14 @@
       "title": "Choose when a bot notifies you",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-bot-notify"],
       "botInventory": ["secondary.chat_bot_notify"],
       "operations": ["GetBotNotify", "SetBotNotify"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs"],
       "actions": ["botNotify", "setBotNotify"],
       "sources": ["client/src/botNotifyHandlers.ts"],
-      "tests": ["backend/tests/test_push.py", "client/tests/bot-notify.test.mjs"],
+      "tests": ["backend/tests/test_push.py", "client/tests/bot-notify.test.mjs", "client/tests/integration-bot-notify.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 364, "role": "related"},
@@ -2724,7 +2731,7 @@
       "tested": "server",
       "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
       "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs", "client/tests/android-live-stack.test.mjs"],
-      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip", "python-status-smoke", "python-extensions-smoke", "python-theme-discovery", "python-space-isolation", "python-connector-smoke"],
+      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip", "python-status-smoke", "python-extensions-smoke", "python-theme-discovery", "python-space-isolation", "python-connector-smoke", "python-bot-notify"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],

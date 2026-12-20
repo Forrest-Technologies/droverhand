@@ -698,11 +698,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.notify
 
-**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
 - Gap: Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
 - Work package: [push](work-packages.md#push)
-- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/bot-notify.test.mjs](../../client/tests/bot-notify.test.mjs)
+- Evidence, 2026-12-20: Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised. [client/integration/bot-notify.mjs](../../client/integration/bot-notify.mjs)
+- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/bot-notify.test.mjs](../../client/tests/bot-notify.test.mjs), [client/tests/integration-bot-notify.test.mjs](../../client/tests/integration-bot-notify.test.mjs)
 - Current source: [client/src/botNotifyHandlers.ts](../../client/src/botNotifyHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs)
 - Server operations: `GetBotNotify`, `SetBotNotify`
@@ -1578,6 +1579,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
 - Evidence, 2026-12-20: A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved. [client/integration/connectors.mjs](../../client/integration/connectors.mjs)
+- Evidence, 2026-12-20: Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised. [client/integration/bot-notify.mjs](../../client/integration/bot-notify.mjs)
 - Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs), [client/tests/android-live-stack.test.mjs](../../client/tests/android-live-stack.test.mjs)
 - Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)
