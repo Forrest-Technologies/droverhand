@@ -121,6 +121,7 @@ export const implementedActions = [
     'setAppearance',
     'setupStatus',
     'signals',
+    'spaceThemes',
     'stop',
     'themes',
     'unwatch',
@@ -203,6 +204,7 @@ async function dispatch(
         ...projectRemovalActions,
         ...chatCardActions,
         ...systemStatusSpaceBound,
+        'spaceThemes',
     ]
     if (spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
@@ -256,6 +258,7 @@ async function dispatch(
     if (action === 'choosePortrait') return client.choosePortrait(args)
     if (botPictureOptionsActions.some((name) => name === action)) return client.botPictureOptions(action, args)
     if (action === 'appearance') return client.appearance()
+    if (action === 'spaceThemes') return client.listSpaceThemes()
     if (action === 'setAppearance') {
         return client.setAppearance({
             themeId: text(args, 'themeId', 'Choose a theme, mode, accent, and liveness.'),
