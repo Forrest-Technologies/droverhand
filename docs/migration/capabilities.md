@@ -698,11 +698,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No per-bot notification choice.
+- Gap: Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
 - Work package: [push](work-packages.md#push)
-- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py)
+- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/bot-notify.test.mjs](../../client/tests/bot-notify.test.mjs)
+- Current source: [client/src/botNotifyHandlers.ts](../../client/src/botNotifyHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs)
 - Server operations: `GetBotNotify`, `SetBotNotify`
+- Client actions: `botNotify`, `setBotNotify`
 - Bot settings: `secondary.chat_bot_notify`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#364](https://github.com/Forrest-Technologies/droverhand/issues/364), [#599](https://github.com/Forrest-Technologies/droverhand/issues/599)
 

@@ -20,7 +20,7 @@ The same entries also track the evidence for each layer.
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 60 |
-| All required TypeScript actions registered | 67 |
+| All required TypeScript actions registered | 68 |
 | Reachable on a live `createApiTransport` host | 55 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
@@ -103,7 +103,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.space_voice_and_avatars` | missing | partial | yes | no | Space voice options remain read-only on screen. The transport supports voice settings, samples and avatar keys. |
 | `secondary.space_routines` | missing | no | yes | no | No space or mine routine lists. |
 | `secondary.chat_rule_suggestion` | missing | no | yes | no | The client can answer suggestions. Chat still needs the card. |
-| `secondary.chat_bot_notify` | missing | no | no | no | Chat has no per-bot notify toggle. |
+| `secondary.chat_bot_notify` | missing | no | yes | no | The transport reads and saves a personal preference. Chat still lacks a toggle. |
 | `secondary.chat_thread_model_override` | editable | yes | yes | yes | Chat settings Options lists models across connections and can choose or clear a thread override. |
 | `secondary.chat_bot_memory_notes` | editable | yes | yes | yes | Memory can load, add, change, forget and restore notes. Show in chat still requires thread. |
 | `secondary.bot_initiative_and_plan` | missing | no | no | no | No initiative or plan screen. |
@@ -186,7 +186,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     "missing": 16,
     "serverPresent": 74,
     "screenPresent": 60,
-    "tsComplete": 67,
+    "tsComplete": 68,
     "liveReachable": 55
   },
   "entries": [
@@ -255,7 +255,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.space_voice_and_avatars","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
     {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
     {"id":"secondary.chat_rule_suggestion","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["answerRuleSuggestion"]},
-    {"id":"secondary.chat_bot_notify","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"secondary.chat_bot_notify","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["botNotify","setBotNotify"]},
     {"id":"secondary.chat_thread_model_override","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["models","choose"]},
     {"id":"secondary.chat_bot_memory_notes","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["memory","addNote","changeNote","forgetNote","restoreNote"]},
     {"id":"secondary.bot_initiative_and_plan","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},

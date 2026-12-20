@@ -307,7 +307,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 
 **Notifications.** A signed app receives a notification and opens its conversation. Each supported channel has a switch.
 
-- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. No per-bot notification choice.
+- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
 - [Web push in the browser](capabilities.md#pushweb): missing. The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.

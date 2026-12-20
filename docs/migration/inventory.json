@@ -1498,13 +1498,15 @@
       "botInventory": ["secondary.chat_bot_notify"],
       "operations": ["GetBotNotify", "SetBotNotify"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs"],
-      "tests": ["backend/tests/test_push.py"],
+      "actions": ["botNotify", "setBotNotify"],
+      "sources": ["client/src/botNotifyHandlers.ts"],
+      "tests": ["backend/tests/test_push.py", "client/tests/bot-notify.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 364, "role": "related"},
         {"number": 599, "role": "related"}
       ],
-      "gap": "No per-bot notification choice.",
+      "gap": "Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.",
       "package": "push"
     },
     {
