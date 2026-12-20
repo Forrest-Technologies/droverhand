@@ -258,6 +258,12 @@
       "source": "client/integration/run.mjs",
       "date": "2026-12-19"
     },
+    "python-project-roundtrip": {
+      "level": "server",
+      "shows": "The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-20"
+    },
     "python-client-smoke": {
       "level": "server",
       "shows": "The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar.",
@@ -1097,20 +1103,21 @@
       "operations": ["ListProjectFiles", "UploadProjectFile"],
       "actions": ["projectFiles", "uploadProjectFile"],
       "sources": ["client/src/ProjectView.tsx"],
-      "evidence": ["python-browser-smoke"],
-      "tests": ["client/browser/live.mjs", "client/tests/browserLiveEntry.test.mjs", "client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
+      "evidence": ["python-browser-smoke", "python-project-roundtrip"],
+      "tests": ["client/integration/run.mjs", "client/browser/live.mjs", "client/tests/browserLiveEntry.test.mjs", "client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
     },
     {
       "id": "projects.removal",
       "title": "Remove a project or a project file, and download one",
       "scope": "shared",
       "states": {"dotnet": "partial", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-project-roundtrip"],
       "operations": ["RemoveProject", "RemoveProjectFile", "DownloadProjectFile"],
       "legacySources": ["src/Drover.Native/Pages/Projects/ProjectPage.cs"],
       "actions": ["downloadProjectFile", "removeProjectFile", "removeProject"],
       "sources": ["client/src/projectRemoval.ts", "client/src/projectRemovalHandlers.ts"],
-      "tests": ["client/tests/project-removal.test.mjs", "backend/tests/test_files_postgres.py"],
+      "tests": ["client/integration/run.mjs", "client/tests/project-removal.test.mjs", "backend/tests/test_files_postgres.py"],
       "gap": "The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.",
       "package": "files-projects"
     },
@@ -2666,7 +2673,7 @@
       "tested": "server",
       "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
       "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs", "client/tests/android-live-stack.test.mjs"],
-      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses"],
+      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
