@@ -162,6 +162,12 @@
       "source": "client/bot-editor-react-audit.md",
       "date": "2026-12-18"
     },
+    "browser-voice-smoke": {
+      "level": "sample",
+      "shows": "Chromium with synthetic audio and a loopback WebSocket verified refusal, permission denial, capture, mute, interruption, hangup and page exit. No physical microphone or live provider.",
+      "source": "client/browser/voice.mjs",
+      "date": "2026-12-19"
+    },
     "apple-media": {
       "level": "sample",
       "shows": "Apple call media ran with sample audio and video. No provider and no device.",
@@ -1901,8 +1907,8 @@
       "actions": ["callStatus", "startCall", "muteCall", "endCall"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/CallViewModel.cs", "src/Drover.Native/Chat/CallSurface.cs", "src/Drover.Native/Platforms/Android/AndroidAudio.cs", "src/Drover.Native/Platforms/iOS/IosAudio.cs", "src/Drover.Native/Platforms/iOS/IosMicrophone.cs", "src/Drover.Native/Platforms/iOS/IosPlayback.cs", "src/Drover.Native/Platforms/iOS/IosSource.cs", "src/Drover.Native/Platforms/Desktop/DesktopAudio.cs", "src/Drover.Native/Platforms/WebAssembly/BrowserAudio.cs"],
       "sources": ["client/src/ConversationCall.tsx", "client/src/androidCallRuntime.ts", "client/src/androidCallSocket.ts", "client/src/call/androidPorts.ts", "client/src/browserCallRuntime.ts", "client/src/call/browserAudio.ts", "client/src/call/session.ts", "client/apple/Media/DroverMediaModule.mm"],
-      "tests": ["client/tests/call-lifecycle.test.mjs", "client/tests/android-call.test.mjs", "client/tests/androidVoiceNative.test.mjs", "client/tests/browser-call.test.mjs", "client/tests/browser-call-ports.test.mjs", "client/tests/call-actions.test.mjs", "client/tests/apple-call.test.mjs", "client/tests/apple-call-ports.test.mjs", "backend/tests/test_voice_socket.py", "backend/tests/test_live_voice.py", "contracts/voice/protocol.test.mjs"],
-      "evidence": ["apple-media"],
+      "tests": ["client/tests/call-lifecycle.test.mjs", "client/tests/android-call.test.mjs", "client/tests/androidVoiceNative.test.mjs", "client/tests/browser-call.test.mjs", "client/tests/browser-call-ports.test.mjs", "client/tests/browserVoiceSmoke.test.mjs", "client/tests/call-actions.test.mjs", "client/tests/apple-call.test.mjs", "client/tests/apple-call-ports.test.mjs", "backend/tests/test_voice_socket.py", "backend/tests/test_live_voice.py", "contracts/voice/protocol.test.mjs"],
+      "evidence": ["apple-media", "browser-voice-smoke"],
       "issues": [
         {"number": 1848, "role": "related"},
         {"number": 1853, "role": "related"},
@@ -1913,8 +1919,8 @@
       "hosts": {
         "web": {
           "state": "partial",
-          "tested": "offline",
-          "note": "Same-origin voice calls use Web Audio and WebSocket. Tests simulate media and socket ports."
+          "tested": "sample",
+          "note": "Chromium captured synthetic audio and interrupted playback over a loopback socket. Other browsers and live providers remain untested."
         },
         "android": {
           "state": "partial",
