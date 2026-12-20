@@ -13,18 +13,20 @@ import {
     type BrowserAudioHost,
     type BrowserMediaStream,
 } from './call/browserAudio.ts'
-import { ApiError } from './http.ts'
-import type { Session } from './session.ts'
 import {
-    recordingAudioTypes,
-    SpeechProblem,
-    transcribeRecordingDefaultMaxBytes,
-    transcribeRecordingMaxBytes,
-    type RecordingAudioType,
-} from './speech.ts'
+    microphoneRefusal,
+    recordingBounds,
+    recordingCancelled,
+    recordingTooLarge,
+    type Recorder as DictationRecorder,
+    type Recording,
+    type RecordingLimits,
+    type RecordingSession,
+} from './recording.ts'
+import type { Session } from './session.ts'
+import { recordingAudioTypes, SpeechProblem, type RecordingAudioType } from './speech.ts'
 
-export const recordingDefaultMaxDurationMs = 5 * 60 * 1000
-export const recordingMaxDurationMs = 10 * 60 * 1000
+export { recordingDefaultMaxDurationMs, recordingMaxDurationMs } from './recording.ts'
 
 /** How often the browser hands over audio, so the size bound holds while recording. */
 const chunkMs = 1000
@@ -58,42 +60,15 @@ export type BrowserMediaRecorderPort = {
     isTypeSupported(type: string): boolean
 }
 
-export type BrowserRecorderHost = {
+export type BrowserRecorderHost = RecordingLimits & {
     getUserMedia?: BrowserAudioHost['getUserMedia']
     mediaRecorder?: BrowserMediaRecorderPort
     pageEvents?: PageLifecycleTarget
-    /** Narrow this to the server's maxRecordingBytes voice limit when it is known. */
-    maxBytes?: number
-    maxDurationMs?: number
 }
 
-/** Ready to pass to the transcribeRecording action. */
-export type BrowserRecording = {
-    audio: Uint8Array
-    contentType: RecordingAudioType
-    /** The time bound ended the recording, not the person. */
-    limitReached: boolean
-}
-
-export type BrowserRecordingSession = {
-    /**
-     * Settles once: with the audio after stop() or at the time bound, or with the reason there is
-     * none (an AbortError when it was cancelled, the session reset, or the page was hidden).
-     */
-    readonly done: Promise<BrowserRecording>
-    stop(): Promise<BrowserRecording>
-}
-
-export type BrowserRecorder = {
-    /** Whether this page can record. Never prompts. */
-    available(): boolean
-    /** Prompts for the microphone if needed and resolves once audio is being recorded. */
-    start(): Promise<BrowserRecordingSession>
-    /** Discards a starting or running recording. Safe to call at any time. */
-    cancel(): void
-    /** Cancels and refuses every later start. */
-    dispose(): void
-}
+export type BrowserRecording = Recording
+export type BrowserRecordingSession = RecordingSession
+export type BrowserRecorder = DictationRecorder
 
 /**
  * A session reset (sign-out, or another account or space) discards the recording, as does pagehide.
@@ -107,8 +82,7 @@ export function createBrowserRecorder(
     const Recorder =
         host.mediaRecorder ?? (globalThis as { MediaRecorder?: BrowserMediaRecorderPort }).MediaRecorder
     const pageEvents = host.pageEvents ?? defaultPageEvents()
-    const maxBytes = boundOf(host.maxBytes, transcribeRecordingDefaultMaxBytes, transcribeRecordingMaxBytes)
-    const maxDurationMs = boundOf(host.maxDurationMs, recordingDefaultMaxDurationMs, recordingMaxDurationMs)
+    const { maxBytes, maxDurationMs } = recordingBounds(host)
     /** Discards the one recording that is starting, running, or being read. */
     let discard: (() => void) | null = null
     let disposed = false
@@ -192,11 +166,7 @@ export function createBrowserRecorder(
             rejectDone(error)
         }
 
-        const abandon = () => {
-            const error = new Error('The recording was cancelled.')
-            error.name = 'AbortError'
-            fail(error)
-        }
+        const abandon = () => fail(recordingCancelled())
         const onPageHide = () => abandon()
 
         const deliver = async (contentType: RecordingAudioType) => {
@@ -243,7 +213,7 @@ export function createBrowserRecorder(
                 created.ondataavailable = ({ data }) => {
                     if (data.size === 0) return
                     size += data.size
-                    if (size > maxBytes) fail(tooLarge(maxBytes))
+                    if (size > maxBytes) fail(recordingTooLarge(maxBytes))
                     else chunks.push(data)
                 }
                 created.onerror = () => fail(new SpeechProblem('The recording failed. Try again.'))
@@ -268,7 +238,7 @@ export function createBrowserRecorder(
         const unsubscribe = session.onReset(abandon)
         pageEvents?.addEventListener('pagehide', onPageHide)
 
-        const refused = (error: unknown) => fail(microphoneProblem(error))
+        const refused = (error: unknown) => fail(microphoneRefusal(classifyMediaError(error)))
         try {
             getUserMedia({
                 audio: {
@@ -302,25 +272,6 @@ export function createBrowserRecorder(
 function contentTypeOf(mimeType: string): RecordingAudioType | null {
     const base = mimeType.split(';', 1)[0]?.trim().toLowerCase()
     return recordingAudioTypes.find((type) => type === base) ?? null
-}
-
-function boundOf(value: number | undefined, fallback: number, ceiling: number): number {
-    if (value === undefined) return fallback
-    if (!Number.isSafeInteger(value) || value <= 0) {
-        throw new SpeechProblem('The recording limit could not be read.')
-    }
-    return Math.min(value, ceiling)
-}
-
-function tooLarge(maxBytes: number): ApiError {
-    return new ApiError(413, `A recording may be at most ${maxBytes} bytes.`)
-}
-
-function microphoneProblem(error: unknown): SpeechProblem {
-    const kind = classifyMediaError(error)
-    if (kind === 'permission') return new SpeechProblem('Allow the microphone to record.')
-    if (kind === 'missing') return new SpeechProblem('No microphone was found.')
-    return new SpeechProblem('The microphone could not be opened.')
 }
 
 function defaultPageEvents(): PageLifecycleTarget | undefined {

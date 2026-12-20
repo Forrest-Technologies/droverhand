@@ -1,5 +1,6 @@
 import { bytesToBase64 } from '../androidLiveEntry.ts'
 import { readAndroidAvailability, type AndroidVoiceNative } from './androidVoice.ts'
+import { holdAudioForCall } from './audioHold.ts'
 import type { AvatarPort, CaptureAvailability, MicrophonePort, SpeakerPort } from './ports.ts'
 
 export type AndroidMicrophonePort = MicrophonePort & {
@@ -32,23 +33,36 @@ export async function createAndroidCallPorts(
         requestPermission?: boolean
     } = {},
 ): Promise<AndroidCallPorts> {
-    if (options.requestPermission === true) {
-        await native.requestMicrophone()
+    // Ends any dictation first: this call's ports close the shared microphone as they go.
+    const release = holdAudioForCall()
+    let snapshot
+    try {
+        if (options.requestPermission === true) {
+            await native.requestMicrophone()
+        }
+        snapshot = await native.snapshot()
+    } catch (error) {
+        release()
+        throw error
     }
-    const snapshot = await native.snapshot()
     const microphone = createAndroidMicrophone(native, readAndroidAvailability(snapshot.availability))
     const speaker = createAndroidSpeaker(native, snapshot.cancelsEcho === true)
     const avatar = createStillAndroidAvatar({
         reducedMotion: snapshot.reducedMotion === true,
         narrow: snapshot.narrow !== false,
     })
+    let closed = false
     return {
         microphone,
         speaker,
         avatar,
         close() {
+            // Once only: a second native close could reach a later recording.
+            if (closed) return
+            closed = true
             microphone.close()
             speaker.close()
+            release()
         },
     }
 }

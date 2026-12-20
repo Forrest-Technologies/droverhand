@@ -985,6 +985,14 @@ changes) or page exit, and stops after five minutes by default (ten minutes maxi
 in background tabs. The composer must discard a finished clip it still holds after a reset, and pass the server's
 recording byte limit to both capture and transcription. The recorder itself makes no network requests.
 
+The React Apple and Android recorder (`client/src/nativeRecorder.ts`) keeps the same contract over the call's
+microphone ports. It asks for permission only on explicit start and returns 24,000-a-second mono PCM16 as a WAV
+file whose header counts towards the byte limit. At that rate the default 25 MiB holds about nine minutes. A
+live call and dictation share one audio engine: a recording is refused while a call holds it, and a call that
+starts ends the recording with a reason. A system interruption that the native module reports discards the
+recording too. The recorder does not watch the app's state: the composer cancels it when the app leaves the
+foreground. No screen uses it yet.
+
 The browser playback adapter (`client/src/browserSpeechPlayback.ts`) opens Web Audio from a user gesture,
 then loads one reply or voice sample into memory. It treats raw PCM as 24 kHz mono signed 16-bit audio
 and uses the browser decoder for encoded clips. A new clip in the tab, session reset or page exit stops
