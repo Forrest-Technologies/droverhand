@@ -234,6 +234,12 @@
       "source": "README.md",
       "date": "2026-12-19"
     },
+    "python-device-harnesses": {
+      "level": "server",
+      "shows": "With disposable PostgreSQL and Python 3.13, Android Node ports passed login, restore, streamed reply, history and logout. Duo reached ready and shut down on SIGTERM. Neither run launched a device.",
+      "source": "client/integration/README.md",
+      "date": "2026-12-19"
+    },
     "python-browser-smoke": {
       "level": "server",
       "shows": "Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out.",
@@ -2622,12 +2628,12 @@
       "states": {"dotnet": "not_applicable", "develop": "partial", "wave4": "partial"},
       "tested": "server",
       "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
-      "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs"],
-      "evidence": ["python-client-smoke", "python-browser-smoke"],
+      "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs", "client/tests/android-live-stack.test.mjs"],
+      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
-      "gap": "The Duo and Android harnesses still expect the retired .NET server.",
+      "gap": "Both harnesses use Python. Device sign-in and native Android TLS still need verification against the new stack.",
       "package": "quality"
     },
     {
