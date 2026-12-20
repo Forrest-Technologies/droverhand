@@ -53,6 +53,7 @@ import { handleVoiceSettings } from './voiceSettingsHandlers.ts'
 import { handleSpeech } from './speechHandlers.ts'
 import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
 import { createExtensionHandlers } from './extensionHandlers.ts'
+import { handleChatCards } from './chatCardHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
 import { createBotPictureOptionsHandlers } from './botPictureOptionsHandlers.ts'
 import {
@@ -341,6 +342,15 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async extensions(action: string, args: Record<string, unknown> = {}) {
             return extensions.handle(action, args)
+        },
+        async chatCards(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleChatCards(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
         },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)

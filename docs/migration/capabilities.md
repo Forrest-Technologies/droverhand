@@ -266,22 +266,26 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Answer a message a bot sent on its own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No dismiss or feedback control.
+- Gap: Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
+- Tests: [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
+- Current source: [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs)
 - Server operations: `DismissOutreach`, `GiveOutreachFeedback`
+- Client actions: `dismissOutreach`, `giveOutreachFeedback`
 - Related issues: [#1254](https://github.com/Forrest-Technologies/droverhand/issues/1254), [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259)
 
 ### chat.rule-suggestions
 
 **Accept or refuse a suggested rule.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot can be set to suggest rules in React, but the suggestion cannot be answered there.
+- Gap: The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Tests: [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Current source: [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs)
 - Server operations: `AnswerRuleSuggestion`
+- Client actions: `answerRuleSuggestion`
 - Bot settings: `secondary.chat_rule_suggestion`
 - Related issues: [#1026](https://github.com/Forrest-Technologies/droverhand/issues/1026), [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018)
 
@@ -416,11 +420,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No remove or download control. The old client could remove but not download.
+- Gap: The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
 - Work package: [files-projects](work-packages.md#files-projects)
-- Tests: [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Tests: [client/tests/project-removal.test.mjs](../../client/tests/project-removal.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Current source: [client/src/projectRemoval.ts](../../client/src/projectRemoval.ts), [client/src/projectRemovalHandlers.ts](../../client/src/projectRemovalHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Projects/ProjectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectPage.cs)
 - Server operations: `RemoveProject`, `RemoveProjectFile`, `DownloadProjectFile`
+- Client actions: `downloadProjectFile`, `removeProjectFile`, `removeProject`
 
 ## Bots
 

@@ -897,12 +897,14 @@
       "tested": "offline",
       "operations": ["DismissOutreach", "GiveOutreachFeedback"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs"],
-      "tests": ["backend/tests/test_initiative_outreach.py"],
+      "actions": ["dismissOutreach", "giveOutreachFeedback"],
+      "sources": ["client/src/chatCards.ts", "client/src/chatCardHandlers.ts", "client/src/view.ts"],
+      "tests": ["client/tests/chat-cards.test.mjs", "backend/tests/test_initiative_outreach.py"],
       "issues": [
         {"number": 1254, "role": "related"},
         {"number": 1259, "role": "related"}
       ],
-      "gap": "No dismiss or feedback control.",
+      "gap": "Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.",
       "package": "chat-cards"
     },
     {
@@ -914,12 +916,14 @@
       "botInventory": ["secondary.chat_rule_suggestion"],
       "operations": ["AnswerRuleSuggestion"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs"],
-      "tests": ["backend/tests/test_rules_postgres.py"],
+      "actions": ["answerRuleSuggestion"],
+      "sources": ["client/src/chatCards.ts", "client/src/chatCardHandlers.ts", "client/src/view.ts"],
+      "tests": ["client/tests/chat-cards.test.mjs", "backend/tests/test_rules_postgres.py"],
       "issues": [
         {"number": 1026, "role": "related"},
         {"number": 1018, "role": "related"}
       ],
-      "gap": "A bot can be set to suggest rules in React, but the suggestion cannot be answered there.",
+      "gap": "The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.",
       "package": "chat-cards"
     },
     {
@@ -1104,8 +1108,10 @@
       "tested": "offline",
       "operations": ["RemoveProject", "RemoveProjectFile", "DownloadProjectFile"],
       "legacySources": ["src/Drover.Native/Pages/Projects/ProjectPage.cs"],
-      "tests": ["backend/tests/test_files_postgres.py"],
-      "gap": "No remove or download control. The old client could remove but not download.",
+      "actions": ["downloadProjectFile", "removeProjectFile", "removeProject"],
+      "sources": ["client/src/projectRemoval.ts", "client/src/projectRemovalHandlers.ts"],
+      "tests": ["client/tests/project-removal.test.mjs", "backend/tests/test_files_postgres.py"],
+      "gap": "The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.",
       "package": "files-projects"
     },
     {

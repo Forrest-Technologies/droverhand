@@ -176,8 +176,8 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 - [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
 - [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
-- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. No dismiss or feedback control.
-- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. A bot can be set to suggest rules in React, but the suggestion cannot be answered there.
+- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.
+- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.
 
 Check before closing:
 
@@ -236,7 +236,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 **File previews, saving and project cleanup.** A person previews common files, saves what a bot sent, and removes or downloads project files.
 
 - [Preview a file and save it to the device](capabilities.md#filespreview-save): partial. Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.
-- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. No remove or download control. The old client could remove but not download.
+- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
 
 Check before closing:
 
