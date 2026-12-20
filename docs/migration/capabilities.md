@@ -1037,15 +1037,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Call a bot and interrupt it.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
 
-- Gap: Browser calls need microphone, playback and interruption checks with a real provider. Android lacks a call host.
+- Gap: Browser and Android calls need real provider checks for permission, microphone capture, playback and interruption. Android audio routing also needs device checks.
 - Work package: [calls](work-packages.md#calls)
 - Web: Partial. Same-origin voice calls use Web Audio and WebSocket. Tests simulate media and socket ports.
-- Android: Missing. No call media host and no microphone permission.
+- Android: Partial. The live entry binds native audio and a scoped socket. Unit tests cover simulated hardware and transport.
 - iOS: Implemented. Audio and avatar ports exist. No device or provider call is on record.
 - Mac Catalyst: Implemented. Uses the iOS ports. No device or provider call is on record.
 - Evidence, 2026-12-18: Apple call media ran with sample audio and video. No provider and no device. [client/apple/Media/README.md](../../client/apple/Media/README.md)
-- Tests: [client/tests/call-lifecycle.test.mjs](../../client/tests/call-lifecycle.test.mjs), [client/tests/browser-call.test.mjs](../../client/tests/browser-call.test.mjs), [client/tests/browser-call-ports.test.mjs](../../client/tests/browser-call-ports.test.mjs), [client/tests/call-actions.test.mjs](../../client/tests/call-actions.test.mjs), [client/tests/apple-call.test.mjs](../../client/tests/apple-call.test.mjs), [client/tests/apple-call-ports.test.mjs](../../client/tests/apple-call-ports.test.mjs), [backend/tests/test_voice_socket.py](../../backend/tests/test_voice_socket.py), [backend/tests/test_live_voice.py](../../backend/tests/test_live_voice.py), [contracts/voice/protocol.test.mjs](../../contracts/voice/protocol.test.mjs)
-- Current source: [client/src/ConversationCall.tsx](../../client/src/ConversationCall.tsx), [client/src/browserCallRuntime.ts](../../client/src/browserCallRuntime.ts), [client/src/call/browserAudio.ts](../../client/src/call/browserAudio.ts), [client/src/call/session.ts](../../client/src/call/session.ts), [client/apple/Media/DroverMediaModule.mm](../../client/apple/Media/DroverMediaModule.mm)
+- Tests: [client/tests/call-lifecycle.test.mjs](../../client/tests/call-lifecycle.test.mjs), [client/tests/android-call.test.mjs](../../client/tests/android-call.test.mjs), [client/tests/androidVoiceNative.test.mjs](../../client/tests/androidVoiceNative.test.mjs), [client/tests/browser-call.test.mjs](../../client/tests/browser-call.test.mjs), [client/tests/browser-call-ports.test.mjs](../../client/tests/browser-call-ports.test.mjs), [client/tests/call-actions.test.mjs](../../client/tests/call-actions.test.mjs), [client/tests/apple-call.test.mjs](../../client/tests/apple-call.test.mjs), [client/tests/apple-call-ports.test.mjs](../../client/tests/apple-call-ports.test.mjs), [backend/tests/test_voice_socket.py](../../backend/tests/test_voice_socket.py), [backend/tests/test_live_voice.py](../../backend/tests/test_live_voice.py), [contracts/voice/protocol.test.mjs](../../contracts/voice/protocol.test.mjs)
+- Current source: [client/src/ConversationCall.tsx](../../client/src/ConversationCall.tsx), [client/src/androidCallRuntime.ts](../../client/src/androidCallRuntime.ts), [client/src/androidCallSocket.ts](../../client/src/androidCallSocket.ts), [client/src/call/androidPorts.ts](../../client/src/call/androidPorts.ts), [client/src/browserCallRuntime.ts](../../client/src/browserCallRuntime.ts), [client/src/call/browserAudio.ts](../../client/src/call/browserAudio.ts), [client/src/call/session.ts](../../client/src/call/session.ts), [client/apple/Media/DroverMediaModule.mm](../../client/apple/Media/DroverMediaModule.mm)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/CallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/CallViewModel.cs), [src/Drover.Native/Chat/CallSurface.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/CallSurface.cs), [src/Drover.Native/Platforms/Android/AndroidAudio.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/AndroidAudio.cs), [src/Drover.Native/Platforms/iOS/IosAudio.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/IosAudio.cs), [src/Drover.Native/Platforms/iOS/IosMicrophone.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/IosMicrophone.cs), [src/Drover.Native/Platforms/iOS/IosPlayback.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/IosPlayback.cs), [src/Drover.Native/Platforms/iOS/IosSource.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/IosSource.cs), [src/Drover.Native/Platforms/Desktop/DesktopAudio.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopAudio.cs), [src/Drover.Native/Platforms/WebAssembly/BrowserAudio.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/BrowserAudio.cs)
 - Server operations: `CallBot`, `GetCallCapabilities`
 - Client actions: `callStatus`, `startCall`, `muteCall`, `endCall`
@@ -1055,10 +1055,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **See a live avatar during a call.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
 
-- Gap: Same host limits as calls. Avatar providers have not been checked with real accounts on the Python server.
+- Gap: Browser and Android need live avatar renderers. Avatar providers have not been checked with real accounts on the Python server.
 - Work package: [calls](work-packages.md#calls)
-- Web: Missing. No call media host. The call action fails closed.
-- Android: Missing. No call media host and no microphone permission.
+- Web: Missing. Browser calls support audio only.
+- Android: Missing. Android calls support audio only.
 - iOS: Implemented. Audio and avatar ports exist. No device or provider call is on record.
 - Mac Catalyst: Implemented. Uses the iOS ports. No device or provider call is on record.
 - Evidence, 2026-12-18: Apple call media ran with sample audio and video. No provider and no device. [client/apple/Media/README.md](../../client/apple/Media/README.md)

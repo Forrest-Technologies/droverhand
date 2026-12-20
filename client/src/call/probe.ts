@@ -46,9 +46,9 @@ export async function probeCall(scope: CallScope, fetchImpl: ProbeFetch, signal?
 }
 
 export function callSocketUrl(origin: string, spaceId: string, threadId: string, query: string): string {
-    const httpUrl = new URL(apiUrl(parseOrigin(origin), callPath(spaceId, threadId)))
-    const socketOrigin = httpUrl.origin.replace(/^http/, 'ws')
-    return new URL(`${httpUrl.pathname}?${query}`, socketOrigin).href
+    // React Native's URL parser accepts HTTP bases but rejects ws and wss.
+    const route = apiUrl(parseOrigin(origin), callPath(spaceId, threadId))
+    return `${route.replace(/^http/, 'ws')}?${query}`
 }
 
 export type ScopedSession = {

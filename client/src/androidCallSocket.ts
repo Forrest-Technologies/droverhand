@@ -1,7 +1,7 @@
 import { bytesFromBase64, bytesToBase64 } from './androidLiveEntry.ts'
-import { callPath } from './call/frames.ts'
 import type { CallConnect, CallScope, ConnectedSocket } from './call/ports.ts'
-import { parseOrigin } from './origin.ts'
+import { callQuery } from './call/frames.ts'
+import { callSocketUrl } from './call/probe.ts'
 
 export type AndroidSocketNative = {
     open(request: { id: string; url: string; headers: Record<string, string> }): Promise<{ id: string }>
@@ -150,17 +150,10 @@ function decodeMessage(step: { text?: string | null; data?: string | null }): st
 }
 
 function assertCallUrl(url: string, scope: CallScope) {
-    const origin = parseOrigin(scope.origin)
-    let parsed: URL
-    try {
-        parsed = new URL(url)
-    } catch {
+    const queries = [callQuery()]
+    if (!queries.some((query) => url === callSocketUrl(scope.origin, scope.spaceId, scope.threadId, query))) {
         throw new Error(failed)
     }
-    const expected = origin.replace(/^http/, 'ws')
-    if (parsed.origin !== expected) throw new Error(failed)
-    if (parsed.username || parsed.password) throw new Error(failed)
-    if (parsed.pathname !== callPath(scope.spaceId, scope.threadId)) throw new Error(failed)
 }
 
 function usable(native: AndroidSocketNative | null | undefined): native is AndroidSocketNative {

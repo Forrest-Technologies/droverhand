@@ -1900,8 +1900,8 @@
       "operations": ["CallBot", "GetCallCapabilities"],
       "actions": ["callStatus", "startCall", "muteCall", "endCall"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/CallViewModel.cs", "src/Drover.Native/Chat/CallSurface.cs", "src/Drover.Native/Platforms/Android/AndroidAudio.cs", "src/Drover.Native/Platforms/iOS/IosAudio.cs", "src/Drover.Native/Platforms/iOS/IosMicrophone.cs", "src/Drover.Native/Platforms/iOS/IosPlayback.cs", "src/Drover.Native/Platforms/iOS/IosSource.cs", "src/Drover.Native/Platforms/Desktop/DesktopAudio.cs", "src/Drover.Native/Platforms/WebAssembly/BrowserAudio.cs"],
-      "sources": ["client/src/ConversationCall.tsx", "client/src/browserCallRuntime.ts", "client/src/call/browserAudio.ts", "client/src/call/session.ts", "client/apple/Media/DroverMediaModule.mm"],
-      "tests": ["client/tests/call-lifecycle.test.mjs", "client/tests/browser-call.test.mjs", "client/tests/browser-call-ports.test.mjs", "client/tests/call-actions.test.mjs", "client/tests/apple-call.test.mjs", "client/tests/apple-call-ports.test.mjs", "backend/tests/test_voice_socket.py", "backend/tests/test_live_voice.py", "contracts/voice/protocol.test.mjs"],
+      "sources": ["client/src/ConversationCall.tsx", "client/src/androidCallRuntime.ts", "client/src/androidCallSocket.ts", "client/src/call/androidPorts.ts", "client/src/browserCallRuntime.ts", "client/src/call/browserAudio.ts", "client/src/call/session.ts", "client/apple/Media/DroverMediaModule.mm"],
+      "tests": ["client/tests/call-lifecycle.test.mjs", "client/tests/android-call.test.mjs", "client/tests/androidVoiceNative.test.mjs", "client/tests/browser-call.test.mjs", "client/tests/browser-call-ports.test.mjs", "client/tests/call-actions.test.mjs", "client/tests/apple-call.test.mjs", "client/tests/apple-call-ports.test.mjs", "backend/tests/test_voice_socket.py", "backend/tests/test_live_voice.py", "contracts/voice/protocol.test.mjs"],
       "evidence": ["apple-media"],
       "issues": [
         {"number": 1848, "role": "related"},
@@ -1917,9 +1917,9 @@
           "note": "Same-origin voice calls use Web Audio and WebSocket. Tests simulate media and socket ports."
         },
         "android": {
-          "state": "missing",
-          "tested": "none",
-          "note": "No call media host and no microphone permission."
+          "state": "partial",
+          "tested": "offline",
+          "note": "The live entry binds native audio and a scoped socket. Unit tests cover simulated hardware and transport."
         },
         "ios": {
           "state": "implemented",
@@ -1932,7 +1932,7 @@
           "note": "Uses the iOS ports. No device or provider call is on record."
         }
       },
-      "gap": "Browser calls need microphone, playback and interruption checks with a real provider. Android lacks a call host.",
+      "gap": "Browser and Android calls need real provider checks for permission, microphone capture, playback and interruption. Android audio routing also needs device checks.",
       "package": "calls"
     },
     {
@@ -1957,12 +1957,12 @@
         "web": {
           "state": "missing",
           "tested": "none",
-          "note": "No call media host. The call action fails closed."
+          "note": "Browser calls support audio only."
         },
         "android": {
           "state": "missing",
           "tested": "none",
-          "note": "No call media host and no microphone permission."
+          "note": "Android calls support audio only."
         },
         "ios": {
           "state": "implemented",
@@ -1975,7 +1975,7 @@
           "note": "Uses the iOS ports. No device or provider call is on record."
         }
       },
-      "gap": "Same host limits as calls. Avatar providers have not been checked with real accounts on the Python server.",
+      "gap": "Browser and Android need live avatar renderers. Avatar providers have not been checked with real accounts on the Python server.",
       "package": "calls"
     },
     {

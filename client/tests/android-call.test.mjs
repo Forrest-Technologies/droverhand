@@ -6,6 +6,7 @@ import { androidCallVoice, createAndroidCall, createAndroidCallFetch } from '../
 import { createAndroidCallHost } from '../src/androidCallRuntime.ts'
 import { createAndroidCallConnect } from '../src/androidCallSocket.ts'
 import { bytesToBase64 } from '../src/androidLiveEntry.ts'
+import { callSocketUrl } from '../src/call/probe.ts'
 import { callActions } from '../src/callHandlers.ts'
 import { createSession, memoryStore } from '../src/session.ts'
 
@@ -572,4 +573,29 @@ test('Android socket refuses URLs outside the signed-in origin, space, or thread
         () => connect('wss://user:secret@drover.example/api/spaces/space-a/threads/thread-1/call?vf=bin&va=1', callScope),
         /could not be connected/,
     )
+})
+
+test('native call routes work when URL only accepts HTTP and HTTPS', async () => {
+    const OriginalURL = globalThis.URL
+    globalThis.URL = class extends OriginalURL {
+        constructor(input, base) {
+            if (/^wss?:/.test(input) || /^wss?:/.test(base)) throw new TypeError('Unsupported scheme')
+            super(input, base)
+        }
+    }
+    try {
+        const origin = 'https://drover.example:8443'
+        const url = callSocketUrl(origin, 'a', 'b', 'vf=bin&va=1')
+        assert.equal(url, 'wss://drover.example:8443/api/spaces/a/threads/b/call?vf=bin&va=1')
+        const connect = createAndroidCallConnect(fakeSocketNative())
+        const scope = {
+            origin, spaceId: 'a', threadId: 'b', mode: 'device',
+            current: () => true, bearer: () => null, cookie: () => null,
+        }
+        const socket = await connect(url, scope)
+        socket.close()
+        await assert.rejects(connect(url + '&avatar=1', scope), /could not be connected/)
+    } finally {
+        globalThis.URL = OriginalURL
+    }
 })

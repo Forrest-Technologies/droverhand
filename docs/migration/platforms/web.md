@@ -58,7 +58,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices. | [settings-status](../work-packages.md#settings-status) |
 | [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app. | [navigation](../work-packages.md#navigation) |
 | [Call a bot and interrupt it](../capabilities.md#callslive-audio) | Partial | Same-origin voice calls use Web Audio and WebSocket. Tests simulate media and socket ports. | [calls](../work-packages.md#calls) |
-| [See a live avatar during a call](../capabilities.md#callslive-avatar) | Missing | No call media host. The call action fails closed. | [calls](../work-packages.md#calls) |
+| [See a live avatar during a call](../capabilities.md#callslive-avatar) | Missing | Browser calls support audio only. | [calls](../work-packages.md#calls) |
 | [Web push in the browser](../capabilities.md#pushweb) | Missing | The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked. | [push](../work-packages.md#push) |
 | [Install the browser app and update it in place](../capabilities.md#hostweb-install) | Missing | No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked. | [web-install](../work-packages.md#web-install) |
 

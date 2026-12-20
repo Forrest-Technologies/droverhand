@@ -288,8 +288,8 @@ Tracking: None. Related: [#413](https://github.com/Forrest-Technologies/droverha
 
 **Live calls and avatars.** Browser and Android get call media, and each host proves a call with a real provider.
 
-- [Call a bot and interrupt it](capabilities.md#callslive-audio): partial. Browser calls need microphone, playback and interruption checks with a real provider. Android lacks a call host.
-- [See a live avatar during a call](capabilities.md#callslive-avatar): partial. Same host limits as calls. Avatar providers have not been checked with real accounts on the Python server.
+- [Call a bot and interrupt it](capabilities.md#callslive-audio): partial. Browser and Android calls need real provider checks for permission, microphone capture, playback and interruption. Android audio routing also needs device checks.
+- [See a live avatar during a call](capabilities.md#callslive-avatar): partial. Browser and Android need live avatar renderers. Avatar providers have not been checked with real accounts on the Python server.
 
 Check before closing:
 
