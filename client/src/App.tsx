@@ -20,10 +20,10 @@ import {
     call,
     failure,
     type Bot,
-    type Connection,
     type Person,
     type Project,
     type Request,
+    type SetupStatus,
     type Space,
     type Thread,
 } from './client'
@@ -36,6 +36,8 @@ import Preferences from './Preferences'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import Connections from './Connections'
+import FirstAccount from './FirstAccount'
+import FirstBot from './FirstBot'
 import ProjectView from './ProjectView'
 import type { ReadingPosition } from './reading'
 import Chat from './Chat'
@@ -45,6 +47,14 @@ import { syncSystemBars, useBackAction } from './bridge'
 
 const choices = ['Chats', 'Projects', 'Crew', 'Connections', 'Settings'] as const
 type Tab = (typeof choices)[number]
+
+const closedSetup: SetupStatus = { open: false, requiresCode: false }
+const alreadySetUp = 'This server is already set up. Sign in to continue.'
+
+function serverAddress(address: string) {
+    const url = address.trim().replace(/\/+$/, '')
+    return url.includes('://') ? url : 'https://' + url
+}
 
 export default function App({ sessionChanged = false }: { sessionChanged?: boolean } = {}) {
     const scheme = useColorScheme()
@@ -70,6 +80,21 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     const [busy, setBusy] = useState(true),
         [error, setError] = useState('')
     const [space, setSpace] = useState<Space>()
+    const [setup, setSetup] = useState<SetupStatus>()
+    async function checkSetup(server: string, manual: boolean) {
+        setBusy(true)
+        setError('')
+        setAddress(server)
+        try {
+            const status = await call<SetupStatus>('setupStatus', { server })
+            setSetup(status)
+            if (manual && !status.open) setError(alreadySetUp)
+        } catch {
+            setError('Couldn’t check this server. Sign in or check setup again.')
+        } finally {
+            setBusy(false)
+        }
+    }
     useEffect(() => {
         setAppearanceError('')
         choose(initial)
@@ -109,12 +134,14 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                 }
                 const previous = await call<Person | null>('resume', { address: value })
                 if (previous) enter(previous)
+                else if (Platform.OS === 'web') await checkSetup(value, false)
             })
             .catch((e) => setError(failure(e)))
             .finally(() => setBusy(false))
     }, [])
     async function logout() {
         await call('logout')
+        setSetup(closedSetup)
         setSpace(undefined)
         setPerson(undefined)
     }
@@ -127,8 +154,25 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                         <ActivityIndicator color={c.intent} />
                         <T>Opening DroverHand…</T>
                     </View>
+                ) : !person && setup?.open ? (
+                    <FirstAccount
+                        server={address}
+                        requiresCode={setup.requiresCode}
+                        enter={enter}
+                        signIn={(closed) => {
+                            setSetup(closed ? closedSetup : undefined)
+                            if (closed) setError(alreadySetUp)
+                        }}
+                    />
                 ) : !person ? (
-                    <Login {...{ enter, address, setAddress, error, setError }} />
+                    <Login
+                        {...{ enter, address, setAddress, error, setError }}
+                        checkSetup={
+                            Platform.OS === 'web' && setup
+                                ? undefined
+                                : () => checkSetup(serverAddress(address), true)
+                        }
+                    />
                 ) : !space ? (
                     <View style={s.page}>
                         <T kind="title">No spaces available</T>
@@ -142,6 +186,7 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
                 ) : (
                     <Workspace
                         key={person.account + space.id}
+                        firstRun={!!setup?.open && space === person.spaces[0]}
                         {...{ space, person, setSpace, logout, address, styles }}
                     />
                 )}
@@ -150,12 +195,14 @@ export default function App({ sessionChanged = false }: { sessionChanged?: boole
     )
 }
 function Login({
+    checkSetup,
     address,
     setAddress,
     enter,
     error,
     setError,
 }: {
+    checkSetup?: () => void
     address: string
     setAddress: (t: string) => void
     enter: (p: Person) => void
@@ -182,8 +229,7 @@ function Login({
         setError('')
         setBusy(true)
         try {
-            const url = address.trim().replace(/\/+$/, '')
-            const origin = url.includes('://') ? url : 'https://' + url
+            const origin = serverAddress(address)
             setAddress(origin)
             const response = await call<Person & { problem?: string }>('login', {
                 address: origin,
@@ -254,6 +300,13 @@ function Login({
                             />
                         </View>
                     )}
+                    {checkSetup && (
+                        <Button
+                            title="Check server setup"
+                            disabled={busy || !address.trim()}
+                            press={checkSetup}
+                        />
+                    )}
                     <View style={{ gap: 6 }}>
                         <T kind="name">Email</T>
                         <Input
@@ -303,6 +356,7 @@ function Login({
 }
 
 type WorkspaceProps = {
+    firstRun: boolean
     person: Person
     space: Space
     setSpace: (v: Space) => void
@@ -310,7 +364,7 @@ type WorkspaceProps = {
     address: string
     styles: StyleProps
 }
-function Workspace({ person, space, setSpace, logout, address, styles }: WorkspaceProps) {
+function Workspace({ firstRun, person, space, setSpace, logout, address, styles }: WorkspaceProps) {
     const c = useTheme(),
         { width, fontScale } = useWindowDimensions(),
         wide = width >= 800
@@ -319,6 +373,8 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
             call(action, { ...args, space: space.id, account: person.account }, onEvent),
         [person.account, space.id],
     )
+    const canManage = space.role === 'owner' || space.role === 'admin'
+    const [guide, setGuide] = useState(firstRun && canManage)
     const display = useChatDisplay(request)
     const places = useMemo(() => new Map<string, ReadingPosition>(), [request])
     const pictures = useMemo(() => {
@@ -344,7 +400,7 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
     const [recent, setRecent] = useState<Thread[]>([]),
         [focus, setFocus] = useState<string>(),
         [error, setError] = useState(''),
-        [loading, setLoading] = useState(false)
+        [loading, setLoading] = useState(!guide)
     const [projects, setProjects] = useState<Project[]>([])
     const [project, setProject] = useState<Project>()
     const [short, setShort] = useState(false)
@@ -399,7 +455,7 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
         if (next === 'Projects') work<Project[]>(() => request('projects'), setProjects)
     }
     useEffect(() => {
-        load('Chats')
+        if (!guide) load('Chats')
         return () => {
             ++serial.current
         }
@@ -421,7 +477,7 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
                     setError('Chat activity may be out of date. Refresh Chats to check.')
             })
     })
-    const watching = tab === 'Chats' || wide
+    const watching = !guide && (tab === 'Chats' || wide)
     useEffect(() => {
         if (!watching) return
         let subscription: number | undefined
@@ -504,7 +560,6 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
         setError('')
         setRevision((v) => v + 1)
     }
-    const canManage = space.role === 'owner' || space.role === 'admin'
     function explore(p: Project) {
         setProject(p)
         setCreating(false)
@@ -548,6 +603,23 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
         else if (picker) load(tab)
         else if (tab !== 'Chats') navigate(() => load('Chats'))
     })
+    if (guide)
+        return (
+            <FirstBot
+                request={request}
+                space={space.name}
+                later={() => {
+                    setGuide(false)
+                    load('Chats')
+                }}
+                started={(crew, thread) => {
+                    setGuide(false)
+                    setBots(crew)
+                    show(thread)
+                    updated(thread)
+                }}
+            />
+        )
     const rows = (
         <Inbox
             {...{ bots, request, loading, wide }}
@@ -723,6 +795,11 @@ function Workspace({ person, space, setSpace, logout, address, styles }: Workspa
             <AppearancePanel {...styles} request={request} />
             <Button title="Sign out" disabled={loading} press={() => work(logout, () => {})} />
         </ScrollView>
+    ) : canManage && !loading && !error && !bots.length && !recent.length ? (
+        <View style={[s.fill, s.center, s.inset]}>
+            <T>Connect a model and create a bot to start chatting.</T>
+            <Button primary title="Set up your first bot" press={() => setGuide(true)} />
+        </View>
     ) : !wide ? (
         <View style={[s.fill, s.inset]}>{rows}</View>
     ) : (
