@@ -44,7 +44,7 @@ export class ChatCardProblem extends Error {
     }
 }
 
-/** A tool approval request carried by a draft_ready outreach card, with server-redacted arguments. */
+/** A tool approval request carried by a draft_ready outreach card, with arguments supplied by the server. */
 export type OutreachApproval = {
     toolCallId: string
     state: OutreachApprovalState
@@ -57,6 +57,7 @@ export type OutreachCard = {
     state: OutreachState
     feedback: OutreachFeedback | null
     draftThreadId: string | null
+    // Only message history includes draft approvals. Reload history after feedback or dismissal.
     approval: OutreachApproval | null
 }
 
