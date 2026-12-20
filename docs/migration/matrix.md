@@ -79,7 +79,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Import a bot from a file and export one](capabilities.md#botsimport-export) | Implemented | Missing | Missing | Running server, server only | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Model, limits on output, reasoning, search and fallbacks](capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Sample in an app | From source, web | [#1846](https://github.com/Forrest-Technologies/droverhand/issues/1846) | None |
 | [Bot picture and emoji](capabilities.md#botslook) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Generate a bot picture](capabilities.md#botspicture-generation) | Implemented | Missing | Missing | Offline tests, server only | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
+| [Generate a bot picture](capabilities.md#botspicture-generation) | Implemented | Missing | Missing | Sample in an app, server only | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Generated sprite animation](capabilities.md#botssprite-animation) | Implemented | Retired | Retired | Offline tests | No | None | None |
 | [Choose a live avatar for a bot](capabilities.md#botslive-avatar) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Choose how a bot sounds](capabilities.md#botsvoice) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |

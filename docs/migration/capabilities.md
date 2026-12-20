@@ -489,11 +489,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: The transport supports export, preview and confirmed import. Crew has no transfer controls.
+- Gap: Verify native file selection and saving with the Wave 31 Crew controls.
 - Work package: [bot-extras](work-packages.md#bot-extras)
+- Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
 - Evidence, 2026-12-19: A disposable Python server exported a bot and accepted the previewed file as a distinct paused bot with matching instructions. The file host was in memory. [client/integration/run.mjs](../../client/integration/run.mjs)
-- Tests: [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py), [client/tests/bot-transfer.test.mjs](../../client/tests/bot-transfer.test.mjs)
-- Current source: [client/src/botTransfer.ts](../../client/src/botTransfer.ts), [client/src/botTransferHandlers.ts](../../client/src/botTransferHandlers.ts)
+- Tests: [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs), [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py), [client/tests/bot-transfer.test.mjs](../../client/tests/bot-transfer.test.mjs)
+- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/CrewActions.tsx](../../client/src/CrewActions.tsx), [client/src/botTransfer.ts](../../client/src/botTransfer.ts), [client/src/botTransferHandlers.ts](../../client/src/botTransferHandlers.ts)
 - Old source: [src/Drover.Native/Pages/ImportForm.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/ImportForm.cs), [src/Drover.Native/Pages/Bots/BotReview.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotReview.cs)
 - Server operations: `ImportBot`, `PreviewBotImport`, `ExportBot`
 - Client actions: `exportBot`, `previewBotImport`, `importBot`
@@ -526,12 +527,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.picture-generation
 
-**Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app, server only.
 
-- Gap: The shared transport can generate and stage a picture. Crew still only offers upload.
+- Gap: Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
 - Work package: [bot-extras](work-packages.md#bot-extras)
-- Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/bot-picture-options.test.mjs](../../client/tests/bot-picture-options.test.mjs)
-- Current source: [client/src/botPictureOptions.ts](../../client/src/botPictureOptions.ts), [client/src/botPictureOptionsHandlers.ts](../../client/src/botPictureOptionsHandlers.ts)
+- Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
+- Tests: [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs), [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/bot-picture-options.test.mjs](../../client/tests/bot-picture-options.test.mjs)
+- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/GeneratePortrait.tsx](../../client/src/GeneratePortrait.tsx), [client/src/botPictureOptions.ts](../../client/src/botPictureOptions.ts), [client/src/botPictureOptionsHandlers.ts](../../client/src/botPictureOptionsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs)
 - Server operations: `GenerateBotLookOptions`
 - Client actions: `botPictureOptions`, `generateBotPictures`, `chooseGeneratedPortrait`
@@ -703,11 +705,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
+- Gap: Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - Work package: [push](work-packages.md#push)
+- Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
 - Evidence, 2026-12-20: Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised. [client/integration/bot-notify.mjs](../../client/integration/bot-notify.mjs)
-- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/bot-notify.test.mjs](../../client/tests/bot-notify.test.mjs), [client/tests/integration-bot-notify.test.mjs](../../client/tests/integration-bot-notify.test.mjs)
-- Current source: [client/src/botNotifyHandlers.ts](../../client/src/botNotifyHandlers.ts)
+- Tests: [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs), [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/bot-notify.test.mjs](../../client/tests/bot-notify.test.mjs), [client/tests/integration-bot-notify.test.mjs](../../client/tests/integration-bot-notify.test.mjs)
+- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/CrewActions.tsx](../../client/src/CrewActions.tsx), [client/src/botNotifyHandlers.ts](../../client/src/botNotifyHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs)
 - Server operations: `GetBotNotify`, `SetBotNotify`
 - Client actions: `botNotify`, `setBotNotify`

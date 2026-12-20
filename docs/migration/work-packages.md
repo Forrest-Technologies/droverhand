@@ -219,8 +219,8 @@ Tracking: None. Related: [#400](https://github.com/Forrest-Technologies/droverha
 **Remaining bot editor jobs.** Import, export, picture generation and read-only details are available from a bot.
 
 - [Read-only details of a bot](capabilities.md#botsread-only-details): preserved. Saving keeps the stored values. React shows only some of them.
-- [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. The transport supports export, preview and confirmed import. Crew has no transfer controls.
-- [Generate a bot picture](capabilities.md#botspicture-generation): missing. The shared transport can generate and stage a picture. Crew still only offers upload.
+- [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. Verify native file selection and saving with the Wave 31 Crew controls.
+- [Generate a bot picture](capabilities.md#botspicture-generation): missing. Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
 
 Check before closing:
 
@@ -307,7 +307,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 
 **Notifications.** A signed app receives a notification and opens its conversation. Each supported channel has a switch.
 
-- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
+- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - [Web push in the browser](capabilities.md#pushweb): missing. The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.

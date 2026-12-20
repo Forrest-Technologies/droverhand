@@ -48,7 +48,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Bot picture and emoji](../capabilities.md#botslook) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | Missing | Missing | Missing | Sample in an app, server only |
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | Retired | Retired | Retired | Retired | Offline tests |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Choose how a bot sounds](../capabilities.md#botsvoice) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
