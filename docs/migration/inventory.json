@@ -1607,15 +1607,15 @@
       "botInventory": ["secondary.space_bot_defaults"],
       "operations": ["GetBotDefaults", "SetBotDefaults", "ApplyBotDefaults", "PreviewBotDefaults", "PreviewBotDefaultsSave"],
       "actions": ["botDefaults", "previewBotDefaultsSave", "setBotDefaults", "previewBotDefaults", "applyBotDefaults"],
-      "sources": ["client/src/botDefaults.ts", "client/src/botDefaultsHandlers.ts"],
+      "sources": ["client/src/BotDefaultsSettings.tsx", "client/src/BotDefaultsFields.tsx", "client/src/botDefaults.ts", "client/src/botDefaultsHandlers.ts"],
       "legacyRoutes": ["/bot-defaults"],
       "legacySources": ["src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs"],
-      "tests": ["client/tests/bot-defaults.test.mjs", "backend/tests/test_defaults.py"],
+      "tests": ["client/tests/bot-defaults-form.test.mjs", "client/browser/botDefaults.mjs", "client/tests/bot-defaults.test.mjs", "backend/tests/test_defaults.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1433, "role": "related"}
       ],
-      "gap": "Wave 7 adds read, preview, save and apply actions. The settings screen and live verification remain open.",
+      "gap": "Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.",
       "package": "space-automation"
     },
     {
