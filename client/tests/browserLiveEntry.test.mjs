@@ -214,6 +214,219 @@ test('browser attach uses the live entry file picker', async () => {
     }
 })
 
+test('browser project file upload sends a bounded binary body over HTTP/1.1 without duplex or retries', async () => {
+    const spaceA = '11111111-1111-4111-8111-111111111111'
+    const spaceB = '22222222-2222-4222-8222-222222222222'
+    const projectId = '33333333-3333-4333-8333-333333333333'
+    const fileId = '44444444-4444-4444-8444-444444444444'
+    const browserUser = {
+        userId: 'user-1',
+        email: 'ada@example.com',
+        displayName: 'Ada',
+        spaces: [
+            { id: spaceA, kind: 'team', name: 'Alpha', slug: 'alpha', role: 'owner' },
+            { id: spaceB, kind: 'team', name: 'Beta', slug: 'beta', role: 'owner' },
+        ],
+    }
+    const payload = Uint8Array.from([0x00, 0xff, 0x80, 0x53, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x0a])
+    let mode = 'ok'
+    const uploads = []
+    const fetchInits = []
+
+    const server = await listen(async (req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1')
+        if (url.pathname === '/api/antiforgery') {
+            res.writeHead(204, { 'set-cookie': 'XSRF-TOKEN=anti; Path=/' })
+            res.end()
+            return
+        }
+        if (url.pathname === '/api/sign-in' || url.pathname === '/api/session') {
+            res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'Session=browser; Path=/' })
+            res.end(JSON.stringify(browserUser))
+            return
+        }
+        if (url.pathname === `/api/spaces/${spaceA}/files/rules`) {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ maxFileBytes: 1024 }))
+            return
+        }
+        if (url.pathname === `/api/spaces/${spaceB}/projects` && req.method === 'GET') {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            res.end('[]')
+            return
+        }
+        if (url.pathname === `/api/spaces/${spaceA}/projects/${projectId}/files` && req.method === 'POST') {
+            const chunks = []
+            for await (const chunk of req) chunks.push(chunk)
+            const received = Buffer.concat(chunks)
+            uploads.push({
+                path: url.pathname + url.search,
+                contentType: req.headers['content-type'],
+                contentLength: req.headers['content-length'],
+                xsrf: req.headers['x-xsrf-token'],
+                authorization: req.headers.authorization ?? null,
+                cookie: req.headers.cookie ?? null,
+                bytes: received,
+            })
+            if (mode === 'redirect') {
+                res.writeHead(302, { location: '/api/other' })
+                res.end()
+                return
+            }
+            if (mode === 'fail') {
+                res.writeHead(500, { 'content-type': 'application/problem+json' })
+                res.end(JSON.stringify({ title: 'Upload storage failed.' }))
+                return
+            }
+            res.writeHead(201, { 'content-type': 'application/json' })
+            res.end(
+                JSON.stringify({
+                    file: {
+                        id: fileId,
+                        name: url.searchParams.get('name'),
+                        contentType: 'application/octet-stream',
+                        kind: 'other',
+                        size: received.byteLength,
+                    },
+                    uploadedAt: '2026-12-19T12:00:00Z',
+                }),
+            )
+            return
+        }
+        res.writeHead(404)
+        res.end()
+    })
+
+    try {
+        const jar = new Map()
+        const makeFile = (name, bytes) => ({
+            name,
+            size: bytes.byteLength,
+            type: 'application/octet-stream',
+            slice(start, end) {
+                return { arrayBuffer: async () => bytes.slice(start, end).buffer }
+            },
+        })
+        let nextFile = makeFile('sample-upload.bin', payload)
+        const transport = createBrowserEntryTransport({
+            pageOrigin: server.origin,
+            store: browserDraftStore(),
+            readCookie: () => 'XSRF-TOKEN=anti',
+            pick: async ({ purpose }) => {
+                assert.equal(purpose, 'project')
+                return nextFile
+            },
+            fetch: async (url, init) => {
+                fetchInits.push({
+                    url,
+                    method: init.method,
+                    bodyIsUint8Array: init.body instanceof Uint8Array,
+                    hasDuplex: 'duplex' in init && init.duplex !== undefined,
+                    redirect: init.redirect,
+                    credentials: init.credentials,
+                })
+                const headers = new Headers(init.headers)
+                if (jar.size) headers.set('cookie', [...jar].map(([name, value]) => `${name}=${value}`).join('; '))
+                const response = await fetch(url, { ...init, headers })
+                for (const cookie of response.headers.getSetCookie?.() ?? []) {
+                    const pair = cookie.split(';', 1)[0]
+                    const eq = pair.indexOf('=')
+                    if (eq > 0) jar.set(pair.slice(0, eq), pair.slice(eq + 1))
+                }
+                return response
+            },
+        })
+        await transport('login', {
+            address: server.origin,
+            email: browserUser.email,
+            password: 'correct-horse-battery',
+        })
+
+        // 1. Successful bounded binary upload over HTTP/1.1.
+        const uploaded = await transport('uploadProjectFile', {
+            account: browserUser.email,
+            space: spaceA,
+            project: projectId,
+        })
+        assert.equal(uploaded.file.id, fileId)
+        assert.equal(uploaded.file.name, 'sample-upload.bin')
+        assert.equal(uploaded.file.size, payload.byteLength)
+        assert.equal(uploads.length, 1)
+        assert.equal(uploads[0].path, `/api/spaces/${spaceA}/projects/${projectId}/files?name=sample-upload.bin`)
+        assert.equal(uploads[0].contentType, 'application/octet-stream')
+        assert.equal(uploads[0].contentLength, String(payload.byteLength))
+        assert.equal(uploads[0].xsrf, 'anti')
+        assert.equal(uploads[0].authorization, null)
+        assert.match(uploads[0].cookie ?? '', /Session=browser/)
+        assert.deepEqual([...uploads[0].bytes], [...payload])
+
+        const postInit = fetchInits.find((entry) => entry.method === 'POST' && entry.url.includes('/projects/'))
+        assert.equal(postInit.bodyIsUint8Array, true)
+        assert.equal(postInit.hasDuplex, false)
+        assert.equal(postInit.redirect, 'manual')
+        assert.equal(postInit.credentials, 'include')
+
+        // 2. Redirect is refused (not followed) and not retried.
+        mode = 'redirect'
+        await assert.rejects(
+            () => transport('uploadProjectFile', { account: browserUser.email, space: spaceA, project: projectId }),
+            /redirected/,
+        )
+        assert.equal(uploads.length, 2)
+
+        // 3. Server 500 failure is not retried.
+        mode = 'fail'
+        await assert.rejects(
+            () => transport('uploadProjectFile', { account: browserUser.email, space: spaceA, project: projectId }),
+            /Upload storage failed/,
+        )
+        assert.equal(uploads.length, 3)
+
+        // 4. Tenant/space switch mid-read aborts before posting to either space.
+        mode = 'ok'
+        let releaseRead
+        let readStarted
+        const started = new Promise((resolve) => {
+            readStarted = resolve
+        })
+        nextFile = {
+            name: 'scoped-sample.bin',
+            size: payload.byteLength,
+            type: 'application/octet-stream',
+            slice(start, end) {
+                return {
+                    arrayBuffer: () =>
+                        new Promise((resolve) => {
+                            readStarted()
+                            releaseRead = () => resolve(payload.slice(start, end).buffer)
+                        }),
+                }
+            },
+        }
+        const switching = transport('uploadProjectFile', {
+            account: browserUser.email,
+            space: spaceA,
+            project: projectId,
+        })
+        const rejected = assert.rejects(switching, /server changed|cancelled/)
+        await started
+        await transport('projects', { account: browserUser.email, space: spaceB })
+        releaseRead()
+        await rejected
+        assert.equal(uploads.length, 3)
+
+        // 5. Server file limit refuses oversized file before posting.
+        nextFile = makeFile('too-large.bin', new Uint8Array(2048))
+        await assert.rejects(
+            () => transport('uploadProjectFile', { account: browserUser.email, space: spaceA, project: projectId }),
+            /larger than the most this server takes/,
+        )
+        assert.equal(uploads.length, 3)
+    } finally {
+        await server.close()
+    }
+})
+
 test('browser fetch feeds the shared SSE reader', async () => {
     const frames = [
         'id: 1\nevent: run.delta\ndata: {"seq":1,"runId":"run-1","type":"run.delta","data":"{\\"text\\":\\"Hi\\"}"}\n\n',

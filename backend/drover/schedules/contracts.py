@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
@@ -19,7 +20,26 @@ def _datetime(value: object) -> object:
     return datetime.fromisoformat(value) if isinstance(value, str) else value
 
 
-WireCost = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
+_DECIMAL_TEXT = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+
+
+def _decimal(value: object) -> object:
+    """A JSON number, or the contract's decimal string, as the Decimal that was written."""
+    if type(value) is float:
+        return Decimal(str(value))
+    if type(value) is int:
+        value = str(value)
+    # The length bound keeps every accepted amount within what the numeric answer can hold.
+    if isinstance(value, str) and len(value) <= 64 and _DECIMAL_TEXT.fullmatch(value):
+        return Decimal(value)
+    return value
+
+
+WireCost = Annotated[
+    Decimal,
+    BeforeValidator(_decimal),
+    PlainSerializer(float, return_type=float, when_used="json"),
+]
 WireUuid = Annotated[UUID, BeforeValidator(_uuid)]
 WireDatetime = Annotated[
     datetime,
@@ -195,9 +215,15 @@ class QuietHoursBody(WireModel):
     timeZone: str
 
 
+def _token_count(value: object) -> object:
+    if isinstance(value, str) and len(value) <= 19 and re.fullmatch(r"[1-9][0-9]*", value):
+        return int(value)
+    return value
+
+
 class DailyBudgetBody(WireModel):
     cost: WireCost | None = None
-    tokens: int | None = None
+    tokens: Annotated[int, BeforeValidator(_token_count), Field(le=2**63 - 1)] | None = None
 
 
 class InitiativeKindsBody(WireModel):

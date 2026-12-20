@@ -1,6 +1,25 @@
+import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
+import { screenAccessActions } from '../src/screenAccessHandlers.ts'
+import { botPictureOptionsActions } from '../src/botPictureOptionsHandlers.ts'
+import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
+import { botDefaultsActions } from '../src/botDefaultsHandlers.ts'
+import { decisionModelActions } from '../src/decisionModelHandlers.ts'
 import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
 import { botRuleActions } from '../src/botRulesHandlers.ts'
+import { spaceRuleActions } from '../src/spaceRulesHandlers.ts'
 import { botVoiceActions } from '../src/botVoiceHandlers.ts'
+import { gitConnectionActions } from '../src/gitConnectionHandlers.ts'
+import { voiceSettingsActions } from '../src/voiceSettingsHandlers.ts'
+import { speechActions } from '../src/speechHandlers.ts'
+import { phoneConnectionActions } from '../src/phoneConnectionHandlers.ts'
+import { connectorActions } from '../src/connectorHandlers.ts'
+import { botNotifyActions } from '../src/botNotifyHandlers.ts'
+import { botInitiativeActions } from '../src/botInitiativeHandlers.ts'
+import { extensionActions } from '../src/extensionHandlers.ts'
+import { catalogSettingsActions } from '../src/catalogSettingsHandlers.ts'
+import { projectRemovalActions } from '../src/projectRemovalHandlers.ts'
+import { chatCardActions } from '../src/chatCardHandlers.ts'
+import { systemStatusActions } from '../src/systemStatusHandlers.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -10,6 +29,7 @@ import { pushActions } from '../src/pushHandlers.ts'
 import { callActions } from '../src/callHandlers.ts'
 import { botSandboxActions } from '../src/botSandboxHandlers.ts'
 import { botModelFallbackActions } from '../src/botModelFallbacksHandlers.ts'
+import { botTransferActions } from '../src/botTransferHandlers.ts'
 import { memoryStore, refreshKey } from '../src/session.ts'
 
 const password = 'correct-horse-battery'
@@ -464,8 +484,29 @@ test('all pilot actions are registered and an unknown action never reaches the n
     assert.equal(new Set(actions).size, actions.length)
     assert.equal(actions.length, 92)
     const extraActions = new Set([
-        ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
+        ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...spaceRuleActions, ...botRoutineActions,
         'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
+        'setupStatus', 'createFirstAccount',
+        ...modelConnectionActions,
+        ...decisionModelActions,
+        ...botDefaultsActions,
+        ...botTransferActions,
+        ...waitingResponseActions,
+        ...screenAccessActions,
+        ...botPictureOptionsActions,
+        ...voiceSettingsActions,
+        ...gitConnectionActions,
+        ...speechActions,
+        ...phoneConnectionActions,
+        ...connectorActions,
+        ...botNotifyActions,
+        ...botInitiativeActions,
+        ...extensionActions,
+        ...catalogSettingsActions,
+        ...projectRemovalActions,
+        ...chatCardActions,
+        ...systemStatusActions,
+        'spaceThemes',
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {

@@ -979,6 +979,42 @@ and [03-run-lifecycle.md](03-run-lifecycle.md#live-calls). The server does the w
 makes the speech, and holds the call with the speech model. The client carries sound between the device and the
 server and shows where things stand.
 
+The React browser recorder (`client/src/browserRecorder.ts`) requests the microphone only on explicit start.
+It keeps clips in memory, discards unfinished ones on cancellation, session reset (including account or space
+changes) or page exit, and stops after five minutes by default (ten minutes maximum). Browser timers can run late
+in background tabs. The composer must discard a finished clip it still holds after a reset, and pass the server's
+recording byte limit to both capture and transcription. The recorder itself makes no network requests.
+
+The React Apple and Android recorder (`client/src/nativeRecorder.ts`) keeps the same contract over the call's
+microphone ports. It asks for permission only on explicit start and returns 24,000-a-second mono PCM16 as a WAV
+file whose header counts towards the byte limit. At that rate the default 25 MiB holds about nine minutes. A
+live call and dictation share one audio engine. A recording is refused while a call holds it. Starting a
+call discards the recording and waits for any pending permission request or microphone setup to settle
+before using the engine. A system interruption reported by the native module also discards the recording.
+On Android a failed microphone read releases the capture and is reported the same way, as an interruption that
+cannot resume, so the unfinished recording is discarded. The event does not end a live call, which keeps
+playing but sends no more microphone audio; nothing on screen says so yet.
+No screen uses this recorder yet. The composer must cancel capture when the app leaves the foreground.
+
+The browser playback adapter (`client/src/browserSpeechPlayback.ts`) opens Web Audio from a user gesture,
+then loads one reply or voice sample into memory. It treats raw PCM as 24 kHz mono signed 16-bit audio
+and uses the browser decoder for encoded clips. A new clip in the tab, session reset or page exit stops
+playback. Call controls must stop reply playback before starting a live call.
+
+The React Apple and Android playback adapter (`client/src/nativeSpeechPlayback.ts`) plays one reply or voice
+sample through the live call's speaker ports. It accepts 24 kHz mono signed 16-bit PCM only and refuses MP3,
+WAV and Opus, so a caller asks for `pcm`. The server can still answer a `pcm` request with another format:
+Groq connections always return WAV, and long text on a host other than OpenAI returns MP3
+([15-model-providers.md](15-model-providers.md#voice)). Those replies cannot be played by this adapter. It
+writes 100 ms pieces at most three seconds ahead of the played clock, because the Android queue drops its
+oldest piece when full and the Apple clock trails by the output latency. A clip ends only after it has been
+heard, and a speaker that stops advancing for five seconds or reports an interruption fails the playback. A
+session reset or a new clip stops it. A call stops it before building its ports and keeps the engine until
+they close. Playback and dictation exclude each other even while loading audio or awaiting permission.
+Playback never opens the microphone and refuses an engine that is already open. Android plays it
+on the call's audio route and volume. No screen uses this adapter yet. The screen that does must stop it when
+the app leaves the foreground.
+
 **Two platform services**, in `src/Drover.Presentation/Platform`, one implementation per head:
 
 - `IAudioCapture` is the microphone. `Record` starts a message and hands back an `IAudioRecording`, whose `Finish`

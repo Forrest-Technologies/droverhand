@@ -7,7 +7,13 @@ import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { buildStaticWeb, html, repository } from './build.mjs'
+import { buildStaticWeb, html } from './build.mjs'
+import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
+import { checkFirstRun } from './firstRun.mjs'
+import { checkDecisionModel } from './decisionModel.mjs'
+import { checkBotDefaults } from './botDefaults.mjs'
+import { checkSpaceRules } from './spaceRules.mjs'
+import { checkWaitingRuns } from './waiting.mjs'
 
 const sampleEmail = 'sample.1844@example.test'
 const sampleName = 'Sample 1844'
@@ -55,6 +61,9 @@ async function main() {
     const failures = []
     page.on('pageerror', (error) => failures.push(String(error)))
     page.on('response', (response) => {
+        // A closed server answers the setup probe with 404.
+        if (response.url() === origin + '/api/setup' && response.status() === 404 &&
+            response.request().method() === 'GET') return
         if (response.status() >= 400 && response.status() !== 401) {
             failures.push(`${response.status()} ${response.request().method()} ${response.url()}`)
         }
@@ -64,6 +73,7 @@ async function main() {
         const text = message.text()
         // Cold session and rejected sample sign-in both return 401.
         if (text.includes('401')) return
+        if (message.location().url === origin + '/api/setup' && text.includes('404')) return
         failures.push(text)
     })
     await page.goto(origin, { waitUntil: 'networkidle' })
@@ -107,8 +117,19 @@ async function main() {
     await page.getByText(keyboardMessage).waitFor({ timeout: 5000 })
     await page.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
     await checkNotificationPreference(page)
+    await checkWaitingRuns(page)
+    await checkDecisionModel(context, origin, checkLayouts)
+    await checkBotDefaults(owned.browser, origin, await context.storageState())
+    await checkSpaceRules(context, origin, checkLayouts)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
+
+    fixture.state.signedIn = false
+    fixture.state.messages = []
+    fixture.state.setupCode = randomBytes(12).toString('hex')
+    await checkFirstRun(owned.browser, origin, { checkLayouts, checkTypingSpace }, {
+        sampleName, sampleEmail, sampleBot, password, setupCode: fixture.state.setupCode,
+    })
 }
 
 // This host has no mobile push registration. Opening Preferences must not offer consent.
@@ -175,14 +196,14 @@ async function sampleServer(password) {
         runs: new Map(),
     }
     const policy = await contentSecurityPolicy()
-    const fixture = { server: null, serve: { html: '', bundle: Buffer.alloc(0) } }
+    const fixture = { state, server: null, serve: { html: '', bundle: Buffer.alloc(0) } }
     fixture.server = http.createServer(async (request, response) => {
         response.setHeader('Content-Security-Policy', policy)
         response.setHeader('X-Content-Type-Options', 'nosniff')
         response.setHeader('Cache-Control', 'no-store')
         const url = new URL(request.url ?? '/', 'http://127.0.0.1')
         try {
-            if (url.pathname === '/' || url.pathname === '/index.html') {
+            if (url.pathname === '/' || url.pathname === '/setup' || url.pathname === '/index.html') {
                 response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
                 response.end(fixture.serve.html)
                 return
@@ -232,15 +253,22 @@ async function handleApi(request, response, url, fixture) {
         json(response, 200, sessionBody(fixture))
         return
     }
-    if (url.pathname === '/api/sign-in' && request.method === 'POST') {
+    const setup = url.pathname === '/api/setup'
+    if (setup && !fixture.state.setupCode) return json(response, 404, {})
+    if (setup && request.method === 'GET') return json(response, 200, { requiresCode: true })
+    if ((setup || url.pathname === '/api/sign-in') && request.method === 'POST') {
         requireAntiforgery(request, fixture)
         const body = await readJson(request)
+        if (setup && (body.setupCode !== fixture.state.setupCode || body.displayName !== sampleName)) {
+            return json(response, 403, { title: 'Check the setup code.' })
+        }
         if (body?.email !== sampleEmail || body?.password !== fixture.password) {
             json(response, 401, { title: 'The email or password is wrong.' })
             return
         }
         fixture.state.signedIn = true
-        response.writeHead(200, {
+        fixture.state.setupCode = null
+        response.writeHead(setup ? 201 : 200, {
             'Content-Type': 'application/json',
             'Set-Cookie': [
                 `Session=${fixture.sessionCookie}; Path=/; SameSite=Lax`,
@@ -414,52 +442,6 @@ function readJson(request) {
 function json(response, status, body) {
     response.writeHead(status, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(body))
-}
-
-async function contentSecurityPolicy() {
-    const source = await fs.readFile(path.join(repository, 'backend/drover/http.py'), 'utf8')
-    const definition = source.match(/^_CSP = \(\r?\n((?: +"[^"\\\r\n]*"\r?\n)+)\)/m)
-    assert.ok(definition, 'Expected the Python server CSP to be adjacent string literals')
-    // The sample server has no separate preview origin.
-    assert.ok(source.includes('self._policy = f"{_CSP}; frame-src {frames}"'))
-    const base = [...definition[1].matchAll(/"([^"]*)"/g)].map((match) => match[1]).join('')
-    return base + "; frame-src 'none'"
-}
-
-async function loadPlaywright() {
-    const candidates = [
-        process.env.DROVER_PLAYWRIGHT,
-        path.join(repository, 'tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'),
-        path.join(repository, 'tests/Drover.Presentation.Tests/bin/Debug/net11.0/.playwright/package/index.mjs'),
-        path.join(os.homedir(), '.nuget/packages/microsoft.playwright/1.65.1/.playwright/package/index.mjs'),
-    ].filter(Boolean)
-    for (const candidate of candidates) {
-        try {
-            await fs.access(candidate)
-            return import(candidate)
-        } catch {
-            // Try the next existing Playwright runtime from this repository's test tooling.
-        }
-    }
-    throw new Error('Playwright is unavailable. Build Drover.Presentation.Tests or set DROVER_PLAYWRIGHT.')
-}
-
-async function chromiumPath() {
-    if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE) return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
-    const cache = path.join(os.homedir(), 'Library/Caches/ms-playwright/chromium-1255')
-    const candidates = [
-        path.join(cache, 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'),
-        path.join(cache, 'chrome-mac/Chromium.app/Contents/MacOS/Chromium'),
-    ]
-    for (const candidate of candidates) {
-        try {
-            await fs.access(candidate)
-            return candidate
-        } catch {
-            // Keep looking for the Chromium this Playwright version already installed.
-        }
-    }
-    throw new Error('Chromium is unavailable. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE.')
 }
 
 async function cleanup() {

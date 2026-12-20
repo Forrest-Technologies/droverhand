@@ -162,6 +162,12 @@
       "source": "client/bot-editor-react-audit.md",
       "date": "2026-12-18"
     },
+    "browser-voice-smoke": {
+      "level": "sample",
+      "shows": "Chromium with synthetic audio and a loopback WebSocket verified refusal, permission denial, capture, mute, interruption, hangup and page exit. No physical microphone or live provider.",
+      "source": "client/browser/voice.mjs",
+      "date": "2026-12-19"
+    },
     "apple-media": {
       "level": "sample",
       "shows": "Apple call media ran with sample audio and video. No provider and no device.",
@@ -222,15 +228,99 @@
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
     },
+    "react-first-run": {
+      "level": "sample",
+      "shows": "Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px.",
+      "source": "client/browser/firstRun.mjs",
+      "date": "2026-12-19"
+    },
     "readme-setup": {
       "level": "none",
       "shows": "README.md tells a new owner to open /setup.",
       "source": "README.md",
       "date": "2026-12-19"
     },
-    "smoke-broken": {
-      "level": "none",
-      "shows": "The integration scripts start src/Drover.Server, which no longer exists.",
+    "python-device-harnesses": {
+      "level": "server",
+      "shows": "With disposable PostgreSQL and Python 3.13, Android Node ports passed login, restore, streamed reply, history and logout. Duo reached ready and shut down on SIGTERM. Neither run launched a device.",
+      "source": "client/integration/README.md",
+      "date": "2026-12-19"
+    },
+    "python-browser-smoke": {
+      "level": "server",
+      "shows": "Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out.",
+      "source": "client/browser/README.md",
+      "date": "2026-12-19"
+    },
+    "bot-transfer-smoke": {
+      "level": "server",
+      "shows": "A disposable Python server exported a bot and accepted the previewed file as a distinct paused bot with matching instructions. The file host was in memory.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-19"
+    },
+    "python-bot-initiative": {
+      "level": "server",
+      "shows": "The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach.",
+      "source": "client/integration/bot-initiative.mjs",
+      "date": "2026-12-20"
+    },
+    "python-bot-notify": {
+      "level": "server",
+      "shows": "Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised.",
+      "source": "client/integration/bot-notify.mjs",
+      "date": "2026-12-20"
+    },
+    "python-connector-smoke": {
+      "level": "server",
+      "shows": "A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved.",
+      "source": "client/integration/connectors.mjs",
+      "date": "2026-12-20"
+    },
+    "python-space-isolation": {
+      "level": "server",
+      "shows": "Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces.",
+      "source": "client/integration/second-space.mjs",
+      "date": "2026-12-20"
+    },
+    "python-theme-discovery": {
+      "level": "server",
+      "shows": "An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-20"
+    },
+    "python-extensions-smoke": {
+      "level": "server",
+      "shows": "Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-20"
+    },
+    "python-status-smoke": {
+      "level": "server",
+      "shows": "Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-20"
+    },
+    "python-speech-roundtrip": {
+      "level": "server",
+      "shows": "The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone.",
+      "source": "client/integration/speech.mjs",
+      "date": "2026-12-20"
+    },
+    "python-catalog-roundtrip": {
+      "level": "server",
+      "shows": "The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-20"
+    },
+    "python-project-roundtrip": {
+      "level": "server",
+      "shows": "The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-20"
+    },
+    "python-client-smoke": {
+      "level": "server",
+      "shows": "The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar.",
       "source": "client/integration/README.md",
       "date": "2026-12-19"
     },
@@ -527,16 +617,18 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
       "operations": ["GetSetupStatus", "CreateFirstAccount"],
+      "actions": ["setupStatus", "createFirstAccount"],
+      "sources": ["client/src/FirstAccount.tsx"],
       "legacyRoutes": ["/setup"],
       "legacySources": ["src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs"],
-      "tests": ["backend/tests/test_accounts.py"],
-      "evidence": ["compose-e2e", "readme-setup"],
+      "tests": ["backend/tests/test_accounts.py", "client/tests/first-account.test.mjs"],
+      "evidence": ["compose-e2e", "readme-setup", "react-first-run", "python-client-smoke"],
       "issues": [
         {"number": 578, "role": "related"},
         {"number": 980, "role": "related"},
         {"number": 1825, "role": "related"}
       ],
-      "gap": "The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.",
+      "gap": "Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.",
       "package": "first-run"
     },
     {
@@ -797,13 +889,15 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "offline",
       "operations": ["TakeOverScreen", "HandBackScreen", "GetScreenPreview"],
+      "actions": ["takeOver", "handBack"],
+      "sources": ["client/src/ScreenRequest.tsx", "client/src/ScreenTarget.tsx"],
       "legacySources": ["src/Drover.Native/Chat/ScreenPanel.cs", "src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs"],
-      "tests": ["backend/tests/test_connectors_postgres.py"],
+      "tests": ["client/tests/waiting-responses.test.mjs", "client/browser/waiting.mjs", "backend/tests/test_connectors_postgres.py"],
       "issues": [
         {"number": 651, "role": "related"},
         {"number": 667, "role": "related"}
       ],
-      "gap": "React shows that a run waits for a person but offers no preview, takeover or handback. The run cannot continue from this client.",
+      "gap": "Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.",
       "package": "computers-page"
     },
     {
@@ -813,13 +907,15 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "offline",
       "operations": ["SendBotSandboxSecretInput", "GetBotSandboxSecretInput"],
+      "actions": ["secretCard", "sendSecret"],
+      "sources": ["client/src/SecretRequest.tsx"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs"],
-      "tests": ["backend/tests/test_sandboxes_postgres.py"],
+      "tests": ["client/tests/waiting-responses.test.mjs", "client/browser/waiting.mjs", "backend/tests/test_sandboxes_postgres.py"],
       "issues": [
         {"number": 207, "role": "related"},
         {"number": 885, "role": "related"}
       ],
-      "gap": "No React card answers a secret request, so a run that asks for one cannot continue from this client.",
+      "gap": "Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.",
       "package": "chat-cards"
     },
     {
@@ -861,12 +957,14 @@
       "tested": "offline",
       "operations": ["DismissOutreach", "GiveOutreachFeedback"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs"],
-      "tests": ["backend/tests/test_initiative_outreach.py"],
+      "actions": ["dismissOutreach", "giveOutreachFeedback"],
+      "sources": ["client/src/chatCards.ts", "client/src/chatCardHandlers.ts", "client/src/view.ts"],
+      "tests": ["client/tests/chat-cards.test.mjs", "backend/tests/test_initiative_outreach.py"],
       "issues": [
         {"number": 1254, "role": "related"},
         {"number": 1259, "role": "related"}
       ],
-      "gap": "No dismiss or feedback control.",
+      "gap": "Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.",
       "package": "chat-cards"
     },
     {
@@ -878,12 +976,14 @@
       "botInventory": ["secondary.chat_rule_suggestion"],
       "operations": ["AnswerRuleSuggestion"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs"],
-      "tests": ["backend/tests/test_rules_postgres.py"],
+      "actions": ["answerRuleSuggestion"],
+      "sources": ["client/src/chatCards.ts", "client/src/chatCardHandlers.ts", "client/src/view.ts"],
+      "tests": ["client/tests/chat-cards.test.mjs", "backend/tests/test_rules_postgres.py"],
       "issues": [
         {"number": 1026, "role": "related"},
         {"number": 1018, "role": "related"}
       ],
-      "gap": "A bot can be set to suggest rules in React, but the suggestion cannot be answered there.",
+      "gap": "The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.",
       "package": "chat-cards"
     },
     {
@@ -904,14 +1004,17 @@
       "title": "Read a reply aloud",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-speech-roundtrip"],
       "operations": ["SpeakText"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs"],
-      "tests": ["backend/tests/test_media.py"],
+      "actions": ["speakText"],
+      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts", "client/src/nativeSpeechPlayback.ts", "client/src/call/audioHold.ts"],
+      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "client/tests/native-speech-playback.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 413, "role": "related"}
       ],
-      "gap": "A bot's voice can be chosen, but React never plays a reply.",
+      "gap": "Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.",
       "package": "spoken-messages"
     },
     {
@@ -919,15 +1022,18 @@
       "title": "Dictate a message",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-speech-roundtrip"],
       "operations": ["TranscribeRecording"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs"],
-      "tests": ["backend/tests/test_media.py"],
+      "actions": ["transcribeRecording"],
+      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserRecorder.ts", "client/src/recording.ts", "client/src/nativeRecorder.ts", "client/src/call/audioHold.ts"],
+      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "client/tests/native-recorder.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 1823, "role": "related"},
         {"number": 413, "role": "related"}
       ],
-      "gap": "No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.",
+      "gap": "Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.",
       "package": "spoken-messages"
     },
     {
@@ -1049,22 +1155,26 @@
       "title": "Project files: list and upload",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
-      "tested": "offline",
+      "tested": "server",
       "operations": ["ListProjectFiles", "UploadProjectFile"],
       "actions": ["projectFiles", "uploadProjectFile"],
       "sources": ["client/src/ProjectView.tsx"],
-      "tests": ["client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
+      "evidence": ["python-browser-smoke", "python-project-roundtrip"],
+      "tests": ["client/integration/run.mjs", "client/browser/live.mjs", "client/tests/browserLiveEntry.test.mjs", "client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
     },
     {
       "id": "projects.removal",
       "title": "Remove a project or a project file, and download one",
       "scope": "shared",
       "states": {"dotnet": "partial", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-project-roundtrip"],
       "operations": ["RemoveProject", "RemoveProjectFile", "DownloadProjectFile"],
       "legacySources": ["src/Drover.Native/Pages/Projects/ProjectPage.cs"],
-      "tests": ["backend/tests/test_files_postgres.py"],
-      "gap": "No remove or download control. The old client could remove but not download.",
+      "actions": ["downloadProjectFile", "removeProjectFile", "removeProject"],
+      "sources": ["client/src/projectRemoval.ts", "client/src/projectRemovalHandlers.ts"],
+      "tests": ["client/integration/run.mjs", "client/tests/project-removal.test.mjs", "backend/tests/test_files_postgres.py"],
+      "gap": "The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.",
       "package": "files-projects"
     },
     {
@@ -1135,15 +1245,18 @@
       "title": "Import a bot from a file and export one",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["bot-transfer-smoke"],
       "botInventory": ["bot.lifecycle.export", "secondary.bot_list_import"],
       "operations": ["ImportBot", "PreviewBotImport", "ExportBot"],
       "legacySources": ["src/Drover.Native/Pages/ImportForm.cs", "src/Drover.Native/Pages/Bots/BotReview.cs"],
-      "tests": ["backend/tests/test_bots_postgres.py"],
+      "actions": ["exportBot", "previewBotImport", "importBot"],
+      "sources": ["client/src/botTransfer.ts", "client/src/botTransferHandlers.ts"],
+      "tests": ["backend/tests/test_bots_postgres.py", "client/tests/bot-transfer.test.mjs"],
       "issues": [
         {"number": 1845, "role": "tracks"}
       ],
-      "gap": "No import or export control. Crew mentions files only in part.",
+      "gap": "The transport supports export, preview and confirmed import. Crew has no transfer controls.",
       "package": "bot-extras"
     },
     {
@@ -1186,11 +1299,13 @@
       "botInventory": ["look.picture_generate"],
       "operations": ["GenerateBotLookOptions"],
       "legacySources": ["src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs"],
-      "tests": ["backend/tests/test_looks.py"],
+      "actions": ["botPictureOptions", "generateBotPictures", "chooseGeneratedPortrait"],
+      "sources": ["client/src/botPictureOptions.ts", "client/src/botPictureOptionsHandlers.ts"],
+      "tests": ["backend/tests/test_looks.py", "client/tests/bot-picture-options.test.mjs"],
       "issues": [
         {"number": 1845, "role": "tracks"}
       ],
-      "gap": "The server can make picture options. React can only upload one.",
+      "gap": "The shared transport can generate and stage a picture. Crew still only offers upload.",
       "package": "bot-extras"
     },
     {
@@ -1361,8 +1476,10 @@
       "id": "bots.onboarding",
       "title": "Meet the first bot",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "none",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "sample",
+      "sources": ["client/src/FirstBot.tsx"],
+      "evidence": ["react-first-run"],
       "botInventory": ["secondary.meet_bot_onboarding"],
       "legacyRoutes": ["/setup/bot"],
       "legacySources": ["src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs"],
@@ -1370,7 +1487,7 @@
         {"number": 1845, "role": "related"},
         {"number": 514, "role": "related"}
       ],
-      "gap": "After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.",
+      "gap": "Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.",
       "package": "first-run"
     },
     {
@@ -1378,18 +1495,21 @@
       "title": "Initiative settings and the bot's plan",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-bot-initiative"],
       "botInventory": ["secondary.bot_initiative_and_plan"],
       "operations": ["GetBotInitiative", "SetBotInitiative", "PauseBotInitiative", "GetBotPlan", "AddBotPlanEntry", "RemoveBotPlanEntry", "ChangeBotPlanEntry"],
       "legacyRoutes": ["/bots/{BotId}/initiative"],
       "legacySources": ["src/Drover.Native/Pages/Bots/BotInitiativePage.cs"],
-      "tests": ["backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py"],
+      "actions": ["botInitiative", "setBotInitiative", "pauseBotInitiative", "botPlan", "addBotPlanEntry", "changeBotPlanEntry", "removeBotPlanEntry"],
+      "sources": ["client/src/botInitiative.ts", "client/src/botInitiativeHandlers.ts"],
+      "tests": ["backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py", "client/tests/bot-initiative.test.mjs", "client/tests/integration-bot-initiative.test.mjs", "backend/tests/test_initiative_settings_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1254, "role": "related"},
         {"number": 1259, "role": "related"}
       ],
-      "gap": "React can allow initiative in memory settings. It cannot show, pause or steer it.",
+      "gap": "Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.",
       "package": "space-automation"
     },
     {
@@ -1397,17 +1517,20 @@
       "title": "Choose when a bot notifies you",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-bot-notify"],
       "botInventory": ["secondary.chat_bot_notify"],
       "operations": ["GetBotNotify", "SetBotNotify"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs"],
-      "tests": ["backend/tests/test_push.py"],
+      "actions": ["botNotify", "setBotNotify"],
+      "sources": ["client/src/botNotifyHandlers.ts"],
+      "tests": ["backend/tests/test_push.py", "client/tests/bot-notify.test.mjs", "client/tests/integration-bot-notify.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 364, "role": "related"},
         {"number": 599, "role": "related"}
       ],
-      "gap": "No per-bot notification choice.",
+      "gap": "Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.",
       "package": "push"
     },
     {
@@ -1433,9 +1556,11 @@
       "tested": "offline",
       "botInventory": ["secondary.bot_sandbox_console"],
       "operations": ["GetBotSandbox", "RunBotSandboxCommand", "SendBotSandboxInput", "PauseBotSandbox", "RebuildBotSandbox", "RestartBotSandbox", "ResumeBotSandbox", "GetBotSandboxScreen", "TurnOffBotSandbox"],
+      "actions": ["screenStatus", "screenFrame", "screenInput"],
+      "sources": ["client/src/screenAccess.ts", "client/src/screenAccessHandlers.ts"],
       "legacyRoutes": ["/bots/{BotId}/sandbox"],
       "legacySources": ["src/Drover.Native/Pages/Bots/BotSandboxPage.cs"],
-      "tests": ["backend/tests/test_sandbox_execution_postgres.py", "backend/tests/test_sandbox_live_output.py"],
+      "tests": ["client/tests/screen-access.test.mjs", "backend/tests/test_sandbox_execution_postgres.py", "backend/tests/test_sandbox_live_output.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 650, "role": "related"},
@@ -1447,7 +1572,7 @@
         {"number": 669, "role": "related"},
         {"number": 671, "role": "related"}
       ],
-      "gap": "No React page opens a sandbox.",
+      "gap": "Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.",
       "package": "sandbox"
     },
     {
@@ -1471,19 +1596,22 @@
       "title": "Paired computers: pair, choose bots and remove",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-connector-smoke"],
       "botInventory": ["secondary.connector_bot_access"],
       "operations": ["ListConnectors", "CreateConnectorPairing", "RemoveConnector", "SetConnectorBots"],
       "legacyRoutes": ["/computers"],
       "legacySources": ["src/Drover.Native/Pages/Computers/ComputersPage.cs", "src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs", "src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs"],
-      "tests": ["backend/tests/test_connectors_postgres.py"],
+      "actions": ["connectors", "createConnectorPairing", "removeConnector", "setConnectorBots"],
+      "sources": ["client/src/connectorHandlers.ts", "client/src/connectors.ts"],
+      "tests": ["client/integration/connectors.mjs", "client/tests/connectors.test.mjs", "backend/tests/test_connectors_postgres.py"],
       "issues": [
         {"number": 1538, "role": "related"},
         {"number": 1600, "role": "related"},
         {"number": 1601, "role": "related"},
         {"number": 1633, "role": "related"}
       ],
-      "gap": "React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client.",
+      "gap": "The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.",
       "package": "computers-page"
     },
     {
@@ -1496,12 +1624,14 @@
       "operations": ["ListBotGitAccess", "GetGitOverview", "ConnectGitAccount", "DisconnectGitAccount", "SetGitAccess", "ListGitRepositories", "StartGitSignIn", "CheckGitSignIn", "CheckGitToken"],
       "legacyRoutes": ["/git"],
       "legacySources": ["src/Drover.Native/Pages/Git/GitPage.cs", "src/Drover.Native/Pages/Git/GitView.cs"],
-      "tests": ["backend/tests/test_git_postgres.py"],
+      "actions": ["gitOverview", "startGitSignIn", "checkGitSignIn", "checkGitToken", "connectGitAccount", "disconnectGitAccount", "setGitAccess", "gitRepositories", "botGitAccess"],
+      "sources": ["client/src/gitConnections.ts", "client/src/gitConnectionHandlers.ts"],
+      "tests": ["backend/tests/test_git_postgres.py", "client/tests/git-connections.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1831, "role": "related"}
       ],
-      "gap": "No React screen. Saved connections still work on the server.",
+      "gap": "The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.",
       "package": "git"
     },
     {
@@ -1545,14 +1675,16 @@
       "tested": "offline",
       "botInventory": ["secondary.space_rules"],
       "operations": ["ListSpaceRules", "CreateSpaceRule", "GetSpaceRuleOptions", "RemoveSpaceRule", "UpdateSpaceRule"],
+      "actions": ["spaceRules", "spaceRuleOptions", "createSpaceRule", "updateSpaceRule", "removeSpaceRule"],
+      "sources": ["client/src/spaceRulesHandlers.ts", "client/src/SpaceRules.tsx", "client/src/spaceRuleDraft.ts"],
       "legacyRoutes": ["/rules"],
       "legacySources": ["src/Drover.Native/Pages/Rules/RulesPage.cs"],
-      "tests": ["backend/tests/test_rules_postgres.py"],
+      "tests": ["client/browser/spaceRules.mjs", "client/tests/space-rule-draft.test.mjs", "client/tests/space-rules.test.mjs", "backend/tests/test_rules_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1447, "role": "related"}
       ],
-      "gap": "A bot can opt out of a space rule in React. The rules themselves cannot be made, changed or removed there.",
+      "gap": "Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.",
       "package": "space-automation"
     },
     {
@@ -1581,14 +1713,16 @@
       "tested": "offline",
       "botInventory": ["secondary.space_bot_defaults"],
       "operations": ["GetBotDefaults", "SetBotDefaults", "ApplyBotDefaults", "PreviewBotDefaults", "PreviewBotDefaultsSave"],
+      "actions": ["botDefaults", "previewBotDefaultsSave", "setBotDefaults", "previewBotDefaults", "applyBotDefaults"],
+      "sources": ["client/src/BotDefaultsSettings.tsx", "client/src/BotDefaultsFields.tsx", "client/src/botDefaults.ts", "client/src/botDefaultsHandlers.ts"],
       "legacyRoutes": ["/bot-defaults"],
       "legacySources": ["src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs"],
-      "tests": ["backend/tests/test_defaults.py"],
+      "tests": ["client/tests/bot-defaults-form.test.mjs", "client/browser/botDefaults.mjs", "client/tests/bot-defaults.test.mjs", "backend/tests/test_defaults.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1433, "role": "related"}
       ],
-      "gap": "No React screen.",
+      "gap": "Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.",
       "package": "space-automation"
     },
     {
@@ -1601,12 +1735,14 @@
       "operations": ["SaveVoiceSettings", "SampleLiveVoice", "GetSimliSettings", "DeleteSimliKey", "SaveSimliKey", "GetTalkingAvatarSettings", "DeleteTalkingAvatarKey", "SaveTalkingAvatarKey"],
       "legacyRoutes": ["/voice"],
       "legacySources": ["src/Drover.Native/Pages/Voice/VoicePage.cs", "src/Drover.Native/Pages/Voice/AvatarConnectionView.cs", "src/Drover.Native/Pages/Voice/VoiceRowView.cs"],
-      "tests": ["backend/tests/test_voice_postgres.py"],
+      "actions": ["saveVoiceSettings", "sampleLiveVoice", "simliSettings", "saveSimliKey", "deleteSimliKey", "talkingAvatarSettings", "saveTalkingAvatarKey", "deleteTalkingAvatarKey"],
+      "sources": ["client/src/voiceSettings.ts", "client/src/voiceSettingsHandlers.ts"],
+      "tests": ["backend/tests/test_voice_postgres.py", "client/tests/voice-settings.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1830, "role": "related"}
       ],
-      "gap": "A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React.",
+      "gap": "Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.",
       "package": "models-admin"
     },
     {
@@ -1629,20 +1765,21 @@
       "title": "Add, test, re-key and remove model connections",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-client-smoke"],
       "operations": ["ListModelProviderKinds", "ListModelConnections", "CreateModelConnection", "StartModelSignIn", "CancelModelSignIn", "ReadModelSignIn", "FinishModelSignIn", "DeleteModelConnection", "ReplaceModelKey", "ListModels", "RefreshModels", "TestModelConnection", "SignOutOfModelConnection"],
-      "actions": ["fetchCatalog"],
+      "actions": ["fetchCatalog", "modelProviderKinds", "createModelConnection", "testModelConnection", "rekeyModelConnection", "removeModelConnection"],
       "legacyRoutes": ["/models", "/setup/model"],
       "legacySources": ["src/Drover.Native/Pages/Models/ModelConnectionsPage.cs", "src/Drover.Native/Pages/Models/ModelSignInPanel.cs", "src/Drover.Native/Pages/Models/ModelCatalogList.cs", "src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs", "src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs", "src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs"],
-      "sources": ["client/src/Connections.tsx"],
-      "tests": ["client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
+      "sources": ["client/src/Connections.tsx", "client/src/ModelConnectionEditor.tsx"],
+      "tests": ["client/tests/model-connections.test.mjs", "client/tests/model-connection-form.test.mjs", "client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
       "issues": [
         {"number": 850, "role": "related"},
         {"number": 52, "role": "related"},
         {"number": 526, "role": "related"},
         {"number": 1817, "role": "related"}
       ],
-      "gap": "React lists saved connections and fetches their models. It cannot add, sign in to, test, re-key or remove one, so a new server cannot get its first model from React.",
+      "gap": "Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.",
       "package": "models-admin"
     },
     {
@@ -1650,14 +1787,17 @@
       "title": "Favorite models and per-model settings",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-catalog-roundtrip"],
       "operations": ["SetModelFavorite", "ListSpaceModels", "SetModelSettings", "ClearModelSettings", "SetModelVision", "SetModelVoice"],
       "legacySources": ["src/Drover.Native/Pages/Models/ModelCatalogList.cs"],
-      "tests": ["backend/tests/test_models.py"],
+      "actions": ["spaceModels", "setModelFavorite", "setModelSettings", "clearModelSettings", "setModelVision", "setModelVoice"],
+      "sources": ["client/src/catalogSettings.ts", "client/src/catalogSettingsHandlers.ts"],
+      "tests": ["client/integration/run.mjs", "client/tests/catalog-settings.test.mjs", "backend/tests/test_models.py"],
       "issues": [
         {"number": 581, "role": "related"}
       ],
-      "gap": "No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.",
+      "gap": "The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.",
       "package": "models-admin"
     },
     {
@@ -1667,12 +1807,14 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "offline",
       "operations": ["DisconnectDecisionModel", "GetDecisionModel", "SetDecisionModel", "SetFastComputerUse", "ReplaceDecisionModelKey", "TestDecisionModel"],
+      "actions": ["decisionModel", "setDecisionModel", "testDecisionModel", "rekeyDecisionModel", "removeDecisionModel", "setFastComputerUse"],
+      "sources": ["client/src/decisionModel.ts", "client/src/decisionModelHandlers.ts", "client/src/DecisionModelEditor.tsx", "client/src/DecisionModelSettings.tsx"],
       "legacySources": ["src/Drover.Native/Pages/Models/RuleChecksSection.cs"],
-      "tests": ["backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
+      "tests": ["client/tests/decision-model.test.mjs", "client/tests/decision-model-form.test.mjs", "client/browser/decisionModel.mjs", "backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
       "issues": [
         {"number": 1018, "role": "related"}
       ],
-      "gap": "Sentence rules depend on this model, and React cannot connect one.",
+      "gap": "Wave 6 adds settings under Connections. Verify with a live provider and paired computer.",
       "package": "models-admin"
     },
     {
@@ -1703,12 +1845,14 @@
       "operations": ["GetPhoneConnections", "ConnectPhoneConnection", "DisconnectPhoneConnection", "ReplacePhoneConnectionKey", "TestPhoneConnection", "SaveCellularVoice"],
       "legacyRoutes": ["/tools/phone"],
       "legacySources": ["src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs"],
-      "tests": ["backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
+      "actions": ["phoneConnections", "connectPhoneConnection", "disconnectPhoneConnection", "replacePhoneConnectionKey", "testPhoneConnection", "saveCellularVoice"],
+      "sources": ["client/src/phoneConnections.ts", "client/src/phoneConnectionHandlers.ts"],
+      "tests": ["client/tests/phone-connections.test.mjs", "backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
       "issues": [
         {"number": 1267, "role": "related"},
         {"number": 1748, "role": "related"}
       ],
-      "gap": "No React screen.",
+      "gap": "The shared client supports phone connections and cellular voice settings. React still needs a settings screen.",
       "package": "tools-admin"
     },
     {
@@ -1716,15 +1860,18 @@
       "title": "Import, connect and remove extensions",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-extensions-smoke", "python-space-isolation"],
       "operations": ["ListExtensions", "ImportExtension", "PreviewExtension", "RemoveExtension", "ConnectExtension"],
       "legacyRoutes": ["/extensions"],
       "legacySources": ["src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs", "src/Drover.Native/Pages/Extensions/ExtensionReview.cs", "src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs"],
-      "tests": ["backend/tests/test_extensions.py"],
+      "actions": ["extensions", "previewExtension", "importExtension", "connectExtension", "removeExtension"],
+      "sources": ["client/src/extensions.ts", "client/src/extensionHandlers.ts"],
+      "tests": ["client/integration/run.mjs", "client/integration/second-space.mjs", "client/tests/extensions.test.mjs", "backend/tests/test_extensions.py"],
       "issues": [
         {"number": 241, "role": "related"}
       ],
-      "gap": "No React screen.",
+      "gap": "The shared client supports extension review, import, connection and removal. React still needs a management screen.",
       "package": "tools-admin"
     },
     {
@@ -1750,15 +1897,18 @@
       "title": "Themes added by an extension",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-theme-discovery", "python-space-isolation"],
       "operations": ["ListSpaceThemes"],
-      "tests": ["backend/tests/test_extensions.py"],
+      "actions": ["spaceThemes"],
+      "sources": ["client/src/actions.ts", "client/src/api.ts", "client/src/view.ts", "client/src/spaceThemes.ts"],
+      "tests": ["client/integration/run.mjs", "client/integration/second-space.mjs", "client/tests/space-themes.test.mjs", "client/tests/space-theme-validation.test.mjs", "backend/tests/test_extensions.py"],
       "issues": [
         {"number": 778, "role": "related"},
         {"number": 779, "role": "related"},
         {"number": 782, "role": "related"}
       ],
-      "gap": "React uses built-in themes only.",
+      "gap": "The client can list extension theme files for the active space. The smoke validates files returned by the server. React still needs to use the validator for Appearance choices, local persistence and fallback when a theme leaves the space.",
       "package": "settings-status"
     },
     {
@@ -1782,15 +1932,18 @@
       "title": "Server status and health checks",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-status-smoke"],
       "operations": ["GetSpaceStatus", "GetStatus"],
       "legacyRoutes": ["/status"],
       "legacySources": ["src/Drover.Native/Pages/Status/StatusPage.cs"],
-      "tests": ["backend/tests/test_worker.py"],
+      "actions": ["policyStatus", "spaceStatus"],
+      "sources": ["client/src/systemStatus.ts", "client/src/systemStatusHandlers.ts"],
+      "tests": ["client/integration/run.mjs", "client/tests/system-status.test.mjs", "backend/tests/test_worker.py"],
       "issues": [
         {"number": 460, "role": "related"}
       ],
-      "gap": "No React screen shows which server parts work.",
+      "gap": "The client can read policy and stored health observations. React still needs a status screen.",
       "package": "settings-status"
     },
     {
@@ -1853,9 +2006,9 @@
       "operations": ["CallBot", "GetCallCapabilities"],
       "actions": ["callStatus", "startCall", "muteCall", "endCall"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/CallViewModel.cs", "src/Drover.Native/Chat/CallSurface.cs", "src/Drover.Native/Platforms/Android/AndroidAudio.cs", "src/Drover.Native/Platforms/iOS/IosAudio.cs", "src/Drover.Native/Platforms/iOS/IosMicrophone.cs", "src/Drover.Native/Platforms/iOS/IosPlayback.cs", "src/Drover.Native/Platforms/iOS/IosSource.cs", "src/Drover.Native/Platforms/Desktop/DesktopAudio.cs", "src/Drover.Native/Platforms/WebAssembly/BrowserAudio.cs"],
-      "sources": ["client/src/ConversationCall.tsx", "client/src/call/session.ts", "client/apple/Media/DroverMediaModule.mm"],
-      "tests": ["client/tests/call-lifecycle.test.mjs", "client/tests/call-actions.test.mjs", "client/tests/apple-call.test.mjs", "client/tests/apple-call-ports.test.mjs", "backend/tests/test_voice_socket.py", "backend/tests/test_live_voice.py", "contracts/voice/protocol.test.mjs"],
-      "evidence": ["apple-media"],
+      "sources": ["client/src/ConversationCall.tsx", "client/src/androidCallRuntime.ts", "client/src/androidCallSocket.ts", "client/src/call/androidPorts.ts", "client/src/browserCallRuntime.ts", "client/src/call/browserAudio.ts", "client/src/call/session.ts", "client/apple/Media/DroverMediaModule.mm"],
+      "tests": ["client/tests/call-lifecycle.test.mjs", "client/tests/android-call.test.mjs", "client/tests/androidVoiceNative.test.mjs", "client/tests/browser-call.test.mjs", "client/tests/browser-call-ports.test.mjs", "client/tests/browserVoiceSmoke.test.mjs", "client/tests/call-actions.test.mjs", "client/tests/apple-call.test.mjs", "client/tests/apple-call-ports.test.mjs", "backend/tests/test_voice_socket.py", "backend/tests/test_live_voice.py", "contracts/voice/protocol.test.mjs"],
+      "evidence": ["apple-media", "browser-voice-smoke"],
       "issues": [
         {"number": 1848, "role": "related"},
         {"number": 1853, "role": "related"},
@@ -1865,14 +2018,14 @@
       ],
       "hosts": {
         "web": {
-          "state": "missing",
-          "tested": "none",
-          "note": "No call media host. The call action fails closed."
+          "state": "partial",
+          "tested": "sample",
+          "note": "Chromium captured synthetic audio and interrupted playback over a loopback socket. Other browsers and live providers remain untested."
         },
         "android": {
-          "state": "missing",
-          "tested": "none",
-          "note": "No call media host and no microphone permission."
+          "state": "partial",
+          "tested": "offline",
+          "note": "The live entry binds native audio and a scoped socket. Unit tests cover simulated hardware and transport."
         },
         "ios": {
           "state": "implemented",
@@ -1885,7 +2038,7 @@
           "note": "Uses the iOS ports. No device or provider call is on record."
         }
       },
-      "gap": "Only the Apple hosts have call media. Browser and Android users had calls in the old client and have none now. Open issues cover the shared session and Apple media only.",
+      "gap": "Browser and Android calls need real provider checks for permission, microphone capture, playback and interruption. Android audio routing also needs device checks.",
       "package": "calls"
     },
     {
@@ -1910,12 +2063,12 @@
         "web": {
           "state": "missing",
           "tested": "none",
-          "note": "No call media host. The call action fails closed."
+          "note": "Browser calls support audio only."
         },
         "android": {
           "state": "missing",
           "tested": "none",
-          "note": "No call media host and no microphone permission."
+          "note": "Android calls support audio only."
         },
         "ios": {
           "state": "implemented",
@@ -1928,7 +2081,7 @@
           "note": "Uses the iOS ports. No device or provider call is on record."
         }
       },
-      "gap": "Same host limits as calls. Avatar providers have not been checked with real accounts on the Python server.",
+      "gap": "Browser and Android need live avatar renderers. Avatar providers have not been checked with real accounts on the Python server.",
       "package": "calls"
     },
     {
@@ -2590,14 +2743,14 @@
       "title": "Client smoke against a disposable server",
       "scope": "process",
       "states": {"dotnet": "not_applicable", "develop": "partial", "wave4": "partial"},
-      "tested": "none",
-      "sources": ["client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
-      "tests": ["client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs"],
-      "evidence": ["smoke-broken"],
+      "tested": "server",
+      "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
+      "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs", "client/tests/android-live-stack.test.mjs"],
+      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip", "python-status-smoke", "python-extensions-smoke", "python-theme-discovery", "python-space-isolation", "python-connector-smoke", "python-bot-notify", "python-bot-initiative"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
-      "gap": "The scripts start the .NET server, which is gone. They cannot run until they start the Python server.",
+      "gap": "Both harnesses use Python. Device sign-in and native Android TLS still need verification against the new stack.",
       "package": "quality"
     },
     {

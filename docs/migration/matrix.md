@@ -46,8 +46,8 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Offline tests | From source, web | None | [settings-status](work-packages.md#settings-status) |
-| [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Missing | Offline tests, server only | No | None | [spoken-messages](work-packages.md#spoken-messages) |
-| [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Missing | Offline tests, server only | No | None | [spoken-messages](work-packages.md#spoken-messages) |
+| [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Missing | Running server, server only | No | None | [spoken-messages](work-packages.md#spoken-messages) |
+| [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Missing | Running server, server only | No | None | [spoken-messages](work-packages.md#spoken-messages) |
 
 ## Files and sharing
 
@@ -65,8 +65,8 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Projects: create, edit, choose bots and open a conversation](capabilities.md#projectscore) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
-| [Project files: list and upload](capabilities.md#projectsfiles) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
-| [Remove a project or a project file, and download one](capabilities.md#projectsremoval) | Partial | Missing | Missing | Offline tests, server only | No | None | [files-projects](work-packages.md#files-projects) |
+| [Project files: list and upload](capabilities.md#projectsfiles) | Implemented | Implemented | Implemented | Running server | From source, web | None | None |
+| [Remove a project or a project file, and download one](capabilities.md#projectsremoval) | Partial | Missing | Missing | Running server, server only | No | None | [files-projects](work-packages.md#files-projects) |
 
 ## Bots
 
@@ -76,7 +76,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Name, handle, description and instructions](capabilities.md#botsidentity) | Implemented | Implemented | Implemented | Sample in an app | From source, web | [#1847](https://github.com/Forrest-Technologies/droverhand/issues/1847) | None |
 | [Read-only details of a bot](capabilities.md#botsread-only-details) | Implemented | Preserved | Preserved | Sample in an app | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Create, pause, move, duplicate and remove a bot](capabilities.md#botslifecycle) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Import a bot from a file and export one](capabilities.md#botsimport-export) | Implemented | Missing | Missing | Offline tests, server only | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
+| [Import a bot from a file and export one](capabilities.md#botsimport-export) | Implemented | Missing | Missing | Running server, server only | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Model, limits on output, reasoning, search and fallbacks](capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Sample in an app | From source, web | [#1846](https://github.com/Forrest-Technologies/droverhand/issues/1846) | None |
 | [Bot picture and emoji](capabilities.md#botslook) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Generate a bot picture](capabilities.md#botspicture-generation) | Implemented | Missing | Missing | Offline tests, server only | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
@@ -92,9 +92,9 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Sandbox policy, network, timeout, desktop and tools](capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Sandbox size](capabilities.md#botssandbox-size) | Implemented | Preserved | Preserved | Offline tests | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
 | [Team, run and judged-check limits, and requests from bots](capabilities.md#botslimits) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Meet the first bot](capabilities.md#botsonboarding) | Implemented | Missing | Missing | None | No | None | [first-run](work-packages.md#first-run) |
-| [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
-| [Choose when a bot notifies you](capabilities.md#botsnotify) | Implemented | Missing | Missing | Offline tests, server only | No | None | [push](work-packages.md#push) |
+| [Meet the first bot](capabilities.md#botsonboarding) | Implemented | Missing | Missing | Sample in an app, server only | No | None | [first-run](work-packages.md#first-run) |
+| [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Implemented | Missing | Missing | Running server, server only | No | None | [space-automation](work-packages.md#space-automation) |
+| [Choose when a bot notifies you](capabilities.md#botsnotify) | Implemented | Missing | Missing | Running server, server only | No | None | [push](work-packages.md#push) |
 
 ## Sandboxes
 
@@ -108,7 +108,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Paired computers: pair, choose bots and remove](capabilities.md#computerspage) | Implemented | Missing | Missing | Offline tests, server only | No | None | [computers-page](work-packages.md#computers-page) |
+| [Paired computers: pair, choose bots and remove](capabilities.md#computerspage) | Implemented | Missing | Missing | Running server, server only | No | None | [computers-page](work-packages.md#computers-page) |
 
 ## Git
 
@@ -132,8 +132,8 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | Implemented | Partial | Partial | Offline tests | From source, web | None | [models-admin](work-packages.md#models-admin) |
-| [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
+| [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | Implemented | Partial | Partial | Running server | From source, web | None | [models-admin](work-packages.md#models-admin) |
+| [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Missing | Running server, server only | No | None | [models-admin](work-packages.md#models-admin) |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
 
 ## Tools and extensions
@@ -142,21 +142,21 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections) | Implemented | Partial | Partial | Offline tests | From source, web | None | [tools-admin](work-packages.md#tools-admin) |
 | [Phone provider and cellular voice settings](capabilities.md#toolsphone) | Implemented | Missing | Missing | Offline tests, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
-| [Import, connect and remove extensions](capabilities.md#toolsextensions) | Implemented | Missing | Missing | Offline tests, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
+| [Import, connect and remove extensions](capabilities.md#toolsextensions) | Implemented | Missing | Missing | Running server, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
 
 ## Appearance
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Theme, light or dark, and saved appearance](capabilities.md#accountappearance) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Themes added by an extension](capabilities.md#accountextension-themes) | Implemented | Missing | Missing | Offline tests, server only | No | None | [settings-status](work-packages.md#settings-status) |
+| [Themes added by an extension](capabilities.md#accountextension-themes) | Implemented | Missing | Missing | Running server, server only | No | None | [settings-status](work-packages.md#settings-status) |
 
 ## Status and usage
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Usage by bot and the costliest runs](capabilities.md#systemusage) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
-| [Server status and health checks](capabilities.md#systemstatus) | Implemented | Missing | Missing | Offline tests, server only | No | None | [settings-status](work-packages.md#settings-status) |
+| [Server status and health checks](capabilities.md#systemstatus) | Implemented | Missing | Missing | Running server, server only | No | None | [settings-status](work-packages.md#settings-status) |
 | [About, version and licenses in the app](capabilities.md#systemabout) | Implemented | Missing | Missing | None | No | None | [settings-status](work-packages.md#settings-status) |
 
 ## Navigation
@@ -176,7 +176,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Call a bot and interrupt it](capabilities.md#callslive-audio) | Implemented | Partial | Partial | Sample in an app | No | None | [calls](work-packages.md#calls) |
+| [Call a bot and interrupt it](capabilities.md#callslive-audio) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [calls](work-packages.md#calls) |
 | [See a live avatar during a call](capabilities.md#callslive-avatar) | Implemented | Partial | Partial | Sample in an app | No | None | [calls](work-packages.md#calls) |
 | [Phone calls through the person's own SIM](capabilities.md#callscellular) | Partial | Partial | Partial | Offline tests | No | [#1748](https://github.com/Forrest-Technologies/droverhand/issues/1748), [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | [companion](work-packages.md#companion) |
 
@@ -254,6 +254,6 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Keyboard, names, contrast and 360 px checks](capabilities.md#qualityaccessibility) | Partial | Partial | Partial | Sample in an app | No | None | [quality](work-packages.md#quality) |
 | [Automated screen checks on each platform](capabilities.md#qualityui-checks) | Implemented | Missing | Missing | None | No | None | [quality](work-packages.md#quality) |
-| [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke) | Not applicable | Partial | Partial | None | No | [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854) | [quality](work-packages.md#quality) |
+| [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke) | Not applicable | Partial | Partial | Running server | No | [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854) | [quality](work-packages.md#quality) |
 | [Guides match the new apps](capabilities.md#qualitydocs) | Implemented | Partial | Partial | None | No | None | [quality](work-packages.md#quality) |
 | [The .NET to Python project inventory check](capabilities.md#qualitybackend-inventory) | Not applicable | Partial | Partial | None | No | [#1834](https://github.com/Forrest-Technologies/droverhand/issues/1834) | [quality](work-packages.md#quality) |

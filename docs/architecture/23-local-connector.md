@@ -123,7 +123,11 @@ Tests: `Drover.Connector.Tests` `AgentDiscoveryTests`.
 - **Unsigned binaries.** The program is not signed. macOS Gatekeeper refuses to open it until the person allows it in System Settings, Privacy and Security (or removes the quarantine attribute), and Windows SmartScreen shows "Windows protected your PC" until the person chooses "Run anyway". The checksum and attestation below are how a person knows the file is ours.
 - **Packaging (layer 2b).** `release.yml` job `connector-build` publishes the program self-contained and single-file on each platform's own runner: `drover-connector-v<version>-linux-x64.tar.gz`, `drover-connector-v<version>-osx-arm64.tar.gz` (built on macOS so it carries the ad hoc signature Apple silicon needs), and `drover-connector-v<version>-win-x64.exe`, each with a `.sha256`, after starting each program once to prove it runs. `connector-attest` attests all three on manual runs and tags alike, and a tag attaches them to the GitHub release. No image and no registry (ADR 0009). `scripts/check-release-workflow.py` asserts the three programs and their attestation before release. [Desktop installers](../desktop-installers.md#the-connector-program) shows how to verify a download.
 
-### Client: Computers screen (layer 2c)
+### Shared client
+
+The shared client lists the signed-in member’s computers in the active space with `connectors`. A caller requests a one-time code with `createConnectorPairing` and must discard it when the pairing view closes or expires. Both `setConnectorBots` and `removeConnector` require confirmation. The React Computers screen is still pending.
+
+### Previous .NET Computers screen (layer 2c)
 
 `Drover.Client` (`DroverApi.Connectors.cs`) exposes `ListConnectors`, `CreateConnectorPairing`, and `RemoveConnector`, plus `DroverApi.Origin` (resolved from `ServerAddress.Current` on devices and `http.BaseAddress` in the browser). `Drover.Presentation` (`ComputersViewModel`) and `Drover.Native` (`ComputersPage` at `/computers`, linked from `AccountMenu` for every signed-in member) let a person see their own paired computers in the current space, add one, and remove one:
 

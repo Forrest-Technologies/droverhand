@@ -34,8 +34,14 @@ export const conditionLabels: Record<string, string> = {
 }
 export const atTool = (when: string) => when === 'before_tool' || when === 'after_tool'
 
-export function conditionChoices({ checkpoint, conditions }: BotRuleBody, settings?: BotRuleOptions) {
+export function conditionChoices(
+    { checkpoint, conditions }: BotRuleBody,
+    settings?: BotRuleOptions,
+    scope: 'bot' | 'space' = 'bot',
+) {
     return Object.keys(conditionLabels).filter((kind) => {
+        // Named input lists require a specific tool. Space rules work across different tool sets.
+        if (scope === 'space' && ['tool_is', 'not_in_list', 'judged'].includes(kind)) return false
         if (kind === 'tool_kind' || kind === 'tool_is') return atTool(checkpoint)
         if (kind === 'text_matches') return settings?.writtenPatterns
         if (kind === 'not_in_list' || kind === 'addresses') return checkpoint === 'before_tool'
@@ -124,7 +130,11 @@ export function sentence(rule: BotRuleBody) {
     )
 }
 
-export function draftProblem(body: BotRuleBody, settings?: BotRuleOptions) {
+export function draftProblem(
+    body: BotRuleBody,
+    settings?: BotRuleOptions,
+    scope: 'bot' | 'space' = 'bot',
+) {
     if (!body.name.trim() || body.name.trim().length > 100)
         return 'Give this rule a name of up to 100 characters.'
     if (!allowedEffects(body).includes(body.effect)) return 'Choose a different action for this check.'
@@ -166,7 +176,8 @@ export function draftProblem(body: BotRuleBody, settings?: BotRuleOptions) {
         )
             return 'Choose a whole number from 0 to 1,000,000,000.'
         if (c.kind === 'judged') {
-            if (settings?.sentenceRules !== 'available')
+            // Space options turn off sentence drafting even when a saved judgment is in force.
+            if (scope === 'bot' && settings?.sentenceRules !== 'available')
                 return 'Model judgment is unavailable. Remove that condition to continue.'
             if (!['before_tool', 'before_reply'].includes(body.checkpoint))
                 return 'Use model judgment before a tool runs or before a reply.'

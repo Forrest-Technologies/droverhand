@@ -39,10 +39,10 @@ Almost every package that adds a screen registers actions in `client/src/actions
 
 **Model, decision model and voice connections.** An admin connects, tests, re-keys and removes a model in React, and does the same for the decision model, voice service and avatar accounts.
 
-- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React.
-- [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. React lists saved connections and fetches their models. It cannot add, sign in to, test, re-key or remove one, so a new server cannot get its first model from React.
-- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.
-- [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Sentence rules depend on this model, and React cannot connect one.
+- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
+- [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
+- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
+- [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 
 Check before closing:
 
@@ -61,8 +61,8 @@ Tracking: None. Related: [#52](https://github.com/Forrest-Technologies/droverhan
 
 **First-run setup.** A new owner goes from an empty server to a first reply without leaving React.
 
-- [Create the first account on a new server](capabilities.md#accessfirst-run-setup): missing. The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.
-- [Meet the first bot](capabilities.md#botsonboarding): missing. After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.
+- [Create the first account on a new server](capabilities.md#accessfirst-run-setup): missing. Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
+- [Meet the first bot](capabilities.md#botsonboarding): missing. Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
 
 Check before closing:
 
@@ -100,8 +100,8 @@ Tracking: None. Related: [#513](https://github.com/Forrest-Technologies/droverha
 **Tool, phone and extension connections.** An admin adds, signs in to, reviews and removes tool connections, phone providers and extensions.
 
 - [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. React lists saved connections and their tools. It cannot add or change one, or finish a tool sign-in.
-- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. No React screen.
-- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. No React screen.
+- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
+- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. The shared client supports extension review, import, connection and removal. React still needs a management screen.
 
 Check before closing:
 
@@ -119,7 +119,7 @@ Tracking: None. Related: [#241](https://github.com/Forrest-Technologies/droverha
 
 **Git connections.** A person connects a Git account by sign-in or token and picks repositories and bots.
 
-- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. No React screen. Saved connections still work on the server.
+- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.
 
 Check before closing:
 
@@ -138,7 +138,7 @@ Tracking: None. Related: [#1831](https://github.com/Forrest-Technologies/droverh
 
 - [Sandbox size](capabilities.md#botssandbox-size): preserved. Saving keeps the stored size. React neither shows nor changes it.
 - [Sandbox state and Git links on a bot](capabilities.md#sandboxstatus): missing. React shows sandbox settings, not whether the machine runs.
-- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): missing. No React page opens a sandbox.
+- [Sandbox console, screen and controls](capabilities.md#sandboxconsole): missing. Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.
 - [Secrets a sandbox may use](capabilities.md#sandboxsecrets): missing. Server operations only. The old client had no screen either.
 
 Check before closing:
@@ -155,8 +155,8 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 
 **Computers and takeover.** A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.
 
-- [Take over a bot screen and hand it back](capabilities.md#chattakeover): missing. React shows that a run waits for a person but offers no preview, takeover or handback. The run cannot continue from this client.
-- [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client.
+- [Take over a bot screen and hand it back](capabilities.md#chattakeover): missing. Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
+- [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.
 
 Check before closing:
 
@@ -173,11 +173,11 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 
 **Conversation cards.** Every message part a bot can send has a readable result, and every request for input can be answered.
 
-- [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. No React card answers a secret request, so a run that asks for one cannot continue from this client.
+- [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
 - [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
-- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. No dismiss or feedback control.
-- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. A bot can be set to suggest rules in React, but the suggestion cannot be answered there.
+- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.
+- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.
 
 Check before closing:
 
@@ -196,10 +196,10 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Server operations only. The old client had no screen either.
-- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. React can allow initiative in memory settings. It cannot show, pause or steer it.
-- [Rules for every bot in a space](capabilities.md#spacerules): missing. A bot can opt out of a space rule in React. The rules themselves cannot be made, changed or removed there.
+- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.
+- [Rules for every bot in a space](capabilities.md#spacerules): missing. Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. The actions are registered but no screen calls them.
-- [Defaults for new and existing bots](capabilities.md#spacebot-defaults): missing. No React screen.
+- [Defaults for new and existing bots](capabilities.md#spacebot-defaults): missing. Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.
 - [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): missing. The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order.
 
 Check before closing:
@@ -219,8 +219,8 @@ Tracking: None. Related: [#400](https://github.com/Forrest-Technologies/droverha
 **Remaining bot editor jobs.** Import, export, picture generation and read-only details are available from a bot.
 
 - [Read-only details of a bot](capabilities.md#botsread-only-details): preserved. Saving keeps the stored values. React shows only some of them.
-- [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. No import or export control. Crew mentions files only in part.
-- [Generate a bot picture](capabilities.md#botspicture-generation): missing. The server can make picture options. React can only upload one.
+- [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. The transport supports export, preview and confirmed import. Crew has no transfer controls.
+- [Generate a bot picture](capabilities.md#botspicture-generation): missing. The shared transport can generate and stage a picture. Crew still only offers upload.
 
 Check before closing:
 
@@ -236,7 +236,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 **File previews, saving and project cleanup.** A person previews common files, saves what a bot sent, and removes or downloads project files.
 
 - [Preview a file and save it to the device](capabilities.md#filespreview-save): partial. Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.
-- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. No remove or download control. The old client could remove but not download.
+- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
 
 Check before closing:
 
@@ -270,8 +270,8 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): missing. A bot's voice can be chosen, but React never plays a reply.
-- [Dictate a message](capabilities.md#chatdictation): missing. No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.
+- [Read a reply aloud](capabilities.md#chatread-aloud): missing. Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.
+- [Dictate a message](capabilities.md#chatdictation): missing. Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.
 
 Check before closing:
 
@@ -288,8 +288,8 @@ Tracking: None. Related: [#413](https://github.com/Forrest-Technologies/droverha
 
 **Live calls and avatars.** Browser and Android get call media, and each host proves a call with a real provider.
 
-- [Call a bot and interrupt it](capabilities.md#callslive-audio): partial. Only the Apple hosts have call media. Browser and Android users had calls in the old client and have none now. Open issues cover the shared session and Apple media only.
-- [See a live avatar during a call](capabilities.md#callslive-avatar): partial. Same host limits as calls. Avatar providers have not been checked with real accounts on the Python server.
+- [Call a bot and interrupt it](capabilities.md#callslive-audio): partial. Browser and Android calls need real provider checks for permission, microphone capture, playback and interruption. Android audio routing also needs device checks.
+- [See a live avatar during a call](capabilities.md#callslive-avatar): partial. Browser and Android need live avatar renderers. Avatar providers have not been checked with real accounts on the Python server.
 
 Check before closing:
 
@@ -307,7 +307,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 
 **Notifications.** A signed app receives a notification and opens its conversation. Each supported channel has a switch.
 
-- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. No per-bot notification choice.
+- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
 - [Web push in the browser](capabilities.md#pushweb): missing. The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
@@ -351,8 +351,8 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Status, About and small preferences.** A person sees server status, app version and notices, and the remaining display choices.
 
 - [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
-- [Themes added by an extension](capabilities.md#accountextension-themes): missing. React uses built-in themes only.
-- [Server status and health checks](capabilities.md#systemstatus): missing. No React screen shows which server parts work.
+- [Themes added by an extension](capabilities.md#accountextension-themes): missing. The client can list extension theme files for the active space. The smoke validates files returned by the server. React still needs to use the validator for Appearance choices, local persistence and fallback when a theme leaves the space.
+- [Server status and health checks](capabilities.md#systemstatus): missing. The client can read policy and stored health observations. React still needs a status screen.
 - [About, version and licenses in the app](capabilities.md#systemabout): missing. No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
 
 Files: [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/ChatDisplay.tsx](../../client/src/ChatDisplay.tsx), [client/src/AppearancePanel.tsx](../../client/src/AppearancePanel.tsx), [client/src/actions.ts](../../client/src/actions.ts)
@@ -511,7 +511,7 @@ Tracking: [#1834](https://github.com/Forrest-Technologies/droverhand/issues/1834
 
 - [Keyboard, names, contrast and 360 px checks](capabilities.md#qualityaccessibility): partial. Sample checks covered keyboard use at 360 and 1280 px in three themes. No screen reader check is on record, and the old automated screen checks have no replacement in CI.
 - [Automated screen checks on each platform](capabilities.md#qualityui-checks): missing. The old workflows opened screens in the browser and on Android. CI now runs unit tests and builds bundles, and renders no screen.
-- [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke): partial. The scripts start the .NET server, which is gone. They cannot run until they start the Python server.
+- [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke): partial. Both harnesses use Python. Device sign-in and native Android TLS still need verification against the new stack.
 - [Guides match the new apps](capabilities.md#qualitydocs): partial. README.md links to deleted guides and advertises desktop builds. docs/capabilities.md and architecture section 18 describe the old client.
 - [The .NET to Python project inventory check](capabilities.md#qualitybackend-inventory): partial. inventory.py compares against src/, which is gone, so it fails. Retire it or point it at dotnet-final.
 

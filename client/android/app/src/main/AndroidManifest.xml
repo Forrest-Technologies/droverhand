@@ -12,6 +12,11 @@
     <!-- Declared, never requested at launch. Only DroverPush.requestPermission asks, after the person
          turns notifications on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Declared, never requested at launch. Only DroverVoice.requestMicrophone asks, after an explicit
+         call start. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Needed for AudioManager communication mode and speaker/headset routing while a live call is open. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <application
         android:name=".DroverApplication"

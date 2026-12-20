@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import secrets
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any, ClassVar, cast
@@ -21,7 +22,7 @@ from drover.connectors.contracts import PairConnectorRequest
 from drover.connectors.service import Connectors
 from drover.data import DatabasePool, TenantContext, TenantScope, tenant_scope_is_open
 from drover.http import Boundary, Problem, problem_reply
-from drover.policy import DEFAULT
+from drover.policy import DEFAULT, Policy
 from drover.providers import ProviderConfig
 from drover.vault import Vault
 from drover.voice import service as voice_service_module
@@ -193,6 +194,7 @@ def _app(
     vault: Vault,
     identity: Identity,
     providers: VoiceProviders,
+    policy: Policy = DEFAULT,
 ) -> FastAPI:
     app = FastAPI(redirect_slashes=False)
     app.add_middleware(
@@ -206,7 +208,7 @@ def _app(
         del error
         return problem_reply(request, Problem(400))
 
-    app.include_router(voice_routes(FixedAuthentication(identity), pool, vault, DEFAULT, providers))
+    app.include_router(voice_routes(FixedAuthentication(identity), pool, vault, policy, providers))
     return app
 
 
@@ -492,6 +494,219 @@ async def test_voice_http_settings_options_and_provider_calls(
         assert unavailable["sources"] == []
         assert unavailable["selected"]["connectionName"] == "Unavailable connection"
         assert unavailable["selected"]["model"] == "gemini-live"
+
+
+async def _bot(
+    database: asyncpg.Connection[Any], space: UUID, owner: UUID, connection: UUID
+) -> UUID:
+    bot = uuid4()
+    await database.execute(
+        """INSERT INTO bots(id,space_id,name,handle,description_for_bots,instructions,
+           model_connection_id,model,sandbox_policy,status,depth,created_by_user_id)
+           VALUES($1,$2,$3,$3,'','',$4,'chat-model','none','active',0,$5)""",
+        bot,
+        space,
+        f"bot-{bot.hex}",
+        connection,
+        owner,
+    )
+    return bot
+
+
+async def _thread(database: asyncpg.Connection[Any], space: UUID, owner: UUID, bot: UUID) -> UUID:
+    thread = uuid4()
+    await database.execute(
+        """INSERT INTO threads(id,space_id,audience_user_id,bot_id,owner_user_id,origin)
+           VALUES($1,$2,$3,$4,$3,'chat')""",
+        thread,
+        space,
+        owner,
+        bot,
+    )
+    return thread
+
+
+async def _message(
+    database: asyncpg.Connection[Any],
+    space: UUID,
+    owner: UUID,
+    thread: UUID,
+    author_bot: UUID | None,
+    *parts: dict[str, object],
+) -> UUID:
+    message = uuid4()
+    await database.execute(
+        """INSERT INTO messages(id,space_id,audience_user_id,thread_id,role,author_user_id,
+           author_bot_id,parts,position)
+           SELECT $1,$2,$3,$4,$5,$6,$7,$8::jsonb,coalesce(max(position),0)+1
+           FROM messages WHERE thread_id=$4""",
+        message,
+        space,
+        owner,
+        thread,
+        "user" if author_bot is None else "assistant",
+        owner if author_bot is None else None,
+        author_bot,
+        json.dumps(list(parts)),
+    )
+    return message
+
+
+def _text(text: str) -> dict[str, object]:
+    return {"type": "text", "text": text}
+
+
+async def _bot_speaks_as(
+    database: asyncpg.Connection[Any],
+    bot: UUID,
+    connection: UUID,
+    model: str,
+    voice: str | None,
+) -> None:
+    # The stored form of a bot's voice: snake case keys, as the bot service writes them.
+    await database.execute(
+        "UPDATE bots SET voice=$2::jsonb WHERE id=$1",
+        bot,
+        json.dumps(
+            {"speak": {"connection_id": str(connection), "model": model, "voice": voice}},
+        ),
+    )
+
+
+def _speech_only() -> VoiceProviders:
+    return VoiceProviders(None, SyntheticSimli(), SyntheticTalkingAvatar(), ())
+
+
+async def test_a_message_is_read_aloud_as_it_should_be_heard(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, member, space, _, speech = await _seed(database, app_pool)
+    bot = await _bot(database, space, owner.user_id, speech)
+    thread = await _thread(database, space, owner.user_id, bot)
+    address = "https://example.test/" + "a" * 80
+    reply = await _message(
+        database,
+        space,
+        owner.user_id,
+        thread,
+        bot,
+        {"type": "reasoning", "text": "secret thought"},
+        _text(f"  ## Status\n\nTwo things are **waiting**. See [the log]({address}).  "),
+        {"type": "tool_call", "tool_name": "lookup", "arguments": {"q": "secret argument"}},
+        _text("   "),
+        _text("```\nsecret code\n```\n"),
+    )
+    marks_only = await _message(database, space, owner.user_id, thread, bot, _text("---"))
+    SyntheticConnectionSpeech.instances.clear()
+    monkeypatch.setattr(voice_service_module, "ConnectionSpeechProvider", SyntheticConnectionSpeech)
+    heard = "Status\n\nTwo things are waiting. See the log.\n\n(a block of code)"
+    # The limit counts what is heard, not the longer text on the screen.
+    policy = Policy.resolve(overrides={"MaxReadAloudCharacters": str(len(heard))})
+    vault = Vault([secrets.token_bytes(32)])
+    path = f"/api/spaces/{space}/voice/speak"
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=_app(app_pool, vault, owner, _speech_only(), policy)),
+            base_url="https://voice.test",
+        ) as client,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(
+                app=_app(app_pool, vault, member, _speech_only(), policy)
+            ),
+            base_url="https://voice.test",
+        ) as member_client,
+    ):
+        spoken = await client.post(path, json={"messageId": str(reply), "voice": "voice-two"})
+        assert spoken.status_code == 200, spoken.text
+        [provider] = SyntheticConnectionSpeech.instances
+        assert [request.text for request in provider.speeches] == [heard]
+
+        nothing = await client.post(path, json={"messageId": str(marks_only)})
+        assert nothing.status_code == 400
+        # Another member cannot hear a private conversation.
+        hidden = await member_client.post(path, json={"messageId": str(reply)})
+        assert hidden.status_code == 404
+        assert len(SyntheticConnectionSpeech.instances) == 1
+
+        # A sample is read as it was typed.
+        sample = await client.post(path, json={"text": "**Good** day.", "voice": "voice-two"})
+        assert sample.status_code == 200
+        assert SyntheticConnectionSpeech.instances[-1].speeches[0].text == "**Good** day."
+
+
+async def test_a_bots_message_is_read_in_that_bots_voice(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, _, space, _, speech = await _seed(database, app_pool)
+    await database.execute(
+        """INSERT INTO model_catalog(space_id,model_connection_id,model,display_name,state,
+           capabilities,operator_capabilities,last_seen_at)
+           VALUES($1,$2,'bot-speech-model','Bot speech','available','{}',
+                  '{"text_to_speech":true}',now())""",
+        space,
+        speech,
+    )
+    await database.execute(
+        "UPDATE spaces SET settings=jsonb_set(settings,'{voice}',$2::jsonb) WHERE id=$1",
+        space,
+        json.dumps(
+            {
+                "speak": {
+                    "connection_id": str(speech),
+                    "model": "speech-model",
+                    "voice": "space-voice",
+                }
+            }
+        ),
+    )
+    plain_bot = await _bot(database, space, owner.user_id, speech)
+    author = await _bot(database, space, owner.user_id, speech)
+    await _bot_speaks_as(database, author, speech, "bot-speech-model", "bot-voice")
+    # The author speaks in its own voice even in another bot's conversation.
+    thread = await _thread(database, space, owner.user_id, plain_bot)
+    reply = await _message(database, space, owner.user_id, thread, author, _text("Hello."))
+    other = await _message(database, space, owner.user_id, thread, plain_bot, _text("Hello."))
+    asked = await _message(database, space, owner.user_id, thread, None, _text("Hello."))
+    SyntheticConnectionSpeech.instances.clear()
+    monkeypatch.setattr(voice_service_module, "ConnectionSpeechProvider", SyntheticConnectionSpeech)
+    path = f"/api/spaces/{space}/voice/speak"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(
+            app=_app(app_pool, Vault([secrets.token_bytes(32)]), owner, _speech_only())
+        ),
+        base_url="https://voice.test",
+    ) as client:
+
+        async def heard(body: dict[str, str]) -> tuple[str, str | None]:
+            response = await client.post(path, json=body)
+            assert response.status_code == 200, response.text
+            [request] = SyntheticConnectionSpeech.instances[-1].speeches
+            return request.model, request.voice
+
+        message = {"messageId": str(reply)}
+        assert await heard(message) == ("bot-speech-model", "bot-voice")
+        assert await heard(message | {"voice": "   "}) == ("bot-speech-model", "bot-voice")
+        assert await heard({"text": "Hello.", "voice": "  "}) == ("speech-model", "space-voice")
+        assert await heard(message | {"voice": "asked-voice"}) == (
+            "bot-speech-model",
+            "asked-voice",
+        )
+        assert await heard({"messageId": str(other)}) == ("speech-model", "space-voice")
+        assert await heard({"messageId": str(asked)}) == ("speech-model", "space-voice")
+        assert await heard({"text": "Hello."}) == ("speech-model", "space-voice")
+        assert await heard(
+            {"text": "Hello.", "connectionId": str(speech), "model": "speech-model"}
+        ) == ("speech-model", "voice-one")
+
+        # A bot's model that is no longer offered gives way to the space's choice.
+        await database.execute(
+            "UPDATE model_catalog SET state='missing' WHERE model='bot-speech-model'"
+        )
+        assert await heard(message) == ("speech-model", "space-voice")
+
+        # A bot's choice with no voice takes its model's first voice, not the space's.
+        await _bot_speaks_as(database, author, speech, "speech-model", None)
+        assert await heard(message) == ("speech-model", "voice-one")
 
 
 async def test_avatar_http_keys_are_validated_encrypted_and_disconnected(

@@ -70,7 +70,7 @@ export function VoiceEditor({
     )
 }
 
-function SlotEditor({
+export function SlotEditor({
     request,
     disabled,
     slot,

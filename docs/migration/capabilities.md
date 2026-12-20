@@ -10,14 +10,18 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Create the first account on a new server.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.
+- Gap: Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
 - Work package: [first-run](work-packages.md#first-run)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
 - Evidence, 2026-12-19: README.md tells a new owner to open /setup. [README.md](../../README.md)
-- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py)
+- Evidence, 2026-12-19: Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px. [client/browser/firstRun.mjs](../../client/browser/firstRun.mjs)
+- Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
+- Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/first-account.test.mjs](../../client/tests/first-account.test.mjs)
+- Current source: [client/src/FirstAccount.tsx](../../client/src/FirstAccount.tsx)
 - Old source: [src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs)
 - Old routes: `/setup`
 - Server operations: `GetSetupStatus`, `CreateFirstAccount`
+- Client actions: `setupStatus`, `createFirstAccount`
 - Related issues: [#578](https://github.com/Forrest-Technologies/droverhand/issues/578), [#980](https://github.com/Forrest-Technologies/droverhand/issues/980), [#1825](https://github.com/Forrest-Technologies/droverhand/issues/1825)
 
 ### access.sign-in
@@ -214,22 +218,26 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Take over a bot screen and hand it back.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: React shows that a run waits for a person but offers no preview, takeover or handback. The run cannot continue from this client.
+- Gap: Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
 - Work package: [computers-page](work-packages.md#computers-page)
-- Tests: [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Current source: [client/src/ScreenRequest.tsx](../../client/src/ScreenRequest.tsx), [client/src/ScreenTarget.tsx](../../client/src/ScreenTarget.tsx)
 - Old source: [src/Drover.Native/Chat/ScreenPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/ScreenPanel.cs), [src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs)
 - Server operations: `TakeOverScreen`, `HandBackScreen`, `GetScreenPreview`
+- Client actions: `takeOver`, `handBack`
 - Related issues: [#651](https://github.com/Forrest-Technologies/droverhand/issues/651), [#667](https://github.com/Forrest-Technologies/droverhand/issues/667)
 
 ### chat.secret-input
 
 **Give a bot a secret on a card.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React card answers a secret request, so a run that asks for one cannot continue from this client.
+- Gap: Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Current source: [client/src/SecretRequest.tsx](../../client/src/SecretRequest.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs)
 - Server operations: `SendBotSandboxSecretInput`, `GetBotSandboxSecretInput`
+- Client actions: `secretCard`, `sendSecret`
 - Related issues: [#207](https://github.com/Forrest-Technologies/droverhand/issues/207), [#885](https://github.com/Forrest-Technologies/droverhand/issues/885)
 
 ### chat.agent-cards
@@ -258,22 +266,26 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Answer a message a bot sent on its own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No dismiss or feedback control.
+- Gap: Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
+- Tests: [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
+- Current source: [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs)
 - Server operations: `DismissOutreach`, `GiveOutreachFeedback`
+- Client actions: `dismissOutreach`, `giveOutreachFeedback`
 - Related issues: [#1254](https://github.com/Forrest-Technologies/droverhand/issues/1254), [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259)
 
 ### chat.rule-suggestions
 
 **Accept or refuse a suggested rule.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot can be set to suggest rules in React, but the suggestion cannot be answered there.
+- Gap: The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Tests: [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Current source: [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs)
 - Server operations: `AnswerRuleSuggestion`
+- Client actions: `answerRuleSuggestion`
 - Bot settings: `secondary.chat_rule_suggestion`
 - Related issues: [#1026](https://github.com/Forrest-Technologies/droverhand/issues/1026), [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018)
 
@@ -290,24 +302,30 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.read-aloud
 
-**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: A bot's voice can be chosen, but React never plays a reply.
+- Gap: Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
+- Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-speech-playback.test.mjs](../../client/tests/browser-speech-playback.test.mjs), [client/tests/native-speech-playback.test.mjs](../../client/tests/native-speech-playback.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserSpeechPlayback.ts](../../client/src/browserSpeechPlayback.ts), [client/src/nativeSpeechPlayback.ts](../../client/src/nativeSpeechPlayback.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs)
 - Server operations: `SpeakText`
+- Client actions: `speakText`
 - Related issues: [#413](https://github.com/Forrest-Technologies/droverhand/issues/413)
 
 ### chat.dictation
 
-**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.
+- Gap: Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
+- Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [client/tests/native-recorder.test.mjs](../../client/tests/native-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserRecorder.ts](../../client/src/browserRecorder.ts), [client/src/recording.ts](../../client/src/recording.ts), [client/src/nativeRecorder.ts](../../client/src/nativeRecorder.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs)
 - Server operations: `TranscribeRecording`
+- Client actions: `transcribeRecording`
 - Related issues: [#1823](https://github.com/Forrest-Technologies/droverhand/issues/1823), [#413](https://github.com/Forrest-Technologies/droverhand/issues/413)
 
 ## Files and sharing
@@ -392,22 +410,27 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### projects.files
 
-**Project files: list and upload.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: offline tests.
+**Project files: list and upload.** .NET: implemented. develop: implemented. Wave 4: implemented. Tested: running server.
 
-- Tests: [client/tests/projects.test.mjs](../../client/tests/projects.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Evidence, 2026-12-19: Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out. [client/browser/README.md](../../client/browser/README.md)
+- Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/browser/live.mjs](../../client/browser/live.mjs), [client/tests/browserLiveEntry.test.mjs](../../client/tests/browserLiveEntry.test.mjs), [client/tests/projects.test.mjs](../../client/tests/projects.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
 - Current source: [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx)
 - Server operations: `ListProjectFiles`, `UploadProjectFile`
 - Client actions: `projectFiles`, `uploadProjectFile`
 
 ### projects.removal
 
-**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No remove or download control. The old client could remove but not download.
+- Gap: The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
 - Work package: [files-projects](work-packages.md#files-projects)
-- Tests: [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/project-removal.test.mjs](../../client/tests/project-removal.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Current source: [client/src/projectRemoval.ts](../../client/src/projectRemoval.ts), [client/src/projectRemovalHandlers.ts](../../client/src/projectRemovalHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Projects/ProjectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectPage.cs)
 - Server operations: `RemoveProject`, `RemoveProjectFile`, `DownloadProjectFile`
+- Client actions: `downloadProjectFile`, `removeProjectFile`, `removeProject`
 
 ## Bots
 
@@ -464,13 +487,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.import-export
 
-**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No import or export control. Crew mentions files only in part.
+- Gap: The transport supports export, preview and confirmed import. Crew has no transfer controls.
 - Work package: [bot-extras](work-packages.md#bot-extras)
-- Tests: [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py)
+- Evidence, 2026-12-19: A disposable Python server exported a bot and accepted the previewed file as a distinct paused bot with matching instructions. The file host was in memory. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py), [client/tests/bot-transfer.test.mjs](../../client/tests/bot-transfer.test.mjs)
+- Current source: [client/src/botTransfer.ts](../../client/src/botTransfer.ts), [client/src/botTransferHandlers.ts](../../client/src/botTransferHandlers.ts)
 - Old source: [src/Drover.Native/Pages/ImportForm.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/ImportForm.cs), [src/Drover.Native/Pages/Bots/BotReview.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotReview.cs)
 - Server operations: `ImportBot`, `PreviewBotImport`, `ExportBot`
+- Client actions: `exportBot`, `previewBotImport`, `importBot`
 - Bot settings: `bot.lifecycle.export`, `secondary.bot_list_import`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 
@@ -502,11 +528,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: The server can make picture options. React can only upload one.
+- Gap: The shared transport can generate and stage a picture. Crew still only offers upload.
 - Work package: [bot-extras](work-packages.md#bot-extras)
-- Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py)
+- Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/bot-picture-options.test.mjs](../../client/tests/bot-picture-options.test.mjs)
+- Current source: [client/src/botPictureOptions.ts](../../client/src/botPictureOptions.ts), [client/src/botPictureOptionsHandlers.ts](../../client/src/botPictureOptionsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs)
 - Server operations: `GenerateBotLookOptions`
+- Client actions: `botPictureOptions`, `generateBotPictures`, `chooseGeneratedPortrait`
 - Bot settings: `look.picture_generate`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 
@@ -644,10 +672,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.onboarding
 
-**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app, server only.
 
-- Gap: After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.
+- Gap: Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
 - Work package: [first-run](work-packages.md#first-run)
+- Evidence, 2026-12-19: Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px. [client/browser/firstRun.mjs](../../client/browser/firstRun.mjs)
+- Current source: [client/src/FirstBot.tsx](../../client/src/FirstBot.tsx)
 - Old source: [src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs)
 - Old routes: `/setup/bot`
 - Bot settings: `secondary.meet_bot_onboarding`
@@ -655,26 +685,32 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.initiative
 
-**Initiative settings and the bot's plan.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Initiative settings and the bot's plan.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: React can allow initiative in memory settings. It cannot show, pause or steer it.
+- Gap: Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
+- Evidence, 2026-12-20: The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach. [client/integration/bot-initiative.mjs](../../client/integration/bot-initiative.mjs)
+- Tests: [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py), [client/tests/bot-initiative.test.mjs](../../client/tests/bot-initiative.test.mjs), [client/tests/integration-bot-initiative.test.mjs](../../client/tests/integration-bot-initiative.test.mjs), [backend/tests/test_initiative_settings_postgres.py](../../backend/tests/test_initiative_settings_postgres.py)
+- Current source: [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotInitiativePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotInitiativePage.cs)
 - Old routes: `/bots/{BotId}/initiative`
 - Server operations: `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`
+- Client actions: `botInitiative`, `setBotInitiative`, `pauseBotInitiative`, `botPlan`, `addBotPlanEntry`, `changeBotPlanEntry`, `removeBotPlanEntry`
 - Bot settings: `secondary.bot_initiative_and_plan`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1254](https://github.com/Forrest-Technologies/droverhand/issues/1254), [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259)
 
 ### bots.notify
 
-**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No per-bot notification choice.
+- Gap: Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
 - Work package: [push](work-packages.md#push)
-- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py)
+- Evidence, 2026-12-20: Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised. [client/integration/bot-notify.mjs](../../client/integration/bot-notify.mjs)
+- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/bot-notify.test.mjs](../../client/tests/bot-notify.test.mjs), [client/tests/integration-bot-notify.test.mjs](../../client/tests/integration-bot-notify.test.mjs)
+- Current source: [client/src/botNotifyHandlers.ts](../../client/src/botNotifyHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs)
 - Server operations: `GetBotNotify`, `SetBotNotify`
+- Client actions: `botNotify`, `setBotNotify`
 - Bot settings: `secondary.chat_bot_notify`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#364](https://github.com/Forrest-Technologies/droverhand/issues/364), [#599](https://github.com/Forrest-Technologies/droverhand/issues/599)
 
@@ -694,12 +730,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Sandbox console, screen and controls.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React page opens a sandbox.
+- Gap: Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.
 - Work package: [sandbox](work-packages.md#sandbox)
-- Tests: [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
+- Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
+- Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotSandboxPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotSandboxPage.cs)
 - Old routes: `/bots/{BotId}/sandbox`
 - Server operations: `GetBotSandbox`, `RunBotSandboxCommand`, `SendBotSandboxInput`, `PauseBotSandbox`, `RebuildBotSandbox`, `RestartBotSandbox`, `ResumeBotSandbox`, `GetBotSandboxScreen`, `TurnOffBotSandbox`
+- Client actions: `screenStatus`, `screenFrame`, `screenInput`
 - Bot settings: `secondary.bot_sandbox_console`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#650](https://github.com/Forrest-Technologies/droverhand/issues/650), [#651](https://github.com/Forrest-Technologies/droverhand/issues/651), [#663](https://github.com/Forrest-Technologies/droverhand/issues/663), [#666](https://github.com/Forrest-Technologies/droverhand/issues/666), [#667](https://github.com/Forrest-Technologies/droverhand/issues/667), [#668](https://github.com/Forrest-Technologies/droverhand/issues/668), [#669](https://github.com/Forrest-Technologies/droverhand/issues/669), [#671](https://github.com/Forrest-Technologies/droverhand/issues/671)
 
@@ -718,14 +756,17 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### computers.page
 
-**Paired computers: pair, choose bots and remove.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Paired computers: pair, choose bots and remove.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client.
+- Gap: The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.
 - Work package: [computers-page](work-packages.md#computers-page)
-- Tests: [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Evidence, 2026-12-20: A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved. [client/integration/connectors.mjs](../../client/integration/connectors.mjs)
+- Tests: [client/integration/connectors.mjs](../../client/integration/connectors.mjs), [client/tests/connectors.test.mjs](../../client/tests/connectors.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Current source: [client/src/connectorHandlers.ts](../../client/src/connectorHandlers.ts), [client/src/connectors.ts](../../client/src/connectors.ts)
 - Old source: [src/Drover.Native/Pages/Computers/ComputersPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ComputersPage.cs), [src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs), [src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs)
 - Old routes: `/computers`
 - Server operations: `ListConnectors`, `CreateConnectorPairing`, `RemoveConnector`, `SetConnectorBots`
+- Client actions: `connectors`, `createConnectorPairing`, `removeConnector`, `setConnectorBots`
 - Bot settings: `secondary.connector_bot_access`
 - Related issues: [#1538](https://github.com/Forrest-Technologies/droverhand/issues/1538), [#1600](https://github.com/Forrest-Technologies/droverhand/issues/1600), [#1601](https://github.com/Forrest-Technologies/droverhand/issues/1601), [#1633](https://github.com/Forrest-Technologies/droverhand/issues/1633)
 
@@ -735,12 +776,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Git accounts, sign-in, tokens and bot access.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen. Saved connections still work on the server.
+- Gap: The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.
 - Work package: [git](work-packages.md#git)
-- Tests: [backend/tests/test_git_postgres.py](../../backend/tests/test_git_postgres.py)
+- Tests: [backend/tests/test_git_postgres.py](../../backend/tests/test_git_postgres.py), [client/tests/git-connections.test.mjs](../../client/tests/git-connections.test.mjs)
+- Current source: [client/src/gitConnections.ts](../../client/src/gitConnections.ts), [client/src/gitConnectionHandlers.ts](../../client/src/gitConnectionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Git/GitPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Git/GitPage.cs), [src/Drover.Native/Pages/Git/GitView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Git/GitView.cs)
 - Old routes: `/git`
 - Server operations: `ListBotGitAccess`, `GetGitOverview`, `ConnectGitAccount`, `DisconnectGitAccount`, `SetGitAccess`, `ListGitRepositories`, `StartGitSignIn`, `CheckGitSignIn`, `CheckGitToken`
+- Client actions: `gitOverview`, `startGitSignIn`, `checkGitSignIn`, `checkGitToken`, `connectGitAccount`, `disconnectGitAccount`, `setGitAccess`, `gitRepositories`, `botGitAccess`
 - Bot settings: `secondary.git_bot_access`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1831](https://github.com/Forrest-Technologies/droverhand/issues/1831)
 
@@ -777,12 +820,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Rules for every bot in a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot can opt out of a space rule in React. The rules themselves cannot be made, changed or removed there.
+- Gap: Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Tests: [client/browser/spaceRules.mjs](../../client/browser/spaceRules.mjs), [client/tests/space-rule-draft.test.mjs](../../client/tests/space-rule-draft.test.mjs), [client/tests/space-rules.test.mjs](../../client/tests/space-rules.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Current source: [client/src/spaceRulesHandlers.ts](../../client/src/spaceRulesHandlers.ts), [client/src/SpaceRules.tsx](../../client/src/SpaceRules.tsx), [client/src/spaceRuleDraft.ts](../../client/src/spaceRuleDraft.ts)
 - Old source: [src/Drover.Native/Pages/Rules/RulesPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Rules/RulesPage.cs)
 - Old routes: `/rules`
 - Server operations: `ListSpaceRules`, `CreateSpaceRule`, `GetSpaceRuleOptions`, `RemoveSpaceRule`, `UpdateSpaceRule`
+- Client actions: `spaceRules`, `spaceRuleOptions`, `createSpaceRule`, `updateSpaceRule`, `removeSpaceRule`
 - Bot settings: `secondary.space_rules`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1447](https://github.com/Forrest-Technologies/droverhand/issues/1447)
 
@@ -804,12 +849,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Defaults for new and existing bots.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen.
+- Gap: Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_defaults.py](../../backend/tests/test_defaults.py)
+- Tests: [client/tests/bot-defaults-form.test.mjs](../../client/tests/bot-defaults-form.test.mjs), [client/browser/botDefaults.mjs](../../client/browser/botDefaults.mjs), [client/tests/bot-defaults.test.mjs](../../client/tests/bot-defaults.test.mjs), [backend/tests/test_defaults.py](../../backend/tests/test_defaults.py)
+- Current source: [client/src/BotDefaultsSettings.tsx](../../client/src/BotDefaultsSettings.tsx), [client/src/BotDefaultsFields.tsx](../../client/src/BotDefaultsFields.tsx), [client/src/botDefaults.ts](../../client/src/botDefaults.ts), [client/src/botDefaultsHandlers.ts](../../client/src/botDefaultsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs)
 - Old routes: `/bot-defaults`
 - Server operations: `GetBotDefaults`, `SetBotDefaults`, `ApplyBotDefaults`, `PreviewBotDefaults`, `PreviewBotDefaultsSave`
+- Client actions: `botDefaults`, `previewBotDefaultsSave`, `setBotDefaults`, `previewBotDefaults`, `applyBotDefaults`
 - Bot settings: `secondary.space_bot_defaults`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1433](https://github.com/Forrest-Technologies/droverhand/issues/1433)
 
@@ -817,12 +864,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Voice service, keys and avatar accounts for a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React.
+- Gap: Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py)
+- Tests: [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py), [client/tests/voice-settings.test.mjs](../../client/tests/voice-settings.test.mjs)
+- Current source: [client/src/voiceSettings.ts](../../client/src/voiceSettings.ts), [client/src/voiceSettingsHandlers.ts](../../client/src/voiceSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Voice/VoicePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/VoicePage.cs), [src/Drover.Native/Pages/Voice/AvatarConnectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/AvatarConnectionView.cs), [src/Drover.Native/Pages/Voice/VoiceRowView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/VoiceRowView.cs)
 - Old routes: `/voice`
 - Server operations: `SaveVoiceSettings`, `SampleLiveVoice`, `GetSimliSettings`, `DeleteSimliKey`, `SaveSimliKey`, `GetTalkingAvatarSettings`, `DeleteTalkingAvatarKey`, `SaveTalkingAvatarKey`
+- Client actions: `saveVoiceSettings`, `sampleLiveVoice`, `simliSettings`, `saveSimliKey`, `deleteSimliKey`, `talkingAvatarSettings`, `saveTalkingAvatarKey`, `deleteTalkingAvatarKey`
 - Bot settings: `secondary.space_voice_and_avatars`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1830](https://github.com/Forrest-Technologies/droverhand/issues/1830)
 
@@ -841,38 +890,44 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### models.connections
 
-**Add, test, re-key and remove model connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: offline tests.
+**Add, test, re-key and remove model connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: running server.
 
-- Gap: React lists saved connections and fetches their models. It cannot add, sign in to, test, re-key or remove one, so a new server cannot get its first model from React.
+- Gap: Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [client/tests/catalog-refresh.test.mjs](../../client/tests/catalog-refresh.test.mjs), [backend/tests/test_signins_postgres.py](../../backend/tests/test_signins_postgres.py), [backend/tests/test_admin_routes_postgres.py](../../backend/tests/test_admin_routes_postgres.py)
-- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx)
+- Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
+- Tests: [client/tests/model-connections.test.mjs](../../client/tests/model-connections.test.mjs), [client/tests/model-connection-form.test.mjs](../../client/tests/model-connection-form.test.mjs), [client/tests/catalog-refresh.test.mjs](../../client/tests/catalog-refresh.test.mjs), [backend/tests/test_signins_postgres.py](../../backend/tests/test_signins_postgres.py), [backend/tests/test_admin_routes_postgres.py](../../backend/tests/test_admin_routes_postgres.py)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ModelConnectionEditor.tsx](../../client/src/ModelConnectionEditor.tsx)
 - Old source: [src/Drover.Native/Pages/Models/ModelConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelConnectionsPage.cs), [src/Drover.Native/Pages/Models/ModelSignInPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelSignInPanel.cs), [src/Drover.Native/Pages/Models/ModelCatalogList.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelCatalogList.cs), [src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs), [src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs), [src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs)
 - Old routes: `/models`, `/setup/model`
 - Server operations: `ListModelProviderKinds`, `ListModelConnections`, `CreateModelConnection`, `StartModelSignIn`, `CancelModelSignIn`, `ReadModelSignIn`, `FinishModelSignIn`, `DeleteModelConnection`, `ReplaceModelKey`, `ListModels`, `RefreshModels`, `TestModelConnection`, `SignOutOfModelConnection`
-- Client actions: `fetchCatalog`
+- Client actions: `fetchCatalog`, `modelProviderKinds`, `createModelConnection`, `testModelConnection`, `rekeyModelConnection`, `removeModelConnection`
 - Related issues: [#850](https://github.com/Forrest-Technologies/droverhand/issues/850), [#52](https://github.com/Forrest-Technologies/droverhand/issues/52), [#526](https://github.com/Forrest-Technologies/droverhand/issues/526), [#1817](https://github.com/Forrest-Technologies/droverhand/issues/1817)
 
 ### models.catalog-settings
 
-**Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.
+- Gap: The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Evidence, 2026-12-20: The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/catalog-settings.test.mjs](../../client/tests/catalog-settings.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Current source: [client/src/catalogSettings.ts](../../client/src/catalogSettings.ts), [client/src/catalogSettingsHandlers.ts](../../client/src/catalogSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Models/ModelCatalogList.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelCatalogList.cs)
 - Server operations: `SetModelFavorite`, `ListSpaceModels`, `SetModelSettings`, `ClearModelSettings`, `SetModelVision`, `SetModelVoice`
+- Client actions: `spaceModels`, `setModelFavorite`, `setModelSettings`, `clearModelSettings`, `setModelVision`, `setModelVoice`
 - Related issues: [#581](https://github.com/Forrest-Technologies/droverhand/issues/581)
 
 ### models.decision-model
 
 **Decision model and fast computer use.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Sentence rules depend on this model, and React cannot connect one.
+- Gap: Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
+- Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [client/tests/decision-model-form.test.mjs](../../client/tests/decision-model-form.test.mjs), [client/browser/decisionModel.mjs](../../client/browser/decisionModel.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
+- Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts), [client/src/DecisionModelEditor.tsx](../../client/src/DecisionModelEditor.tsx), [client/src/DecisionModelSettings.tsx](../../client/src/DecisionModelSettings.tsx)
 - Old source: [src/Drover.Native/Pages/Models/RuleChecksSection.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/RuleChecksSection.cs)
 - Server operations: `DisconnectDecisionModel`, `GetDecisionModel`, `SetDecisionModel`, `SetFastComputerUse`, `ReplaceDecisionModelKey`, `TestDecisionModel`
+- Client actions: `decisionModel`, `setDecisionModel`, `testDecisionModel`, `rekeyDecisionModel`, `removeDecisionModel`, `setFastComputerUse`
 - Related issues: [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018)
 
 ## Tools and extensions
@@ -895,24 +950,30 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Phone provider and cellular voice settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen.
+- Gap: The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [backend/tests/test_phone_http.py](../../backend/tests/test_phone_http.py), [backend/tests/test_phone_authority_postgres.py](../../backend/tests/test_phone_authority_postgres.py)
+- Tests: [client/tests/phone-connections.test.mjs](../../client/tests/phone-connections.test.mjs), [backend/tests/test_phone_http.py](../../backend/tests/test_phone_http.py), [backend/tests/test_phone_authority_postgres.py](../../backend/tests/test_phone_authority_postgres.py)
+- Current source: [client/src/phoneConnections.ts](../../client/src/phoneConnections.ts), [client/src/phoneConnectionHandlers.ts](../../client/src/phoneConnectionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs)
 - Old routes: `/tools/phone`
 - Server operations: `GetPhoneConnections`, `ConnectPhoneConnection`, `DisconnectPhoneConnection`, `ReplacePhoneConnectionKey`, `TestPhoneConnection`, `SaveCellularVoice`
+- Client actions: `phoneConnections`, `connectPhoneConnection`, `disconnectPhoneConnection`, `replacePhoneConnectionKey`, `testPhoneConnection`, `saveCellularVoice`
 - Related issues: [#1267](https://github.com/Forrest-Technologies/droverhand/issues/1267), [#1748](https://github.com/Forrest-Technologies/droverhand/issues/1748)
 
 ### tools.extensions
 
-**Import, connect and remove extensions.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Import, connect and remove extensions.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No React screen.
+- Gap: The shared client supports extension review, import, connection and removal. React still needs a management screen.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Evidence, 2026-12-20: Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/second-space.mjs](../../client/integration/second-space.mjs), [client/tests/extensions.test.mjs](../../client/tests/extensions.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Current source: [client/src/extensions.ts](../../client/src/extensions.ts), [client/src/extensionHandlers.ts](../../client/src/extensionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs), [src/Drover.Native/Pages/Extensions/ExtensionReview.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionReview.cs), [src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs)
 - Old routes: `/extensions`
 - Server operations: `ListExtensions`, `ImportExtension`, `PreviewExtension`, `RemoveExtension`, `ConnectExtension`
+- Client actions: `extensions`, `previewExtension`, `importExtension`, `connectExtension`, `removeExtension`
 - Related issues: [#241](https://github.com/Forrest-Technologies/droverhand/issues/241)
 
 ## Appearance
@@ -931,12 +992,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### account.extension-themes
 
-**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: React uses built-in themes only.
+- Gap: The client can list extension theme files for the active space. The smoke validates files returned by the server. React still needs to use the validator for Appearance choices, local persistence and fallback when a theme leaves the space.
 - Work package: [settings-status](work-packages.md#settings-status)
-- Tests: [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/second-space.mjs](../../client/integration/second-space.mjs), [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [client/tests/space-theme-validation.test.mjs](../../client/tests/space-theme-validation.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Current source: [client/src/actions.ts](../../client/src/actions.ts), [client/src/api.ts](../../client/src/api.ts), [client/src/view.ts](../../client/src/view.ts), [client/src/spaceThemes.ts](../../client/src/spaceThemes.ts)
 - Server operations: `ListSpaceThemes`
+- Client actions: `spaceThemes`
 - Related issues: [#778](https://github.com/Forrest-Technologies/droverhand/issues/778), [#779](https://github.com/Forrest-Technologies/droverhand/issues/779), [#782](https://github.com/Forrest-Technologies/droverhand/issues/782)
 
 ## Status and usage
@@ -955,14 +1020,17 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.status
 
-**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No React screen shows which server parts work.
+- Gap: The client can read policy and stored health observations. React still needs a status screen.
 - Work package: [settings-status](work-packages.md#settings-status)
-- Tests: [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
+- Evidence, 2026-12-20: Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/system-status.test.mjs](../../client/tests/system-status.test.mjs), [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
+- Current source: [client/src/systemStatus.ts](../../client/src/systemStatus.ts), [client/src/systemStatusHandlers.ts](../../client/src/systemStatusHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Status/StatusPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Status/StatusPage.cs)
 - Old routes: `/status`
 - Server operations: `GetSpaceStatus`, `GetStatus`
+- Client actions: `policyStatus`, `spaceStatus`
 - Related issues: [#460](https://github.com/Forrest-Technologies/droverhand/issues/460)
 
 ### system.about
@@ -1012,15 +1080,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Call a bot and interrupt it.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
 
-- Gap: Only the Apple hosts have call media. Browser and Android users had calls in the old client and have none now. Open issues cover the shared session and Apple media only.
+- Gap: Browser and Android calls need real provider checks for permission, microphone capture, playback and interruption. Android audio routing also needs device checks.
 - Work package: [calls](work-packages.md#calls)
-- Web: Missing. No call media host. The call action fails closed.
-- Android: Missing. No call media host and no microphone permission.
+- Web: Partial. Chromium captured synthetic audio and interrupted playback over a loopback socket. Other browsers and live providers remain untested.
+- Android: Partial. The live entry binds native audio and a scoped socket. Unit tests cover simulated hardware and transport.
 - iOS: Implemented. Audio and avatar ports exist. No device or provider call is on record.
 - Mac Catalyst: Implemented. Uses the iOS ports. No device or provider call is on record.
 - Evidence, 2026-12-18: Apple call media ran with sample audio and video. No provider and no device. [client/apple/Media/README.md](../../client/apple/Media/README.md)
-- Tests: [client/tests/call-lifecycle.test.mjs](../../client/tests/call-lifecycle.test.mjs), [client/tests/call-actions.test.mjs](../../client/tests/call-actions.test.mjs), [client/tests/apple-call.test.mjs](../../client/tests/apple-call.test.mjs), [client/tests/apple-call-ports.test.mjs](../../client/tests/apple-call-ports.test.mjs), [backend/tests/test_voice_socket.py](../../backend/tests/test_voice_socket.py), [backend/tests/test_live_voice.py](../../backend/tests/test_live_voice.py), [contracts/voice/protocol.test.mjs](../../contracts/voice/protocol.test.mjs)
-- Current source: [client/src/ConversationCall.tsx](../../client/src/ConversationCall.tsx), [client/src/call/session.ts](../../client/src/call/session.ts), [client/apple/Media/DroverMediaModule.mm](../../client/apple/Media/DroverMediaModule.mm)
+- Evidence, 2026-12-19: Chromium with synthetic audio and a loopback WebSocket verified refusal, permission denial, capture, mute, interruption, hangup and page exit. No physical microphone or live provider. [client/browser/voice.mjs](../../client/browser/voice.mjs)
+- Tests: [client/tests/call-lifecycle.test.mjs](../../client/tests/call-lifecycle.test.mjs), [client/tests/android-call.test.mjs](../../client/tests/android-call.test.mjs), [client/tests/androidVoiceNative.test.mjs](../../client/tests/androidVoiceNative.test.mjs), [client/tests/browser-call.test.mjs](../../client/tests/browser-call.test.mjs), [client/tests/browser-call-ports.test.mjs](../../client/tests/browser-call-ports.test.mjs), [client/tests/browserVoiceSmoke.test.mjs](../../client/tests/browserVoiceSmoke.test.mjs), [client/tests/call-actions.test.mjs](../../client/tests/call-actions.test.mjs), [client/tests/apple-call.test.mjs](../../client/tests/apple-call.test.mjs), [client/tests/apple-call-ports.test.mjs](../../client/tests/apple-call-ports.test.mjs), [backend/tests/test_voice_socket.py](../../backend/tests/test_voice_socket.py), [backend/tests/test_live_voice.py](../../backend/tests/test_live_voice.py), [contracts/voice/protocol.test.mjs](../../contracts/voice/protocol.test.mjs)
+- Current source: [client/src/ConversationCall.tsx](../../client/src/ConversationCall.tsx), [client/src/androidCallRuntime.ts](../../client/src/androidCallRuntime.ts), [client/src/androidCallSocket.ts](../../client/src/androidCallSocket.ts), [client/src/call/androidPorts.ts](../../client/src/call/androidPorts.ts), [client/src/browserCallRuntime.ts](../../client/src/browserCallRuntime.ts), [client/src/call/browserAudio.ts](../../client/src/call/browserAudio.ts), [client/src/call/session.ts](../../client/src/call/session.ts), [client/apple/Media/DroverMediaModule.mm](../../client/apple/Media/DroverMediaModule.mm)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/CallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/CallViewModel.cs), [src/Drover.Native/Chat/CallSurface.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/CallSurface.cs), [src/Drover.Native/Platforms/Android/AndroidAudio.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Android/AndroidAudio.cs), [src/Drover.Native/Platforms/iOS/IosAudio.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/IosAudio.cs), [src/Drover.Native/Platforms/iOS/IosMicrophone.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/IosMicrophone.cs), [src/Drover.Native/Platforms/iOS/IosPlayback.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/IosPlayback.cs), [src/Drover.Native/Platforms/iOS/IosSource.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/iOS/IosSource.cs), [src/Drover.Native/Platforms/Desktop/DesktopAudio.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopAudio.cs), [src/Drover.Native/Platforms/WebAssembly/BrowserAudio.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/WebAssembly/BrowserAudio.cs)
 - Server operations: `CallBot`, `GetCallCapabilities`
 - Client actions: `callStatus`, `startCall`, `muteCall`, `endCall`
@@ -1030,10 +1099,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **See a live avatar during a call.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
 
-- Gap: Same host limits as calls. Avatar providers have not been checked with real accounts on the Python server.
+- Gap: Browser and Android need live avatar renderers. Avatar providers have not been checked with real accounts on the Python server.
 - Work package: [calls](work-packages.md#calls)
-- Web: Missing. No call media host. The call action fails closed.
-- Android: Missing. No call media host and no microphone permission.
+- Web: Missing. Browser calls support audio only.
+- Android: Missing. Android calls support audio only.
 - iOS: Implemented. Audio and avatar ports exist. No device or provider call is on record.
 - Mac Catalyst: Implemented. Uses the iOS ports. No device or provider call is on record.
 - Evidence, 2026-12-18: Apple call media ran with sample audio and video. No provider and no device. [client/apple/Media/README.md](../../client/apple/Media/README.md)
@@ -1499,13 +1568,24 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### quality.integration-smoke
 
-**Client smoke against a disposable server.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: none.
+**Client smoke against a disposable server.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: running server.
 
-- Gap: The scripts start the .NET server, which is gone. They cannot run until they start the Python server.
+- Gap: Both harnesses use Python. Device sign-in and native Android TLS still need verification against the new stack.
 - Work package: [quality](work-packages.md#quality)
-- Evidence, 2026-12-19: The integration scripts start src/Drover.Server, which no longer exists. [client/integration/README.md](../../client/integration/README.md)
-- Tests: [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs)
-- Current source: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
+- Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
+- Evidence, 2026-12-19: Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out. [client/browser/README.md](../../client/browser/README.md)
+- Evidence, 2026-12-19: With disposable PostgreSQL and Python 3.13, Android Node ports passed login, restore, streamed reply, history and logout. Duo reached ready and shut down on SIGTERM. Neither run launched a device. [client/integration/README.md](../../client/integration/README.md)
+- Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
+- Evidence, 2026-12-20: A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved. [client/integration/connectors.mjs](../../client/integration/connectors.mjs)
+- Evidence, 2026-12-20: Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised. [client/integration/bot-notify.mjs](../../client/integration/bot-notify.mjs)
+- Evidence, 2026-12-20: The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach. [client/integration/bot-initiative.mjs](../../client/integration/bot-initiative.mjs)
+- Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs), [client/tests/android-live-stack.test.mjs](../../client/tests/android-live-stack.test.mjs)
+- Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)
 
 ### quality.docs

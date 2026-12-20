@@ -1,4 +1,22 @@
+import type { OutreachCard, RuleSuggestion, RuleSuggestionNotice } from './chatCards.ts'
+
+export type {
+    OutreachApproval,
+    OutreachApprovalState,
+    OutreachCard,
+    OutreachFeedback,
+    OutreachKind,
+    OutreachState,
+    RuleSuggestion,
+    RuleSuggestionAnswer,
+    RuleSuggestionClosedReason,
+    RuleSuggestionNotice,
+    RuleSuggestionStatus,
+} from './chatCards.ts'
+
 export type Space = { id: string; name: string; role: string }
+/** A closed server has no first account to create, so it asks for no code. */
+export type SetupStatus = { open: boolean; requiresCode: boolean }
 export type Person = { sessionOnly: boolean; account: string; displayName: string; spaces: Space[] }
 export type Bot = {
     id: string
@@ -61,6 +79,8 @@ export type Message = {
     model?: string
     tools: string[]
     edited: boolean
+    outreach?: OutreachCard
+    suggestion?: RuleSuggestion
 }
 export type History = {
     summary: Thread
@@ -98,6 +118,7 @@ export type Activity = {
         toolCallId: string
         effect: string
     }[]
+    ruleSuggestion?: RuleSuggestionNotice
 }
 export type Signal = {
     kind: string

@@ -1,3 +1,4 @@
+import type { SetupStatus } from './client.ts'
 import { cookieJar, type CookieJar } from './cookies.ts'
 import { ApiError, openHttp, sendHttp, type FetchLike, type HttpResult } from './http.ts'
 import { parseOrigin } from './origin.ts'
@@ -324,12 +325,17 @@ export function createSession(options: ClientOptions) {
         }
     }
 
-    function bindOrigin(next: string) {
-        const parsed = parseOrigin(next)
+    function allowedOrigin(address: string): string {
+        const parsed = parseOrigin(address)
         if (options.mode === 'browser') {
             const locked = lockedOrigin ?? origin
             if (locked && parsed !== locked) throw new Error(browserLocked)
         }
+        return parsed
+    }
+
+    function bindOrigin(next: string) {
+        const parsed = allowedOrigin(next)
         if (parsed === origin) return
         addressLoad += 1
         authEpoch += 1
@@ -337,6 +343,34 @@ export function createSession(options: ClientOptions) {
         access = null
         person = null
         dropScope()
+    }
+
+    /** Sends credentials to a route that answers with a signed-in session and its cookies. */
+    async function authenticate(path: '/api/sign-in' | '/api/setup', credentials: object): Promise<WireSession> {
+        if (!origin) throw new Error('Choose a server first.')
+        const current = origin
+        authEpoch += 1
+        const stamp = authEpoch
+        await issue(current)
+        changed(current)
+        const result = await raw('POST', current, path, credentials, true)
+        changed(current)
+        if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
+        const signed = readSession(result.value)
+        let sessionOnly = false
+        if (options.mode === 'device') {
+            const originSaved = await rememberOrigin(current)
+            if (origin !== current || stamp !== authEpoch) throw new Error('The session changed. Try again.')
+            const exchanged = await exchange(current)
+            changed(current)
+            if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
+            sessionOnly = !exchanged || deviceSessionOnly(current, originSaved)
+            if (exchanged) jar.clear(current)
+        }
+        person = { ...signed, sessionOnly }
+        dropScope()
+        if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
+        return person
     }
 
     async function authorize(scope: SessionScope, method: string): Promise<SessionAuthorization | null> {
@@ -443,32 +477,35 @@ export function createSession(options: ClientOptions) {
             return jar.header(current)
         },
         authorize,
-        async signIn(email: string, password: string): Promise<WireSession> {
-            if (!origin) throw new Error('Choose a server first.')
-            if (!email.trim() || !password) throw new Error('Enter an email and a password.')
-            const current = origin
-            authEpoch += 1
-            const stamp = authEpoch
-            await issue(current)
-            changed(current)
-            const result = await raw('POST', current, '/api/sign-in', { email, password }, true)
-            changed(current)
-            if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
-            const signed = readSession(result.value)
-            let sessionOnly = false
-            if (options.mode === 'device') {
-                const originSaved = await rememberOrigin(current)
-                if (origin !== current || stamp !== authEpoch) throw new Error('The session changed. Try again.')
-                const exchanged = await exchange(current)
-                changed(current)
-                if (stamp !== authEpoch) throw new Error('The session changed. Try again.')
-                sessionOnly = !exchanged || deviceSessionOnly(current, originSaved)
-                if (exchanged) jar.clear(current)
+        /** Asks whether a server has its first account. Reading this binds and remembers nothing. */
+        async setupStatus(address: string): Promise<SetupStatus> {
+            const target = allowedOrigin(address)
+            try {
+                const result = await sendHttp({
+                    origin: target,
+                    path: '/api/setup',
+                    method: 'GET',
+                    credentials: options.mode === 'browser' ? 'include' : 'omit',
+                    fetch: fetchImpl,
+                    timeoutMs,
+                })
+                return { open: true, requiresCode: readRequiresCode(result.value) }
+            } catch (error) {
+                if (error instanceof ApiError && error.status === 404) return { open: false, requiresCode: false }
+                throw error
             }
-            person = { ...signed, sessionOnly }
-            dropScope()
-            if (origin !== current || stamp !== authEpoch) throw new Error('The server changed before the request was sent.')
-            return person
+        },
+        async signIn(email: string, password: string): Promise<WireSession> {
+            if (!email.trim() || !password) throw new Error('Enter an email and a password.')
+            return authenticate('/api/sign-in', { email, password })
+        },
+        async createFirstAccount(
+            email: string,
+            displayName: string,
+            password: string,
+            setupCode: string | null,
+        ): Promise<WireSession> {
+            return authenticate('/api/setup', { email, displayName, password, setupCode })
         },
         async restore(): Promise<WireSession | null> {
             if (!origin) throw new Error('Choose a server first.')
@@ -584,6 +621,12 @@ export function createSession(options: ClientOptions) {
 }
 
 export type Session = ReturnType<typeof createSession>
+
+function readRequiresCode(value: unknown): boolean {
+    const required = value && typeof value === 'object' ? (value as Record<string, unknown>).requiresCode : undefined
+    if (typeof required !== 'boolean') throw new Error('The server’s setup status could not be read.')
+    return required
+}
 
 function readSession(value: unknown): Omit<WireSession, 'sessionOnly'> {
     const record = objectOf(value)

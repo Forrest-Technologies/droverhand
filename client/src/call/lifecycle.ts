@@ -1,3 +1,4 @@
+import { queueAudioOpen } from './audioHold.ts'
 import { decodeText, limits } from './frames.ts'
 import { parseOrigin } from '../origin.ts'
 import type { AvatarPort, CallScope, ConnectedSocket, MicrophonePort, ProbeFetch, SpeakerPort } from './ports.ts'
@@ -179,7 +180,7 @@ export function createLiveCall(options: LiveCallOptions): LiveCall {
         if (typeof data === 'string') {
             const frame = decodeText(data)
             if (!frame) return
-            if (frame.type === 'ready') await ensureMicrophone()
+            if (frame.type === 'ready') await openAudio(ensureMicrophone)
             if (stopped) return
             notePlayed(state, options.speaker.playedMs())
             run(() => receiveText(state, frame))
@@ -189,10 +190,25 @@ export function createLiveCall(options: LiveCallOptions): LiveCall {
         run(() => receiveBinary(state, data))
     }
 
+    // A late native open must finish its cleanup before another clip or call uses the device.
+    function openAudio(start: () => Promise<void>) {
+        return scope.head === 'apple' || scope.head === 'android' ? queueAudioOpen(start) : start()
+    }
+
+    async function openSpeaker() {
+        if (stopped) return
+        await options.speaker.open()
+        if (stopped) options.speaker.close()
+    }
+
     async function ensureMicrophone() {
-        if (state.capture !== 'ok') return
+        if (stopped || state.capture !== 'ok') return
         try {
             const result = await options.microphone.open(onCapture)
+            if (stopped) {
+                options.microphone.close()
+                return
+            }
             if (result === 'permission' || result === 'missing' || result === 'failed') {
                 state.capture = result
                 options.microphone.close()
@@ -239,7 +255,7 @@ export function createLiveCall(options: LiveCallOptions): LiveCall {
             }
             bind(connected)
             try {
-                await options.speaker.open()
+                await openAudio(openSpeaker)
             } catch {
                 if (stopped) {
                     connected.close()
@@ -295,6 +311,8 @@ export function createLiveCall(options: LiveCallOptions): LiveCall {
         },
         close() {
             run(() => stop(state))
+            // A closed call ignores late probe and socket results, so it never touches audio again.
+            teardown()
         },
     }
 }

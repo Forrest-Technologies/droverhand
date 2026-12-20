@@ -27,7 +27,27 @@ The Chromium rendering proof is a separate local check. It consumes this static 
 node client/browser/run.mjs
 ```
 
-Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Tests` output, or the restored `Microsoft.Playwright` 1.65.1 package. Chromium comes from `PLAYWRIGHT_CHROMIUM_EXECUTABLE` or the matching Playwright cache. The proof starts its own loopback sample server, generates its sample password and cookie values, and removes the temporary directory when it finishes.
+Playwright is loaded from `DROVER_PLAYWRIGHT` or the cached Playwright package (`~/.nuget/packages/microsoft.playwright`). Chromium comes from `PLAYWRIGHT_CHROMIUM_EXECUTABLE` or the Playwright browser cache (`ms-playwright/chromium-*`). The proof starts its own loopback sample server, generates its sample password and cookie values, and removes the temporary directory when it finishes.
+
+## Live Python API browser smoke
+
+The live Chromium smoke tests the same opt-in static web build served directly by a disposable Python API (`NativeClient__Path`), backed by a disposable isolated loopback PostgreSQL container (the `compose.yaml` digest), one worker (`Runs__Workers=1`), and the loopback sample model from `client/integration/model.mjs`:
+
+```sh
+node client/browser/live.mjs
+```
+
+It runs the Python API and worker using `backend/.venv/bin/python` (or `DROVER_SMOKE_PYTHON`) when available, and otherwise builds a disposable `Dockerfile --target server` container image for the run and removes it during cleanup. Every resource is bound to loopback on free ports and removed on pass, failure, `SIGINT`, or `SIGTERM`. It never touches port `8080`, live containers, or real credentials.
+
+What the live Chromium smoke checks:
+
+1. The Python API serves `/` (`index.html`) and `/app.js` with `backend/drover/http.py`'s content security policy (`frame-src 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cache-Control: no-cache, no-store`, with zero CSP or page errors.
+2. Cold `/api/session` returns 401 and renders the login form; a rejected sign-in shows an alert without leaking the password; valid browser sign-in sets `HttpOnly`+`Secure` `__Host-Drover.Session`, `__Host-Drover.Known`, and `__Host-Drover.Antiforgery` cookies hidden from `document.cookie`, rotates `XSRF-TOKEN`, never calls `/api/native/session`, and stores no password or session cookie in web storage.
+3. Sending a chat message streams the reply over SSE through the disposable Python API, single worker, and loopback sample model.
+4. Reloading the page restores the signed-in session from the `HttpOnly` cookie and reloads persisted messages from PostgreSQL.
+5. Exporting the conversation as Markdown downloads a real `.md` file in Chromium containing both the sent message and the streamed reply.
+6. Creating a project, uploading a labeled sample file through Chromium’s filechooser over HTTP/1.1 (`POST /api/spaces/{spaceId}/projects/{projectId}/files`), confirming stored bytes, and reloading to confirm project and file persistence.
+7. Signing out clears `__Host-Drover.Session`, returns to the login screen, and keeps the browser signed out across reload.
 
 ## What the rendering proof checks
 
@@ -42,12 +62,55 @@ Playwright is loaded from `DROVER_PLAYWRIGHT`, a built `Drover.Presentation.Test
 
 The sample server is a labeled fixture for this proof. The reduced viewport checks layout only. A native keyboard still needs a device or simulator check.
 
+## Voice calls
+
+A call starts only when requested. The page uses the signed-in session on the same origin and asks for microphone access after the call is ready. Use HTTPS or localhost. Capture uses ScriptProcessorNode and playback uses scheduled audio buffers. The host offers audio only. Leaving the page ends the call.
+
+The Chromium voice integration proof exercises the same static web build under `backend/drover/http.py`'s content security policy against a disposable same-origin loopback sample API, synthetic RFC 6455 WebSocket voice frames, and Chromium's fake audio capture device only (no real microphone, provider keys, external calls, or Docker):
+
+```sh
+node client/browser/voice.mjs
+```
+
+What the Chromium voice integration proof checks:
+
+1. Explicit start: opening the signed-in chat makes zero capabilities, call probe, WebSocket, `getUserMedia`, or `AudioContext` calls.
+2. Pre-upgrade refusal (`409`) shows the server problem title without opening a WebSocket, speaker, or microphone.
+3. Permission denial (`NotAllowedError`) waits until `ready`, shows the browser site-settings sentence, and closes the WebSocket and Web Audio contexts.
+4. Cancelling while connecting closes the WebSocket and speaker without sending `hangup` or prompting for the microphone.
+5. Granted calls stream non-silent 24 kHz mono PCM16 frames from Chromium's fake audio device after `ready`, stay silent while muted without sending a `mute` frame, schedule synthetic bot PCM16 playback with real `AudioContext.currentTime` progress, send `interrupt` with mid-answer `heardMs` on `person_started`, drop stale post-interrupt captions/audio, and reset per-answer `heardMs` on follow-up speech.
+6. No avatar claims: even when `/call/capabilities` answers `{ "videoAvailable": true }`, the browser socket uses `vf=bin&va=1` only, renders no video toggle, never sends `video_on`, and acknowledges synthetic binary avatar frames without switching off audio-only.
+7. Hanging up and `pagehide` send `hangup`, close the WebSocket, end every `MediaStreamTrack`, close every `AudioContext`, and leave the page ready for another call with zero CSP or page errors.
+
+## Recording and read-aloud
+
+`src/browserRecorder.ts` and `src/browserSpeechPlayback.ts` are not mounted in the shared screens yet, so this proof runs them in a minimal harness page rather than the static web build:
+
+```sh
+node client/browser/speech.mjs
+```
+
+It needs the client packages (for TypeScript) and the Playwright and Chromium described above. It starts no server: Playwright route interception answers a loopback origin with the harness, two generated clips, and the imported `src/*.ts` files transpiled by the installed TypeScript, all under `backend/drover/http.py`'s content security policy. Any other request fails the run. Chromium is muted, records only from its fake capture device (checked before a microphone opens), and requires a gesture before audio. Each scenario uses its own context and closes it.
+
+What it checks:
+
+1. Controls: a `data:` fetch is refused by `connect-src`, and playback started with no gesture is refused.
+2. A 0.4 s WAV clip and a PCM clip each play to the end, started by Enter, Space, or pointer.
+3. A recording started by Enter or pointer decodes to a non-silent clip. Cancelling while recording or while starting ends every track, and a disposed recorder refuses to start.
+4. A later playback stops an earlier one, whether it is audible, loading, or from another playback instance.
+5. A session reset stops playback. `pagehide` stops playback and discards a recording, on a real navigation and on a dispatched event.
+6. A session reset discards a recording while it is starting, running, or being read, ends its track and removes its listener, and the same recorder then records again. The reading case holds Chromium's own recorded data back until after the reset.
+
+The reset in this harness is a stand-in for the session's notification. A clip handed over before a reset belongs to the caller, and no screen holds one yet.
+
 ## Gaps this work does not cover
 
-- A production browser host, service worker, or Uno replacement
-- Same-origin cookies against a real `Drover.Server`
-- Live calls and push
-- File picker and save against a real page, including a cancelled system dialog
+- A production browser host, service worker, or web install flow
+- Real physical microphone hardware, interactive browser permission prompt UI, playback acoustics, interruption, and WebSocket proxy buffering with a live speech provider
+- Recording and read-aloud controls in the shared screens, their transcription and speech requests, and audible output
+- Non-Chromium browsers (Safari/WebKit, Firefox)
+- Live avatars and web push
+- Cancelled system file picker dialog in a real browser page
 - Sending a message in light mode
 - Shipping `react-native-web` as a product dependency
-- Serving the static files from `Drover.Server`
+- Hosted HTTPS reverse-proxy TLS termination or separate preview origin framing

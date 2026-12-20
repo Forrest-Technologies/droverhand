@@ -2,6 +2,7 @@ import { createAppleAvatar, type AppleAvatarPort } from './appleAvatar.ts'
 import { readAvailability, type AppleMediaNative } from './appleMedia.ts'
 import { createAppleMicrophone, type AppleMicrophonePort } from './appleMicrophone.ts'
 import { createAppleSpeaker, type AppleSpeakerPort } from './appleSpeaker.ts'
+import { holdAudioForCall } from './audioHold.ts'
 
 export type AppleCallPorts = {
     microphone: AppleMicrophonePort
@@ -22,10 +23,18 @@ export async function createAppleCallPorts(
         requestPermission?: boolean
     },
 ): Promise<AppleCallPorts> {
-    if (options.requestPermission !== false) {
-        await native.requestMicrophone()
+    // Ends any dictation first: this call's ports close the shared microphone as they go.
+    const release = await holdAudioForCall()
+    let snapshot
+    try {
+        if (options.requestPermission !== false) {
+            await native.requestMicrophone()
+        }
+        snapshot = native.snapshot()
+    } catch (error) {
+        release()
+        throw error
     }
-    const snapshot = native.snapshot()
     const microphone = createAppleMicrophone(native, readAvailability(snapshot.availability))
     const speaker = createAppleSpeaker(native, snapshot.cancelsEcho !== false)
     const avatar = createAppleAvatar(native, {
@@ -34,14 +43,19 @@ export async function createAppleCallPorts(
         offersVideo: options.offersVideo === true,
         policyAllowsAvatar: options.policyAllowsAvatar !== false,
     })
+    let closed = false
     return {
         microphone,
         speaker,
         avatar,
         close() {
+            // Once only: a second native close could reach a later recording.
+            if (closed) return
+            closed = true
             microphone.close()
             speaker.close()
             avatar.showStill()
+            release()
         },
     }
 }

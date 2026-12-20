@@ -23,6 +23,7 @@ from drover.voice.providers import (
     OperatorSpeechProvider,
     VoiceProviderError,
 )
+from drover.voice.speech_text import plain, text_of
 
 _AUDIO_TYPES = frozenset(
     {
@@ -220,10 +221,12 @@ class VoiceService:
             raise Problem(400, "Give a message or text to read aloud, but not both.")
         if message_id is not None and (connection_id is not None or model is not None):
             raise Problem(400, "A model to try reads sample text, named with its connection.")
-        words = (
-            text.strip() if text is not None else await self._message_text(space, user, message_id)
-        )
-        if not words or not words.strip():
+        bot_choice: Mapping[str, object] | None = None
+        if text is not None:
+            words = text.strip()
+        else:
+            words, bot_choice = await self._message_speech(space, user, message_id)
+        if not words:
             raise Problem(400, "Give text to read aloud.")
         maximum = _limit(self._policy.values["MaxReadAloudCharacters"])
         if _utf16(words) > maximum:
@@ -232,6 +235,7 @@ class VoiceService:
         media_type = _FORMATS.get(output)
         if media_type is None:
             raise Problem(400, "Choose mp3, wav, opus or pcm audio.")
+        chosen_voice = None
         if connection_id is not None or model is not None:
             if connection_id is None or model is None:
                 raise Problem(400, "Name both the connection and model for a speech sample.")
@@ -247,9 +251,8 @@ class VoiceService:
             if candidate is None:
                 raise Problem(404, "That model is not marked to speak in this space.")
         else:
-            candidate, chosen_voice = await self._selected(space, user, "speak")
-            voice = voice or chosen_voice
-        spoken = _voice(voice)
+            candidate, chosen_voice = await self._selected(space, user, "speak", bot_choice)
+        spoken = _voice(voice) or _voice(chosen_voice)
         provider, owned = await self._speech_provider(
             space,
             user,
@@ -332,10 +335,22 @@ class VoiceService:
         except VoiceProviderError as error:
             raise Problem(error.status, str(error)) from error
 
-    async def _selected(self, space: UUID, user: UUID, slot: str) -> tuple[Candidate, str | None]:
+    async def _selected(
+        self,
+        space: UUID,
+        user: UUID,
+        slot: str,
+        bot_choice: Mapping[str, object] | None = None,
+    ) -> tuple[Candidate, str | None]:
+        """The bot's own choice, then the space's, each while its model is still offered; else the
+        first that works."""
         candidates, settings = await self._load(space, user)
-        choice = settings.get(slot)
-        explicit = _find(candidates[slot], choice) if isinstance(choice, dict) else None
+        choice = bot_choice
+        explicit = _find(candidates[slot], choice)
+        if explicit is None:
+            raw = settings.get(slot)
+            choice = raw if isinstance(raw, dict) else None
+            explicit = _find(candidates[slot], choice)
         selected = explicit or next(
             (
                 candidate
@@ -346,7 +361,7 @@ class VoiceService:
         )
         if selected is None:
             raise Problem(409, f"No model is available for {slot} in this space.")
-        voice = choice.get("voice") if isinstance(choice, dict) and explicit is not None else None
+        voice = choice.get("voice") if choice is not None and explicit is not None else None
         return selected, voice if isinstance(voice, str) else selected.default_voice
 
     async def _speech_provider(
@@ -490,21 +505,23 @@ class VoiceService:
                 )
             await work.commit()
 
-    async def _message_text(self, space: UUID, user: UUID, message: UUID | None) -> str:
+    async def _message_speech(
+        self, space: UUID, user: UUID, message: UUID | None
+    ) -> tuple[str, Mapping[str, object] | None]:
+        """A message as it should be heard, and the speak choice of the bot that wrote it."""
         if message is None:
             raise Problem(400, "Name a message to read aloud.")
         async with self._scope(space, user).begin() as work:
-            raw = await work.connection.fetchval(
-                "SELECT parts::text FROM messages WHERE id=$1 AND shelved_at IS NULL", message
+            row = await work.connection.fetchrow(
+                """SELECT m.parts::text parts,(b.voice->'speak')::text speak
+                FROM messages m LEFT JOIN bots b ON b.id=m.author_bot_id
+                WHERE m.id=$1 AND m.shelved_at IS NULL""",
+                message,
             )
-        if raw is None:
+        if row is None:
             raise Problem(404, "That message is not here.")
-        parts = json.loads(raw)
-        return "\n\n".join(
-            str(part.get("text", ""))
-            for part in parts
-            if isinstance(part, dict) and part.get("type") == "text"
-        ).strip()
+        speak = json.loads(row["speak"] or "null")
+        return plain(text_of(row["parts"])), speak if isinstance(speak, dict) else None
 
     def _view(
         self, candidates: Mapping[str, list[Candidate]], settings: Mapping[str, object]

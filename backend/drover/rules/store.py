@@ -54,6 +54,7 @@ class RuleStore:
         )
         before: dict[str, object] | None = None
         off_for: list[UUID] = []
+        wanted = normalized.position
         rows = await work.connection.fetch(
             """SELECT id,position FROM bot_rules
                 WHERE bot_id IS NOT DISTINCT FROM $1 ORDER BY position,id FOR UPDATE""",
@@ -96,6 +97,9 @@ class RuleStore:
             ):
                 raise LookupError("Rule not found.")
             before = _row_snapshot(existing)
+            if wanted is None:
+                # Left out, a changed rule stays where it is. Only a new one goes last.
+                wanted = [row["id"] for row in rows].index(rule_id)
             off_for = cast("list[UUID]", existing["off_for_bot_ids"])
             await work.connection.execute(
                 """UPDATE bot_rules SET name=$3,enabled=$4,checkpoint=$5,effect=$6,
@@ -112,7 +116,7 @@ class RuleStore:
                 normalized.locked if bot_id is None else False,
                 managing_bot_id,
             )
-        position = await self._place(work, bot_id, rule_id, normalized.position)
+        position = await self._place(work, bot_id, rule_id, wanted)
         locked = normalized.locked if bot_id is None else False
         # A locked rule is back on for every bot it was off for, and each bot's log says so.
         back_on = off_for if locked else []

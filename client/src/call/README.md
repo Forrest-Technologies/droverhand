@@ -1,6 +1,6 @@
 # Live call lifecycle
 
-The shared call session for #1848 powers the [conversation call screen](../ConversationCall.tsx) through the Apple host’s `createApiTransport` binding. The pilot entry still uses `pilotRequest` and has no call binding.
+The shared call session for #1848 powers the [conversation call screen](../ConversationCall.tsx) through the Apple, Android and browser live transports. Android and browser calls are audio only. The pilot entry still uses `pilotRequest` and has no call binding.
 
 A host asks for a call. This module probes, opens the socket, and drives the host's microphone, loudspeaker, and face. The screen reads `view()` and sends mute, video, hangup, and close. It does not see frames.
 

@@ -632,6 +632,9 @@ test('browserCallSocket forwards text and binary after open', async () => {
         assert.equal(instance.sent[0], '{"type":"hangup"}')
         assert.equal(Buffer.from(instance.sent[1]).toString('hex'), '0200')
         assert.equal(instance.binaryType, 'arraybuffer')
+        instance.onmessage({ data: 'close' })
+        assert.equal(text, 'close')
+        assert.equal(closed, false)
         socket.close()
         assert.equal(closed, true)
     } finally {

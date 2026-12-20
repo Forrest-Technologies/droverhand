@@ -1,6 +1,7 @@
 import { bytesFromBase64, bytesToBase64 } from './appleFetch.ts'
 import type { CallConnect, CallScope, ConnectedSocket } from './call/ports.ts'
-import { parseOrigin } from './origin.ts'
+import { callQuery } from './call/frames.ts'
+import { callSocketUrl } from './call/probe.ts'
 
 export type AppleSocketNative = {
     open(request: { id: string; url: string; headers: Record<string, string> }): Promise<{ id: string }>
@@ -165,18 +166,10 @@ function decodeMessage(step: { text?: string | null; data?: string | null }): st
 }
 
 function assertCallUrl(url: string, scope: CallScope) {
-    const origin = parseOrigin(scope.origin)
-    let parsed: URL
-    try {
-        parsed = new URL(url)
-    } catch {
+    const queries = [callQuery(), callQuery({ avatar: true }), callQuery({ avatar: true, narrow: true })]
+    if (!queries.some((query) => url === callSocketUrl(scope.origin, scope.spaceId, scope.threadId, query))) {
         throw new Error(failed)
     }
-    const expected = origin.replace(/^http/, 'ws')
-    if (parsed.origin !== expected) throw new Error(failed)
-    if (parsed.username || parsed.password) throw new Error(failed)
-    const path = `/api/spaces/${scope.spaceId}/threads/${scope.threadId}/call`
-    if (parsed.pathname !== path) throw new Error(failed)
 }
 
 function usable(native: AppleSocketNative | null | undefined): native is AppleSocketNative {

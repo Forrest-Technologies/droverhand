@@ -1,4 +1,10 @@
 import type { Activity, Bot, History, Message, Person, Reaction, StoredFile, Thread } from './client.ts'
+import {
+    readOutreachCard,
+    readRuleSuggestion,
+    readRuleSuggestionNotice,
+    type RuleSuggestionNotice,
+} from './chatCards.ts'
 import type { RunEnvelope } from './sse.ts'
 import type { WireSession } from './session.ts'
 import type { Sheet } from './poses.ts'
@@ -12,6 +18,7 @@ export type LiveRun = {
     messageId?: string
     reconnecting: boolean
     tools: Map<string, Activity['tools'][number]>
+    ruleSuggestion?: RuleSuggestionNotice
     lastSeq: number
 }
 
@@ -20,13 +27,15 @@ export function liveRun(): LiveRun {
 }
 
 export function activityOf(live: LiveRun): Activity {
-    return {
+    const activity: Activity = {
         status: live.status,
         reconnecting: live.reconnecting,
         message: live.messageId,
         text: live.text,
         tools: [...live.tools.values()].map((tool) => ({ ...tool })),
     }
+    if (live.ruleSuggestion) activity.ruleSuggestion = { ...live.ruleSuggestion }
+    return activity
 }
 
 /** Applies one root-run event. A seq at or below the cursor changes nothing, so a replay after reconnect is safe. */
@@ -43,6 +52,12 @@ export function applyRunEvent(live: LiveRun, event: RunEnvelope, rootRunId: stri
     }
     if (event.type === 'run.queued' || event.type === 'run.started' || event.type === 'run.waiting' || isRunEnd(event.type)) {
         if (typeof data.status === 'string') live.status = data.status
+        return 'view'
+    }
+    if (event.type === 'rule.suggested') {
+        const notice = readRuleSuggestionNotice(data)
+        if (!notice) return 'cursor'
+        live.ruleSuggestion = notice
         return 'view'
     }
     if (event.type === 'tool.requested') {
@@ -161,6 +176,14 @@ export function projectMessage(value: unknown, userId: string): Message {
     if (quote) message.quote = quote
     if (Array.isArray(record.versions)) message.versions = record.versions.filter((item): item is string => typeof item === 'string')
     if (Array.isArray(record.reactions)) message.reactions = record.reactions.filter(isReaction).map(projectReaction)
+    if (record.outreach != null) message.outreach = readOutreachCard(record.outreach)
+    if (record.suggestion != null) {
+        const suggestion = readRuleSuggestion(record.suggestion)
+        if (suggestion.messageId.toLowerCase() !== message.id.toLowerCase()) {
+            throw new Error('The server’s message could not be read.')
+        }
+        message.suggestion = suggestion
+    }
     return message
 }
 

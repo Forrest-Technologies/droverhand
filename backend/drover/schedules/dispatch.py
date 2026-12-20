@@ -256,7 +256,7 @@ class InitiativeDispatcher:
         )
         if not allowed:
             return False
-        budget = words.json_value(settings["daily_budget"], {})
+        budget = json.loads(settings["daily_budget"], parse_float=Decimal)
         if not isinstance(budget, dict) or not budget:
             return True
         quiet = words.json_value(settings["quiet_hours"], {})

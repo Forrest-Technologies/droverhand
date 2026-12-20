@@ -25,7 +25,7 @@ export function createBrowserFetch(host: BrowserFetchHost = {}): FetchLike {
     return (url, init) => send(url, init)
 }
 
-/** Same-origin fetch that can carry attachment streams. */
+/** Same-origin fetch that can carry bounded binary attachment bodies. */
 export function createBrowserAttachmentFetch(host: BrowserAttachmentHost = {}): AttachmentPlatformFetch {
     return createBrowserPlatformFetch(host)
 }
@@ -49,7 +49,6 @@ function createBrowserPlatformFetch(host: {
             redirect: 'manual',
             credentials: 'include',
             signal: init.signal,
-            duplex: init.duplex,
         })
         return response as AttachmentPlatformResponse & FetchResponse
     }

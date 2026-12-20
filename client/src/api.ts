@@ -1,4 +1,5 @@
 import { handleBotRoutines } from './botRoutinesHandlers.ts'
+import { handleBotInitiative } from './botInitiativeHandlers.ts'
 import { handleBotRules } from './botRulesHandlers.ts'
 import { handleBotVoice } from './botVoiceHandlers.ts'
 import { createBoundedAttachmentFetch, type AttachmentPlatformFetch } from './attachmentFetch.ts'
@@ -20,26 +21,46 @@ import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
 import { handleBotModelFallbacks } from './botModelFallbacksHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
+import { createBotTransferHandlers } from './botTransferHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
 import {
     createProjectFileHandlers,
     handleProjects,
 } from './projectHandlers.ts'
+import { createProjectRemovalHandlers } from './projectRemovalHandlers.ts'
 import { handleConversation } from './conversationHandlers.ts'
 import { exportConversation } from './conversationExport.ts'
 import { createChatTyping, handleTyping } from './chatTyping.ts'
 import { handleToolConnections } from './toolConnectionHandlers.ts'
+import { handleGitConnections } from './gitConnectionHandlers.ts'
 import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
+import { handleCatalogSettings } from './catalogSettingsHandlers.ts'
+import { handleModelConnections } from './modelConnectionHandlers.ts'
+import { handleDecisionModel } from './decisionModelHandlers.ts'
+import { handleBotDefaults } from './botDefaultsHandlers.ts'
 import { handleCrewUsage } from './crewUsageHandlers.ts'
 import { handleExchanges } from './exchangeHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
 import { handleRunDetail } from './runDetailHandlers.ts'
+import { handleWaitingResponse } from './waitingResponseHandlers.ts'
+import { createScreenAccess } from './screenAccessHandlers.ts'
 import { handleConversationModel } from './conversationModelHandlers.ts'
 import { handleThread } from './threadHandlers.ts'
 import { handleTurnActions } from './turnActionHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
+import { handleSpaceRules } from './spaceRulesHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
+import { handleVoiceSettings } from './voiceSettingsHandlers.ts'
+import { handleSpeech } from './speechHandlers.ts'
+import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
+import { handleConnectors } from './connectorHandlers.ts'
+import { handleBotNotify } from './botNotifyHandlers.ts'
+import { createExtensionHandlers } from './extensionHandlers.ts'
+import { handleChatCards } from './chatCardHandlers.ts'
+import { validateStatusTargetArgs } from './systemStatus.ts'
+import { handleSystemStatus, type StatusHttp } from './systemStatusHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
+import { createBotPictureOptionsHandlers } from './botPictureOptionsHandlers.ts'
 import {
     unavailableCallRuntime,
     type CallHostFactory,
@@ -53,7 +74,7 @@ import { createExpoPush, type ExpoPushOptions, type ExpoPushState } from './push
 import type { NotificationOpen, NotificationState } from './pushHandlers.ts'
 import { builtinThemes } from './palette.ts'
 import { ApiError } from './http.ts'
-import { createSession, type ClientOptions } from './session.ts'
+import { createSession, type ClientOptions, type WireSession } from './session.ts'
 import { followRun, followSignals, type RunEnvelope } from './sse.ts'
 import {
     activityOf,
@@ -112,8 +133,16 @@ export function createDroverClient(options: DroverClientOptions) {
         timeoutMs: options.timeoutMs,
     })
     const attachments = createAttachmentHandlers(filesGateway)
+    const screen = createScreenAccess(session, filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
+    const botPictureOptions = createBotPictureOptionsHandlers(filesGateway, {
+        stage: (scope, botId, picture) => pictures.stagePortrait(scope, botId, picture),
+        clearBot: (botId) => pictures.clearStagedBot(botId),
+    })
     const projectFiles = createProjectFileHandlers(filesGateway, options.files)
+    const projectRemoval = createProjectRemovalHandlers(filesGateway, options.files)
+    const botTransfer = createBotTransferHandlers(filesGateway, scopedHttp, options.files)
+    const extensions = createExtensionHandlers(filesGateway, scopedHttp, options.files)
     const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
@@ -135,12 +164,29 @@ export function createDroverClient(options: DroverClientOptions) {
             const save = action === 'saveSandbox' ? handleBotSandbox : handleBotDefinition
             const saved = await save(scopedHttp(), action, prepared.args)
             pictures.keepSave(prepared)
+            if (prepared.uploaded || prepared.previousFile) {
+                botPictureOptions.clearBot(prepared.uploaded?.botId ?? (typeof args.bot === 'string' ? args.bot : null))
+            }
             return saved
         } catch (error) {
-            if (error instanceof SandboxGrantError && error.definitionSaved) pictures.keepSave(prepared)
+            if (error instanceof SandboxGrantError && error.definitionSaved) {
+                pictures.keepSave(prepared)
+                if (prepared.uploaded || prepared.previousFile) {
+                    botPictureOptions.clearBot(prepared.uploaded?.botId ?? (typeof args.bot === 'string' ? args.bot : null))
+                }
+            }
             else await pictures.rollbackSave(prepared)
             throw error
         }
+    }
+
+    async function enter(authenticate: () => Promise<WireSession>) {
+        const previous = session.person
+        const current = session.origin
+        const signed = await authenticate()
+        if (current && previous && previous.userId !== signed.userId) await local.forget(current, previous.userId)
+        if (push) await push.sync().catch(() => {})
+        return projectPerson(signed)
     }
 
     return {
@@ -163,6 +209,9 @@ export function createDroverClient(options: DroverClientOptions) {
         choosePortrait(args: Record<string, unknown> = {}) {
             return pictures.choosePortrait(args)
         },
+        botPictureOptions(action: string, args: Record<string, unknown> = {}) {
+            return botPictureOptions.handle(action, args)
+        },
         async botEditor(action: string, args: Record<string, unknown>) {
             return handleBotEditor(scopedHttp(), action, args)
         },
@@ -179,11 +228,32 @@ export function createDroverClient(options: DroverClientOptions) {
         async botLifecycle(action: string, args: Record<string, unknown>) {
             return handleBotLifecycle(scopedHttp(), action, args)
         },
+        async botTransfer(action: string, args: Record<string, unknown> = {}) {
+            return botTransfer.handle(action, args)
+        },
         async botVoice(action: string, args: Record<string, unknown> = {}) {
             return handleBotVoice(scopedHttp(), action, args)
         },
         async botRules(action: string, args: Record<string, unknown>) {
             return handleBotRules(scopedHttp(), action, args)
+        },
+        async spaceRules(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleSpaceRules(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async botInitiative(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleBotInitiative(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
         },
         async botRoutines(action: string, args: Record<string, unknown>) {
             return handleBotRoutines(scopedHttp(), action, args)
@@ -194,8 +264,53 @@ export function createDroverClient(options: DroverClientOptions) {
         async toolConnections(action: string, args: Record<string, unknown> = {}) {
             return handleToolConnections(scopedHttp(), action, args)
         },
+        async gitConnections(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleGitConnections(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
         async catalogRefresh(action: string, args: Record<string, unknown> = {}) {
             return handleCatalogRefresh(scopedHttp(), action, args)
+        },
+        async catalogSettings(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleCatalogSettings(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async modelConnections(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleModelConnections(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async decisionModel(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleDecisionModel(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async botDefaults(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleBotDefaults(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
         },
         async crewUsage(action: string, args: Record<string, unknown> = {}) {
             return handleCrewUsage(scopedHttp(), action, args)
@@ -212,8 +327,108 @@ export function createDroverClient(options: DroverClientOptions) {
         async voiceOptions(action: string) {
             return handleVoiceOptions(scopedHttp(), action)
         },
+        async voiceSettings(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleVoiceSettings(scopedHttp(), filesGateway, action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async speech(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleSpeech(filesGateway, action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async phoneConnections(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handlePhoneConnections(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async connectors(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleConnectors(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async botNotify(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleBotNotify(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async extensions(action: string, args: Record<string, unknown> = {}) {
+            return extensions.handle(action, args)
+        },
+        async chatCards(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleChatCards(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async systemStatus(action: string, args: Record<string, unknown> = {}) {
+            if (action !== 'policyStatus' && action !== 'spaceStatus') {
+                throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+            }
+            const initialOrigin = session.origin
+            const person = session.person
+            if (!person || !initialOrigin) throw new Error('Sign in before continuing.')
+            validateStatusTargetArgs(args, initialOrigin)
+            const { account, space } = args
+            if (action === 'policyStatus' && space === undefined) {
+                if (typeof account !== 'string' || !account.trim()) {
+                    throw new Error('Choose an account first.')
+                }
+                if (account !== person.email && account !== person.userId) {
+                    throw new Error('This request belongs to another account.')
+                }
+            } else {
+                if (typeof account !== 'string' || !account.trim() || typeof space !== 'string' || !space.trim()) {
+                    throw new Error('Choose an account and a space first.')
+                }
+                if (session.spaceId && session.spaceId !== space) {
+                    throw new Error('This request belongs to another space.')
+                }
+                session.useSpace(account, space)
+            }
+            const check = holdSession()
+            const http: StatusHttp = { spaceId: session.spaceId, request: session.request }
+            try {
+                return await handleSystemStatus(http, action)
+            } finally {
+                check()
+            }
+        },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)
+        },
+        async waitingResponse(action: string, args: Record<string, unknown>) {
+            // A screen handed back is the bot's again: input aimed at an earlier picture stops here.
+            if (action === 'handBack') screen.revoke()
+            return handleWaitingResponse(scopedHttp(), action, args)
+        },
+        async screenAccess(action: string, args: Record<string, unknown>) {
+            if (action === 'screenStatus') return screen.status(args)
+            if (action === 'screenFrame') return screen.frame(args)
+            return screen.input(args)
         },
         async threadAction(action: string, args: Record<string, unknown>) {
             return handleThread(scopedHttp(), action, args)
@@ -227,6 +442,9 @@ export function createDroverClient(options: DroverClientOptions) {
         async projects(action: string, args: Record<string, unknown> = {}) {
             if (action === 'uploadProjectFile') return projectFiles.upload(args)
             return handleProjects(scopedHttp(), action, args)
+        },
+        async projectRemoval(action: string, args: Record<string, unknown> = {}) {
+            return projectRemoval.handle(action, args)
         },
         async conversation(action: string, args: Record<string, unknown>) {
             return handleConversation(scopedHttp(), action, args)
@@ -255,14 +473,10 @@ export function createDroverClient(options: DroverClientOptions) {
             return calls.end(thread)
         },
         origin: () => session.address(),
-        signIn: async (email: string, password: string) => {
-            const previous = session.person
-            const current = session.origin
-            const signed = await session.signIn(email, password)
-            if (current && previous && previous.userId !== signed.userId) await local.forget(current, previous.userId)
-            if (push) await push.sync().catch(() => {})
-            return projectPerson(signed)
-        },
+        setupStatus: (address: string) => session.setupStatus(address),
+        signIn: (email: string, password: string) => enter(() => session.signIn(email, password)),
+        createFirstAccount: (email: string, displayName: string, password: string, setupCode: string | null) =>
+            enter(() => session.createFirstAccount(email, displayName, password, setupCode)),
         restore: async () => {
             const signed = await session.restore()
             if (signed && push) await push.sync().catch(() => {})
@@ -366,8 +580,14 @@ export function createDroverClient(options: DroverClientOptions) {
             return body
         },
         async listSpaceThemes(): Promise<SpaceThemeFile[]> {
-            const result = await session.request('GET', spacePath('/themes'))
-            return projectSpaceThemes(result.value)
+            const check = holdSession()
+            const path = spacePath('/themes')
+            try {
+                const result = await session.request('GET', path)
+                return projectSpaceThemes(result.value)
+            } finally {
+                check()
+            }
         },
         async listBots(): Promise<Bot[]> {
             const result = await session.request('GET', spacePath('/bots'))
@@ -537,6 +757,27 @@ export function createDroverClient(options: DroverClientOptions) {
     async function thisListThreads() {
         const result = await session.request('GET', spacePath('/threads'))
         return projectThreads(result.value)
+    }
+
+    function holdSession() {
+        const initialOrigin = session.origin
+        const person = session.person
+        if (!person || !initialOrigin) throw new Error('Sign in before continuing.')
+        const generation = session.generation
+        const userId = person.userId
+        const activeSpace = session.spaceId
+        return () => {
+            if (session.origin !== initialOrigin) {
+                throw new Error('The server changed before the request was sent.')
+            }
+            if (
+                session.generation !== generation ||
+                session.person?.userId !== userId ||
+                session.spaceId !== activeSpace
+            ) {
+                throw new Error('The session changed. Try again.')
+            }
+        }
     }
 
     function scopedHttp() {
