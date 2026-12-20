@@ -1,3 +1,4 @@
+import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
 import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
 import { botRuleActions } from '../src/botRulesHandlers.ts'
 import { botVoiceActions } from '../src/botVoiceHandlers.ts'
@@ -465,7 +466,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
     assert.equal(actions.length, 92)
     const extraActions = new Set([
         ...botSandboxActions, ...botModelFallbackActions, ...botVoiceActions, ...botRuleActions, ...botRoutineActions,
-        'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions',
+        'removeBot', 'toolChange', 'acceptToolChange', 'grantGroup', 'modelOptions', ...modelConnectionActions,
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {
