@@ -1,6 +1,7 @@
 import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
 import { screenAccessActions } from '../src/screenAccessHandlers.ts'
 import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
+import { botDefaultsActions } from '../src/botDefaultsHandlers.ts'
 import { decisionModelActions } from '../src/decisionModelHandlers.ts'
 import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
 import { botRuleActions } from '../src/botRulesHandlers.ts'
@@ -474,6 +475,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         'setupStatus', 'createFirstAccount',
         ...modelConnectionActions,
         ...decisionModelActions,
+        ...botDefaultsActions,
         ...waitingResponseActions,
         ...screenAccessActions,
     ])

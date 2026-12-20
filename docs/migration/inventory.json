@@ -236,7 +236,7 @@
     },
     "python-browser-smoke": {
       "level": "server",
-      "shows": "Chromium passed 47 checks twice against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out.",
+      "shows": "Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out.",
       "source": "client/browser/README.md",
       "date": "2026-12-19"
     },
@@ -1067,11 +1067,12 @@
       "title": "Project files: list and upload",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
-      "tested": "offline",
+      "tested": "server",
       "operations": ["ListProjectFiles", "UploadProjectFile"],
       "actions": ["projectFiles", "uploadProjectFile"],
       "sources": ["client/src/ProjectView.tsx"],
-      "tests": ["client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
+      "evidence": ["python-browser-smoke"],
+      "tests": ["client/browser/live.mjs", "client/tests/browserLiveEntry.test.mjs", "client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
     },
     {
       "id": "projects.removal",
@@ -1605,14 +1606,16 @@
       "tested": "offline",
       "botInventory": ["secondary.space_bot_defaults"],
       "operations": ["GetBotDefaults", "SetBotDefaults", "ApplyBotDefaults", "PreviewBotDefaults", "PreviewBotDefaultsSave"],
+      "actions": ["botDefaults", "previewBotDefaultsSave", "setBotDefaults", "previewBotDefaults", "applyBotDefaults"],
+      "sources": ["client/src/botDefaults.ts", "client/src/botDefaultsHandlers.ts"],
       "legacyRoutes": ["/bot-defaults"],
       "legacySources": ["src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs"],
-      "tests": ["backend/tests/test_defaults.py"],
+      "tests": ["client/tests/bot-defaults.test.mjs", "backend/tests/test_defaults.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1433, "role": "related"}
       ],
-      "gap": "No React screen.",
+      "gap": "Wave 7 adds read, preview, save and apply actions. The settings screen and live verification remain open.",
       "package": "space-automation"
     },
     {
@@ -2624,7 +2627,7 @@
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
-      "gap": "Chromium project uploads fail on HTTP/1.1 with streaming request bodies. The Duo and Android harnesses still expect the retired .NET server.",
+      "gap": "The Duo and Android harnesses still expect the retired .NET server.",
       "package": "quality"
     },
     {

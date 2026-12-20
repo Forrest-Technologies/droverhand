@@ -15,6 +15,7 @@ import { toolConnectionActions } from './toolConnectionHandlers.ts'
 import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
 import { modelConnectionActions, modelConnectionWrites } from './modelConnectionHandlers.ts'
 import { decisionModelActions, decisionModelWrites } from './decisionModelHandlers.ts'
+import { botDefaultsActions, botDefaultsAdminActions } from './botDefaultsHandlers.ts'
 import { crewUsageActions } from './crewUsageHandlers.ts'
 import { exchangeActions } from './exchangeHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
@@ -53,6 +54,7 @@ export const implementedActions = [
     ...catalogRefreshActions,
     ...modelConnectionActions,
     ...decisionModelActions,
+    ...botDefaultsActions,
     ...crewUsageActions,
     ...exchangeActions,
     ...runDetailActions,
@@ -163,6 +165,7 @@ async function dispatch(
     const spaceBound = [
         ...modelConnectionWrites,
         ...decisionModelWrites,
+        ...botDefaultsAdminActions,
         ...spaceRuleWrites,
         ...waitingResponseWrites,
         ...screenAccessActions,
@@ -191,6 +194,7 @@ async function dispatch(
     if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)
     if (modelConnectionActions.some((name) => name === action)) return client.modelConnections(action, args)
     if (decisionModelActions.some((name) => name === action)) return client.decisionModel(action, args)
+    if (botDefaultsActions.some((name) => name === action)) return client.botDefaults(action, args)
     if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
     if (exchangeActions.some((name) => name === action)) return client.exchanges(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)

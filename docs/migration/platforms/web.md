@@ -44,7 +44,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | Missing | No React screen. Saved connections still work on the server. | [git](../work-packages.md#git) |
 | [Rules for every bot in a space](../capabilities.md#spacerules) | Missing | Wave 7 adds administration actions. The settings screen and live verification remain open. | [space-automation](../work-packages.md#space-automation) |
 | [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | Missing | The actions are registered but no screen calls them. | [space-automation](../work-packages.md#space-automation) |
-| [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Missing | No React screen. | [space-automation](../work-packages.md#space-automation) |
+| [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Missing | Wave 7 adds read, preview, save and apply actions. The settings screen and live verification remain open. | [space-automation](../work-packages.md#space-automation) |
 | [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React. | [models-admin](../work-packages.md#models-admin) |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order. | [space-automation](../work-packages.md#space-automation) |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing. | [models-admin](../work-packages.md#models-admin) |
@@ -85,7 +85,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Offline tests |  |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Offline tests |  |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Offline tests |  |
-| [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Offline tests |  |
+| [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Running server |  |
 | [See the crew and its tree](../capabilities.md#botslist) | Implemented | Running server |  |
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | Implemented | Sample in an app |  |
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | Implemented | Sample in an app |  |
