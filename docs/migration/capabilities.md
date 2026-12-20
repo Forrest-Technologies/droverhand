@@ -982,10 +982,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: The client can list extension theme files for the active space. React still needs file validation, Appearance choices, local persistence and fallback when a theme leaves the space.
+- Gap: The client can list extension theme files for the active space and has a file check that no screen calls yet. React still needs Appearance choices, local persistence and fallback when a theme leaves the space.
 - Work package: [settings-status](work-packages.md#settings-status)
-- Tests: [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
-- Current source: [client/src/actions.ts](../../client/src/actions.ts), [client/src/api.ts](../../client/src/api.ts), [client/src/view.ts](../../client/src/view.ts)
+- Tests: [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [client/tests/space-theme-validation.test.mjs](../../client/tests/space-theme-validation.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Current source: [client/src/actions.ts](../../client/src/actions.ts), [client/src/api.ts](../../client/src/api.ts), [client/src/view.ts](../../client/src/view.ts), [client/src/spaceThemes.ts](../../client/src/spaceThemes.ts)
 - Server operations: `ListSpaceThemes`
 - Client actions: `spaceThemes`
 - Related issues: [#778](https://github.com/Forrest-Technologies/droverhand/issues/778), [#779](https://github.com/Forrest-Technologies/droverhand/issues/779), [#782](https://github.com/Forrest-Technologies/droverhand/issues/782)

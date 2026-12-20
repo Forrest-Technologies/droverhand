@@ -1853,14 +1853,14 @@
       "tested": "offline",
       "operations": ["ListSpaceThemes"],
       "actions": ["spaceThemes"],
-      "sources": ["client/src/actions.ts", "client/src/api.ts", "client/src/view.ts"],
-      "tests": ["client/tests/space-themes.test.mjs", "backend/tests/test_extensions.py"],
+      "sources": ["client/src/actions.ts", "client/src/api.ts", "client/src/view.ts", "client/src/spaceThemes.ts"],
+      "tests": ["client/tests/space-themes.test.mjs", "client/tests/space-theme-validation.test.mjs", "backend/tests/test_extensions.py"],
       "issues": [
         {"number": 778, "role": "related"},
         {"number": 779, "role": "related"},
         {"number": 782, "role": "related"}
       ],
-      "gap": "The client can list extension theme files for the active space. React still needs file validation, Appearance choices, local persistence and fallback when a theme leaves the space.",
+      "gap": "The client can list extension theme files for the active space and has a file check that no screen calls yet. React still needs Appearance choices, local persistence and fallback when a theme leaves the space.",
       "package": "settings-status"
     },
     {
