@@ -8,8 +8,9 @@ import { bindAppleMediaNative } from '../src/call/appleMedia.ts'
 import {
     createAndroidSpeechPlayback,
     createAppleSpeechPlayback,
-    holdSpeakerForCall,
 } from '../src/nativeSpeechPlayback.ts'
+import { holdAudioForCall } from '../src/call/audioHold.ts'
+import { createAppleRecorder, createAndroidRecorder } from '../src/nativeRecorder.ts'
 import { createSession, memoryStore } from '../src/session.ts'
 
 const bytesPerMs = 48
@@ -138,10 +139,12 @@ function device(head) {
         },
         async requestMicrophone() {
             state.requests += 1
+            await state.permission?.promise
             return 'ok'
         },
         async openMicrophone() {
             state.microphoneOpens += 1
+            await state.capture?.promise
             state.microphoneOpen = true
             return 'ok'
         },
@@ -265,11 +268,37 @@ for (const head of ['apple', 'android']) {
         assert.equal(audio.state.closes, 1)
     })
 
+    test(`${head}: playback and dictation exclude each other even during permission and loading`, async () => {
+        const audio = device(head)
+        const create = head === 'apple' ? createAppleRecorder : createAndroidRecorder
+        const recorder = create(audio.session, audio.native)
+        audio.state.permission = deferred()
+        const pending = recorder.start()
+        await settle()
+        assert.equal(audio.state.requests, 1)
+        await assert.rejects(audio.playback.play(ready(clip(50))).done, /in use/)
+        assert.equal(audio.state.opens, 0)
+        recorder.cancel()
+        await assert.rejects(pending, { name: 'AbortError' })
+        const loading = deferred()
+        const run = audio.playback.play(() => loading.promise)
+        await assert.rejects(recorder.start(), /in use/)
+        loading.resolve(clip(50))
+        await settle()
+        assert.equal(audio.state.opens, 0)
+        audio.state.permission.resolve('ok')
+        await settle()
+        assert.equal(audio.state.speakerOpen, true)
+        audio.run(100)
+        assert.equal(await run.done, 'ended')
+        recorder.dispose()
+    })
+
     test(`${head}: a call stops playback, refuses new audio, then lets it play again`, async () => {
         const audio = device(head)
         const first = audio.playback.play(ready(clip(5_000)))
         await settle()
-        const release = await holdSpeakerForCall()
+        const release = await holdAudioForCall()
         assert.equal(await first.done, 'stopped')
         assert.equal(audio.state.speakerOpen, false)
 
@@ -452,7 +481,7 @@ test('a call waits for a pending playback open to be closed before it takes the 
     await settle()
 
     let held = null
-    const taking = holdSpeakerForCall().then((release) => (held = release))
+    const taking = holdAudioForCall().then((release) => (held = release))
     await settle()
     assert.equal(held, null)
 
@@ -529,6 +558,47 @@ for (const [head, createCall, nativeKey] of [
         audio.run(2_100)
         assert.equal(await next.done, 'ended')
     })
+
+    for (const stage of ['speaker', 'microphone']) {
+        test(`${head}: a late call ${stage} open is cleaned up before playback`, async () => {
+            const audio = device(head)
+            const gate = deferred()
+            if (stage === 'speaker') audio.state.hold = gate
+            else audio.state.capture = gate
+            let socket
+            const call = await createCall({
+                session: await signedIn(),
+                threadId: 'thread-1',
+                [nativeKey]: audio.native,
+                fetch: async () => ({ status: 426, headers: new Headers(), text: async () => '' }),
+                connect: async () => ({
+                    subscribe(listener) { socket = listener },
+                    close() {},
+                    send() {},
+                }),
+                clock: { every: () => () => {} },
+            })
+            const starting = call.start()
+            await settle()
+            assert.equal(audio.state.opens, 1)
+            if (stage === 'microphone') {
+                void socket.message(JSON.stringify({ type: 'ready', model: 'm', voice: 'v' }))
+                await settle()
+                assert.equal(audio.state.microphoneOpens, 1)
+            }
+            call.close()
+            const next = audio.playback.play(ready(clip(100)))
+            await settle()
+            assert.equal(audio.state.opens, 1)
+            gate.resolve()
+            await starting
+            await settle()
+            assert.equal(audio.state.microphoneOpen, false)
+            assert.equal(audio.state.speakerOpen, true)
+            audio.run(150)
+            assert.equal(await next.done, 'ended')
+        })
+    }
 
     test(`${head}: a refused call gives the speaker back once`, async () => {
         const audio = device(head)

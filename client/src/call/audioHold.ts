@@ -1,21 +1,23 @@
-// A device has one audio engine, so a live call and dictation never hold it together. The call
-// wins: dictation is ended before the call touches the engine, and refused until the call lets go.
+// Calls preempt both recording and playback. A recording and a clip exclude one another
+// from the first permission request or load through the last native close.
 
 let calls = 0
-let endDictation: (() => void) | null = null
+let endClip: (() => void) | null = null
 
 // A cancelled permission request or microphone open can still resolve and close the engine.
-// Neither another recording nor a call may touch the device until that cleanup has run.
+// No other audio operation may touch the device until that cleanup has run.
 let settling = Promise.resolve()
 
-export function queueDictationOpen(open: () => Promise<void>, fail: (error: unknown) => void) {
-    settling = settling.then(open).catch(fail)
+export function queueAudioOpen(open: () => Promise<void>) {
+    const opened = settling.then(open)
+    settling = opened.catch(() => {})
+    return opened
 }
 
-/** Ends any dictation. Returns the release, which is safe to call more than once. */
+/** Stops recording or playback. Returns the release, which is safe to call more than once. */
 export async function holdAudioForCall(): Promise<() => void> {
     calls += 1
-    endDictation?.()
+    endClip?.()
     await settling
     let held = true
     return () => {
@@ -25,11 +27,12 @@ export async function holdAudioForCall(): Promise<() => void> {
     }
 }
 
-/** Null while a call or another recording holds the engine. */
-export function holdAudioForDictation(end: () => void): (() => void) | null {
-    if (calls > 0 || endDictation) return null
-    endDictation = end
+/** Returns a release function or identifies the current owner. */
+export function holdAudioForClip(end: () => void): (() => void) | 'call' | 'busy' {
+    if (calls > 0) return 'call'
+    if (endClip) return 'busy'
+    endClip = end
     return () => {
-        if (endDictation === end) endDictation = null
+        if (endClip === end) endClip = null
     }
 }

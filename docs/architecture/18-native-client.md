@@ -1010,7 +1010,8 @@ writes 100 ms pieces at most three seconds ahead of the played clock, because th
 oldest piece when full and the Apple clock trails by the output latency. A clip ends only after it has been
 heard, and a speaker that stops advancing for five seconds or reports an interruption fails the playback. A
 session reset or a new clip stops it. A call stops it before building its ports and keeps the engine until
-they close. Playback never opens the microphone and refuses an engine that is already open. Android plays it
+they close. Playback and dictation exclude each other even while loading audio or awaiting permission.
+Playback never opens the microphone and refuses an engine that is already open. Android plays it
 on the call's audio route and volume. No screen uses this adapter yet. The screen that does must stop it when
 the app leaves the foreground.
 

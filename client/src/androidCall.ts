@@ -7,7 +7,6 @@ import {
 import { createLiveCall, type LiveCall } from './call/lifecycle.ts'
 import type { CallConnect, ProbeFetch } from './call/ports.ts'
 import type { FetchLike } from './http.ts'
-import { holdSpeakerForCall } from './nativeSpeechPlayback.ts'
 import type { Session } from './session.ts'
 import { createSessionCallScope, type SessionCallScope } from './sessionCall.ts'
 
@@ -52,15 +51,6 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
     let call: LiveCall | null = null
     let stopClock: (() => void) | null = null
     let closed = false
-    let releaseSpeaker: (() => void) | null = null
-
-    // Once only: a second close could reach speech playback that started after this call.
-    const closePorts = () => {
-        if (!ports) return
-        ports.close()
-        ports = null
-        releaseSpeaker?.()
-    }
 
     const release = () => {
         if (closed) return
@@ -72,7 +62,8 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
         } catch {
             // Ports still close below.
         }
-        closePorts()
+        ports?.close()
+        ports = null
         scope?.release()
         scope = null
         call = null
@@ -84,9 +75,6 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
             head: 'android',
             end: () => release(),
         })
-        // Stops speech playback first: this call owns the audio engine until its ports close.
-        releaseSpeaker = await holdSpeakerForCall()
-        if (closed) throw new Error('The session changed. Try again.')
         ports = await createAndroidCallPorts(options.voice, {
             requestPermission: options.requestPermission === true,
         })
@@ -126,7 +114,7 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
                     if (phase === 'ended' || phase === 'not-started' || phase === 'idle') {
                         stopClock?.()
                         stopClock = null
-                        closePorts()
+                        ports?.close()
                     }
                 }
             },
@@ -148,7 +136,6 @@ export async function createAndroidCall(options: AndroidCallOptions): Promise<An
         }
     } catch (error) {
         release()
-        releaseSpeaker?.()
         throw error
     }
 }

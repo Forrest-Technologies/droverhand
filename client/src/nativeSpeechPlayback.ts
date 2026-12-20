@@ -19,6 +19,7 @@ import { createAndroidSpeaker } from './call/androidPorts.ts'
 import type { AndroidVoiceNative } from './call/androidVoice.ts'
 import type { AppleMediaNative } from './call/appleMedia.ts'
 import { createAppleSpeaker } from './call/appleSpeaker.ts'
+import { holdAudioForClip, queueAudioOpen } from './call/audioHold.ts'
 import { limits } from './call/frames.ts'
 import type { SpeakerPort } from './call/ports.ts'
 import type { Session } from './session.ts'
@@ -55,25 +56,8 @@ type AudioEngine = {
         | Promise<{ microphoneOpen: boolean; speakerOpen: boolean }>
 }
 
-let calls = 0
 // One run per device, across every playback instance, so two clips never sound together.
 let stopCurrent: (() => void) | null = null
-// Engine opens run one at a time. A stopped run closes what its open left behind before the
-// next run, or a call, touches the engine.
-let settling: Promise<unknown> = Promise.resolve()
-
-/** Stops speech playback and waits for it to let go. Returns a release that is safe to repeat. */
-export async function holdSpeakerForCall(): Promise<() => void> {
-    calls += 1
-    stopCurrent?.()
-    await settling
-    let held = true
-    return () => {
-        if (!held) return
-        held = false
-        calls -= 1
-    }
-}
 
 /** A session reset (sign-out, or another account or space) stops the audio. */
 export function createAppleSpeechPlayback(
@@ -115,6 +99,7 @@ function createNativeSpeechPlayback(
         const stop = () => {
             if (!released) controller.abort()
         }
+        const hold = holdAudioForClip(stop)
         const unsubscribe = session.onReset(stop)
 
         const release = () => {
@@ -123,6 +108,7 @@ function createNativeSpeechPlayback(
             if (stopCurrent === stop) stopCurrent = null
             signal.removeEventListener('abort', release)
             unsubscribe()
+            if (typeof hold === 'function') hold()
             stopClock?.()
             const open = speaker
             speaker = null
@@ -204,11 +190,9 @@ function createNativeSpeechPlayback(
 
         const run = async (): Promise<SpeechPlaybackEnd> => {
             try {
-                if (calls > 0) throw new SpeechProblem(inCall)
+                if (typeof hold !== 'function') throw new SpeechProblem(hold === 'call' ? inCall : inUse)
                 const audio = pcmOf(await unlessStopped(load(signal)))
-                const opened = settling.then(open)
-                settling = opened.catch(() => {})
-                await unlessStopped(opened)
+                await unlessStopped(queueAudioOpen(open))
                 // stop() can land between a step settling and this line running.
                 if (!speaker) return 'stopped'
                 await unlessStopped(write(speaker, audio))

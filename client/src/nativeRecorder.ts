@@ -12,7 +12,7 @@ import { createAndroidMicrophone } from './call/androidPorts.ts'
 import type { AndroidVoiceNative } from './call/androidVoice.ts'
 import { createAppleMicrophone } from './call/appleMicrophone.ts'
 import { readAvailability, type AppleMediaNative } from './call/appleMedia.ts'
-import { holdAudioForDictation, queueDictationOpen } from './call/audioHold.ts'
+import { holdAudioForClip, queueAudioOpen } from './call/audioHold.ts'
 import { limits } from './call/frames.ts'
 import type { CaptureAvailability, MicrophonePort } from './call/ports.ts'
 import {
@@ -42,7 +42,7 @@ type AudioEngine = {
 }
 
 const wavHeaderBytes = 44
-const inUse = 'The microphone is in use. End the call or recording first.'
+const inUse = 'The microphone is in use. Stop playback, the call or the recording first.'
 
 export function createAppleRecorder(
     session: Pick<Session, 'onReset'>,
@@ -93,10 +93,10 @@ function createNativeRecorder(
         if (discard) return Promise.reject(new SpeechProblem('A recording is already in progress.'))
         if (!available()) return Promise.reject(new SpeechProblem('This device cannot record audio.'))
 
-        const releaseHold = holdAudioForDictation(() =>
+        const releaseHold = holdAudioForClip(() =>
             fail(new SpeechProblem('A call started, so the recording was discarded.')),
         )
-        if (!releaseHold) return Promise.reject(new SpeechProblem(inUse))
+        if (typeof releaseHold !== 'function') return Promise.reject(new SpeechProblem(inUse))
 
         let microphone: MicrophonePort | null = null
         let stopListening: (() => void) | undefined
@@ -195,7 +195,7 @@ function createNativeRecorder(
 
         discard = abandon
         const unsubscribe = session.onReset(abandon)
-        queueDictationOpen(open, (error) => {
+        queueAudioOpen(open).catch((error) => {
             fail(error instanceof SpeechProblem ? error : microphoneRefusal('failed'))
         })
         return started

@@ -3,7 +3,6 @@ import { appleCallConnect } from './appleCallSocket.ts'
 import { bindAppleMediaNative, createAppleCallPorts, type AppleCallPorts, type AppleMediaNative } from './call/applePorts.ts'
 import { createLiveCall, type LiveCall } from './call/lifecycle.ts'
 import type { CallConnect, ProbeFetch } from './call/ports.ts'
-import { holdSpeakerForCall } from './nativeSpeechPlayback.ts'
 import type { Session } from './session.ts'
 import { createSessionCallScope, type SessionCallScope } from './sessionCall.ts'
 
@@ -64,15 +63,6 @@ export async function createAppleCall(options: AppleCallOptions): Promise<AppleC
     let call: LiveCall | null = null
     let stopClock: (() => void) | null = null
     let closed = false
-    let releaseSpeaker: (() => void) | null = null
-
-    // Once only: a second close could reach speech playback that started after this call.
-    const closePorts = () => {
-        if (!ports) return
-        ports.close()
-        ports = null
-        releaseSpeaker?.()
-    }
 
     const release = () => {
         if (closed) return
@@ -84,7 +74,8 @@ export async function createAppleCall(options: AppleCallOptions): Promise<AppleC
         } catch {
             // Ports still close below.
         }
-        closePorts()
+        ports?.close()
+        ports = null
         scope?.release()
         scope = null
         call = null
@@ -96,9 +87,6 @@ export async function createAppleCall(options: AppleCallOptions): Promise<AppleC
             head: 'apple',
             end: () => release(),
         })
-        // Stops speech playback first: this call owns the audio engine until its ports close.
-        releaseSpeaker = await holdSpeakerForCall()
-        if (closed) throw new Error('The session changed. Try again.')
         ports = await createAppleCallPorts(options.media, {
             offersVideo: liveFace,
             policyAllowsAvatar,
@@ -140,7 +128,7 @@ export async function createAppleCall(options: AppleCallOptions): Promise<AppleC
                     if (phase === 'ended' || phase === 'not-started' || phase === 'idle') {
                         stopClock?.()
                         stopClock = null
-                        closePorts()
+                        ports?.close()
                     }
                 }
             },
@@ -163,7 +151,6 @@ export async function createAppleCall(options: AppleCallOptions): Promise<AppleC
         }
     } catch (error) {
         release()
-        releaseSpeaker?.()
         throw error
     }
 }

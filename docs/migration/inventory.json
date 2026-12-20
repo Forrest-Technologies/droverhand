@@ -1009,12 +1009,12 @@
       "operations": ["SpeakText"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs"],
       "actions": ["speakText"],
-      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts"],
-      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "backend/tests/test_media.py"],
+      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts", "client/src/nativeSpeechPlayback.ts", "client/src/call/audioHold.ts"],
+      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "client/tests/native-speech-playback.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 413, "role": "related"}
       ],
-      "gap": "The browser can play a supplied clip. Reply controls, coordination with live calls and native playback integration remain open.",
+      "gap": "Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.",
       "package": "spoken-messages"
     },
     {

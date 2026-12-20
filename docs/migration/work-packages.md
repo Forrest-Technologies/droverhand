@@ -270,7 +270,7 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): missing. The browser can play a supplied clip. Reply controls, coordination with live calls and native playback integration remain open.
+- [Read a reply aloud](capabilities.md#chatread-aloud): missing. Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.
 - [Dictate a message](capabilities.md#chatdictation): missing. Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.
 
 Check before closing:
