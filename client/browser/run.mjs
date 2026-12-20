@@ -8,6 +8,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { buildStaticWeb, html, repository } from './build.mjs'
+import { checkWaitingRuns } from './waiting.mjs'
 
 const sampleEmail = 'sample.1844@example.test'
 const sampleName = 'Sample 1844'
@@ -107,6 +108,7 @@ async function main() {
     await page.getByText(keyboardMessage).waitFor({ timeout: 5000 })
     await page.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
     await checkNotificationPreference(page)
+    await checkWaitingRuns(page)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 }

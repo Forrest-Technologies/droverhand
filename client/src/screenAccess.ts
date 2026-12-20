@@ -188,3 +188,18 @@ export function screenPoint(x: number, y: number, width: number, height: number)
         y: Math.min(screenHeight - 1, Math.floor(y * screenHeight / height)),
     }
 }
+
+export function canUseScreen(role: string): boolean {
+    return role === 'owner' || role === 'admin'
+}
+
+export function screenUnavailable(status: ScreenStatus): string | undefined {
+    if (!status.available) return 'This server has no sandbox provider.'
+    if (!status.hasSandbox) return 'This bot has no sandbox.'
+    if (!status.desktopOffered) return 'This server doesn’t offer sandbox screens.'
+    if (!status.desktop) return 'The desktop is off for this sandbox.'
+    if (status.state === 'running' || status.state === 'paused') return
+    if (status.state === 'starting') return 'The sandbox is starting.'
+    if (status.state === 'replacing') return 'The sandbox is being replaced.'
+    return 'There’s no running sandbox to show.'
+}

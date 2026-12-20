@@ -4,7 +4,7 @@ import { inspect } from 'node:util'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { ApiError } from '../src/http.ts'
 import { memoryStore } from '../src/session.ts'
-import { screenPoint, ScreenAccessProblem } from '../src/screenAccess.ts'
+import { canUseScreen, screenUnavailable, screenPoint, ScreenAccessProblem } from '../src/screenAccess.ts'
 import { screenAccessActions } from '../src/screenAccessHandlers.ts'
 
 const ids = {
@@ -351,4 +351,21 @@ test('a target on a scaled picture stays inside the sandbox grid', () => {
     assert.equal(screenPoint(-1, 0, 10, 10), undefined)
     assert.equal(screenPoint(NaN, 0, 10, 10), undefined)
     assert.equal(screenPoint(0, 0, 0, 0), undefined)
+})
+
+test('only an owner or admin may open a waiting screen', () => {
+    for (const role of ['owner', 'admin']) assert.ok(canUseScreen(role))
+    for (const role of ['member', '', 'unknown', undefined]) assert.equal(canUseScreen(role), false)
+})
+
+test('opening a screen requires an existing desktop, including one that can be resumed', () => {
+    for (const state of ['running', 'paused']) {
+        assert.equal(screenUnavailable(sandboxStatus({ state })), undefined)
+    }
+    for (const change of [
+        { state: 'starting' }, { state: 'replacing' }, { state: 'none' }, { state: 'unknown' },
+        { hasSandbox: false }, { desktop: false }, { desktopOffered: false }, { available: false },
+    ]) {
+        assert.ok(screenUnavailable(sandboxStatus(change)))
+    }
 })
