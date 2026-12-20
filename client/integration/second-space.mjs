@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { createApiTransport } from '../src/actions.ts'
 import { createBrowserEntryTransport } from '../src/browserLiveEntry.ts'
 import { ExtensionProblem } from '../src/extensions.ts'
+import { readSpaceThemes } from '../src/spaceThemes.ts'
 import { memoryStore } from '../src/session.ts'
 import { createBrowserSession } from './browser-session.mjs'
 import { sampleTheme, sampleThemeExtension } from './sample-theme.mjs'
@@ -54,6 +55,12 @@ export async function exerciseSecondSpace({ origin, first, spare, reopen, check,
     const holds = async (scope, step, ...expected) => {
         const extensions = await request('extensions', scope)
         const themes = await request('spaceThemes', scope)
+        const validated = readSpaceThemes(themes)
+        check(
+            isDeepStrictEqual(validated.map(({ theme }) => theme.name), expected.map(([, name]) => name)),
+            `${step} after client validation`,
+            true,
+        )
         check(
             isDeepStrictEqual(extensions.map((item) => item.id), expected.map(([id]) => id)) &&
                 isDeepStrictEqual(

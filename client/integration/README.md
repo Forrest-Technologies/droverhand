@@ -59,6 +59,7 @@ Through `createApiTransport` in device mode and `createBrowserEntryTransport` in
 28. A second space (`second-space.mjs`). Registration answers `404` by default. After every check above, only the API restarts with `OpenRegistration` on and `AllowPrivateAddresses` off (the server refuses the two together, and the loopback sample model needs private addresses), and `POST /api/register` makes a second account with its own space. One device transport then signs in to the first space, the second, and the first again:
     - `extensions` and `spaceThemes` in each space list only that space's install, although both use the same package and theme ids; removing the first space's extension leaves the second's
     - `spaceThemes`, `previewExtension`, `importExtension` and `removeExtension` naming the space that is no longer chosen are refused without sending a request
+    - the client validates the returned theme files and checks the names against the current account’s space
     - a review taken in the first space cannot be imported in the second, or after switching back, and the second space cannot remove the first's extension by id (`404`)
     - each account gets `404` from the other's space, theme and extension routes, including preview, import and removal; browser mode lists the first space's theme
 
