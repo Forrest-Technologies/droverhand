@@ -93,7 +93,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Sandbox size](capabilities.md#botssandbox-size) | Implemented | Preserved | Preserved | Offline tests | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
 | [Team, run and judged-check limits, and requests from bots](capabilities.md#botslimits) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Meet the first bot](capabilities.md#botsonboarding) | Implemented | Missing | Missing | Sample in an app | No | None | [first-run](work-packages.md#first-run) |
-| [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Implemented | Missing | Missing | Running server, server only | No | None | [space-automation](work-packages.md#space-automation) |
+| [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Implemented | Missing | Missing | Running server | No | None | [space-automation](work-packages.md#space-automation) |
 | [Choose when a bot notifies you](capabilities.md#botsnotify) | Implemented | Missing | Missing | Running server | No | None | [push](work-packages.md#push) |
 
 ## Sandboxes
@@ -114,7 +114,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections) | Implemented | Missing | Missing | Offline tests, server only | No | None | [git](work-packages.md#git) |
+| [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections) | Implemented | Missing | Missing | Sample in an app | No | None | [git](work-packages.md#git) |
 
 ## Space settings
 
@@ -123,7 +123,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Approval levels for a space](capabilities.md#spaceapprovals) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Shared instructions and reply style](capabilities.md#spaceinstructions) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Rules for every bot in a space](capabilities.md#spacerules) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
-| [All routines in a space, and turning off your own](capabilities.md#spaceroutines) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
+| [All routines in a space, and turning off your own](capabilities.md#spaceroutines) | Implemented | Missing | Missing | Sample in an app | No | None | [space-automation](work-packages.md#space-automation) |
 | [Defaults for new and existing bots](capabilities.md#spacebot-defaults) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 | [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Implemented | Missing | Missing | Sample in an app | No | None | [models-admin](work-packages.md#models-admin) |
 | [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
@@ -141,8 +141,8 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [tools-admin](work-packages.md#tools-admin) |
-| [Phone provider and cellular voice settings](capabilities.md#toolsphone) | Implemented | Missing | Missing | Offline tests, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
-| [Import, connect and remove extensions](capabilities.md#toolsextensions) | Implemented | Missing | Missing | Running server, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
+| [Phone provider and cellular voice settings](capabilities.md#toolsphone) | Implemented | Missing | Missing | Sample in an app | No | None | [tools-admin](work-packages.md#tools-admin) |
+| [Import, connect and remove extensions](capabilities.md#toolsextensions) | Implemented | Missing | Missing | Running server | No | None | [tools-admin](work-packages.md#tools-admin) |
 
 ## Appearance
 

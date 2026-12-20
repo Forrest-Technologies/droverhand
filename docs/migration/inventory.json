@@ -228,6 +228,18 @@
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
     },
+    "react-initiative-routines": {
+      "level": "sample",
+      "shows": "Chromium fixtures exercise initiative settings, plan edits, pause and resume, space routine paging and member turn-off at 360 and 1280 px in light and dark.",
+      "source": "client/browser/initiativeRoutines.mjs",
+      "date": "2026-12-20"
+    },
+    "react-service-connections": {
+      "level": "sample",
+      "shows": "Chromium fixtures exercise Git sign-in and repository access, phone providers, cellular voice and extension review and management at 360 and 1280 px in light and dark.",
+      "source": "client/browser/serviceConnections.mjs",
+      "date": "2026-12-20"
+    },
     "react-conversation-cards": {
       "level": "sample",
       "shows": "Chromium fixtures at 360 and 1280 px in light and dark exercise feedback, dismissal, pending draft decisions and suggested rules with explicit scope. The fixture checks that notices alone cannot authorize a suggestion.",
@@ -1527,22 +1539,22 @@
       "id": "bots.initiative",
       "title": "Initiative settings and the bot's plan",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-bot-initiative"],
+      "evidence": ["react-initiative-routines", "python-bot-initiative"],
       "botInventory": ["secondary.bot_initiative_and_plan"],
       "operations": ["GetBotInitiative", "SetBotInitiative", "PauseBotInitiative", "GetBotPlan", "AddBotPlanEntry", "RemoveBotPlanEntry", "ChangeBotPlanEntry"],
       "legacyRoutes": ["/bots/{BotId}/initiative"],
       "legacySources": ["src/Drover.Native/Pages/Bots/BotInitiativePage.cs"],
       "actions": ["botInitiative", "setBotInitiative", "pauseBotInitiative", "botPlan", "addBotPlanEntry", "changeBotPlanEntry", "removeBotPlanEntry"],
-      "sources": ["client/src/botInitiative.ts", "client/src/botInitiativeHandlers.ts"],
-      "tests": ["backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py", "client/tests/bot-initiative.test.mjs", "client/tests/integration-bot-initiative.test.mjs", "backend/tests/test_initiative_settings_postgres.py"],
+      "sources": ["client/src/Crew.tsx", "client/src/Initiative.tsx", "client/src/InitiativeFields.tsx", "client/src/botInitiative.ts", "client/src/botInitiativeHandlers.ts"],
+      "tests": ["client/browser/initiativeRoutines.mjs", "client/tests/initiative-routines.test.mjs", "backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py", "client/tests/bot-initiative.test.mjs", "client/tests/integration-bot-initiative.test.mjs", "backend/tests/test_initiative_settings_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1254, "role": "related"},
         {"number": 1259, "role": "related"}
       ],
-      "gap": "Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.",
+      "gap": "Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.",
       "package": "space-automation"
     },
     {
@@ -1651,20 +1663,21 @@
       "id": "git.connections",
       "title": "Git accounts, sign-in, tokens and bot access",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "sample",
+      "evidence": ["react-service-connections"],
       "botInventory": ["secondary.git_bot_access"],
       "operations": ["ListBotGitAccess", "GetGitOverview", "ConnectGitAccount", "DisconnectGitAccount", "SetGitAccess", "ListGitRepositories", "StartGitSignIn", "CheckGitSignIn", "CheckGitToken"],
       "legacyRoutes": ["/git"],
       "legacySources": ["src/Drover.Native/Pages/Git/GitPage.cs", "src/Drover.Native/Pages/Git/GitView.cs"],
       "actions": ["gitOverview", "startGitSignIn", "checkGitSignIn", "checkGitToken", "connectGitAccount", "disconnectGitAccount", "setGitAccess", "gitRepositories", "botGitAccess"],
-      "sources": ["client/src/gitConnections.ts", "client/src/gitConnectionHandlers.ts"],
-      "tests": ["backend/tests/test_git_postgres.py", "client/tests/git-connections.test.mjs"],
+      "sources": ["client/src/Connections.tsx", "client/src/ServiceScreen.tsx", "client/src/GitAccounts.tsx", "client/src/gitConnections.ts", "client/src/gitConnectionHandlers.ts"],
+      "tests": ["client/browser/serviceConnections.mjs", "client/tests/service-connections.test.mjs", "backend/tests/test_git_postgres.py", "client/tests/git-connections.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1831, "role": "related"}
       ],
-      "gap": "The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.",
+      "gap": "Verify sign-in and repository permissions with live Git accounts and on native devices.",
       "package": "git"
     },
     {
@@ -1724,18 +1737,20 @@
       "id": "space.routines",
       "title": "All routines in a space, and turning off your own",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "sample",
+      "evidence": ["react-initiative-routines"],
       "botInventory": ["secondary.space_routines"],
       "operations": ["ListSpaceSchedules", "ListSpaceSchedulePage", "TurnOffMySchedule"],
       "actions": ["spaceRoutines", "turnOffMyRoutine"],
+      "sources": ["client/src/SpaceRoutines.tsx", "client/src/App.tsx", "client/src/botRoutinesHandlers.ts"],
       "legacyRoutes": ["/routines"],
       "legacySources": ["src/Drover.Native/Pages/Routines/RoutinesPage.cs"],
-      "tests": ["client/tests/bot-routines.test.mjs", "backend/tests/test_schedules_postgres.py"],
+      "tests": ["client/browser/initiativeRoutines.mjs", "client/tests/initiative-routines.test.mjs", "client/tests/bot-routines.test.mjs", "backend/tests/test_schedules_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"}
       ],
-      "gap": "The actions are registered but no screen calls them.",
+      "gap": "Verify paging and member turn-off with multiple live accounts and on native devices.",
       "package": "space-automation"
     },
     {
@@ -1876,18 +1891,19 @@
       "title": "Phone provider and cellular voice settings",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "sample",
+      "evidence": ["react-service-connections"],
       "operations": ["GetPhoneConnections", "ConnectPhoneConnection", "DisconnectPhoneConnection", "ReplacePhoneConnectionKey", "TestPhoneConnection", "SaveCellularVoice"],
       "legacyRoutes": ["/tools/phone"],
       "legacySources": ["src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs"],
       "actions": ["phoneConnections", "connectPhoneConnection", "disconnectPhoneConnection", "replacePhoneConnectionKey", "testPhoneConnection", "saveCellularVoice"],
-      "sources": ["client/src/phoneConnections.ts", "client/src/phoneConnectionHandlers.ts"],
-      "tests": ["client/tests/phone-connections.test.mjs", "backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
+      "sources": ["client/src/Connections.tsx", "client/src/ServiceScreen.tsx", "client/src/PhoneProviders.tsx", "client/src/phoneConnections.ts", "client/src/phoneConnectionHandlers.ts"],
+      "tests": ["client/browser/serviceConnections.mjs", "client/tests/service-connections.test.mjs", "client/tests/phone-connections.test.mjs", "backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
       "issues": [
         {"number": 1267, "role": "related"},
         {"number": 1748, "role": "related"}
       ],
-      "gap": "The shared client supports phone connections and cellular voice settings. React still needs a settings screen.",
+      "gap": "Verify provider tests and cellular voice with a live phone service and on devices.",
       "package": "tools-admin"
     },
     {
@@ -1896,17 +1912,17 @@
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-extensions-smoke", "python-space-isolation"],
+      "evidence": ["react-service-connections", "python-extensions-smoke", "python-space-isolation"],
       "operations": ["ListExtensions", "ImportExtension", "PreviewExtension", "RemoveExtension", "ConnectExtension"],
       "legacyRoutes": ["/extensions"],
       "legacySources": ["src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs", "src/Drover.Native/Pages/Extensions/ExtensionReview.cs", "src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs"],
       "actions": ["extensions", "previewExtension", "importExtension", "connectExtension", "removeExtension"],
-      "sources": ["client/src/extensions.ts", "client/src/extensionHandlers.ts"],
-      "tests": ["client/integration/run.mjs", "client/integration/second-space.mjs", "client/tests/extensions.test.mjs", "backend/tests/test_extensions.py"],
+      "sources": ["client/src/Connections.tsx", "client/src/ServiceScreen.tsx", "client/src/ExtensionLibrary.tsx", "client/src/extensions.ts", "client/src/extensionHandlers.ts"],
+      "tests": ["client/browser/serviceConnections.mjs", "client/tests/service-connections.test.mjs", "client/integration/run.mjs", "client/integration/second-space.mjs", "client/tests/extensions.test.mjs", "backend/tests/test_extensions.py"],
       "issues": [
         {"number": 241, "role": "related"}
       ],
-      "gap": "The shared client supports extension review, import, connection and removal. React still needs a management screen.",
+      "gap": "Verify native file selection and connections to a live extension service.",
       "package": "tools-admin"
     },
     {

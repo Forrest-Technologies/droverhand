@@ -8,10 +8,10 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 61 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 64 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 10 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
+| `missing` | 7 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
@@ -19,9 +19,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 64 |
+| Current React screen present (`yes` or `partial`) | 67 |
 | All required TypeScript actions registered | 69 |
-| Reachable on a live `createApiTransport` host | 61 |
+| Reachable on a live `createApiTransport` host | 64 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -101,15 +101,15 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.space_instructions` | editable | yes | yes | yes | Settings can load and save shared instructions and reply style. |
 | `secondary.space_rules` | missing | no | no | no | Server space-rule routes remain. |
 | `secondary.space_voice_and_avatars` | editable | yes | yes | yes | Settings → Voice lets admins choose models and voices, play samples and manage avatar keys. |
-| `secondary.space_routines` | missing | no | yes | no | No space or mine routine lists. |
+| `secondary.space_routines` | editable | yes | yes | yes | Browse space and personal routines and turn off a personal routine. |
 | `secondary.chat_rule_suggestion` | editable | yes | yes | yes | The author can decline, reconsider or add a rule for one bot or all bots. |
 | `secondary.chat_bot_notify` | editable | yes | yes | yes | Change personal notifications on the Crew card. |
 | `secondary.chat_thread_model_override` | editable | yes | yes | yes | Chat settings Options lists models across connections and can choose or clear a thread override. |
 | `secondary.chat_bot_memory_notes` | editable | yes | yes | yes | Memory can load, add, change, forget and restore notes. Show in chat still requires thread. |
-| `secondary.bot_initiative_and_plan` | missing | no | yes | no | Shared actions cover initiative settings, pause and plan entries. No initiative or plan screen. |
+| `secondary.bot_initiative_and_plan` | editable | yes | yes | yes | Edit personal initiative, quiet hours, budgets and plan entries, or pause and resume. |
 | `secondary.bot_sandbox_console` | missing | no | no | no | No sandbox console. |
 | `secondary.sandbox_secrets` | missing | no | no | no | Server sandbox-secret routes remain. No UI in Native or React. |
-| `secondary.git_bot_access` | missing | no | yes | no | The transport supports accounts and repository permissions. No Git access screen. |
+| `secondary.git_bot_access` | editable | yes | yes | yes | Choose repository access for bots from a connected Git account. |
 | `secondary.connector_bot_access` | missing | no | yes | no | The transport can replace the allowed bots. No computer access screen. |
 | `secondary.project_bot_scope` | editable | yes | yes | yes | ProjectView assigns bots through `getProject` / `editProject` / `projects`. Empty `botIds` still means any active bot. |
 
@@ -175,6 +175,10 @@ At `d6373afec`, the [Chromium speech sample](browser/chatSpeech.mjs) exercises v
 
 The [Chromium sample](browser/conversationCards.mjs) at `8763c8f17` checks that the author sees a suggestion only after history confirms it. It exercises decline, reconsideration and scope selection using simulated responses.
 
+### Waves 33 and 35
+
+The [initiative and routines sample](browser/initiativeRoutines.mjs) checks plan and settings edits and routine turn-off. The [connections sample](browser/serviceConnections.mjs) checks Git repository choices. Both use simulated responses in Chromium. Neither proves live scheduling or provider access.
+
 ## 6. Verification limits
 
 The fixture holds its data in memory. The TypeScript tests exercise handler paths with offline responses, including stale edits, refusal and partial success. No physical device, Android emulator, legacy native editor, production pilot gateway, live provider or real server was exercised. The inventory’s historical pilot coverage is unchanged.
@@ -192,14 +196,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 61,
+    "editable": 64,
     "preserved": 3,
     "pilot_only": 0,
-    "missing": 10,
+    "missing": 7,
     "serverPresent": 74,
-    "screenPresent": 64,
+    "screenPresent": 67,
     "tsComplete": 69,
-    "liveReachable": 61
+    "liveReachable": 64
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -265,15 +269,15 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.space_instructions","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
     {"id":"secondary.space_rules","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.space_voice_and_avatars","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
-    {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
+    {"id":"secondary.space_routines","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
     {"id":"secondary.chat_rule_suggestion","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["answerRuleSuggestion"]},
     {"id":"secondary.chat_bot_notify","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["botNotify","setBotNotify"]},
     {"id":"secondary.chat_thread_model_override","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["models","choose"]},
     {"id":"secondary.chat_bot_memory_notes","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["memory","addNote","changeNote","forgetNote","restoreNote"]},
-    {"id":"secondary.bot_initiative_and_plan","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["botInitiative","setBotInitiative","pauseBotInitiative","botPlan","addBotPlanEntry","changeBotPlanEntry","removeBotPlanEntry"]},
+    {"id":"secondary.bot_initiative_and_plan","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["botInitiative","setBotInitiative","pauseBotInitiative","botPlan","addBotPlanEntry","changeBotPlanEntry","removeBotPlanEntry"]},
     {"id":"secondary.bot_sandbox_console","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.sandbox_secrets","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"secondary.git_bot_access","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["gitOverview","startGitSignIn","checkGitSignIn","checkGitToken","connectGitAccount","disconnectGitAccount","setGitAccess","gitRepositories","botGitAccess"]},
+    {"id":"secondary.git_bot_access","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["gitOverview","startGitSignIn","checkGitSignIn","checkGitToken","connectGitAccount","disconnectGitAccount","setGitAccess","gitRepositories","botGitAccess"]},
     {"id":"secondary.connector_bot_access","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["connectors","setConnectorBots"]},
     {"id":"secondary.project_bot_scope","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["projects","getProject","editProject"]}
   ]

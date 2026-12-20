@@ -100,8 +100,8 @@ Tracking: None. Related: [#513](https://github.com/Forrest-Technologies/droverha
 **Tool, phone and extension connections.** An admin adds, signs in to, reviews and removes tool connections, phone providers and extensions.
 
 - [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
-- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
-- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. The shared client supports extension review, import, connection and removal. React still needs a management screen.
+- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. Verify provider tests and cellular voice with a live phone service and on devices.
+- [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. Verify native file selection and connections to a live extension service.
 
 Check before closing:
 
@@ -119,7 +119,7 @@ Tracking: None. Related: [#241](https://github.com/Forrest-Technologies/droverha
 
 **Git connections.** A person connects a Git account by sign-in or token and picks repositories and bots.
 
-- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.
+- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. Verify sign-in and repository permissions with live Git accounts and on native devices.
 
 Check before closing:
 
@@ -196,9 +196,9 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Server operations only. The old client had no screen either.
-- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.
+- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. Verify enabled planning, live spending and budget enforcement. The UI hides placeholder spending figures.
 - [Rules for every bot in a space](capabilities.md#spacerules): missing. Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
-- [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. The actions are registered but no screen calls them.
+- [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. Verify paging and member turn-off with multiple live accounts and on native devices.
 - [Defaults for new and existing bots](capabilities.md#spacebot-defaults): missing. Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.
 - [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): missing. The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order.
 
