@@ -54,12 +54,14 @@ async function call(http: ScopedHttp, path: string, body?: unknown): Promise<unk
 // Nothing from a failed send is passed on. A server, proxy, or host fetch could repeat the
 // request body in its message, so every failure becomes one of these sentences.
 async function sendSecret(http: ScopedHttp, path: string, body: unknown): Promise<void> {
+    if (!http.spaceId) throw new Error('Choose a space first.')
+    let status: number
     try {
-        await call(http, path, body)
+        status = (await http.request('POST', path, body)).status
     } catch (error) {
-        const status = error instanceof ApiError ? error.status : 0
-        throw new ApiError(status, secretFailure(status))
+        status = error instanceof ApiError ? error.status : 0
     }
+    if (status !== 204) throw new ApiError(status, secretFailure(status))
 }
 
 function secretFailure(status: number): string {

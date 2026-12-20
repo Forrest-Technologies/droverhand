@@ -3,6 +3,8 @@ import { ActivityIndicator, Alert, FlatList, Modal, SafeAreaView, ScrollView, Vi
 import { failure, type Request, type Thread, type Bot } from './client'
 import { Button, Face, Problem, Row, T, s } from './ui'
 import { price, runFilter, statusName, type Filter, type Totals } from './runActivity'
+import SecretRequest from './SecretRequest'
+import type { WaitingCallView as Call } from './runDetail'
 import { useTheme } from './theme'
 
 type RowInfo = {
@@ -21,19 +23,6 @@ type Run = RowInfo & {
     waitingForCaller: boolean
     asked?: string
     started: string
-}
-type Call = {
-    id: string
-    runId: string
-    rootRunId: string
-    threadId: string
-    botId: string
-    botName: string
-    toolName: string
-    toolTitle?: string
-    arguments: string
-    kind: string
-    since?: string
 }
 type Page = { runs: Run[]; next?: string }
 type Pending = { calls: Call[]; next?: string }
@@ -112,8 +101,10 @@ export default function Runs({ request, show, bots, close }: Journal) {
     }, [request, filter, pages, rev])
     const next = waiting?.next ?? page?.next
     function back() {
-        if (call) answer(undefined)
-        else if (selected) inspect(undefined)
+        if (call) {
+            answer(undefined)
+            if (call.kind !== 'approval') reload()
+        } else if (selected) inspect(undefined)
         else close()
     }
     return (
@@ -126,6 +117,7 @@ export default function Runs({ request, show, bots, close }: Journal) {
             <SafeAreaView style={[s.fill, { backgroundColor: c.base }]}>
                 {call ? (
                     <Decision
+                        key={call.id}
                         call={call}
                         request={request}
                         show={(thread) => {
@@ -546,19 +538,21 @@ function Decision({
                     </T>
                 </View>
             </View>
-            <ScrollView contentContainerStyle={s.page}>
+            <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                 <T kind="name">{call.toolTitle || statusName(call.kind)}</T>
                 <T kind="mono" one>
                     {call.toolName}
                 </T>
                 {!!call.since && <T kind="sub">Waiting since {time(call.since)}</T>}
-                {!!call.arguments && (
+                {call.kind !== 'secret' && !!call.arguments && (
                     <T kind="mono" select>
                         {call.arguments}
                     </T>
                 )}
                 {error && <Problem text={error} />}
-                {call.kind === 'approval' ? (
+                {call.kind === 'secret' ? (
+                    <SecretRequest {...{ call, request, settled }} />
+                ) : call.kind === 'approval' ? (
                     <View style={controls}>
                         <Button title="Deny" disabled={busy} press={() => decide(false)} />
                         <Button

@@ -4,7 +4,7 @@ import { inspect } from 'node:util'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { ApiError } from '../src/http.ts'
 import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
-import { WaitingResponseProblem } from '../src/waitingResponses.ts'
+import { typingResult, WaitingResponseProblem } from '../src/waitingResponses.ts'
 
 const ids = {
     space: '99999999-9999-4999-8999-999999999999',
@@ -143,6 +143,7 @@ test('a failed secret send is not retried and never repeats the value', async ()
         [() => problem(409, secret), 409, /no longer waiting/],
         [() => problem(429, secret), 429, /Too many/],
         [() => problem(500, secret), 500, /not known whether/],
+        [() => Response.json({ value: secret }), 200, /not known whether/],
         [() => new Response(`<p>${secret}</p>`, { status: 200 }), 0, /not known whether/],
         [() => { throw new Error(secret) }, 0, /not known whether/],
         [() => { throw new TypeError(secret) }, 0, /not known whether/],
@@ -265,4 +266,21 @@ test('cancelling a secret request is the ordinary no to the decision route', asy
     })
     await request('answer', { ...scope, call: ids.call, approve: false })
     assert.deepEqual(calls, [{ route: `POST ${toolCall}/decision`, body: { approved: false } }])
+})
+
+test('only a completed result for this secret call can confirm typing', () => {
+    const call = { id: ids.call, toolName: 'computer.ask_secret' }
+    const step = {
+        toolCallId: call.id, toolName: call.toolName, outcome: 'completed',
+        isError: false, preview: JSON.stringify({ typed: true }),
+    }
+    assert.equal(typingResult([step], call), 'typed')
+    assert.equal(typingResult([{ ...step, preview: JSON.stringify({ typed: false, note: secret }) }], call), 'unconfirmed')
+    assert.equal(typingResult([], call), 'unknown')
+    for (const change of [
+        { toolCallId: ids.run }, { toolName: 'computer.handover' }, { outcome: 'running' },
+        { isError: true }, { preview: undefined }, { preview: '{' }, { preview: '{"typed":"true"}' },
+    ]) {
+        assert.equal(typingResult([{ ...step, ...change }], call), 'unknown')
+    }
 })

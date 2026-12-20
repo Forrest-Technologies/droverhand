@@ -4,7 +4,7 @@ import { inspect } from 'node:util'
 import { createApiTransport, implementedActions } from '../src/actions.ts'
 import { ApiError } from '../src/http.ts'
 import { memoryStore } from '../src/session.ts'
-import { ScreenAccessProblem } from '../src/screenAccess.ts'
+import { screenPoint, ScreenAccessProblem } from '../src/screenAccess.ts'
 import { screenAccessActions } from '../src/screenAccessHandlers.ts'
 
 const ids = {
@@ -338,4 +338,17 @@ test('handing the screen back ends input aimed at earlier pictures', async () =>
     await refusedWith(request('handBack', { ...scope, call: ids.call, done: true }))
     await assert.rejects(request('screenInput', { ...target, view, kind: 'open_terminal' }), /Look at the screen again/)
     assert.equal(sentTo(calls, inputRoute).length, 0)
+})
+
+test('a target on a scaled picture stays inside the sandbox grid', () => {
+    for (const width of [324, 754, 1024]) {
+        const height = width * 3 / 4
+        assert.deepEqual(screenPoint(width / 2, height / 2, width, height), { x: 512, y: 384 })
+        assert.deepEqual(screenPoint(width, height, width, height), { x: 1023, y: 767 })
+        assert.deepEqual(screenPoint(0, 0, width, height), { x: 0, y: 0 })
+        assert.equal(screenPoint(width + 1, 0, width, height), undefined)
+    }
+    assert.equal(screenPoint(-1, 0, 10, 10), undefined)
+    assert.equal(screenPoint(NaN, 0, 10, 10), undefined)
+    assert.equal(screenPoint(0, 0, 0, 0), undefined)
 })

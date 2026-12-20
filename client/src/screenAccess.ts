@@ -177,3 +177,14 @@ function buttonOf(args: Record<string, unknown>): { button?: string } {
 function isWhole(value: unknown): value is number {
     return typeof value === 'number' && Number.isInteger(value)
 }
+
+export type ScreenPoint = { x: number; y: number }
+
+export function screenPoint(x: number, y: number, width: number, height: number): ScreenPoint | undefined {
+    if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0 ||
+        x < 0 || y < 0 || x > width || y > height) return
+    return {
+        x: Math.min(screenWidth - 1, Math.floor(x * screenWidth / width)),
+        y: Math.min(screenHeight - 1, Math.floor(y * screenHeight / height)),
+    }
+}
