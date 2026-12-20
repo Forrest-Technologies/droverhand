@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Offline tests for register.py. Run: python3 -B docs/migration/test_register.py"""
+
+import copy
+import unittest
+from pathlib import Path
+
+import register
+
+INVENTORY = register.resolve_states(register.load())
+ISSUES = register.load_issues()
+
+
+def capability(inventory, name):
+    return next(item for item in inventory["capabilities"] if item["id"] == name)
+
+
+class RegisterTest(unittest.TestCase):
+    def setUp(self):
+        self.inventory = copy.deepcopy(INVENTORY)
+        self.issues = copy.deepcopy(ISSUES)
+
+    def problems(self):
+        return register.check_rules(self.inventory, self.issues)
+
+    def assertReports(self, words, errors):
+        self.assertTrue(any(words in error for error in errors), f"{words!r} not in {errors}")
+
+    def test_the_committed_register_is_consistent(self):
+        self.assertEqual(register.check(), [])
+
+    def test_a_gap_needs_a_package_and_an_explanation(self):
+        del capability(self.inventory, "git.connections")["gap"]
+        self.assertReports("git.connections: a missing capability needs a gap", self.problems())
+
+    def test_retired_needs_a_settled_decision(self):
+        item = capability(self.inventory, "connector.browser-extension")
+        item["states"]["wave4"] = "retired"
+        self.assertReports("connector.browser-extension: retired needs a settled decision", self.problems())
+
+    def test_a_test_level_needs_evidence_at_that_level(self):
+        capability(self.inventory, "push.expo")["tested"] = "device"
+        self.assertReports("push.expo: test level device has no evidence", self.problems())
+
+    def test_a_closed_issue_cannot_track_work(self):
+        self.issues["issues"]["1861"]["state"] = "CLOSED"
+        self.assertReports("#1861 is closed", self.problems())
+
+    def test_packages_and_issue_links_cannot_name_an_owner(self):
+        self.inventory["packages"]["git"]["owner"] = "someone"
+        capability(self.inventory, "connector.cli")["issues"][0]["assignee"] = "someone"
+        errors = self.problems()
+        self.assertReports("package git: unexpected or missing field", errors)
+        self.assertReports("connector.cli: an issue link has a number and a role only", errors)
+
+    def test_package_dependencies_cannot_form_a_cycle(self):
+        self.inventory["packages"]["models-admin"]["dependsOn"] = ["first-run"]
+        self.assertReports("Work packages depend on each other", self.problems())
+
+    def test_missing_source_files_are_reported(self):
+        capability(self.inventory, "chat.drafts")["sources"].append("client/src/Nowhere.tsx")
+        self.assertReports("client/src/Nowhere.tsx does not exist", self.problems())
+
+    def test_coverage_reports_missing_unknown_and_repeated_names(self):
+        item = capability(self.inventory, "chat.export")
+        item["operations"] = ["Invented", "GetThread"]
+        errors = register.check_coverage(self.inventory)
+        self.assertReports("ExportConversation is not mapped", errors)
+        self.assertReports("Invented does not exist", errors)
+        self.assertReports("GetThread is mapped more than once", errors)
+
+    def test_bot_states_follow_the_existing_audit(self):
+        self.assertEqual(register.combined_state(["editable", "editable"]), "implemented")
+        self.assertEqual(register.combined_state(["editable", "missing"]), "partial")
+        self.assertEqual(register.combined_state(["pilot_only"]), "partial")
+        self.assertEqual(register.combined_state(["preserved"]), "preserved")
+        self.assertEqual(register.combined_state(["missing", "missing"]), "missing")
+
+    def test_a_platform_can_differ_from_the_shared_feature(self):
+        states = {p: {i["id"]: s for i, s, _ in register.platform_rows(self.inventory, p)} for p in ("web", "ios")}
+        self.assertEqual(states["web"]["calls.live-audio"], "missing")
+        self.assertEqual(states["ios"]["calls.live-audio"], "implemented")
+        self.assertNotIn("push.web", states["ios"])
+
+    def test_broken_links_and_anchors_are_reported(self):
+        page = register.HERE / "sample.md"
+        text = "# Sample page\n[a](#sample-page) [b](#nowhere) [c](gone.md) [d](README.md#words)\n"
+        errors = register.check_links({page: text})
+        self.assertEqual(len(errors), 2, errors)
+        self.assertReports("#nowhere", errors)
+        self.assertReports("gone.md", errors)
+
+    def test_every_capability_appears_in_the_matrix_and_a_platform(self):
+        pages = register.render(self.inventory, self.issues)
+        platform_text = "".join(text for path, text in pages.items() if path.parent.name == "platforms")
+        for item in self.inventory["capabilities"]:
+            anchor = "capabilities.md#" + register.slug(item["id"]) + ")"
+            self.assertIn(anchor, pages[register.HERE / "matrix.md"])
+            self.assertIn(anchor, platform_text)
+
+    def test_pages_do_not_depend_on_the_working_directory(self):
+        self.assertEqual(register.ROOT, Path(register.__file__).resolve().parents[2])
+
+
+if __name__ == "__main__":
+    unittest.main()

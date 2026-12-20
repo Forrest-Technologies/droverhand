@@ -1,0 +1,2637 @@
+{
+  "schemaVersion": 1,
+  "audited": "2026-12-19",
+  "refs": {
+    "dotnet": {
+      "name": "dotnet-final",
+      "commit": "3905d45a75d63254c4bf4a6d783c028df11651a4",
+      "tagObject": "83607870e1f563cd1f6965838102c57daf9ed974",
+      "describes": "Last commit with the .NET server and Uno client"
+    },
+    "develop": {
+      "name": "origin/develop",
+      "commit": "3684c34cd55cc129e04babbf496ad05de5a4858a",
+      "describes": "Preview branch"
+    },
+    "wave4": {
+      "name": "origin/feat/react-wave-four",
+      "commit": "d64fb3dda88ed273c07876124fa5a15a98243a54",
+      "describes": "Wave 4, draft pull request #1870"
+    },
+    "main": {
+      "name": "origin/main",
+      "commit": "93ac1d61b0242933497113eeaf0905a89a578f29",
+      "describes": "Production branch, still .NET. Read for release state only"
+    }
+  },
+  "reused": {
+    "botInventory": "client/bot-editor-inventory.json",
+    "botAudit": "client/bot-editor-react-audit.md",
+    "gatewayInventory": "client/gateway-inventory.md",
+    "actions": "client/src/actions.ts",
+    "openApi": "contracts/openapi/v1.json",
+    "androidReviews": "client/android/notices/pending-reviews.json",
+    "appleReviews": "client/apple/notices/pending-reviews.json"
+  },
+  "platforms": {
+    "server": {
+      "title": "Server",
+      "host": "Python",
+      "release": "From source on develop. main is still .NET.",
+      "released": "source"
+    },
+    "shared": {
+      "title": "Shared client",
+      "host": "React and React Native code used by every host",
+      "release": "Not released by itself.",
+      "released": "none"
+    },
+    "web": {
+      "title": "Web",
+      "host": "Browser build served by the server",
+      "release": "From source on develop.",
+      "released": "source"
+    },
+    "android": {
+      "title": "Android",
+      "host": "Kotlin host",
+      "release": "Nothing published. The old client is the newest APK.",
+      "released": "none"
+    },
+    "ios": {
+      "title": "iOS",
+      "host": "Objective-C++ host",
+      "release": "Nothing published.",
+      "released": "none"
+    },
+    "catalyst": {
+      "title": "Mac Catalyst",
+      "host": "The Apple host on the Mac",
+      "release": "Nothing published. The old client is the newest DMG.",
+      "released": "none"
+    },
+    "windows": {
+      "title": "Windows",
+      "host": "No host",
+      "release": "Nothing published. Old installers remain.",
+      "released": "none"
+    },
+    "linux": {
+      "title": "Linux desktop",
+      "host": "No host",
+      "release": "Nothing published. The old AppImage remains.",
+      "released": "none"
+    },
+    "companion": {
+      "title": "Companion",
+      "host": "Kotlin Android app",
+      "release": "Nothing published. The old APK remains.",
+      "released": "none"
+    },
+    "connector": {
+      "title": "Connectors",
+      "host": "Programs that offer a computer to a bot",
+      "release": "Nothing published. The old extension package remains.",
+      "released": "none"
+    },
+    "process": {
+      "title": "Checks and guides",
+      "host": "Tests, licenses and documentation",
+      "release": "Not a product.",
+      "released": "none"
+    }
+  },
+  "evidence": {
+    "compose-e2e": {
+      "level": "server",
+      "shows": "Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1835",
+      "date": "2026-12-19"
+    },
+    "compose-ci": {
+      "level": "server",
+      "shows": "CI builds the compose deployment and waits for health. It does not drive the client.",
+      "source": ".github/workflows/ci.yml",
+      "date": "2026-12-19"
+    },
+    "develop-ci": {
+      "level": "offline",
+      "shows": "Checks on develop at 3684c34cd passed, except the Play upload.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/commit/3684c34cd55cc129e04babbf496ad05de5a4858a",
+      "date": "2026-12-19"
+    },
+    "wave4-ci": {
+      "level": "offline",
+      "shows": "At d64fb3dda the required ci workflow passed, including the React client, OpenAPI, Companion, compose and simulated Apple signing jobs. The Python workflow had not finished when read.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/actions/runs/50556082982",
+      "date": "2026-12-19"
+    },
+    "wave4-groups": {
+      "level": "offline",
+      "shows": "Group tool grants were added on Wave 4.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1870",
+      "date": "2026-12-19"
+    },
+    "wave4-routines": {
+      "level": "offline",
+      "shows": "Routines started by an incoming call were added on Wave 4.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1870",
+      "date": "2026-12-19"
+    },
+    "wave4-distribution": {
+      "level": "offline",
+      "shows": "Wave 4 adds the Apple preview workflow and stops the Play upload at an open license review. Neither has signed, uploaded or published.",
+      "source": "docs/ios-release.md",
+      "date": "2026-12-19"
+    },
+    "pr1858": {
+      "level": "server",
+      "shows": "Chat and replay ran against a disposable .NET server. This predates the Python server.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1858",
+      "date": "2026-12-18"
+    },
+    "pr1858-apps": {
+      "level": "sample",
+      "shows": "Sign-in, restore and sign-out ran on an iPhone Duo simulator and a Pixel Fold emulator. Offline keyboard and pointer checks ran in a browser at 360 and 1280 px.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1858",
+      "date": "2026-12-18"
+    },
+    "audit-sample": {
+      "level": "sample",
+      "shows": "Bot editor flows ran on a labeled offline sample in Chromium and an iPhone Duo simulator. No live server.",
+      "source": "client/bot-editor-react-audit.md",
+      "date": "2026-12-18"
+    },
+    "apple-media": {
+      "level": "sample",
+      "shows": "Apple call media ran with sample audio and video. No provider and no device.",
+      "source": "client/apple/Media/README.md",
+      "date": "2026-12-18"
+    },
+    "catalyst-unsigned": {
+      "level": "sample",
+      "shows": "Unsigned Mac builds were made. Real signing and notarization of the React app are not on record.",
+      "source": "client/apple/CATALYST.md",
+      "date": "2026-12-19"
+    },
+    "push-unproven": {
+      "level": "offline",
+      "shows": "Push modules and server delivery have offline tests. No signed app has received a notification.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1865",
+      "date": "2026-12-19"
+    },
+    "pr1867": {
+      "level": "offline",
+      "shows": "The Kotlin Companion has JVM tests, a build and lint. The pull request says it was not checked on a phone.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1867",
+      "date": "2026-12-19"
+    },
+    "upgrade-fixes": {
+      "level": "server",
+      "shows": "Faults found after cutover were fixed in #1863, #1868 and #1869.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1863",
+      "date": "2026-12-19"
+    },
+    "handoff-open": {
+      "level": "none",
+      "shows": "The server handoff lists the checks that are still open.",
+      "source": "docs/python-backend/HANDOFF.md",
+      "date": "2026-12-19"
+    },
+    "play-failures": {
+      "level": "none",
+      "shows": "Three upload runs failed while installing the Android SDK, before any build.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/actions/runs/50552877763",
+      "date": "2026-12-19"
+    },
+    "license-gates": {
+      "level": "none",
+      "shows": "Open reviews for Android and Apple.",
+      "source": "docs/architecture/mobile-preview-license-decisions.md",
+      "date": "2026-12-19"
+    },
+    "releases": {
+      "level": "none",
+      "shows": "The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/releases",
+      "date": "2026-12-19"
+    },
+    "main-dotnet": {
+      "level": "none",
+      "shows": "main at 93ac1d61b still holds the .NET server. Draft #1279 promotes develop.",
+      "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
+      "date": "2026-12-19"
+    },
+    "readme-setup": {
+      "level": "none",
+      "shows": "README.md tells a new owner to open /setup.",
+      "source": "README.md",
+      "date": "2026-12-19"
+    },
+    "smoke-broken": {
+      "level": "none",
+      "shows": "The integration scripts start src/Drover.Server, which no longer exists.",
+      "source": "client/integration/README.md",
+      "date": "2026-12-19"
+    },
+    "inventory-broken": {
+      "level": "none",
+      "shows": "python3 docs/python-backend/inventory.py fails because src/ is gone.",
+      "source": "docs/python-backend/inventory.py",
+      "date": "2026-12-19"
+    },
+    "docs-stale": {
+      "level": "none",
+      "shows": "Read against the code on 2026-12-19.",
+      "source": "README.md",
+      "date": "2026-12-19"
+    }
+  },
+  "decisions": {
+    "retire-dotnet-uno": {
+      "status": "settled",
+      "title": "The .NET server and Uno client are retired",
+      "detail": "ADR 0058 removed their source after the dotnet-final tag. This covers the source projects and tools that existed only for them, such as the developer gallery. It does not by itself retire a job a person could do.",
+      "sources": ["docs/adr/0058-droverhand-is-react-clients-and-a-python-server.md"]
+    },
+    "retire-sprite-animation": {
+      "status": "settled",
+      "title": "Generated sprite animation is retired",
+      "detail": "The server answers 410 to the old requests and keeps stored sheets. Live avatars replace it. The retirement is recorded in code and in the bot editor audit, not in an ADR.",
+      "sources": ["backend/drover/bots/looks.py", "client/bot-editor-react-audit.md"]
+    },
+    "retire-legacy-sign-ins": {
+      "status": "settled",
+      "title": "Old sign-ins and bot-issued direct grants are not carried over",
+      "detail": "People sign in again after the server upgrade. The upgrade removes direct grants a bot issued. The Mac app also starts signed out.",
+      "sources": ["docs/adr/0057-compose-runs-the-python-server-and-upgrades-dotnet-installs.md", "docs/python-backend/upgrade.md", "client/apple/MAC-UPGRADE.md"]
+    },
+    "decide-windows-app": {
+      "status": "open",
+      "title": "Does Windows get an app, or stay on the browser?",
+      "detail": "ADR 0058 removed the only Windows app and does not say what replaces it. A new ADR should settle this before any host work.",
+      "sources": ["client/windows/README.md"],
+      "options": ["Stay on the browser client", "Build the proposed small host that shows the React build", "Wait for a compatible React Native release on Windows"]
+    },
+    "decide-linux-app": {
+      "status": "open",
+      "title": "Does Linux get an app?",
+      "detail": "No document proposes a replacement for the AppImage.",
+      "sources": ["docs/adr/0058-droverhand-is-react-clients-and-a-python-server.md"],
+      "options": ["Retire it and say so in an ADR", "Plan a host with or after Windows"]
+    },
+    "decide-desktop-connector": {
+      "status": "open",
+      "title": "What offers a desktop screen and folders to a bot?",
+      "detail": "The old desktop app did both. The planned command-line port covers folders and commands. The screen driver has no new home.",
+      "sources": ["docs/adr/0038-bots-use-a-persons-own-screen-through-the-connector.md", "docs/adr/0042-the-screen-runs-through-a-pinned-driver.md"],
+      "options": ["Extend the ported connector program", "Give each desktop host the job", "Retire desktop screen use in an ADR"]
+    },
+    "decide-browser-extension": {
+      "status": "open",
+      "title": "Restore or retire the Chromium extension?",
+      "detail": "ADR 0049 still stands, and its source is gone. Removing it was a side effect, not a recorded choice.",
+      "sources": ["docs/adr/0049-a-browser-pairs-as-a-connector.md"],
+      "options": ["Restore the JavaScript source from dotnet-final", "Retire it with an ADR"]
+    },
+    "decide-push-channels": {
+      "status": "open",
+      "title": "Which push channels do the new apps support?",
+      "detail": "Expo push is optional by ADR 0054. Web push and UnifiedPush still have server code or stored subscriptions, and no client can use them.",
+      "sources": ["docs/adr/0054-expo-push-is-an-opt-in-channel-for-independent-servers.md"],
+      "options": ["Bring back web push and UnifiedPush", "Keep web push and retire UnifiedPush", "Retire both and remove the server code"]
+    },
+    "decide-web-addresses": {
+      "status": "open",
+      "title": "Do screens have addresses again?",
+      "detail": "Old links, notification targets and bookmarks use the old routes.",
+      "options": ["Keep the old paths and handle them in React", "Define new paths and redirect the old ones", "Keep one address"]
+    },
+    "decide-android-identity": {
+      "status": "open",
+      "title": "How do people move from the old Android app?",
+      "detail": "The new identity installs beside the old app and starts signed out. Say whether a direct APK continues next to Play, and how people learn about the new app.",
+      "sources": ["client/android/README.md", "docs/adr/0045-share-the-android-release-signing-key.md"],
+      "options": ["Play only", "Play and a signed APK"]
+    },
+    "decide-old-downloads": {
+      "status": "open",
+      "title": "What happens to old downloads and their update feeds?",
+      "detail": "Old clients remain on the releases page without a notice. Nobody recorded whether they work with the Python server.",
+      "sources": ["docs/desktop-updates.md"],
+      "options": ["Leave them with a notice", "Withdraw them"]
+    },
+    "decide-license-gates": {
+      "status": "open",
+      "title": "Approve or replace each component under review",
+      "detail": "Each review needs a maintainer other than the author. The register does not judge them.",
+      "sources": ["docs/architecture/mobile-preview-license-decisions.md", "client/android/audit/REMAINING-DECISIONS.md"]
+    },
+    "decide-promotion": {
+      "status": "open",
+      "title": "What must hold before develop becomes production?",
+      "detail": "Promotion replaces the server and client for everyone who follows main. Name the required gaps from this register.",
+      "sources": ["AGENTS.md"],
+      "options": ["Require first-run setup, model administration and an upgrade rehearsal first", "Promote with the known gaps listed in the release notes"]
+    }
+  },
+  "packages": {
+    "models-admin": {
+      "title": "Model, decision model and voice connections",
+      "outcome": "An admin connects, tests, re-keys and removes a model in React, and does the same for the decision model, voice service and avatar accounts.",
+      "touches": ["client/src/Connections.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Add a model with a key and send a message with it", "Finish and cancel a provider sign-in", "A key never returns to the client", "A member without admin rights sees no controls"]
+    },
+    "first-run": {
+      "title": "First-run setup",
+      "outcome": "A new owner goes from an empty server to a first reply without leaving React.",
+      "touches": ["client/src/App.tsx", "client/src/actions.ts"],
+      "dependsOn": ["models-admin"],
+      "checks": ["Start with an empty database and reach a first reply in the browser", "Reopen /setup after the first account exists"]
+    },
+    "accounts": {
+      "title": "Accounts and server choice",
+      "outcome": "A person can register where allowed, change or reset a password, and learn that an address is wrong before typing a password.",
+      "touches": ["client/src/App.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Try a closed and an open registration policy", "Use an expired reset code", "Try an address that is not a DroverHand server"]
+    },
+    "tools-admin": {
+      "title": "Tool, phone and extension connections",
+      "outcome": "An admin adds, signs in to, reviews and removes tool connections, phone providers and extensions.",
+      "touches": ["client/src/Connections.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Finish a tool sign-in on the web and on a device", "Preview an extension before importing it", "Replace a header without showing the old value"]
+    },
+    "git": {
+      "title": "Git connections",
+      "outcome": "A person connects a Git account by sign-in or token and picks repositories and bots.",
+      "touches": ["client/src/App.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Connect by sign-in and by token", "Remove access and confirm a bot loses it"]
+    },
+    "sandbox": {
+      "title": "Sandbox page",
+      "outcome": "A person sees a sandbox's state, uses its console and screen, controls it, and manages its secrets.",
+      "touches": ["client/src/SandboxAccess.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Run a command on a Docker sandbox and on E2B", "Rebuild warns before files are lost", "A secret value is never shown again"]
+    },
+    "computers-page": {
+      "title": "Computers and takeover",
+      "outcome": "A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.",
+      "touches": ["client/src/App.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Pair the Kotlin Companion with a code made in React", "Take over and hand back during a waiting run"]
+    },
+    "chat-cards": {
+      "title": "Conversation cards",
+      "outcome": "Every message part a bot can send has a readable result, and every request for input can be answered.",
+      "touches": ["client/src/view.ts", "client/src/Chat.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Answer a secret request and resume the run", "An unknown card kind shows readable text", "Dismiss outreach and give feedback"]
+    },
+    "space-automation": {
+      "title": "Space rules, routines, defaults and initiative",
+      "outcome": "An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.",
+      "touches": ["client/src/Preferences.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["A space rule applies to a bot that did not opt out", "Turn off a routine you made", "Preview defaults before applying them"]
+    },
+    "bot-extras": {
+      "title": "Remaining bot editor jobs",
+      "outcome": "Import, export, picture generation and read-only details are available from a bot.",
+      "touches": ["client/src/Crew.tsx", "client/src/BotProfile.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Export a bot, import it and compare", "Update client/bot-editor-react-audit.md in the same change"]
+    },
+    "files-projects": {
+      "title": "File previews, saving and project cleanup",
+      "outcome": "A person previews common files, saves what a bot sent, and removes or downloads project files.",
+      "touches": ["client/src/FilePreview.tsx", "client/src/ProjectView.tsx", "client/src/bridge.ts", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": ["Save a received file on web, Android, iOS and Mac", "An HTML preview stays on the preview domain"]
+    },
+    "sharing": {
+      "title": "Paste, drop and share",
+      "outcome": "Content reaches a conversation by paste, drop or a system share, and a file can leave by the share sheet.",
+      "touches": ["client/src/attachmentHost.ts", "client/android/app/src/main", "client/apple"],
+      "dependsOn": [],
+      "checks": ["Paste a picture in each browser engine", "Share into Android while signed out and while another draft is open"]
+    },
+    "spoken-messages": {
+      "title": "Read aloud and dictation",
+      "outcome": "A person speaks a message and hears a reply outside a call.",
+      "touches": ["client/src/Chat.tsx", "client/src/actions.ts", "client/android/app/src/main", "client/apple/Media"],
+      "dependsOn": ["models-admin"],
+      "checks": ["Refuse microphone access and recover", "Stop playback when another reply starts"]
+    },
+    "calls": {
+      "title": "Live calls and avatars",
+      "outcome": "Browser and Android get call media, and each host proves a call with a real provider.",
+      "touches": ["client/src/call", "client/src/callHandlers.ts", "client/android/app/src/main", "client/apple/Media"],
+      "dependsOn": ["models-admin"],
+      "checks": ["Interrupt a bot on a physical device", "Change audio route during a call", "Run each avatar service with a real account"]
+    },
+    "push": {
+      "title": "Notifications",
+      "outcome": "A signed app receives a notification and opens its conversation. Each supported channel has a switch.",
+      "touches": ["client/src/Notifications.tsx", "client/src/pushHandlers.ts", "client/apple/Push", "client/android/app/src/main"],
+      "dependsOn": [],
+      "checks": ["A signed app waits for the license reviews. The per-bot choice and web push do not", "Receive, open and turn off a notification on a physical phone", "Sign out and confirm delivery stops"]
+    },
+    "navigation": {
+      "title": "Addresses and links",
+      "outcome": "An address opens its screen on the web, and an old link reaches the right place.",
+      "touches": ["client/src/App.tsx", "backend/drover/web.py"],
+      "dependsOn": [],
+      "checks": ["Open each old route listed in this register", "Use browser back and forward"]
+    },
+    "settings-status": {
+      "title": "Status, About and small preferences",
+      "outcome": "A person sees server status, app version and notices, and the remaining display choices.",
+      "touches": ["client/src/Preferences.tsx", "client/src/ChatDisplay.tsx", "client/src/AppearancePanel.tsx", "client/src/actions.ts"],
+      "dependsOn": [],
+      "checks": []
+    },
+    "web-install": {
+      "title": "Installable web app",
+      "outcome": "The browser app installs, updates safely and replaces the old service worker.",
+      "touches": ["client/browser", "backend/drover/web.py"],
+      "dependsOn": [],
+      "checks": ["Upgrade a browser that ran the old client", "Update while a page is open"]
+    },
+    "connector": {
+      "title": "Connector programs",
+      "outcome": "A computer offers folders, commands or a screen to a bot again, where maintainers choose to keep that.",
+      "touches": ["backend/drover/connectors"],
+      "dependsOn": [],
+      "checks": ["Pair and refuse a path outside the folder", "Stop a screen session from the computer"]
+    },
+    "companion": {
+      "title": "Android Companion",
+      "outcome": "The Kotlin Companion is proven on a phone and published.",
+      "touches": ["companion/android"],
+      "dependsOn": [],
+      "checks": ["Pair with a code from the API until the Computers page exists", "Pair, share a folder and use the screen on a physical phone", "Update over the last old Companion"]
+    },
+    "license-reviews": {
+      "title": "Distribution license reviews",
+      "outcome": "Each open review is approved, or its component is replaced.",
+      "touches": ["client/apple/notices", "client/android/notices", "licenses", "docs/architecture/05-dependencies.md"],
+      "dependsOn": [],
+      "checks": ["The distribution preflight passes without an override"]
+    },
+    "android-release": {
+      "title": "Android release",
+      "outcome": "A signed React app reaches testers.",
+      "touches": ["client/android", ".github/workflows/android-play-internal.yml"],
+      "dependsOn": ["license-reviews"],
+      "checks": ["Install from Play on a physical phone", "Install beside the old app"]
+    },
+    "apple-release": {
+      "title": "iPhone and Mac releases",
+      "outcome": "Signed apps reach TestFlight and the releases page.",
+      "touches": ["client/apple", ".github/workflows/apple-preview.yml"],
+      "dependsOn": ["license-reviews"],
+      "checks": ["Sign in, quit and reopen a signed app on a clean Mac", "Install from TestFlight on a physical iPhone"]
+    },
+    "desktop-direction": {
+      "title": "Windows, Linux and old desktop downloads",
+      "outcome": "Maintainers record what desktop people get, and the releases page says so.",
+      "touches": ["client/windows", "docs/adr", "docs/desktop-updates.md"],
+      "dependsOn": [],
+      "checks": []
+    },
+    "server-release": {
+      "title": "Server upgrade and promotion",
+      "outcome": "The upgrade, rollback and real services are rehearsed, then develop can be promoted.",
+      "touches": ["backend/drover/upgrade", "docs/python-backend"],
+      "dependsOn": ["first-run"],
+      "checks": ["Upgrade a copy of a real installation and roll it back", "Run a model with a tool approval through React", "Run each supported sandbox on a real image"]
+    },
+    "quality": {
+      "title": "Checks and guides",
+      "outcome": "CI can render the app, the smoke runs against the Python server, and guides match the product.",
+      "touches": ["client/integration", ".github/workflows/ci.yml", "README.md", "docs"],
+      "dependsOn": [],
+      "checks": ["The smoke signs in, sends and replays against the Python server", "A screen reader can complete sign-in and send a message"]
+    }
+  },
+  "capabilities": [
+    {
+      "id": "access.first-run-setup",
+      "title": "Create the first account on a new server",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "server",
+      "operations": ["GetSetupStatus", "CreateFirstAccount"],
+      "legacyRoutes": ["/setup"],
+      "legacySources": ["src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs"],
+      "tests": ["backend/tests/test_accounts.py"],
+      "evidence": ["compose-e2e", "readme-setup"],
+      "issues": [
+        {"number": 578, "role": "related"},
+        {"number": 980, "role": "related"},
+        {"number": 1825, "role": "related"}
+      ],
+      "gap": "The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.",
+      "package": "first-run"
+    },
+    {
+      "id": "access.sign-in",
+      "title": "Sign in, restore a session and sign out",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "server",
+      "operations": ["GetSession", "SignIn", "SignOut", "GetAntiforgeryToken", "StartNativeSession", "RefreshNativeSession"],
+      "actions": ["login", "logout", "resume"],
+      "legacyRoutes": ["/sign-in"],
+      "legacySources": ["src/Drover.Native/Pages/SignInPage.xaml.cs"],
+      "sources": ["client/src/App.tsx"],
+      "tests": ["client/tests/session.test.mjs", "client/tests/browserLiveEntry.test.mjs", "client/tests/appleLiveEntry.test.mjs", "client/tests/androidLiveEntry.test.mjs", "backend/tests/test_accounts.py"],
+      "evidence": ["pr1858", "pr1858-apps", "compose-e2e"],
+      "issues": [
+        {"number": 600, "role": "related"}
+      ],
+      "hosts": {
+        "catalyst": {
+          "note": "Starts signed out after replacing the released Mac client. An unsigned build keeps a session only until it quits."
+        }
+      }
+    },
+    {
+      "id": "access.registration",
+      "title": "Create an account where registration is open",
+      "scope": "shared",
+      "states": {"dotnet": "missing", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["GetRegistrationStatus", "Register"],
+      "tests": ["backend/tests/test_accounts.py"],
+      "issues": [
+        {"number": 583, "role": "related"},
+        {"number": 517, "role": "related"}
+      ],
+      "gap": "Server operations only. The old client had no screen either, so this is new work, not a regression.",
+      "package": "accounts"
+    },
+    {
+      "id": "access.password",
+      "title": "Change a password or use a reset code",
+      "scope": "shared",
+      "states": {"dotnet": "missing", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["ChangePassword", "ResetPassword"],
+      "tests": ["backend/tests/test_accounts.py"],
+      "issues": [
+        {"number": 584, "role": "related"}
+      ],
+      "gap": "Server operations only. The old client had no screen either.",
+      "package": "accounts"
+    },
+    {
+      "id": "access.server-choice",
+      "title": "Choose a server on a device",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "sample",
+      "actions": ["address"],
+      "legacySources": ["src/Drover.Native/Device/ConnectPage.cs"],
+      "sources": ["client/src/App.tsx"],
+      "tests": ["client/tests/session.test.mjs"],
+      "evidence": ["pr1858-apps"],
+      "issues": [
+        {"number": 513, "role": "related"}
+      ],
+      "hosts": {
+        "web": {
+          "state": "not_applicable",
+          "note": "The page always uses the server that served it."
+        }
+      },
+      "gap": "The sign-in form takes an address. It does not check the server before asking for a password, and nothing reports an unsupported app version.",
+      "package": "accounts"
+    },
+    {
+      "id": "access.spaces",
+      "title": "Switch between spaces",
+      "scope": "shared",
+      "states": {"dotnet": "missing", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["GetSpace"],
+      "sources": ["client/src/App.tsx", "client/src/Preferences.tsx"],
+      "tests": ["client/tests/session.test.mjs"],
+      "issues": [
+        {"number": 591, "role": "related"},
+        {"number": 517, "role": "related"},
+        {"number": 518, "role": "related"}
+      ]
+    },
+    {
+      "id": "access.legacy-sign-ins",
+      "title": "Sign-ins made by the .NET server",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "retired", "wave4": "retired"},
+      "tested": "offline",
+      "tests": ["backend/tests/test_dotnet_upgrade.py"],
+      "decision": "retire-legacy-sign-ins"
+    },
+    {
+      "id": "chat.conversation",
+      "title": "Read, send, stream and stop in a conversation",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "server",
+      "operations": ["OpenMainThread", "GetThread", "ListThreads", "ListOwnedThreads", "CreateThread", "ListMessages", "ListMessagePage", "PostMessage", "MarkThreadSeen", "WatchRun", "WatchSignals", "CancelRun", "SteerMessage", "GetRun"],
+      "actions": ["open", "history", "send", "stop", "watch", "unwatch", "signals", "seen", "thread", "create", "steerQueued"],
+      "legacyRoutes": ["/talk/{BotId}", "/threads/{FormerThreadId}"],
+      "legacySources": ["src/Drover.Native/Pages/TalkPage.cs"],
+      "sources": ["client/src/Chat.tsx", "client/src/App.tsx"],
+      "tests": ["client/tests/conversation.test.mjs", "client/tests/daily-chat.test.mjs", "client/tests/thread.test.mjs", "client/tests/signals.test.mjs", "client/tests/reading.test.mjs", "client/tests/transport.test.mjs", "backend/tests/test_run_stream.py", "backend/tests/test_runs_postgres.py"],
+      "evidence": ["pr1858", "compose-e2e"],
+      "issues": [
+        {"number": 1854, "role": "tracks"},
+        {"number": 1843, "role": "related"},
+        {"number": 1817, "role": "related"}
+      ]
+    },
+    {
+      "id": "chat.drafts",
+      "title": "Keep an unsent draft",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "actions": ["draft", "saveDraft"],
+      "sources": ["client/src/Chat.tsx"],
+      "tests": ["client/tests/conversation.test.mjs"]
+    },
+    {
+      "id": "chat.message-actions",
+      "title": "Edit, regenerate, remove, restore and compare message versions",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["ChangeMessage", "EditMessage", "DeleteMessage", "RestoreMessage", "RegenerateReply", "ShowMessageVersion", "RetryRun"],
+      "actions": ["rewrite", "resend", "regenerate", "removeTurn", "undoTurn", "showVersion", "retryRun"],
+      "sources": ["client/src/MessagePanel.tsx", "client/src/Copy.tsx"],
+      "tests": ["client/tests/turn-actions.test.mjs"]
+    },
+    {
+      "id": "chat.reactions",
+      "title": "React to a message",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["ListReactions", "AddReaction", "RemoveReaction"],
+      "actions": ["react", "reactions"],
+      "sources": ["client/src/MessagePanel.tsx"],
+      "tests": ["client/tests/turn-actions.test.mjs"],
+      "issues": [
+        {"number": 361, "role": "related"},
+        {"number": 730, "role": "related"}
+      ]
+    },
+    {
+      "id": "chat.side-chats",
+      "title": "Side chats: create, fork, move and delete",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["ListSideChats", "ForkConversation", "DeleteSideChat"],
+      "actions": ["sideChats", "fork", "move", "deleteSide"],
+      "legacyRoutes": ["/talk/{BotId}/side/{SideChat}"],
+      "sources": ["client/src/SideChats.tsx"],
+      "tests": ["client/tests/thread.test.mjs"]
+    },
+    {
+      "id": "chat.inbox-search",
+      "title": "Inbox and message search",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "server",
+      "operations": ["SearchMessages"],
+      "actions": ["inbox", "search"],
+      "legacyRoutes": ["/"],
+      "sources": ["client/src/Inbox.tsx"],
+      "tests": ["client/tests/index.test.mjs", "client/tests/conversation.test.mjs"],
+      "evidence": ["pr1858"]
+    },
+    {
+      "id": "chat.context-summary",
+      "title": "Summary, clear context and restore it",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["GetConversationSummary", "ClearConversationContext", "RestoreConversationContext"],
+      "actions": ["summary", "clearContext", "restoreContext"],
+      "legacySources": ["src/Drover.Native/Chat/SummaryPanel.cs"],
+      "sources": ["client/src/Summary.tsx", "client/src/Options.tsx"],
+      "tests": ["client/tests/conversation.test.mjs", "backend/tests/test_cleared_at_postgres.py"]
+    },
+    {
+      "id": "chat.export",
+      "title": "Export a conversation as Markdown or JSON",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["ExportConversation"],
+      "actions": ["export"],
+      "sources": ["client/src/Options.tsx"],
+      "tests": ["client/tests/conversation-export.test.mjs"]
+    },
+    {
+      "id": "chat.model-override",
+      "title": "Use another model in one conversation",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "botInventory": ["secondary.chat_thread_model_override"],
+      "operations": ["GetConversationModels", "ChooseConversationModel"],
+      "actions": ["models", "choose"],
+      "sources": ["client/src/ModelPicker.tsx", "client/src/Options.tsx"],
+      "tests": ["client/tests/conversation-model.test.mjs"]
+    },
+    {
+      "id": "chat.rich-reply",
+      "title": "Formatted replies, code, tables, links and quotes",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "sample",
+      "sources": ["client/src/Reply.tsx", "client/src/ReplyLinks.tsx"],
+      "tests": ["client/tests/wire.test.mjs"],
+      "evidence": ["pr1858-apps"],
+      "issues": [
+        {"number": 783, "role": "related"}
+      ]
+    },
+    {
+      "id": "chat.activity",
+      "title": "Follow tools, runs and their detail",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "server",
+      "operations": ["ListToolEvents", "ListSpaceRuns", "ListWaitingOnCaller"],
+      "actions": ["activity", "run", "runs", "waiting"],
+      "legacyRoutes": ["/talk/{BotId}/activity/{ActivityRunId}", "/talk/{BotId}/{Rail}"],
+      "legacySources": ["src/Drover.Native/Chat/ActivityPanel.cs"],
+      "sources": ["client/src/Runs.tsx"],
+      "tests": ["client/tests/activity.test.mjs", "client/tests/run-detail.test.mjs"],
+      "evidence": ["pr1858"]
+    },
+    {
+      "id": "chat.approvals",
+      "title": "Answer a tool approval",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["DecideToolCall"],
+      "actions": ["answer"],
+      "sources": ["client/src/Runs.tsx", "client/src/Chat.tsx"],
+      "tests": ["client/tests/approvals.test.mjs", "client/tests/run-detail.test.mjs", "backend/tests/test_runs_postgres.py"]
+    },
+    {
+      "id": "chat.takeover",
+      "title": "Take over a bot screen and hand it back",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["TakeOverScreen", "HandBackScreen", "GetScreenPreview"],
+      "legacySources": ["src/Drover.Native/Chat/ScreenPanel.cs", "src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs"],
+      "tests": ["backend/tests/test_connectors_postgres.py"],
+      "issues": [
+        {"number": 651, "role": "related"},
+        {"number": 667, "role": "related"}
+      ],
+      "gap": "React shows that a run waits for a person but offers no preview, takeover or handback. The run cannot continue from this client.",
+      "package": "computers-page"
+    },
+    {
+      "id": "chat.secret-input",
+      "title": "Give a bot a secret on a card",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["SendBotSandboxSecretInput", "GetBotSandboxSecretInput"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs"],
+      "tests": ["backend/tests/test_sandboxes_postgres.py"],
+      "issues": [
+        {"number": 207, "role": "related"},
+        {"number": 885, "role": "related"}
+      ],
+      "gap": "No React card answers a secret request, so a run that asks for one cannot continue from this client.",
+      "package": "chat-cards"
+    },
+    {
+      "id": "chat.agent-cards",
+      "title": "Cards a bot shows in the conversation",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/CardViewModel.cs"],
+      "tests": ["backend/tests/test_cards.py"],
+      "issues": [
+        {"number": 905, "role": "related"},
+        {"number": 929, "role": "related"}
+      ],
+      "gap": "The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.",
+      "package": "chat-cards"
+    },
+    {
+      "id": "chat.delegation",
+      "title": "See work handed to another bot and open it",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "offline",
+      "legacyRoutes": ["/talk/{BotId}/work/{WorkBotId}/{WorkThreadId}"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/DelegationCardViewModel.cs"],
+      "sources": ["client/src/Runs.tsx"],
+      "tests": ["backend/tests/test_delegation.py"],
+      "issues": [
+        {"number": 363, "role": "related"}
+      ],
+      "gap": "Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.",
+      "package": "chat-cards"
+    },
+    {
+      "id": "chat.outreach-cards",
+      "title": "Answer a message a bot sent on its own",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["DismissOutreach", "GiveOutreachFeedback"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs"],
+      "tests": ["backend/tests/test_initiative_outreach.py"],
+      "issues": [
+        {"number": 1254, "role": "related"},
+        {"number": 1259, "role": "related"}
+      ],
+      "gap": "No dismiss or feedback control.",
+      "package": "chat-cards"
+    },
+    {
+      "id": "chat.rule-suggestions",
+      "title": "Accept or refuse a suggested rule",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "botInventory": ["secondary.chat_rule_suggestion"],
+      "operations": ["AnswerRuleSuggestion"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs"],
+      "tests": ["backend/tests/test_rules_postgres.py"],
+      "issues": [
+        {"number": 1026, "role": "related"},
+        {"number": 1018, "role": "related"}
+      ],
+      "gap": "A bot can be set to suggest rules in React, but the suggestion cannot be answered there.",
+      "package": "chat-cards"
+    },
+    {
+      "id": "chat.display-preferences",
+      "title": "Conversation display preferences",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "offline",
+      "actions": ["typing"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ConversationDisplaySettings.cs", "src/Drover.Presentation/ViewModels/Chat/SendShortcut.cs"],
+      "sources": ["client/src/ChatDisplay.tsx"],
+      "tests": ["client/tests/chat-typing.test.mjs", "client/tests/typing.test.mjs"],
+      "gap": "Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.",
+      "package": "settings-status"
+    },
+    {
+      "id": "chat.read-aloud",
+      "title": "Read a reply aloud",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["SpeakText"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs"],
+      "tests": ["backend/tests/test_media.py"],
+      "issues": [
+        {"number": 413, "role": "related"}
+      ],
+      "gap": "A bot's voice can be chosen, but React never plays a reply.",
+      "package": "spoken-messages"
+    },
+    {
+      "id": "chat.dictation",
+      "title": "Dictate a message",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["TranscribeRecording"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs"],
+      "tests": ["backend/tests/test_media.py"],
+      "issues": [
+        {"number": 1823, "role": "related"},
+        {"number": 413, "role": "related"}
+      ],
+      "gap": "No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.",
+      "package": "spoken-messages"
+    },
+    {
+      "id": "files.attachments",
+      "title": "Attach, upload and remove files before sending",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["GetFileRules", "GetAttachmentRules", "UploadFile", "RemovePendingFile"],
+      "actions": ["attach", "detach", "parts", "saveParts"],
+      "sources": ["client/src/Chat.tsx"],
+      "tests": ["client/tests/attachments.test.mjs", "client/tests/attachment-transport.test.mjs", "client/tests/attachment-fetch.test.mjs", "client/tests/android-files.test.mjs", "client/tests/apple-files.test.mjs", "client/tests/browserFiles.test.mjs", "backend/tests/test_files_postgres.py"],
+      "issues": [
+        {"number": 1849, "role": "tracks"}
+      ]
+    },
+    {
+      "id": "files.preview-save",
+      "title": "Preview a file and save it to the device",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "offline",
+      "operations": ["DownloadFile", "ReadNativeFilePreview", "MintFilePreview", "RevokeFilePreview"],
+      "actions": ["preview"],
+      "legacySources": ["src/Drover.Native/Chat/NativeFilePreviewControl.cs", "src/Drover.Native/Platforms/Desktop/DesktopFileDelivery.cs", "src/Drover.Native/Platforms/WebAssembly/PlatformFiles.cs", "src/Shared/Android/AndroidFileDelivery.cs"],
+      "sources": ["client/src/FilePreview.tsx"],
+      "tests": ["client/tests/attachments.test.mjs"],
+      "issues": [
+        {"number": 617, "role": "related"},
+        {"number": 669, "role": "related"}
+      ],
+      "gap": "Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.",
+      "package": "files-projects"
+    },
+    {
+      "id": "files.exchanged",
+      "title": "Files exchanged with a bot",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["ListExchangedFiles"],
+      "actions": ["exchanges"],
+      "legacySources": ["src/Drover.Native/Chat/FilesPanel.cs"],
+      "sources": ["client/src/BotRecords.tsx"],
+      "tests": ["client/tests/exchanges.test.mjs"]
+    },
+    {
+      "id": "files.paste-drop",
+      "title": "Paste or drop a file into the composer",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Platforms/WebAssembly/PlatformPaste.cs"],
+      "sources": ["client/src/attachmentHost.ts"],
+      "issues": [
+        {"number": 836, "role": "related"}
+      ],
+      "gap": "The composer transfer hook does nothing on every host.",
+      "package": "sharing"
+    },
+    {
+      "id": "files.share-in",
+      "title": "Send content into DroverHand from another app",
+      "scope": "host",
+      "states": {"dotnet": "partial", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacyRoutes": ["/share"],
+      "legacySources": ["src/Drover.Native/Pages/ShareToPage.cs", "src/Drover.Native/Platforms/Android/MainActivity.cs", "src/Shared/Android/AndroidShares.cs"],
+      "issues": [
+        {"number": 608, "role": "related"},
+        {"number": 617, "role": "related"},
+        {"number": 834, "role": "related"},
+        {"number": 835, "role": "related"}
+      ],
+      "hosts": {
+        "ios": {
+          "state": "missing",
+          "note": "Never existed on iOS (#617)."
+        },
+        "web": {
+          "state": "missing",
+          "note": "Never existed in the browser (#608)."
+        }
+      },
+      "gap": "The old client had this on Android only. The React Android host declares no share target. docs/capabilities.md still says Android takes shared content.",
+      "package": "sharing",
+      "platforms": ["android", "ios", "web", "catalyst"]
+    },
+    {
+      "id": "files.share-out",
+      "title": "Share a file through the system sheet",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Platforms/Android/ShareSheet.cs"],
+      "issues": [
+        {"number": 617, "role": "related"}
+      ],
+      "gap": "No host offers the system share sheet. The old sheet was Android only; other systems saved the file.",
+      "package": "sharing",
+      "platforms": ["android", "ios", "web", "catalyst"]
+    },
+    {
+      "id": "projects.core",
+      "title": "Projects: create, edit, choose bots and open a conversation",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "botInventory": ["secondary.project_bot_scope"],
+      "operations": ["ListProjects", "CreateProject", "GetProject", "UpdateProject", "ListProjectThreads", "SetThreadProject"],
+      "actions": ["projects", "project", "getProject", "createProject", "editProject"],
+      "legacyRoutes": ["/projects", "/projects/{ProjectId}", "/projects/{ProjectId}/chat/{BotId}/{SideChat}"],
+      "legacySources": ["src/Drover.Native/Pages/Projects/ProjectListPage.cs", "src/Drover.Native/Pages/Projects/ProjectPage.cs"],
+      "sources": ["client/src/ProjectView.tsx"],
+      "tests": ["client/tests/projects.test.mjs"]
+    },
+    {
+      "id": "projects.files",
+      "title": "Project files: list and upload",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["ListProjectFiles", "UploadProjectFile"],
+      "actions": ["projectFiles", "uploadProjectFile"],
+      "sources": ["client/src/ProjectView.tsx"],
+      "tests": ["client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
+    },
+    {
+      "id": "projects.removal",
+      "title": "Remove a project or a project file, and download one",
+      "scope": "shared",
+      "states": {"dotnet": "partial", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["RemoveProject", "RemoveProjectFile", "DownloadProjectFile"],
+      "legacySources": ["src/Drover.Native/Pages/Projects/ProjectPage.cs"],
+      "tests": ["backend/tests/test_files_postgres.py"],
+      "gap": "No remove or download control. The old client could remove but not download.",
+      "package": "files-projects"
+    },
+    {
+      "id": "bots.list",
+      "title": "See the crew and its tree",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "server",
+      "operations": ["ListBots", "GetBot"],
+      "actions": ["bots"],
+      "legacyRoutes": ["/bots"],
+      "legacySources": ["src/Drover.Native/Pages/Bots/BotListPage.xaml.cs"],
+      "sources": ["client/src/Crew.tsx", "client/src/BotProfile.tsx", "client/src/Sprite.tsx", "client/src/Expressions.tsx"],
+      "tests": ["client/tests/index.test.mjs"],
+      "evidence": ["pr1858"]
+    },
+    {
+      "id": "bots.identity",
+      "title": "Name, handle, description and instructions",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["bot.name", "bot.handle", "bot.description_for_bots", "bot.instructions", "bot.ignores_space_instructions"],
+      "operations": ["GetBotDefinition", "UpdateBotDefinition"],
+      "actions": ["definition", "updateBot"],
+      "legacyRoutes": ["/bots/{BotId}"],
+      "legacySources": ["src/Drover.Native/Pages/Bots/BotEditorPage.xaml.cs"],
+      "sources": ["client/src/BotProfile.tsx"],
+      "tests": ["client/tests/bot-definition.test.mjs", "client/tests/bot-editor.test.mjs"],
+      "evidence": ["audit-sample"],
+      "issues": [
+        {"number": 1847, "role": "tracks"}
+      ]
+    },
+    {
+      "id": "bots.read-only-details",
+      "title": "Read-only details of a bot",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "preserved", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["bot.readonly_metadata"],
+      "sources": ["client/src/BotProfile.tsx"],
+      "tests": ["client/tests/bot-definition.test.mjs"],
+      "evidence": ["audit-sample"],
+      "issues": [
+        {"number": 1845, "role": "tracks"},
+        {"number": 1831, "role": "related"}
+      ],
+      "gap": "Saving keeps the stored values. React shows only some of them.",
+      "package": "bot-extras"
+    },
+    {
+      "id": "bots.lifecycle",
+      "title": "Create, pause, move, duplicate and remove a bot",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["bot.lifecycle.create", "bot.lifecycle.status", "bot.lifecycle.parent", "bot.lifecycle.duplicate", "bot.lifecycle.remove"],
+      "operations": ["CreateBot", "PauseBot", "ResumeBot", "MoveBot", "DuplicateBot", "RemoveBot"],
+      "actions": ["makeBot", "pauseBot", "resumeBot", "moveBot", "duplicateBot", "removeBot", "newBot"],
+      "legacyRoutes": ["/bots/new"],
+      "sources": ["client/src/Crew.tsx", "client/src/RemoveBot.tsx"],
+      "tests": ["client/tests/bot-lifecycle.test.mjs"],
+      "evidence": ["audit-sample"]
+    },
+    {
+      "id": "bots.import-export",
+      "title": "Import a bot from a file and export one",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["bot.lifecycle.export", "secondary.bot_list_import"],
+      "operations": ["ImportBot", "PreviewBotImport", "ExportBot"],
+      "legacySources": ["src/Drover.Native/Pages/ImportForm.cs", "src/Drover.Native/Pages/Bots/BotReview.cs"],
+      "tests": ["backend/tests/test_bots_postgres.py"],
+      "issues": [
+        {"number": 1845, "role": "tracks"}
+      ],
+      "gap": "No import or export control. Crew mentions files only in part.",
+      "package": "bot-extras"
+    },
+    {
+      "id": "bots.model",
+      "title": "Model, limits on output, reasoning, search and fallbacks",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["model.connection_and_model", "model.temperature", "model.max_output_tokens", "model.reasoning_effort", "model.web_search", "model.structured_output", "model.screen_reader", "model.fallbacks_and_chain"],
+      "operations": ["GetBotModelChain"],
+      "actions": ["connections", "catalog", "modelOptions", "botFallbacks", "saveBotFallbacks", "botModelChain"],
+      "sources": ["client/src/ModelEditor.tsx", "client/src/FallbackEditor.tsx", "client/src/EditorChoices.tsx"],
+      "tests": ["client/tests/bot-model.test.mjs", "client/tests/bot-model-fallbacks.test.mjs"],
+      "evidence": ["audit-sample"],
+      "issues": [
+        {"number": 1846, "role": "tracks"},
+        {"number": 400, "role": "related"},
+        {"number": 581, "role": "related"}
+      ]
+    },
+    {
+      "id": "bots.look",
+      "title": "Bot picture and emoji",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["look.picture_upload", "look.avatar_emoji"],
+      "operations": ["UploadBotPicture", "RemoveBotPicture", "RemoveUnkeptBotPicture", "GetBotLookOptions"],
+      "actions": ["picture", "choosePortrait"],
+      "sources": ["client/src/BotProfile.tsx"],
+      "tests": ["client/tests/picture-portrait.test.mjs", "backend/tests/test_looks.py"],
+      "evidence": ["audit-sample"]
+    },
+    {
+      "id": "bots.picture-generation",
+      "title": "Generate a bot picture",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["look.picture_generate"],
+      "operations": ["GenerateBotLookOptions"],
+      "legacySources": ["src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs"],
+      "tests": ["backend/tests/test_looks.py"],
+      "issues": [
+        {"number": 1845, "role": "tracks"}
+      ],
+      "gap": "The server can make picture options. React can only upload one.",
+      "package": "bot-extras"
+    },
+    {
+      "id": "bots.sprite-animation",
+      "title": "Generated sprite animation",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "retired", "wave4": "retired"},
+      "tested": "offline",
+      "botInventory": ["look.retired_sprite_animation"],
+      "operations": ["RemoveBotAnimation", "StartBotAnimation", "DiscardBotAnimation", "GetBotAnimationJob", "AcceptBotAnimation", "UploadBotSheet"],
+      "sources": ["backend/drover/bots/looks.py"],
+      "tests": ["backend/tests/test_looks.py"],
+      "issues": [
+        {"number": 1265, "role": "related"}
+      ],
+      "decision": "retire-sprite-animation"
+    },
+    {
+      "id": "bots.live-avatar",
+      "title": "Choose a live avatar for a bot",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["look.live_avatar_simli", "look.live_avatar_talking_avatar"],
+      "operations": ["ListSimliFaces"],
+      "actions": ["botAvatar", "listSimliFaces", "setBotAvatar"],
+      "sources": ["client/src/VoiceEditor.tsx"],
+      "tests": ["client/tests/bot-voice.test.mjs", "backend/tests/test_bot_avatar_contracts.py"],
+      "evidence": ["audit-sample"]
+    },
+    {
+      "id": "bots.voice",
+      "title": "Choose how a bot sounds",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["voice.speak", "voice.live"],
+      "operations": ["GetVoiceOptions", "ListVoices"],
+      "actions": ["botVoice", "listVoices", "setBotVoice", "resetBotVoice", "voiceOptions"],
+      "sources": ["client/src/VoiceEditor.tsx"],
+      "tests": ["client/tests/bot-voice.test.mjs"],
+      "evidence": ["audit-sample"]
+    },
+    {
+      "id": "bots.tools",
+      "title": "Grant tools, set approvals and review changed tools",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["tools.approval_level", "tools.single_grant", "tools.bulk_group_grants", "tools.definition_review_confirm"],
+      "operations": ["ListBotTools", "SetBotToolGrants", "SetBotToolGrant", "ConfirmToolReview"],
+      "actions": ["tools", "grant", "grantGroup", "setApprovals", "toolChange", "acceptToolChange"],
+      "sources": ["client/src/Tools.tsx", "client/src/ToolReview.tsx", "client/src/GroupAccess.tsx"],
+      "tests": ["client/tests/bot-tool-grants.test.mjs", "client/tests/approvals.test.mjs"],
+      "evidence": ["audit-sample", "wave4-groups"]
+    },
+    {
+      "id": "bots.rules",
+      "title": "Write, test and switch rules for a bot",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["rules.bot_rules_crud", "rules.sentence_and_trial", "rules.space_rule_bot_toggle", "rules.suggest_rules"],
+      "operations": ["ListBotRules", "CreateBotRule", "UpdateBotRule", "RemoveBotRule", "GetBotRuleOptions", "ReadBotRuleSentence", "TryBotRules", "SetSpaceRuleForBot"],
+      "actions": ["rules", "ruleOptions", "createRule", "updateRule", "removeRule", "enableRule", "readRuleSentence", "tryRules", "setSpaceRuleForBot"],
+      "sources": ["client/src/RuleEditor.tsx", "client/src/RuleConditions.tsx", "client/src/BotAutomation.tsx", "client/src/AutomationControls.tsx"],
+      "tests": ["client/tests/bot-rules.test.mjs", "client/tests/automation-editor.test.mjs", "backend/tests/test_rules_postgres.py"],
+      "evidence": ["audit-sample"]
+    },
+    {
+      "id": "bots.memory-settings",
+      "title": "Memory, compaction and note limits",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["memory.enabled", "memory.initiative_allowed", "memory.compaction", "memory.compaction_threshold", "memory.keep_recent_messages", "memory.note_character_limits"],
+      "sources": ["client/src/MemoryLimits.tsx"],
+      "tests": ["client/tests/bot-memory.test.mjs"],
+      "evidence": ["audit-sample"]
+    },
+    {
+      "id": "bots.memory-notes",
+      "title": "Read, change, forget and restore memory notes",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.chat_bot_memory_notes"],
+      "operations": ["ListMemoryNotes", "AddMemoryNote", "RestoreMemoryNote", "RemoveMemoryNote", "ChangeMemoryNote", "ForgetMemoryNote"],
+      "actions": ["memory", "addNote", "changeNote", "forgetNote", "restoreNote"],
+      "legacySources": ["src/Drover.Native/Chat/MemoryPanel.cs"],
+      "sources": ["client/src/BotRecords.tsx"],
+      "tests": ["client/tests/memory.test.mjs", "backend/tests/test_memory_postgres.py"]
+    },
+    {
+      "id": "bots.routines",
+      "title": "Create, run and stop routines, including ones started by a call",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["routines.crud_and_run_once", "routines.call_secret_and_options"],
+      "operations": ["ListBotSchedules", "CreateBotSchedule", "CheckBotSchedule", "UpdateBotSchedule", "RemoveBotSchedule", "RunBotScheduleOnce", "GetBotRoutineOptions", "ListRoutineCallPresets", "ReplaceBotScheduleCallSecret", "ListTimeZones", "ListMySchedules"],
+      "actions": ["routines", "createRoutine", "updateRoutine", "disableRoutine", "removeRoutine", "runRoutine", "checkRoutine", "routineOptions", "replaceRoutineSecret", "timeZones", "myRoutines"],
+      "sources": ["client/src/RoutineEditor.tsx", "client/src/RoutineSecret.tsx", "client/src/BotAutomation.tsx"],
+      "tests": ["client/tests/bot-routines.test.mjs", "client/tests/bot-routine-draft.test.mjs", "backend/tests/test_routines.py"],
+      "evidence": ["audit-sample", "wave4-routines"]
+    },
+    {
+      "id": "bots.routine-deliveries",
+      "title": "Routine call deliveries, pause and limits",
+      "scope": "shared",
+      "states": {"dotnet": "missing", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["routines.call_advanced_api_only"],
+      "operations": ["SetScheduleAcceptingCalls", "ListScheduleDeliveries", "SetSpaceRoutineCallLimit"],
+      "tests": ["backend/tests/test_routines.py"],
+      "issues": [
+        {"number": 962, "role": "related"}
+      ],
+      "gap": "Server operations only. The old client had no screen either.",
+      "package": "space-automation"
+    },
+    {
+      "id": "bots.sandbox-settings",
+      "title": "Sandbox policy, network, timeout, desktop and tools",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["sandbox.policy_and_sharing", "sandbox.network_and_hosts", "sandbox.idle_timeout_minutes", "sandbox.desktop", "sandbox.staged_tool_grants"],
+      "operations": ["GetBotSandboxOptions"],
+      "actions": ["sandbox", "saveSandbox", "retrySandboxGrants"],
+      "sources": ["client/src/SandboxAccess.tsx"],
+      "tests": ["client/tests/bot-sandbox.test.mjs"],
+      "evidence": ["audit-sample"],
+      "issues": [
+        {"number": 670, "role": "related"}
+      ]
+    },
+    {
+      "id": "bots.sandbox-size",
+      "title": "Sandbox size",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "preserved", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["sandbox.size_cpu_memory"],
+      "tests": ["client/tests/bot-sandbox.test.mjs"],
+      "issues": [
+        {"number": 1845, "role": "tracks"}
+      ],
+      "gap": "Saving keeps the stored size. React neither shows nor changes it.",
+      "package": "sandbox"
+    },
+    {
+      "id": "bots.limits",
+      "title": "Team, run and judged-check limits, and requests from bots",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["team.build_limits", "limits.run_limits", "limits.max_judged_checks", "limits.accepts_bot_requests"],
+      "operations": ["GetBotRunLimitOptions"],
+      "sources": ["client/src/MemoryLimits.tsx"],
+      "tests": ["client/tests/bot-limits.test.mjs"],
+      "evidence": ["audit-sample"],
+      "issues": [
+        {"number": 203, "role": "related"}
+      ]
+    },
+    {
+      "id": "bots.onboarding",
+      "title": "Meet the first bot",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "none",
+      "botInventory": ["secondary.meet_bot_onboarding"],
+      "legacyRoutes": ["/setup/bot"],
+      "legacySources": ["src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs"],
+      "issues": [
+        {"number": 1845, "role": "related"},
+        {"number": 514, "role": "related"}
+      ],
+      "gap": "After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.",
+      "package": "first-run"
+    },
+    {
+      "id": "bots.initiative",
+      "title": "Initiative settings and the bot's plan",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.bot_initiative_and_plan"],
+      "operations": ["GetBotInitiative", "SetBotInitiative", "PauseBotInitiative", "GetBotPlan", "AddBotPlanEntry", "RemoveBotPlanEntry", "ChangeBotPlanEntry"],
+      "legacyRoutes": ["/bots/{BotId}/initiative"],
+      "legacySources": ["src/Drover.Native/Pages/Bots/BotInitiativePage.cs"],
+      "tests": ["backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py"],
+      "issues": [
+        {"number": 1845, "role": "related"},
+        {"number": 1254, "role": "related"},
+        {"number": 1259, "role": "related"}
+      ],
+      "gap": "React can allow initiative in memory settings. It cannot show, pause or steer it.",
+      "package": "space-automation"
+    },
+    {
+      "id": "bots.notify",
+      "title": "Choose when a bot notifies you",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.chat_bot_notify"],
+      "operations": ["GetBotNotify", "SetBotNotify"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs"],
+      "tests": ["backend/tests/test_push.py"],
+      "issues": [
+        {"number": 1845, "role": "related"},
+        {"number": 364, "role": "related"},
+        {"number": 599, "role": "related"}
+      ],
+      "gap": "No per-bot notification choice.",
+      "package": "push"
+    },
+    {
+      "id": "sandbox.status",
+      "title": "Sandbox state and Git links on a bot",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "none",
+      "botInventory": ["sandbox.status_and_git_links"],
+      "issues": [
+        {"number": 1845, "role": "tracks"},
+        {"number": 664, "role": "related"},
+        {"number": 665, "role": "related"}
+      ],
+      "gap": "React shows sandbox settings, not whether the machine runs.",
+      "package": "sandbox"
+    },
+    {
+      "id": "sandbox.console",
+      "title": "Sandbox console, screen and controls",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.bot_sandbox_console"],
+      "operations": ["GetBotSandbox", "RunBotSandboxCommand", "SendBotSandboxInput", "PauseBotSandbox", "RebuildBotSandbox", "RestartBotSandbox", "ResumeBotSandbox", "GetBotSandboxScreen", "TurnOffBotSandbox"],
+      "legacyRoutes": ["/bots/{BotId}/sandbox"],
+      "legacySources": ["src/Drover.Native/Pages/Bots/BotSandboxPage.cs"],
+      "tests": ["backend/tests/test_sandbox_execution_postgres.py", "backend/tests/test_sandbox_live_output.py"],
+      "issues": [
+        {"number": 1845, "role": "related"},
+        {"number": 650, "role": "related"},
+        {"number": 651, "role": "related"},
+        {"number": 663, "role": "related"},
+        {"number": 666, "role": "related"},
+        {"number": 667, "role": "related"},
+        {"number": 668, "role": "related"},
+        {"number": 669, "role": "related"},
+        {"number": 671, "role": "related"}
+      ],
+      "gap": "No React page opens a sandbox.",
+      "package": "sandbox"
+    },
+    {
+      "id": "sandbox.secrets",
+      "title": "Secrets a sandbox may use",
+      "scope": "shared",
+      "states": {"dotnet": "missing", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.sandbox_secrets"],
+      "operations": ["ListBotSandboxSecretNames", "ListSandboxSecrets", "CreateSandboxSecret", "DeleteSandboxSecret", "ChangeSandboxSecretBinding", "ChangeSandboxSecretDescription", "GetSandboxSecretHistory", "ChangeSandboxSecretScope", "RotateSandboxSecret", "ListSecrets"],
+      "tests": ["backend/tests/test_sandbox_secrets.py", "backend/tests/test_sandbox_secrets_postgres.py"],
+      "issues": [
+        {"number": 397, "role": "related"},
+        {"number": 885, "role": "related"}
+      ],
+      "gap": "Server operations only. The old client had no screen either.",
+      "package": "sandbox"
+    },
+    {
+      "id": "computers.page",
+      "title": "Paired computers: pair, choose bots and remove",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.connector_bot_access"],
+      "operations": ["ListConnectors", "CreateConnectorPairing", "RemoveConnector", "SetConnectorBots"],
+      "legacyRoutes": ["/computers"],
+      "legacySources": ["src/Drover.Native/Pages/Computers/ComputersPage.cs", "src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs", "src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs"],
+      "tests": ["backend/tests/test_connectors_postgres.py"],
+      "issues": [
+        {"number": 1538, "role": "related"},
+        {"number": 1600, "role": "related"},
+        {"number": 1601, "role": "related"},
+        {"number": 1633, "role": "related"}
+      ],
+      "gap": "React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client.",
+      "package": "computers-page"
+    },
+    {
+      "id": "git.connections",
+      "title": "Git accounts, sign-in, tokens and bot access",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.git_bot_access"],
+      "operations": ["ListBotGitAccess", "GetGitOverview", "ConnectGitAccount", "DisconnectGitAccount", "SetGitAccess", "ListGitRepositories", "StartGitSignIn", "CheckGitSignIn", "CheckGitToken"],
+      "legacyRoutes": ["/git"],
+      "legacySources": ["src/Drover.Native/Pages/Git/GitPage.cs", "src/Drover.Native/Pages/Git/GitView.cs"],
+      "tests": ["backend/tests/test_git_postgres.py"],
+      "issues": [
+        {"number": 1845, "role": "related"},
+        {"number": 1831, "role": "related"}
+      ],
+      "gap": "No React screen. Saved connections still work on the server.",
+      "package": "git"
+    },
+    {
+      "id": "space.approvals",
+      "title": "Approval levels for a space",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["secondary.space_approvals"],
+      "operations": ["GetSpaceApprovals", "SetSpaceApprovals"],
+      "actions": ["approvals"],
+      "legacyRoutes": ["/approvals"],
+      "legacySources": ["src/Drover.Native/Pages/Approvals/ApprovalsPage.cs"],
+      "sources": ["client/src/Preferences.tsx"],
+      "tests": ["client/tests/approvals.test.mjs"],
+      "evidence": ["audit-sample"],
+      "issues": [
+        {"number": 1448, "role": "related"}
+      ]
+    },
+    {
+      "id": "space.instructions",
+      "title": "Shared instructions and reply style",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "from_audit"},
+      "tested": "sample",
+      "botInventory": ["secondary.space_instructions"],
+      "operations": ["GetSpaceInstructions", "SetSpaceInstructions", "GetOutputStyle", "SetOutputStyle"],
+      "actions": ["instructions", "setInstructions", "replyStyle", "setReplyStyle"],
+      "legacyRoutes": ["/instructions"],
+      "legacySources": ["src/Drover.Native/Pages/Instructions/InstructionsPage.cs"],
+      "sources": ["client/src/Preferences.tsx", "client/src/ReplyStyle.tsx"],
+      "tests": ["client/tests/instructions.test.mjs"],
+      "evidence": ["audit-sample"]
+    },
+    {
+      "id": "space.rules",
+      "title": "Rules for every bot in a space",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.space_rules"],
+      "operations": ["ListSpaceRules", "CreateSpaceRule", "GetSpaceRuleOptions", "RemoveSpaceRule", "UpdateSpaceRule"],
+      "legacyRoutes": ["/rules"],
+      "legacySources": ["src/Drover.Native/Pages/Rules/RulesPage.cs"],
+      "tests": ["backend/tests/test_rules_postgres.py"],
+      "issues": [
+        {"number": 1845, "role": "related"},
+        {"number": 1447, "role": "related"}
+      ],
+      "gap": "A bot can opt out of a space rule in React. The rules themselves cannot be made, changed or removed there.",
+      "package": "space-automation"
+    },
+    {
+      "id": "space.routines",
+      "title": "All routines in a space, and turning off your own",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.space_routines"],
+      "operations": ["ListSpaceSchedules", "ListSpaceSchedulePage", "TurnOffMySchedule"],
+      "actions": ["spaceRoutines", "turnOffMyRoutine"],
+      "legacyRoutes": ["/routines"],
+      "legacySources": ["src/Drover.Native/Pages/Routines/RoutinesPage.cs"],
+      "tests": ["client/tests/bot-routines.test.mjs", "backend/tests/test_schedules_postgres.py"],
+      "issues": [
+        {"number": 1845, "role": "related"}
+      ],
+      "gap": "The actions are registered but no screen calls them.",
+      "package": "space-automation"
+    },
+    {
+      "id": "space.bot-defaults",
+      "title": "Defaults for new and existing bots",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.space_bot_defaults"],
+      "operations": ["GetBotDefaults", "SetBotDefaults", "ApplyBotDefaults", "PreviewBotDefaults", "PreviewBotDefaultsSave"],
+      "legacyRoutes": ["/bot-defaults"],
+      "legacySources": ["src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs"],
+      "tests": ["backend/tests/test_defaults.py"],
+      "issues": [
+        {"number": 1845, "role": "related"},
+        {"number": 1433, "role": "related"}
+      ],
+      "gap": "No React screen.",
+      "package": "space-automation"
+    },
+    {
+      "id": "space.voice-avatars",
+      "title": "Voice service, keys and avatar accounts for a space",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "tested": "offline",
+      "botInventory": ["secondary.space_voice_and_avatars"],
+      "operations": ["SaveVoiceSettings", "SampleLiveVoice", "GetSimliSettings", "DeleteSimliKey", "SaveSimliKey", "GetTalkingAvatarSettings", "DeleteTalkingAvatarKey", "SaveTalkingAvatarKey"],
+      "legacyRoutes": ["/voice"],
+      "legacySources": ["src/Drover.Native/Pages/Voice/VoicePage.cs", "src/Drover.Native/Pages/Voice/AvatarConnectionView.cs", "src/Drover.Native/Pages/Voice/VoiceRowView.cs"],
+      "tests": ["backend/tests/test_voice_postgres.py"],
+      "issues": [
+        {"number": 1845, "role": "related"},
+        {"number": 1830, "role": "related"}
+      ],
+      "gap": "A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React.",
+      "package": "models-admin"
+    },
+    {
+      "id": "space.model-fallbacks",
+      "title": "Fallback models for a whole space",
+      "scope": "shared",
+      "states": {"dotnet": "missing", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["GetSpaceModelFallbacks", "UpdateSpaceModelFallbacks"],
+      "actions": ["spaceFallbacks", "saveSpaceFallbacks"],
+      "tests": ["client/tests/bot-model-fallbacks.test.mjs", "backend/tests/test_models.py"],
+      "issues": [
+        {"number": 400, "role": "related"}
+      ],
+      "gap": "The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order.",
+      "package": "space-automation"
+    },
+    {
+      "id": "models.connections",
+      "title": "Add, test, re-key and remove model connections",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "offline",
+      "operations": ["ListModelProviderKinds", "ListModelConnections", "CreateModelConnection", "StartModelSignIn", "CancelModelSignIn", "ReadModelSignIn", "FinishModelSignIn", "DeleteModelConnection", "ReplaceModelKey", "ListModels", "RefreshModels", "TestModelConnection", "SignOutOfModelConnection"],
+      "actions": ["fetchCatalog"],
+      "legacyRoutes": ["/models", "/setup/model"],
+      "legacySources": ["src/Drover.Native/Pages/Models/ModelConnectionsPage.cs", "src/Drover.Native/Pages/Models/ModelSignInPanel.cs", "src/Drover.Native/Pages/Models/ModelCatalogList.cs", "src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs", "src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs", "src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs"],
+      "sources": ["client/src/Connections.tsx"],
+      "tests": ["client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
+      "issues": [
+        {"number": 850, "role": "related"},
+        {"number": 52, "role": "related"},
+        {"number": 526, "role": "related"},
+        {"number": 1817, "role": "related"}
+      ],
+      "gap": "React lists saved connections and fetches their models. It cannot add, sign in to, test, re-key or remove one, so a new server cannot get its first model from React.",
+      "package": "models-admin"
+    },
+    {
+      "id": "models.catalog-settings",
+      "title": "Favorite models and per-model settings",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["SetModelFavorite", "ListSpaceModels", "SetModelSettings", "ClearModelSettings", "SetModelVision", "SetModelVoice"],
+      "legacySources": ["src/Drover.Native/Pages/Models/ModelCatalogList.cs"],
+      "tests": ["backend/tests/test_models.py"],
+      "issues": [
+        {"number": 581, "role": "related"}
+      ],
+      "gap": "No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.",
+      "package": "models-admin"
+    },
+    {
+      "id": "models.decision-model",
+      "title": "Decision model and fast computer use",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["DisconnectDecisionModel", "GetDecisionModel", "SetDecisionModel", "SetFastComputerUse", "ReplaceDecisionModelKey", "TestDecisionModel"],
+      "legacySources": ["src/Drover.Native/Pages/Models/RuleChecksSection.cs"],
+      "tests": ["backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
+      "issues": [
+        {"number": 1018, "role": "related"}
+      ],
+      "gap": "Sentence rules depend on this model, and React cannot connect one.",
+      "package": "models-admin"
+    },
+    {
+      "id": "tools.connections",
+      "title": "Add, sign in to, refresh and remove tool connections",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "offline",
+      "operations": ["ListToolConnections", "CreateToolConnection", "RemoveToolConnection", "UpdateToolConnection", "ReplaceToolHeader", "RefreshToolConnection", "RemoveToolSignIn", "BeginToolSignIn", "ListConnectionTools", "FinishToolSignIn"],
+      "actions": ["toolConnections", "connectionTools"],
+      "legacyRoutes": ["/tools"],
+      "legacySources": ["src/Drover.Native/Pages/Tools/ToolConnectionsPage.cs"],
+      "sources": ["client/src/Connections.tsx"],
+      "tests": ["client/tests/tool-connections.test.mjs", "backend/tests/test_mcp_postgres.py"],
+      "issues": [
+        {"number": 617, "role": "related"},
+        {"number": 1831, "role": "related"}
+      ],
+      "gap": "React lists saved connections and their tools. It cannot add or change one, or finish a tool sign-in.",
+      "package": "tools-admin"
+    },
+    {
+      "id": "tools.phone",
+      "title": "Phone provider and cellular voice settings",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["GetPhoneConnections", "ConnectPhoneConnection", "DisconnectPhoneConnection", "ReplacePhoneConnectionKey", "TestPhoneConnection", "SaveCellularVoice"],
+      "legacyRoutes": ["/tools/phone"],
+      "legacySources": ["src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs"],
+      "tests": ["backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
+      "issues": [
+        {"number": 1267, "role": "related"},
+        {"number": 1748, "role": "related"}
+      ],
+      "gap": "No React screen.",
+      "package": "tools-admin"
+    },
+    {
+      "id": "tools.extensions",
+      "title": "Import, connect and remove extensions",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["ListExtensions", "ImportExtension", "PreviewExtension", "RemoveExtension", "ConnectExtension"],
+      "legacyRoutes": ["/extensions"],
+      "legacySources": ["src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs", "src/Drover.Native/Pages/Extensions/ExtensionReview.cs", "src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs"],
+      "tests": ["backend/tests/test_extensions.py"],
+      "issues": [
+        {"number": 241, "role": "related"}
+      ],
+      "gap": "No React screen.",
+      "package": "tools-admin"
+    },
+    {
+      "id": "account.appearance",
+      "title": "Theme, light or dark, and saved appearance",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "sample",
+      "operations": ["GetAppearance", "SetAppearance"],
+      "actions": ["appearance", "setAppearance", "themes"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/AppearanceViewModel.cs"],
+      "sources": ["client/src/AppearancePanel.tsx"],
+      "tests": ["client/tests/session.test.mjs"],
+      "evidence": ["pr1858-apps"],
+      "issues": [
+        {"number": 424, "role": "related"},
+        {"number": 425, "role": "related"},
+        {"number": 426, "role": "related"}
+      ]
+    },
+    {
+      "id": "account.extension-themes",
+      "title": "Themes added by an extension",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["ListSpaceThemes"],
+      "tests": ["backend/tests/test_extensions.py"],
+      "issues": [
+        {"number": 778, "role": "related"},
+        {"number": 779, "role": "related"},
+        {"number": 782, "role": "related"}
+      ],
+      "gap": "React uses built-in themes only.",
+      "package": "settings-status"
+    },
+    {
+      "id": "system.usage",
+      "title": "Usage by bot and the costliest runs",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["GetRunUsage", "GetCrewUsage", "ListCostliestRuns"],
+      "actions": ["crewUsage", "usage"],
+      "legacyRoutes": ["/usage"],
+      "legacySources": ["src/Drover.Native/Pages/Usage/UsagePage.cs", "src/Drover.Native/Pages/Usage/UsageTable.cs"],
+      "sources": ["client/src/Usage.tsx"],
+      "tests": ["client/tests/crew-usage.test.mjs"],
+      "issues": [
+        {"number": 203, "role": "related"}
+      ]
+    },
+    {
+      "id": "system.status",
+      "title": "Server status and health checks",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["GetSpaceStatus", "GetStatus"],
+      "legacyRoutes": ["/status"],
+      "legacySources": ["src/Drover.Native/Pages/Status/StatusPage.cs"],
+      "tests": ["backend/tests/test_worker.py"],
+      "issues": [
+        {"number": 460, "role": "related"}
+      ],
+      "gap": "No React screen shows which server parts work.",
+      "package": "settings-status"
+    },
+    {
+      "id": "system.about",
+      "title": "About, version and licenses in the app",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Session/AboutDrover.cs", "src/Drover.Presentation/ViewModels/AboutViewModel.cs"],
+      "issues": [
+        {"number": 619, "role": "related"}
+      ],
+      "gap": "No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.",
+      "package": "settings-status"
+    },
+    {
+      "id": "nav.deep-links",
+      "title": "Open a screen from an address",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Shell/Screens.cs", "src/Drover.Native/Pages/NotFoundPage.cs"],
+      "issues": [
+        {"number": 605, "role": "related"}
+      ],
+      "gap": "React keeps its position in memory. Old bookmarks and links open the first screen, and the browser back button does not follow the app.",
+      "package": "navigation",
+      "decision": "decide-web-addresses"
+    },
+    {
+      "id": "nav.shell",
+      "title": "Tabs, side panels, back and wide layouts",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "sample",
+      "legacySources": ["src/Drover.Native/Shell/ShellView.cs", "src/Drover.Native/Platforms/Android/BackButton.cs", "src/Drover.Native/Platforms/Android/SafeArea.cs", "src/Drover.Native/Platforms/iOS/SafeArea.cs"],
+      "sources": ["client/src/App.tsx", "client/src/ui.tsx"],
+      "tests": ["client/tests/androidBackStack.test.mjs"],
+      "evidence": ["pr1858-apps"],
+      "issues": [
+        {"number": 1829, "role": "related"}
+      ]
+    },
+    {
+      "id": "dev.gallery",
+      "title": "Developer gallery of controls",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "retired", "wave4": "retired"},
+      "tested": "none",
+      "legacyRoutes": ["/dev/gallery"],
+      "legacySources": ["src/Drover.Native/Pages/Dev/GalleryPage.cs"],
+      "decision": "retire-dotnet-uno"
+    },
+    {
+      "id": "calls.live-audio",
+      "title": "Call a bot and interrupt it",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "sample",
+      "operations": ["CallBot", "GetCallCapabilities"],
+      "actions": ["callStatus", "startCall", "muteCall", "endCall"],
+      "legacySources": ["src/Drover.Presentation/ViewModels/Chat/CallViewModel.cs", "src/Drover.Native/Chat/CallSurface.cs", "src/Drover.Native/Platforms/Android/AndroidAudio.cs", "src/Drover.Native/Platforms/iOS/IosAudio.cs", "src/Drover.Native/Platforms/iOS/IosMicrophone.cs", "src/Drover.Native/Platforms/iOS/IosPlayback.cs", "src/Drover.Native/Platforms/iOS/IosSource.cs", "src/Drover.Native/Platforms/Desktop/DesktopAudio.cs", "src/Drover.Native/Platforms/WebAssembly/BrowserAudio.cs"],
+      "sources": ["client/src/ConversationCall.tsx", "client/src/call/session.ts", "client/apple/Media/DroverMediaModule.mm"],
+      "tests": ["client/tests/call-lifecycle.test.mjs", "client/tests/call-actions.test.mjs", "client/tests/apple-call.test.mjs", "client/tests/apple-call-ports.test.mjs", "backend/tests/test_voice_socket.py", "backend/tests/test_live_voice.py", "contracts/voice/protocol.test.mjs"],
+      "evidence": ["apple-media"],
+      "issues": [
+        {"number": 1848, "role": "related"},
+        {"number": 1853, "role": "related"},
+        {"number": 1842, "role": "related"},
+        {"number": 500, "role": "related"},
+        {"number": 1830, "role": "related"}
+      ],
+      "hosts": {
+        "web": {
+          "state": "missing",
+          "tested": "none",
+          "note": "No call media host. The call action fails closed."
+        },
+        "android": {
+          "state": "missing",
+          "tested": "none",
+          "note": "No call media host and no microphone permission."
+        },
+        "ios": {
+          "state": "implemented",
+          "tested": "sample",
+          "note": "Audio and avatar ports exist. No device or provider call is on record."
+        },
+        "catalyst": {
+          "state": "implemented",
+          "tested": "sample",
+          "note": "Uses the iOS ports. No device or provider call is on record."
+        }
+      },
+      "gap": "Only the Apple hosts have call media. Browser and Android users had calls in the old client and have none now. Open issues cover the shared session and Apple media only.",
+      "package": "calls"
+    },
+    {
+      "id": "calls.live-avatar",
+      "title": "See a live avatar during a call",
+      "scope": "shared",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "sample",
+      "actions": ["videoCall"],
+      "sources": ["client/src/LiveAvatar.tsx", "client/src/LiveAvatar.apple.tsx", "client/apple/Media/DroverAvatar.mm"],
+      "tests": ["client/tests/live-avatar-metro.test.mjs", "backend/tests/test_avatar_sessions.py", "backend/tests/test_avatar_video.py", "backend/tests/test_call_video.py"],
+      "evidence": ["apple-media", "handoff-open"],
+      "issues": [
+        {"number": 1848, "role": "related"},
+        {"number": 1853, "role": "related"},
+        {"number": 1637, "role": "related"},
+        {"number": 1472, "role": "related"},
+        {"number": 1265, "role": "related"},
+        {"number": 1830, "role": "related"}
+      ],
+      "hosts": {
+        "web": {
+          "state": "missing",
+          "tested": "none",
+          "note": "No call media host. The call action fails closed."
+        },
+        "android": {
+          "state": "missing",
+          "tested": "none",
+          "note": "No call media host and no microphone permission."
+        },
+        "ios": {
+          "state": "implemented",
+          "tested": "sample",
+          "note": "Audio and avatar ports exist. No device or provider call is on record."
+        },
+        "catalyst": {
+          "state": "implemented",
+          "tested": "sample",
+          "note": "Uses the iOS ports. No device or provider call is on record."
+        }
+      },
+      "gap": "Same host limits as calls. Avatar providers have not been checked with real accounts on the Python server.",
+      "package": "calls"
+    },
+    {
+      "id": "calls.cellular",
+      "title": "Phone calls through the person's own SIM",
+      "scope": "companion",
+      "states": {"dotnet": "partial", "develop": "partial", "wave4": "partial"},
+      "tested": "offline",
+      "operations": ["ConnectBotCellularCall", "ConnectCellularMedia", "GetCellularOffer", "PollCellularCalls"],
+      "legacySources": ["src/Drover.Companion/Cellular", "src/Drover.Companion/CellularProbe.cs", "src/Drover.Companion/CellularSession.cs", "src/Drover.Companion/Phone/CellularCheck.cs"],
+      "sources": ["companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/CellularBridge.kt"],
+      "tests": ["backend/tests/test_cellular_authority.py", "backend/tests/test_cellular_parity.py"],
+      "evidence": ["pr1867"],
+      "issues": [
+        {"number": 1748, "role": "tracks"},
+        {"number": 1862, "role": "tracks"}
+      ],
+      "gap": "The bridge is ported but switched off by default. It has not run on a phone with the new app.",
+      "package": "companion"
+    },
+    {
+      "id": "push.web",
+      "title": "Web push in the browser",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "offline",
+      "operations": ["GetPushKey", "TurnOnPush", "TurnOffPush", "MovePushDevice", "GetPushDeviceState", "TestPushDevice", "GetPushWakeText"],
+      "legacySources": ["src/Drover.Native/Platforms/WebAssembly/BrowserPushRegistration.cs", "src/Shared/Web/push.js", "src/Shared/Web/push-worker.js", "src/Drover.Native/Session/PushControl.cs"],
+      "tests": ["backend/tests/test_push.py"],
+      "issues": [
+        {"number": 599, "role": "related"}
+      ],
+      "gap": "The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.",
+      "package": "push",
+      "decision": "decide-push-channels",
+      "platforms": ["web"]
+    },
+    {
+      "id": "push.expo",
+      "title": "Push on iPhone and Android through Expo",
+      "scope": "host",
+      "states": {"dotnet": "not_applicable", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["TurnOnExpoPush", "TurnOffExpoPush"],
+      "actions": ["notifications", "enableNotifications", "disableNotifications", "openNotification", "rotateNotifications", "syncNotifications"],
+      "sources": ["client/src/Notifications.tsx", "client/apple/Push/DroverPushModule.mm", "client/android/app/src/main/java/com/forresttechnologies/drover/react/DroverPushModule.kt"],
+      "tests": ["client/tests/push-lifecycle.test.mjs", "client/tests/push-actions.test.mjs", "client/tests/androidPush.test.mjs", "client/tests/notification-preference.test.mjs", "backend/tests/test_expo_push_postgres.py", "backend/tests/test_expo_push_conformance.py"],
+      "evidence": ["push-unproven"],
+      "issues": [
+        {"number": 1856, "role": "tracks"},
+        {"number": 858, "role": "related"},
+        {"number": 1666, "role": "related"}
+      ],
+      "hosts": {
+        "catalyst": {
+          "state": "missing",
+          "note": "Mac builds carry no push entitlement."
+        }
+      },
+      "gap": "Built and tested offline. No signed app has received a real notification, and no push project is configured.",
+      "package": "push",
+      "platforms": ["ios", "android", "catalyst"]
+    },
+    {
+      "id": "push.unifiedpush",
+      "title": "Android push through UnifiedPush",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Shared/Android/UnifiedPushTransport.cs", "src/Shared/Android/AndroidPushRegistration.cs", "src/Shared/Android/AndroidPushSubscription.cs", "src/Shared/Android/AndroidPushMessages.cs", "src/Shared/Android/PushDeliveryService.cs", "src/Shared/Android/PushWakeFlow.cs", "src/Shared/Android/AndroidPushNotices.cs"],
+      "issues": [
+        {"number": 858, "role": "related"}
+      ],
+      "gap": "The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.",
+      "package": "push",
+      "decision": "decide-push-channels",
+      "platforms": ["android"]
+    },
+    {
+      "id": "push.live-run-status",
+      "title": "Run status and actions outside the app",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Platforms/Android/RunActivity.cs", "src/Drover.Native/Platforms/iOS/RunActivity.cs", "src/Drover.Native/Platforms/iOS/Activity", "src/Shared/Android/AndroidNotifications.cs", "src/Shared/Android/AndroidNotificationContent.cs", "src/Shared/Android/NotificationReceivers.cs", "src/Drover.Native/Platforms/Desktop/DesktopNotifications.cs", "src/Drover.Native/Platforms/Desktop/DesktopNotificationSink.cs"],
+      "issues": [
+        {"number": 1666, "role": "tracks"}
+      ],
+      "gap": "The old client showed an ongoing Android notification, an iOS Live Activity and desktop notices. No React host does.",
+      "package": "push",
+      "platforms": ["android", "ios", "catalyst"]
+    },
+    {
+      "id": "host.web-bundle",
+      "title": "Browser app served by the server",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "server",
+      "legacySources": ["src/Drover.Native/Platforms/WebAssembly/Program.cs", "src/Drover.Native/Platforms/WebAssembly/index.html"],
+      "sources": ["client/browser/build.mjs", "client/src/browserLiveEntry.ts", "backend/drover/web.py"],
+      "tests": ["client/tests/browserStaticBuild.test.mjs", "client/tests/browserLiveEntry.test.mjs", "backend/tests/test_web_client.py"],
+      "evidence": ["compose-e2e", "compose-ci"],
+      "issues": [
+        {"number": 1844, "role": "tracks"},
+        {"number": 358, "role": "related"}
+      ],
+      "platforms": ["web"]
+    },
+    {
+      "id": "host.web-install",
+      "title": "Install the browser app and update it in place",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Shared/Web/service-worker.published.js", "src/Shared/Web/boot.js", "src/Drover.Native/Platforms/WebAssembly/WasmScripts/AppManifest.js"],
+      "issues": [
+        {"number": 605, "role": "related"}
+      ],
+      "gap": "No manifest and no service worker. What happens to a browser that still runs the old service worker was not checked.",
+      "package": "web-install",
+      "platforms": ["web"]
+    },
+    {
+      "id": "host.android",
+      "title": "Android app host",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "sample",
+      "legacySources": ["src/Drover.Native/Platforms/Android/AndroidApplication.cs", "src/Drover.Native/Platforms/Android/AndroidServices.cs", "src/Drover.Native/Platforms/Android/AndroidShims.cs", "src/Drover.Native/Platforms/Android/AndroidTextEditor.cs", "src/Drover.Native/Platforms/Android/MainActivity.cs", "src/Shared/Android/IncomingIntents.cs", "src/Shared/Android/DocumentDestination.cs", "src/Shared/Android/OwnerBoundWrite.cs", "src/Shared/Android/SingleSave.cs"],
+      "sources": ["client/android/app/src/main/java/com/forresttechnologies/drover/react/MainActivity.kt", "client/src/androidLiveEntry.ts"],
+      "tests": ["client/tests/androidLiveEntry.test.mjs", "client/tests/androidLiveChat.test.mjs"],
+      "evidence": ["pr1858-apps"],
+      "issues": [
+        {"number": 1840, "role": "tracks"},
+        {"number": 376, "role": "related"}
+      ],
+      "platforms": ["android"]
+    },
+    {
+      "id": "host.ios",
+      "title": "iPhone and iPad app host",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "sample",
+      "legacySources": ["src/Drover.Native/Platforms/iOS/Main.iOS.cs", "src/Drover.Native/Platforms/iOS/IosServices.cs", "src/Drover.Native/Platforms/iOS/Info.plist", "src/Drover.Native/Platforms/iOS/Entitlements.plist", "src/Drover.Native/Platforms/iOS/PrivacyInfo.xcprivacy"],
+      "sources": ["client/apple/Host.mm", "client/apple/Bridge.mm", "client/src/appleLiveEntry.ts"],
+      "tests": ["client/tests/appleHost.test.mjs", "client/tests/appleLiveEntry.test.mjs", "client/tests/appleFetch.test.mjs"],
+      "evidence": ["pr1858-apps"],
+      "issues": [
+        {"number": 1850, "role": "tracks"},
+        {"number": 1851, "role": "tracks"},
+        {"number": 1855, "role": "tracks"},
+        {"number": 859, "role": "related"}
+      ],
+      "platforms": ["ios"]
+    },
+    {
+      "id": "host.catalyst",
+      "title": "Mac app host",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "sample",
+      "legacySources": ["src/Drover.Native/Platforms/Desktop/DesktopServices.cs", "src/Drover.Native/Platforms/Desktop/Program.cs"],
+      "sources": ["client/apple/CATALYST.md", "client/apple/MAC-UPGRADE.md", "client/apple/Host.mm"],
+      "tests": ["client/tests/appleHost.test.mjs"],
+      "evidence": ["catalyst-unsigned"],
+      "issues": [
+        {"number": 1850, "role": "tracks"},
+        {"number": 1844, "role": "tracks"}
+      ],
+      "platforms": ["catalyst"]
+    },
+    {
+      "id": "host.windows",
+      "title": "Windows app",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Platforms/Desktop/DesktopServices.cs", "src/Drover.Native/Platforms/Desktop/Program.cs"],
+      "sources": ["client/windows/README.md"],
+      "issues": [
+        {"number": 285, "role": "related"}
+      ],
+      "gap": "No maintained Windows app. The browser client is the current path. The host document is a proposal.",
+      "package": "desktop-direction",
+      "decision": "decide-windows-app",
+      "platforms": ["windows"]
+    },
+    {
+      "id": "host.linux",
+      "title": "Linux desktop app",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Platforms/Desktop/LinuxFontProvider.cs", "src/Drover.Native/Platforms/Desktop/LinuxSessionBus.cs", "src/Drover.Native/Platforms/Desktop/Screen/LinuxDesktop.cs"],
+      "issues": [
+        {"number": 285, "role": "related"},
+        {"number": 1527, "role": "related"}
+      ],
+      "gap": "No replacement and no decision about one. The browser client is the current path.",
+      "package": "desktop-direction",
+      "decision": "decide-linux-app",
+      "platforms": ["linux"]
+    },
+    {
+      "id": "host.secure-storage",
+      "title": "Keep a device session in protected storage",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "sample",
+      "legacySources": ["src/Drover.Native/Platforms/Desktop/SecureTokenStore.cs", "src/Drover.Native/Platforms/Desktop/SystemSecrets.cs", "src/Drover.Native/Platforms/Desktop/DesktopSecrets.cs"],
+      "sources": ["client/apple/Keychain.mm", "client/android/app/src/main/java/com/forresttechnologies/drover/react/SecureStorageStore.kt"],
+      "tests": ["client/tests/appleLiveEntry.test.mjs", "client/tests/androidLiveEntry.test.mjs"],
+      "evidence": ["pr1858-apps"],
+      "issues": [
+        {"number": 1855, "role": "tracks"}
+      ],
+      "hosts": {
+        "catalyst": {
+          "state": "partial",
+          "note": "Needs a signed build with Keychain entitlements to persist."
+        }
+      },
+      "gap": "On the Mac a session persists only in a signed build. None has been made.",
+      "package": "apple-release",
+      "platforms": ["android", "ios", "catalyst"]
+    },
+    {
+      "id": "host.retired-app-notice",
+      "title": "Notice in the retired Android preview app",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "retired", "wave4": "retired"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Platforms/Android/RetiredApp.cs"],
+      "decision": "retire-dotnet-uno",
+      "platforms": ["android"]
+    },
+    {
+      "id": "connector.protocol",
+      "title": "Connector pairing, jobs and refresh on the server",
+      "scope": "server",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["RemoveSelfConnector", "ClaimConnectorJob", "HeartbeatConnectorJob", "PostConnectorJobOutput", "PostConnectorJobResult", "PairConnector", "RefreshConnector", "UpdateConnectorState"],
+      "sources": ["backend/drover/connectors"],
+      "tests": ["backend/tests/test_connectors_postgres.py", "backend/tests/test_connectors_boundary.py", "backend/tests/test_connector_consent.py"],
+      "issues": [
+        {"number": 1535, "role": "related"},
+        {"number": 1539, "role": "related"},
+        {"number": 1541, "role": "related"}
+      ]
+    },
+    {
+      "id": "connector.cli",
+      "title": "drover-connector program: folders and commands",
+      "scope": "connector",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Connector", "src/Drover.Connector.Cli"],
+      "issues": [
+        {"number": 1861, "role": "tracks"},
+        {"number": 1536, "role": "related"},
+        {"number": 1537, "role": "related"}
+      ],
+      "gap": "Removed with the .NET projects. A computer cannot offer a folder or run a command until it is ported.",
+      "package": "connector"
+    },
+    {
+      "id": "connector.desktop-screen",
+      "title": "Desktop app offers its folders and screen",
+      "scope": "connector",
+      "states": {"dotnet": "partial", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Platforms/Desktop/DesktopConnector.cs", "src/Drover.Native/Platforms/Desktop/Screen", "src/Drover.Native/Platforms/Desktop/ScreenPictures.cs", "src/Drover.Native/Platforms/Desktop/ScreenTestWindow.cs"],
+      "issues": [
+        {"number": 1525, "role": "related"},
+        {"number": 1526, "role": "related"},
+        {"number": 1527, "role": "related"},
+        {"number": 1528, "role": "related"},
+        {"number": 1540, "role": "related"},
+        {"number": 1599, "role": "related"}
+      ],
+      "gap": "No current app or program offers a desktop screen. #1861 names the CLI only.",
+      "package": "connector",
+      "decision": "decide-desktop-connector"
+    },
+    {
+      "id": "connector.browser-extension",
+      "title": "Chromium extension for the person's browser",
+      "scope": "connector",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Chromium"],
+      "issues": [
+        {"number": 1602, "role": "related"},
+        {"number": 1603, "role": "related"}
+      ],
+      "gap": "The extension source was removed with the Uno client. ADR 0049 still describes it and no decision retires it. Old packages remain on the releases page.",
+      "package": "connector",
+      "decision": "decide-browser-extension"
+    },
+    {
+      "id": "companion.pairing",
+      "title": "Pair a phone and keep its connection",
+      "scope": "companion",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "legacySources": ["src/Drover.Companion/Companion.cs", "src/Drover.Companion/MainActivity.cs", "src/Drover.Companion/KeystoreTokenStore.cs", "src/Drover.Companion/Phone/PairingText.cs", "src/Drover.Companion/AndroidLog.cs", "src/Drover.Companion/GlobalUsings.cs", "src/Drover.Companion/Packages.cs"],
+      "sources": ["companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/ui/PairingScreen.kt", "companion/android/core/src/main/kotlin/com/forresttechnologies/drover/companion/core/ConnectorLoop.kt", "companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/KeystoreTokenStore.kt"],
+      "tests": ["companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt"],
+      "evidence": ["pr1867"],
+      "issues": [
+        {"number": 1862, "role": "tracks"},
+        {"number": 1633, "role": "related"}
+      ]
+    },
+    {
+      "id": "companion.screen",
+      "title": "Offer the phone's screen to a bot",
+      "scope": "companion",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "legacySources": ["src/Drover.Companion/PhoneScreen.cs", "src/Drover.Companion/ScreenService.cs", "src/Drover.Companion/ScreenNotices.cs", "src/Drover.Companion/Phone"],
+      "sources": ["companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/ScreenService.kt", "companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/PhoneScreen.kt", "companion/android/core/src/main/kotlin/com/forresttechnologies/drover/companion/core/ScreenLimits.kt"],
+      "tests": ["companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt"],
+      "evidence": ["pr1867"],
+      "issues": [
+        {"number": 1862, "role": "tracks"},
+        {"number": 1604, "role": "related"},
+        {"number": 1634, "role": "related"}
+      ]
+    },
+    {
+      "id": "companion.folder",
+      "title": "Offer one folder on the phone",
+      "scope": "companion",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "legacySources": ["src/Drover.Companion/SafFolderTree.cs", "src/Drover.Companion/Phone/PhoneFolder.cs"],
+      "sources": ["companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/SafFolderTree.kt", "companion/android/core/src/main/kotlin/com/forresttechnologies/drover/companion/core/FolderTreePath.kt"],
+      "tests": ["companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt"],
+      "evidence": ["pr1867"],
+      "issues": [
+        {"number": 1862, "role": "tracks"}
+      ]
+    },
+    {
+      "id": "companion.notifications",
+      "title": "Let a bot read phone notifications",
+      "scope": "companion",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "legacySources": ["src/Drover.Companion/NotificationReader.cs"],
+      "sources": ["companion/android/app/src/main/kotlin/com/forresttechnologies/drover/companion/NotificationReader.kt", "companion/android/core/src/main/kotlin/com/forresttechnologies/drover/companion/core/ScreenNotifications.kt"],
+      "tests": ["companion/android/core/src/test/kotlin/com/forresttechnologies/drover/companion/core/CompanionCoreTests.kt"],
+      "evidence": ["pr1867"],
+      "issues": [
+        {"number": 1862, "role": "tracks"}
+      ]
+    },
+    {
+      "id": "companion.device-proof",
+      "title": "Companion checks on a physical phone",
+      "scope": "companion",
+      "states": {"dotnet": "unknown", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "evidence": ["pr1867"],
+      "issues": [
+        {"number": 1862, "role": "tracks"},
+        {"number": 376, "role": "related"},
+        {"number": 1634, "role": "related"}
+      ],
+      "gap": "The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone.",
+      "package": "companion"
+    },
+    {
+      "id": "release.companion-apk",
+      "title": "Publish the Companion",
+      "scope": "companion",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Companion/Phone/CompanionUpdates.cs"],
+      "evidence": ["releases"],
+      "issues": [
+        {"number": 1862, "role": "tracks"}
+      ],
+      "gap": "The release page offers only the old app. No workflow signs or publishes the Kotlin one, and an update over the old app needs the same signing key.",
+      "package": "companion"
+    },
+    {
+      "id": "server.api-v1",
+      "title": "The v1 HTTP, event stream and voice socket contracts",
+      "scope": "server",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "server",
+      "sources": ["contracts/openapi/v1.json", "contracts/voice/README.md"],
+      "tests": ["backend/tests/test_contracts_v1.py", "backend/tests/test_route_inventory.py", "contracts/voice/protocol.test.mjs"],
+      "evidence": ["compose-e2e", "develop-ci"],
+      "issues": [
+        {"number": 1843, "role": "tracks"},
+        {"number": 1834, "role": "tracks"},
+        {"number": 1842, "role": "tracks"}
+      ]
+    },
+    {
+      "id": "server.agent-runtimes",
+      "title": "Agent runtimes a server offers",
+      "scope": "server",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "operations": ["ListAgentRuntimes"],
+      "sources": ["backend/drover/claude_runner"],
+      "tests": ["backend/tests/test_claude_runner.py"],
+      "issues": [
+        {"number": 526, "role": "related"}
+      ]
+    },
+    {
+      "id": "server.upgrade",
+      "title": "Upgrade a .NET installation in place",
+      "scope": "server",
+      "states": {"dotnet": "not_applicable", "develop": "implemented", "wave4": "implemented"},
+      "tested": "offline",
+      "sources": ["backend/drover/upgrade", "docs/python-backend/upgrade.md"],
+      "tests": ["backend/tests/test_dotnet_upgrade.py", "backend/tests/test_vault_conversion.py", "backend/tests/test_cutover_checks.py"],
+      "evidence": ["upgrade-fixes", "handoff-open"],
+      "issues": [
+        {"number": 1834, "role": "tracks"}
+      ],
+      "gap": "Tested on disposable databases. Three pull requests fixed faults found after cutover. The key and rollback rehearsal is still open in HANDOFF.md.",
+      "package": "server-release"
+    },
+    {
+      "id": "server.live-providers",
+      "title": "Providers, sandboxes and avatars against real services",
+      "scope": "server",
+      "states": {"dotnet": "unknown", "develop": "unknown", "wave4": "unknown"},
+      "tested": "offline",
+      "sources": ["backend/tests/conformance", "docs/python-backend/HANDOFF.md"],
+      "evidence": ["handoff-open"],
+      "issues": [
+        {"number": 1834, "role": "tracks"}
+      ],
+      "gap": "Adapters replay recorded fixtures. The handoff lists avatar media, E2B and Docker desktops, and differential error cases as unchecked. No model run with approvals is on record against the Python server through React.",
+      "package": "server-release"
+    },
+    {
+      "id": "server.parity-review",
+      "title": "Independent security and parity review of the Python server",
+      "scope": "server",
+      "states": {"dotnet": "not_applicable", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "sources": ["docs/python-backend/HANDOFF.md"],
+      "evidence": ["handoff-open"],
+      "issues": [
+        {"number": 1834, "role": "tracks"}
+      ],
+      "gap": "HANDOFF.md lists it as open.",
+      "package": "server-release"
+    },
+    {
+      "id": "release.server",
+      "title": "Run the server from source with compose",
+      "scope": "server",
+      "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
+      "tested": "server",
+      "sources": ["compose.yaml", "Dockerfile"],
+      "tests": ["backend/tests/test_compose_files.py"],
+      "evidence": ["compose-ci", "compose-e2e"],
+      "issues": [
+        {"number": 1431, "role": "related"},
+        {"number": 1311, "role": "related"},
+        {"number": 1825, "role": "related"}
+      ]
+    },
+    {
+      "id": "release.main-promotion",
+      "title": "Promote develop to production",
+      "scope": "server",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "none",
+      "evidence": ["main-dotnet"],
+      "issues": [
+        {"number": 1834, "role": "related"}
+      ],
+      "gap": "main still holds the .NET server and Uno client. Draft pull request #1279 promotes develop.",
+      "package": "server-release",
+      "decision": "decide-promotion"
+    },
+    {
+      "id": "release.android-play",
+      "title": "Android app on Google Play internal testing",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "offline",
+      "legacySources": ["src/Drover.Native/Platforms/Android/PlayUpdates.cs", "src/Shared/Android/PlayUpdatePrompt.cs"],
+      "sources": [".github/workflows/android-play-internal.yml", "client/android/tools/play_internal_upload.py", "client/android/audit/REMAINING-DECISIONS.md"],
+      "evidence": ["play-failures", "wave4-distribution", "license-gates"],
+      "issues": [
+        {"number": 1641, "role": "tracks"},
+        {"number": 612, "role": "related"}
+      ],
+      "gap": "On develop the upload workflow failed in all three runs while installing the Android SDK. Wave 4 corrects the package name and stops earlier while six license reviews are open. The corrected workflow has not run. No React app is on Play, and the in-app update prompt is gone.",
+      "package": "android-release",
+      "decision": "decide-android-identity",
+      "platforms": ["android"]
+    },
+    {
+      "id": "release.android-apk",
+      "title": "Android app as a direct download",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "evidence": ["releases"],
+      "issues": [
+        {"number": 612, "role": "related"},
+        {"number": 376, "role": "related"}
+      ],
+      "gap": "The newest APK on the releases page is the old client. The new app has another identity, so it installs beside the old one. No workflow publishes a React APK.",
+      "package": "android-release",
+      "decision": "decide-android-identity",
+      "platforms": ["android"]
+    },
+    {
+      "id": "release.ios-testflight",
+      "title": "iPhone app on TestFlight",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "partial"},
+      "tested": "offline",
+      "sources": [".github/workflows/apple-preview.yml", "client/apple/RELEASE.md", "docs/ios-release.md"],
+      "tests": ["client/apple/tools/test-testflight-signing.py", "client/apple/tools/test-apple-preview.py"],
+      "evidence": ["wave4-distribution", "license-gates", "wave4-ci"],
+      "issues": [
+        {"number": 1434, "role": "tracks"},
+        {"number": 857, "role": "related"},
+        {"number": 859, "role": "related"},
+        {"number": 513, "role": "related"}
+      ],
+      "gap": "Wave 4 adds the workflow and signing scripts. They have never signed or uploaded. Four license reviews, the approval settings, the App ID and the pinned Hermes download are open.",
+      "package": "apple-release",
+      "platforms": ["ios"]
+    },
+    {
+      "id": "release.mac-dmg",
+      "title": "Mac app as a notarized download",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "partial"},
+      "tested": "offline",
+      "sources": [".github/workflows/apple-preview.yml", "client/apple/CATALYST.md"],
+      "tests": ["client/apple/tools/test-catalyst-signing.py"],
+      "evidence": ["wave4-distribution", "license-gates", "releases"],
+      "issues": [
+        {"number": 1434, "role": "tracks"},
+        {"number": 285, "role": "related"},
+        {"number": 611, "role": "related"}
+      ],
+      "gap": "Same workflow as iOS, with an extra Mac review and a missing Mac profile. The last published Mac app is the old client.",
+      "package": "apple-release",
+      "platforms": ["catalyst"]
+    },
+    {
+      "id": "release.windows-installer",
+      "title": "Windows installer",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "evidence": ["releases"],
+      "issues": [
+        {"number": 285, "role": "related"},
+        {"number": 611, "role": "related"}
+      ],
+      "gap": "Old unsigned installers remain on the releases page and get no fixes.",
+      "package": "desktop-direction",
+      "decision": "decide-windows-app",
+      "platforms": ["windows"]
+    },
+    {
+      "id": "release.linux-appimage",
+      "title": "Linux AppImage",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "evidence": ["releases"],
+      "issues": [
+        {"number": 285, "role": "related"},
+        {"number": 611, "role": "related"}
+      ],
+      "gap": "The old AppImage remains on the releases page and gets no fixes.",
+      "package": "desktop-direction",
+      "decision": "decide-linux-app",
+      "platforms": ["linux"]
+    },
+    {
+      "id": "release.desktop-updates",
+      "title": "Desktop update checks",
+      "scope": "host",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "legacySources": ["src/Drover.Native/Platforms/Desktop/DesktopUpdates.cs", "src/Drover.Native/Platforms/Desktop/UpdateCheckFlow.cs", "src/Drover.Native/Platforms/Desktop/UpdateDownloads.cs", "src/Drover.Native/Platforms/Desktop/UpdateInstall.cs", "src/Drover.Native/Platforms/Desktop/UpdatePackageTrust.cs"],
+      "sources": ["docs/desktop-updates.md"],
+      "issues": [
+        {"number": 513, "role": "related"},
+        {"number": 285, "role": "related"}
+      ],
+      "gap": "The new Mac app does not check for updates. The document still describes the old updater. Whether old installs still find a feed was not checked.",
+      "package": "desktop-direction",
+      "decision": "decide-old-downloads",
+      "platforms": ["catalyst", "windows", "linux"]
+    },
+    {
+      "id": "release.license-gates",
+      "title": "License reviews that block app distribution",
+      "scope": "process",
+      "states": {"dotnet": "not_applicable", "develop": "partial", "wave4": "partial"},
+      "tested": "offline",
+      "sources": ["client/apple/notices/pending-reviews.json", "client/android/notices/pending-reviews.json", "docs/architecture/mobile-preview-license-decisions.md"],
+      "evidence": ["license-gates"],
+      "issues": [
+        {"number": 1856, "role": "related"},
+        {"number": 1836, "role": "related"}
+      ],
+      "gap": "Android has six open reviews. Apple has four, and the Mac one more. #1836 is closed, but files still cite it as the tracker. #1856 covers the Firebase terms only.",
+      "package": "license-reviews",
+      "decision": "decide-license-gates"
+    },
+    {
+      "id": "quality.accessibility",
+      "title": "Keyboard, names, contrast and 360 px checks",
+      "scope": "process",
+      "states": {"dotnet": "partial", "develop": "partial", "wave4": "partial"},
+      "tested": "sample",
+      "sources": ["DESIGN.md"],
+      "evidence": ["pr1858-apps", "audit-sample"],
+      "issues": [
+        {"number": 423, "role": "related"},
+        {"number": 625, "role": "related"}
+      ],
+      "gap": "Sample checks covered keyboard use at 360 and 1280 px in three themes. No screen reader check is on record, and the old automated screen checks have no replacement in CI.",
+      "package": "quality"
+    },
+    {
+      "id": "quality.ui-checks",
+      "title": "Automated screen checks on each platform",
+      "scope": "process",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "none",
+      "sources": [".github/workflows/ci.yml"],
+      "issues": [
+        {"number": 358, "role": "related"},
+        {"number": 624, "role": "related"},
+        {"number": 671, "role": "related"},
+        {"number": 1464, "role": "related"}
+      ],
+      "gap": "The old workflows opened screens in the browser and on Android. CI now runs unit tests and builds bundles, and renders no screen.",
+      "package": "quality"
+    },
+    {
+      "id": "quality.integration-smoke",
+      "title": "Client smoke against a disposable server",
+      "scope": "process",
+      "states": {"dotnet": "not_applicable", "develop": "partial", "wave4": "partial"},
+      "tested": "none",
+      "sources": ["client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
+      "tests": ["client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs"],
+      "evidence": ["smoke-broken"],
+      "issues": [
+        {"number": 1854, "role": "tracks"}
+      ],
+      "gap": "The scripts start the .NET server, which is gone. They cannot run until they start the Python server.",
+      "package": "quality"
+    },
+    {
+      "id": "quality.docs",
+      "title": "Guides match the new apps",
+      "scope": "process",
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
+      "tested": "none",
+      "sources": ["README.md", "docs/capabilities.md", "docs/desktop-updates.md", "docs/architecture/18-native-client.md"],
+      "evidence": ["docs-stale"],
+      "issues": [
+        {"number": 980, "role": "related"}
+      ],
+      "gap": "README.md links to deleted guides and advertises desktop builds. docs/capabilities.md and architecture section 18 describe the old client.",
+      "package": "quality"
+    },
+    {
+      "id": "quality.backend-inventory",
+      "title": "The .NET to Python project inventory check",
+      "scope": "process",
+      "states": {"dotnet": "not_applicable", "develop": "partial", "wave4": "partial"},
+      "tested": "none",
+      "sources": ["docs/python-backend/inventory.py", "docs/python-backend/projects.csv", "docs/python-backend/surface.csv"],
+      "evidence": ["inventory-broken"],
+      "issues": [
+        {"number": 1834, "role": "tracks"}
+      ],
+      "gap": "inventory.py compares against src/, which is gone, so it fails. Retire it or point it at dotnet-final.",
+      "package": "quality"
+    }
+  ],
+  "unmappedLegacy": {
+    "src/Drover.Native/Platforms/WebAssembly": "Plumbing for the old browser runtime. Its jobs are mapped through push, files, calls and the web host.",
+    "src/Drover.Native/Platforms/iOS": "Build files of the old iOS host.",
+    "src/Drover.Companion": "Project files of the old Companion."
+  }
+}

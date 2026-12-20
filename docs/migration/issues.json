@@ -1,0 +1,521 @@
+{
+  "captured": "2026-12-19",
+  "issues": {
+    "1018": {
+      "state": "OPEN",
+      "title": "feat: rules written as one sentence, checked on every request by a decision model, with rule suggestions in the conversation"
+    },
+    "1026": {
+      "state": "OPEN",
+      "title": "feat: the suggested rule card in the conversation: Yes and No, then one line that says Rule added or Rule not added"
+    },
+    "1254": {
+      "state": "OPEN",
+      "title": "epic: bots take initiative like a chief of staff (game plan, thinking ahead, outreach, dreaming)"
+    },
+    "1259": {
+      "state": "OPEN",
+      "title": "feat: see and steer what a bot did on its own, and pause it"
+    },
+    "1265": {
+      "state": "OPEN",
+      "title": "feat: a bot's animated look reacts: expressions while it replies, talking on calls, and a floating head on the call screen"
+    },
+    "1267": {
+      "state": "OPEN",
+      "title": "Bland phone setup follow-ups: key cleanup tests, regions, migration designer"
+    },
+    "1311": {
+      "state": "OPEN",
+      "title": "feat: run DroverHand on one computer from the desktop app, with no Docker"
+    },
+    "1431": {
+      "state": "OPEN",
+      "title": "build: publish signed server images and a one-command install, superseding ADR 0009"
+    },
+    "1433": {
+      "state": "OPEN",
+      "title": "feat: defaults for all bots in one Settings screen: approvals, rules, model, memory, voice and computers"
+    },
+    "1434": {
+      "state": "OPEN",
+      "title": "build: get the Apple developer account and signing material for the macOS and iOS releases"
+    },
+    "1447": {
+      "state": "OPEN",
+      "title": "rules: a rule for every bot in a space"
+    },
+    "1448": {
+      "state": "CLOSED",
+      "title": "approvals: one approval level for every bot in a space"
+    },
+    "1464": {
+      "state": "OPEN",
+      "title": "test: the browser client check fails in a different scene on about every other run"
+    },
+    "1472": {
+      "state": "OPEN",
+      "title": "fix: a live avatar with a custom face moves its mouth before the voice and freezes"
+    },
+    "1525": {
+      "state": "OPEN",
+      "title": "feat: run the pinned screen driver, and the Windows checks"
+    },
+    "1526": {
+      "state": "OPEN",
+      "title": "feat: the screen on macOS: driver identity, permissions asked when needed"
+    },
+    "1527": {
+      "state": "OPEN",
+      "title": "feat: the screen on Linux X11 through the driver"
+    },
+    "1528": {
+      "state": "OPEN",
+      "title": "test: end-to-end check of a bot using a person's own screen on each system"
+    },
+    "1535": {
+      "state": "OPEN",
+      "title": "feat: local tools and the once-per-conversation approval (661 1d)"
+    },
+    "1536": {
+      "state": "OPEN",
+      "title": "feat: the drover-connector program and FolderGuard (661 2a)"
+    },
+    "1537": {
+      "state": "OPEN",
+      "title": "build: release packaging for drover-connector (661 2b)"
+    },
+    "1538": {
+      "state": "CLOSED",
+      "title": "feat: Computers in the client (661 2c)"
+    },
+    "1539": {
+      "state": "OPEN",
+      "title": "feat: local.agent through ACP (661 3)"
+    },
+    "1540": {
+      "state": "OPEN",
+      "title": "feat: the desktop app runs the connector (661 4)"
+    },
+    "1541": {
+      "state": "OPEN",
+      "title": "feat: find installed agents and resume sessions (661 5)"
+    },
+    "1599": {
+      "state": "OPEN",
+      "title": "feat: the screen on Wayland desktops the driver supports"
+    },
+    "1600": {
+      "state": "OPEN",
+      "title": "feat: screen setup asks only when needed, with a check panel and self-test"
+    },
+    "1601": {
+      "state": "OPEN",
+      "title": "feat: the person approves each app, and the device refuses risky apps, keys and text"
+    },
+    "1602": {
+      "state": "OPEN",
+      "title": "feat: a browser extension for web work in the person's own Chromium browser"
+    },
+    "1603": {
+      "state": "OPEN",
+      "title": "feat: the browser extension in Firefox"
+    },
+    "1604": {
+      "state": "OPEN",
+      "title": "feat: an Android companion app from GitHub for bots to use a person's phone"
+    },
+    "1633": {
+      "state": "OPEN",
+      "title": "feat: the Android companion pairs from the main app in one step"
+    },
+    "1634": {
+      "state": "OPEN",
+      "title": "feat: drag and pinch on a phone's screen through the Android companion"
+    },
+    "1637": {
+      "state": "OPEN",
+      "title": "fix: avatar lips fall behind the voice on a phone, and video calls start slowly"
+    },
+    "1641": {
+      "state": "OPEN",
+      "title": "Publish DroverHand Android builds to Google Play Internal testing"
+    },
+    "1666": {
+      "state": "OPEN",
+      "title": "feat: actionable notifications and live run status on desktop and mobile"
+    },
+    "1748": {
+      "state": "OPEN",
+      "title": "Check Companion cellular calling compatibility before enabling a SIM provider"
+    },
+    "1817": {
+      "state": "OPEN",
+      "title": "fix: return 409 when another member still uses a model connection on PostgreSQL 18"
+    },
+    "1823": {
+      "state": "OPEN",
+      "title": "feat: on-device dictation provider with on-demand Parakeet model"
+    },
+    "1825": {
+      "state": "OPEN",
+      "title": "feat: managed local desktop and SSH server deployments with modular services and mobile pairing"
+    },
+    "1829": {
+      "state": "OPEN",
+      "title": "feat: unify native navigation and adapt conversation panes to the available space"
+    },
+    "1830": {
+      "state": "OPEN",
+      "title": "feat: make live calls and avatars central to the conversation"
+    },
+    "1831": {
+      "state": "OPEN",
+      "title": "feat: bring Crew, bot editing, projects and configuration into the new app design"
+    },
+    "1834": {
+      "state": "OPEN",
+      "title": "Plan the Python backend migration and define parity checks"
+    },
+    "1836": {
+      "state": "CLOSED",
+      "title": "security: propose a review process for bundled dependencies outside the license allowlist"
+    },
+    "1840": {
+      "state": "OPEN",
+      "title": "install: bootstrap the Android host for the shared React client"
+    },
+    "1842": {
+      "state": "OPEN",
+      "title": "voice: document and test the live voice and avatar contract"
+    },
+    "1843": {
+      "state": "OPEN",
+      "title": "apps: verify versioned API compatibility and streaming replay"
+    },
+    "1844": {
+      "state": "OPEN",
+      "title": "apps: retire managed hosts from the React Apple and browser builds"
+    },
+    "1845": {
+      "state": "OPEN",
+      "title": "apps: design the shared bot editor around the parity inventory"
+    },
+    "1846": {
+      "state": "OPEN",
+      "title": "settings: preserve model fallback chains when saving unrelated bot edits"
+    },
+    "1847": {
+      "state": "OPEN",
+      "title": "settings: preserve unedited bot definition settings in the shared React client"
+    },
+    "1848": {
+      "state": "OPEN",
+      "title": "voice: implement the shared live call session and avatar playback controls"
+    },
+    "1849": {
+      "state": "OPEN",
+      "title": "apps: connect shared chat attachments to the v1 API"
+    },
+    "1850": {
+      "state": "OPEN",
+      "title": "Build the bridge-free iPhone and Mac Catalyst development host"
+    },
+    "1851": {
+      "state": "OPEN",
+      "title": "Provide Apple streaming HTTP for the shared client"
+    },
+    "1853": {
+      "state": "OPEN",
+      "title": "Connect Apple audio and avatar playback to the shared call runtime"
+    },
+    "1854": {
+      "state": "OPEN",
+      "title": "Exercise shared daily chat against a disposable Drover.Server"
+    },
+    "1855": {
+      "state": "OPEN",
+      "title": "apps: restore the Apple development session across Duo relaunches"
+    },
+    "1856": {
+      "state": "OPEN",
+      "title": "feat: support opt-in Expo push for the shared React client and self-hosted servers"
+    },
+    "1861": {
+      "state": "OPEN",
+      "title": "feat(computers): port drover-connector CLI to Python"
+    },
+    "1862": {
+      "state": "OPEN",
+      "title": "feat(computers): replace or port Android Companion (Drover.Companion) after .NET retirement"
+    },
+    "203": {
+      "state": "OPEN",
+      "title": "feat: a model with no known price cannot run past a server's cost limits"
+    },
+    "207": {
+      "state": "OPEN",
+      "title": "feat: a bot asks for a credential on a card, Drover keeps it, and the bot gets only a handle"
+    },
+    "241": {
+      "state": "OPEN",
+      "title": "feat: extensions, one file that adds a bot, a tool connection, or both"
+    },
+    "285": {
+      "state": "OPEN",
+      "title": "build: signed desktop installers for Windows, macOS and Linux from release tags"
+    },
+    "358": {
+      "state": "OPEN",
+      "title": "test: run the shared native screen checks on the browser client"
+    },
+    "361": {
+      "state": "OPEN",
+      "title": "feat: emoji reactions both ways, as bot events with safe approve, cancel and per-bot commands"
+    },
+    "363": {
+      "state": "OPEN",
+      "title": "feat: mention bots and people in group conversations, and route replies and reactions by mention"
+    },
+    "364": {
+      "state": "OPEN",
+      "title": "feat: per-conversation notification controls: all, mentions only, off, snooze"
+    },
+    "376": {
+      "state": "OPEN",
+      "title": "test: install the Android APK on a real device and run the device checklist"
+    },
+    "397": {
+      "state": "OPEN",
+      "title": "feat: manage sandbox secrets in the native client"
+    },
+    "400": {
+      "state": "OPEN",
+      "title": "feat: reorder fallback models and see model switches in the native client"
+    },
+    "413": {
+      "state": "OPEN",
+      "title": "feat: speak a message, hear a reply, and choose voices in the native client"
+    },
+    "423": {
+      "state": "OPEN",
+      "title": "test: accessibility gates that every theme must pass"
+    },
+    "424": {
+      "state": "OPEN",
+      "title": "feat: choose and preview a theme on an Appearance page"
+    },
+    "425": {
+      "state": "OPEN",
+      "title": "feat: Signal Room, Paper Ledger and Workbench themes"
+    },
+    "426": {
+      "state": "OPEN",
+      "title": "feat: Blueprint, Quiet Hours and Foundry themes"
+    },
+    "460": {
+      "state": "OPEN",
+      "title": "fix: signed-out requests to health and setup scan all runs and write an audit row each"
+    },
+    "500": {
+      "state": "OPEN",
+      "title": "feat: call a bot: a live spoken conversation you can interrupt, like a phone call"
+    },
+    "513": {
+      "state": "OPEN",
+      "title": "feat: a server says which app versions it supports, and an old app is told to update"
+    },
+    "514": {
+      "state": "OPEN",
+      "title": "feat: the first bot greets a new owner and offers things to set up, at no model cost"
+    },
+    "517": {
+      "state": "OPEN",
+      "title": "feat: invite people to a space, set their role, remove them, and leave"
+    },
+    "518": {
+      "state": "OPEN",
+      "title": "feat: a Members screen in the native client"
+    },
+    "52": {
+      "state": "OPEN",
+      "title": "feat: change a model connection's address and remove a model connection"
+    },
+    "526": {
+      "state": "OPEN",
+      "title": "feat: sign in to a model provider with a personal plan instead of a key"
+    },
+    "578": {
+      "state": "OPEN",
+      "title": "fix: members are offered actions they cannot do, and empty states lead into the setup wizard"
+    },
+    "581": {
+      "state": "OPEN",
+      "title": "feat: a model picker with search, price, context size and what each model can read"
+    },
+    "583": {
+      "state": "OPEN",
+      "title": "feat: create an account on a server with open registration"
+    },
+    "584": {
+      "state": "OPEN",
+      "title": "feat: change your password, and use a reset code from the operator"
+    },
+    "591": {
+      "state": "OPEN",
+      "title": "feat: switch between the spaces you belong to"
+    },
+    "599": {
+      "state": "OPEN",
+      "title": "feat: choose which notifications you get, and quiet hours"
+    },
+    "600": {
+      "state": "OPEN",
+      "title": "feat: one short Settings screen: your name, password, where you are signed in, appearance and notifications"
+    },
+    "605": {
+      "state": "OPEN",
+      "title": "feat: links into the app: copy a link to a conversation, open Drover links in the installed app"
+    },
+    "608": {
+      "state": "OPEN",
+      "title": "feat: share into Drover from the browser and desktop, and quick actions from the home screen"
+    },
+    "611": {
+      "state": "OPEN",
+      "title": "build: install and launch each desktop package before a release is published"
+    },
+    "612": {
+      "state": "OPEN",
+      "title": "feat: the Android app says when a newer version is out"
+    },
+    "617": {
+      "state": "OPEN",
+      "title": "feat: on iOS a person can save and share a file, come back from a tool sign-in, and send a file into Drover"
+    },
+    "619": {
+      "state": "OPEN",
+      "title": "test: the version in About matches the release that was installed"
+    },
+    "624": {
+      "state": "OPEN",
+      "title": "test: screen checks open every screen, and cover the wide layout, light theme, a long reply and a dropped stream"
+    },
+    "625": {
+      "state": "OPEN",
+      "title": "test: every screen the checks open is audited for accessible names, target size and fit at 360 px"
+    },
+    "650": {
+      "state": "OPEN",
+      "title": "feat: an interactive terminal in a bot's sandbox: live output, live typing, a shell that keeps its place"
+    },
+    "651": {
+      "state": "OPEN",
+      "title": "feat: a live view of a sandbox's screen with direct keyboard and pointer input"
+    },
+    "663": {
+      "state": "OPEN",
+      "title": "design: a bot's sandbox a person can see, watch and take over with nothing to set up"
+    },
+    "664": {
+      "state": "OPEN",
+      "title": "feat: see a bot's sandbox state wherever the bot appears, and open it in one press"
+    },
+    "665": {
+      "state": "OPEN",
+      "title": "feat: the sandbox page says what state the machine is in, why, and the one thing to do next"
+    },
+    "666": {
+      "state": "OPEN",
+      "title": "feat: a real terminal in the native client: live output, stop, and a shell that keeps its place"
+    },
+    "667": {
+      "state": "OPEN",
+      "title": "feat: a live screen in the native client: watch, take control in one press, type and point directly"
+    },
+    "668": {
+      "state": "OPEN",
+      "title": "feat: the sandbox page shows when it pauses, what it may reach, who shares it, what it costs and what the bot ran"
+    },
+    "669": {
+      "state": "OPEN",
+      "title": "feat: a Previews tab that opens what the bot is serving"
+    },
+    "670": {
+      "state": "OPEN",
+      "title": "feat: give a bot a working sandbox with one action and one Save, and ask before a Save removes its files"
+    },
+    "671": {
+      "state": "OPEN",
+      "title": "test: native screen checks for the sandbox page, the screen and the terminal"
+    },
+    "730": {
+      "state": "OPEN",
+      "title": "feat: reaction picker with free emoji and normalization to meaning keys"
+    },
+    "778": {
+      "state": "OPEN",
+      "title": "feat: a theme file format for people's own themes, and one checker the app and server share"
+    },
+    "779": {
+      "state": "OPEN",
+      "title": "feat: keep a person's own themes on the server, validated, with limits"
+    },
+    "782": {
+      "state": "OPEN",
+      "title": "feat: themes a space offers its members, and a space default"
+    },
+    "783": {
+      "state": "OPEN",
+      "title": "feat: code, output, cards and previews follow the theme through a blocks token group"
+    },
+    "834": {
+      "state": "OPEN",
+      "title": "fix: Android share staging deletes or leaks files when receives overlap or a copy fails"
+    },
+    "835": {
+      "state": "OPEN",
+      "title": "fix: a pending Android share can outlive the identity or draft it was received for"
+    },
+    "836": {
+      "state": "OPEN",
+      "title": "fix: bound the memory a pasted picture can hold, and keep a paste error on its own conversation"
+    },
+    "850": {
+      "state": "OPEN",
+      "title": "feat: Connect a model offers every provider kind the server has, with that kind's own fields"
+    },
+    "857": {
+      "state": "OPEN",
+      "title": "build: a signed iOS build from a release tag, delivered to testers"
+    },
+    "858": {
+      "state": "OPEN",
+      "title": "feat: the push relay for the iOS app, server side"
+    },
+    "859": {
+      "state": "OPEN",
+      "title": "test: run the iOS app on a real device against a written checklist"
+    },
+    "885": {
+      "state": "OPEN",
+      "title": "feat: a bot uses a credential by its handle in a running sandbox, in a command, a file or a browser field, on every sandbox provider"
+    },
+    "905": {
+      "state": "OPEN",
+      "title": "feat: cards a bot can send: choices to pick from and a board of figures"
+    },
+    "929": {
+      "state": "OPEN",
+      "title": "feat: the checklist, the table and the board a bot sends, and a card kind this app does not know"
+    },
+    "962": {
+      "state": "OPEN",
+      "title": "feat: webhook triggers you can trust: daily cap, stop switch, owner-only setup, delivery log and a secret no bot can reach"
+    },
+    "980": {
+      "state": "OPEN",
+      "title": "docs: refresh integration captures that show retired setup copy"
+    }
+  }
+}
