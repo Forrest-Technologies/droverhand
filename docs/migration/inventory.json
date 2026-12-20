@@ -300,6 +300,12 @@
       "source": "client/integration/run.mjs",
       "date": "2026-12-20"
     },
+    "python-speech-roundtrip": {
+      "level": "server",
+      "shows": "The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. Chromium tested capture and playback separately with synthetic audio. Neither test used a product screen or physical microphone.",
+      "source": "client/integration/speech.mjs",
+      "date": "2026-12-20"
+    },
     "python-catalog-roundtrip": {
       "level": "server",
       "shows": "The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model.",
@@ -998,12 +1004,13 @@
       "title": "Read a reply aloud",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-speech-roundtrip"],
       "operations": ["SpeakText"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs"],
       "actions": ["speakText"],
       "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts"],
-      "tests": ["client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "backend/tests/test_media.py"],
+      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 413, "role": "related"}
       ],
@@ -1015,12 +1022,13 @@
       "title": "Dictate a message",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-speech-roundtrip"],
       "operations": ["TranscribeRecording"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs"],
       "actions": ["transcribeRecording"],
       "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserRecorder.ts"],
-      "tests": ["client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "backend/tests/test_media.py"],
+      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 1823, "role": "related"},
         {"number": 413, "role": "related"}

@@ -302,11 +302,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.read-aloud
 
-**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
 - Gap: The browser can play a supplied clip. Reply controls, coordination with live calls and native playback integration remain open.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-speech-playback.test.mjs](../../client/tests/browser-speech-playback.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. Chromium tested capture and playback separately with synthetic audio. Neither test used a product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
+- Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-speech-playback.test.mjs](../../client/tests/browser-speech-playback.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
 - Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserSpeechPlayback.ts](../../client/src/browserSpeechPlayback.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs)
 - Server operations: `SpeakText`
@@ -315,11 +316,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.dictation
 
-**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
 - Gap: Browser capture and shared transcription exist separately. The composer still needs controls, cancellation on account or space changes, and native capture. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. Chromium tested capture and playback separately with synthetic audio. Neither test used a product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
+- Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
 - Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserRecorder.ts](../../client/src/browserRecorder.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs)
 - Server operations: `TranscribeRecording`

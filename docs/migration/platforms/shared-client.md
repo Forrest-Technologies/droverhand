@@ -32,8 +32,8 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Partial | Partial | Partial | Offline tests |
-| [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Dictate a message](../capabilities.md#chatdictation) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Dictate a message](../capabilities.md#chatdictation) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Partial | Partial | Partial | Offline tests |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Implemented | Offline tests |
