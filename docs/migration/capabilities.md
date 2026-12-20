@@ -473,13 +473,16 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.import-export
 
-**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: No import or export control. Crew mentions files only in part.
+- Gap: The transport supports export, preview and confirmed import. Crew has no transfer controls.
 - Work package: [bot-extras](work-packages.md#bot-extras)
-- Tests: [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py)
+- Evidence, 2026-12-19: A disposable Python server exported a bot and accepted the previewed file as a distinct paused bot with matching instructions. The file host was in memory. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py), [client/tests/bot-transfer.test.mjs](../../client/tests/bot-transfer.test.mjs)
+- Current source: [client/src/botTransfer.ts](../../client/src/botTransfer.ts), [client/src/botTransferHandlers.ts](../../client/src/botTransferHandlers.ts)
 - Old source: [src/Drover.Native/Pages/ImportForm.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/ImportForm.cs), [src/Drover.Native/Pages/Bots/BotReview.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotReview.cs)
 - Server operations: `ImportBot`, `PreviewBotImport`, `ExportBot`
+- Client actions: `exportBot`, `previewBotImport`, `importBot`
 - Bot settings: `bot.lifecycle.export`, `secondary.bot_list_import`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 

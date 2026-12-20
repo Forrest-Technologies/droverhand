@@ -45,7 +45,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Read-only details of a bot](../capabilities.md#botsread-only-details) | Preserved | Preserved | Preserved | Preserved | Sample in an app |
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Bot picture and emoji](../capabilities.md#botslook) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | Missing | Missing | Missing | Offline tests, server only |

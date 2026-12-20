@@ -91,9 +91,9 @@ These are new work, not regressions.
 | Highest level on record | Capabilities |
 | --- | --- |
 | None | 27 |
-| Offline tests | 66 |
+| Offline tests | 65 |
 | Sample in an app | 27 |
-| Running server | 12 |
+| Running server | 13 |
 | Physical device | 0 |
 | Real service | 0 |
 
@@ -102,7 +102,7 @@ These are new work, not regressions.
 | Source | Entries | Mapped |
 | --- | --- | --- |
 | [v1 operations](../../contracts/openapi/v1.json) | 291 | 291 |
-| [Client actions](../../client/src/actions.ts) | 178 | 178 |
+| [Client actions](../../client/src/actions.ts) | 181 | 181 |
 | [Bot settings](../../client/bot-editor-inventory.json) | 74 | 74 |
 | Old routes | 35 | 35 |
 

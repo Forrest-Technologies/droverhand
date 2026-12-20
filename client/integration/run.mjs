@@ -206,6 +206,17 @@ async function main() {
     check(seenThread?.attention?.hasNew !== true, 'seen cleared hasNew', false, seenThread?.attention?.hasNew)
     evidence.push('marked the main thread seen')
 
+    const receipt = await request('exportBot', { ...scope, bot: bot.id })
+    const exported = hostFiles.saved.find((file) => file.name === receipt.fileName)
+    check(Boolean(exported), 'bot file saved', true)
+    const file = new TextDecoder().decode(exported.bytes)
+    const preview = await request('previewBotImport', { ...scope, file })
+    check(preview.canImport && preview.name === bot.name, 'bot file preview matches', true)
+    const copy = await request('importBot', { ...scope, reviewId: preview.reviewId, confirmed: true })
+    check(copy.id !== bot.id && copy.status === 'paused', 'import created a distinct paused bot', true)
+    const copied = await request('definition', { ...scope, bot: copy.id })
+    check(copied.instructions === JSON.parse(file).instructions, 'import preserved instructions', true)
+
     const restoredAfter = await restored('resume', { address: origin })
     check(restoredAfter?.account === sampleEmail, 'restore still signed in before logout', sampleEmail, restoredAfter?.account)
 

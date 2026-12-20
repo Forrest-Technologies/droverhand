@@ -20,7 +20,7 @@ The same entries also track the evidence for each layer.
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 60 |
-| All required TypeScript actions registered | 61 |
+| All required TypeScript actions registered | 63 |
 | Reachable on a live `createApiTransport` host | 55 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
@@ -49,7 +49,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `bot.lifecycle.parent` | editable | yes | yes | yes | Crew Move and Reports to. `moveBot`. Does not reload tools after the move. |
 | `bot.lifecycle.duplicate` | editable | yes | yes | yes | Team Duplicate. `duplicateBot`. |
 | `bot.lifecycle.remove` | editable | yes | yes | yes | Team requires a clean draft, an explicit decision about reports and a separate confirmation. The handler checks the reviewed crew again. |
-| `bot.lifecycle.export` | missing | no | no | no | Server `ExportBot` remains. No React control. |
+| `bot.lifecycle.export` | missing | no | yes | no | `exportBot` saves the file. No React control. |
 | `model.connection_and_model` | editable | partial | yes | yes | Crew can copy the current space default and shows when both connection and model match. Future changes do not follow automatically. No favorites or space-wide picker. |
 | `model.temperature` | editable | yes | yes | yes | Response limits; decimal comma and `0` accepted in `crewTree.modelLimits`. |
 | `model.max_output_tokens` | editable | yes | yes | yes | Response limits checks the catalog ceiling as well as the global range and offers a clear-to-default field. |
@@ -94,7 +94,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `limits.run_limits` | editable | yes | yes | yes | Set calls, tokens and handoffs within the lower of the known space and locked limits. |
 | `limits.max_judged_checks` | editable | yes | yes | yes | Run limits accepts zero or an empty field. The server checks its own ceiling. |
 | `limits.accepts_bot_requests` | editable | yes | yes | yes | Memory and initiative switch. |
-| `secondary.bot_list_import` | missing | partial | no | no | Crew lists bots through `bots`. There is no import or preview. |
+| `secondary.bot_list_import` | missing | partial | yes | no | Crew lists bots. Preview and confirmed import have transport only. |
 | `secondary.meet_bot_onboarding` | editable | yes | yes | yes | Wave 5 FirstBot uses a ready connection and opens the new bot’s main chat. Tested with offline Chromium fixtures. |
 | `secondary.space_bot_defaults` | missing | no | no | no | Editor loads defaults only as fail-open locks. No Bot Defaults screen. |
 | `secondary.space_approvals` | editable | yes | yes | yes | Settings Approvals. `approvals` and `setApprovals`. |
@@ -186,7 +186,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     "missing": 16,
     "serverPresent": 74,
     "screenPresent": 60,
-    "tsComplete": 61,
+    "tsComplete": 63,
     "liveReachable": 55
   },
   "entries": [
@@ -201,7 +201,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"bot.lifecycle.parent","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["moveBot"]},
     {"id":"bot.lifecycle.duplicate","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["duplicateBot"]},
     {"id":"bot.lifecycle.remove","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["removeBot"]},
-    {"id":"bot.lifecycle.export","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"bot.lifecycle.export","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["exportBot"]},
     {"id":"model.connection_and_model","status":"editable","screen":"partial","ts":"yes","server":"yes","live":"yes","actions":["connections","catalog","modelOptions","updateBot","makeBot"]},
     {"id":"model.temperature","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"model.max_output_tokens","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","modelOptions","updateBot"]},
@@ -246,7 +246,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"limits.run_limits","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"limits.max_judged_checks","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"limits.accepts_bot_requests","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
-    {"id":"secondary.bot_list_import","status":"missing","screen":"partial","ts":"no","server":"yes","live":"no","actions":["bots"]},
+    {"id":"secondary.bot_list_import","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["bots","previewBotImport","importBot"]},
     {"id":"secondary.meet_bot_onboarding","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["connections","modelProviderKinds","createModelConnection","testModelConnection","fetchCatalog","catalog","newBot","makeBot","bots","open"]},
     {"id":"secondary.space_bot_defaults","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.space_approvals","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["approvals","setApprovals"]},

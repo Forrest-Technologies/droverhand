@@ -49,7 +49,8 @@ Through `createApiTransport` in device mode and `createBrowserEntryTransport` in
 18. Create and edit a project, including bot scope, then create a thread in that project and move it
 19. A labeled failed run, then retry until the sample reply arrives
 20. Marking the thread seen
-21. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
+21. Export the sample bot to memory, preview its file, confirm import and verify a distinct paused copy with the original instructions
+22. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
 
 No direct HTTP seeding remains. Setup, first-account creation, model connection management, catalog refresh, bot editing, rules, routines, and chat all run through the real shared transport; the only direct HTTP calls are the `/health/ready` readiness probe and two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, or call a live provider.
 

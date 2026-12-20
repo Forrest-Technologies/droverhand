@@ -270,11 +270,10 @@ test('exportBot round-trips through files.save and files.pick into importBot', a
     assert.equal(preview.hiddenCharacters, 1)
     assert.equal(preview.canImport, true)
 
-    const imported = await request('importBot', {
-        ...scope,
-        reviewId: preview.reviewId,
-        confirmed: true,
-    })
+    const confirmed = { ...scope, reviewId: preview.reviewId, confirmed: true }
+    const first = request('importBot', confirmed)
+    await assert.rejects(request('importBot', confirmed), BotTransferProblem)
+    const imported = await first
     assert.equal(imported.id, ids.importedBot)
     assert.equal(imported.status, 'paused')
     assert.deepEqual(JSON.parse(calls[1].body.file), sampleBotFile())

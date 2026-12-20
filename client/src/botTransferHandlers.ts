@@ -158,6 +158,8 @@ export function createBotTransferHandlers(
         if (!current.canImport) {
             throw new BotTransferProblem(noModelMessage)
         }
+        // Consume before the POST. A second tap or a lost response must not create another bot.
+        staged = null
         const file = validateBotFileText(current.file)
         const http = httpFactory()
         const path = `/api/spaces/${encodeURIComponent(scope.spaceId)}/bots/import`
@@ -165,7 +167,6 @@ export function createBotTransferHandlers(
             const value = await call(http, 'POST', path, { file }, 'import')
             ensureScope(gateway, scope)
             const bot = readImportedBot(value)
-            if (staged?.reviewId === reviewId) staged = null
             return bot
         } catch (error) {
             throw settle(error, gateway, scope)
