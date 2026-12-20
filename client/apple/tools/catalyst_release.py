@@ -14,6 +14,7 @@ from apple_release import (
     DISPLAY_NAME,
     EXECUTABLE,
     NOTICE_ASSET,
+    RELEASE_IDENTITY,
     fail,
     load_js_packages,
     notice_sections,
@@ -24,9 +25,8 @@ APPLE_ROOT = Path(__file__).resolve().parents[1]
 CLIENT_ROOT = APPLE_ROOT.parent
 REPO_ROOT = CLIENT_ROOT.parent
 FIXTURES = Path(__file__).resolve().parent / "catalyst-fixtures"
-MAC_IDENTITY = "com.forresttechnologies.drover.client"
+MAC_IDENTITY = RELEASE_IDENTITY
 DEV_IDENTITY = "ai.droverhand.client.dev"
-IOS_RELEASE_IDENTITY = "ai.droverhand.client"
 MINIMUM_SYSTEM_VERSION = "14.0"
 MINIMUM_OS_VERSION = "17.0"
 CATALYST_SLICE = "ios-arm64_x86_64-maccatalyst"
@@ -53,7 +53,7 @@ SDK_SLICES = {
         f"hermesvm.xcframework/{CATALYST_SLICE}/hermesvm.framework"
     ),
 }
-IOS_HERMES_SLICE = "local/hermesvm.xcframework"
+IOS_HERMES_SLICE = "hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework/ios-arm64/hermesvm.framework"
 
 
 def parse_macos_version(version: str) -> dict[str, str]:
@@ -144,7 +144,7 @@ def require_catalyst_slices(sdk: Path) -> dict[str, Path]:
     ios_hermes = sdk / IOS_HERMES_SLICE
     catalyst_hermes = found["hermesvm.framework"]
     if catalyst_hermes.resolve() == ios_hermes.resolve():
-        fail("Catalyst packaging must not copy the iOS Hermes rebuild")
+        fail("Catalyst packaging must not copy the iOS Hermes slice")
     return found
 
 
@@ -238,17 +238,18 @@ def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], 
         "DroverHand Mac Catalyst host — third-party notices",
         f"Application: {MAC_IDENTITY}",
         f"Version: {parsed['shortVersion']} ({parsed['bundleVersion']})",
-        "These notices ship with the unsigned Catalyst candidate.",
+        "These notices ship inside the app. Signing does not change them.",
         "This file grants no license approval and no permission to distribute.",
-        "Pending maintainer reviews remain listed at the end.",
+        "Maintainer reviews and their status are listed in section 5.",
         "",
         notice_sections(
+            "mac",
             [
                 f"React Native 0.88.2 React.xcframework {CATALYST_SLICE}",
                 f"React Native 0.88.2 ReactNativeDependencies.xcframework {CATALYST_SLICE}",
                 f"Hermes 260318099.0.5 stock hermesvm.xcframework {CATALYST_SLICE}",
                 "Archive SHA-256 values are in client/apple/frameworks.sha256.",
-                "The iOS local/hermesvm.xcframework rebuild is not the Catalyst copy source.",
+                "Catalyst uses the Mac slice of the upstream archive.",
             ],
             js_packages,
             sdk,
@@ -267,10 +268,9 @@ def package_notices(*, version: str, js_packages: Path, app: Path, sdk: Path) ->
         js_packages=load_js_packages(js_packages),
         sdk=sdk,
     )
-    if MAC_IDENTITY not in notices or "Pending maintainer reviews" not in notices:
-        fail("Catalyst notices must name the current Mac identity and remaining reviews")
-    if IOS_RELEASE_IDENTITY in notices.split("Application:", 1)[-1][:80]:
-        fail("Catalyst notices must not use the iOS production identity")
+    if f"Application: {MAC_IDENTITY}" not in notices.splitlines() or "5. Maintainer reviews" not in notices:
+        fail("Catalyst notices must name the current Mac identity and the maintainer reviews")
+
     path = resources / NOTICE_ASSET
     path.write_text(notices)
     return path

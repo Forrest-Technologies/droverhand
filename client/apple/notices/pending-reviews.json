@@ -7,25 +7,25 @@
       "id": "socketrocket-patents-v2",
       "kind": "approval",
       "component": "SocketRocket 0.7.1 in React Native 0.88.2 ReactNativeDependencies.xcframework",
-      "reason": "The 0.7.1 tag carries Facebook Additional Grant of Patent Rights Version 2. Separate patent terms need approval, and none is in force (decision C). The proposal covers internal iOS TestFlight only and excludes Mac Catalyst."
+      "reason": "Separate Facebook patent grant, limited to the two Apple preview channels."
     },
     {
       "id": "hermes-llvh-embedded-texts",
       "kind": "terms",
       "component": "Hermes 260318099.0.5 LLVH ConvertUTF, regular expressions and MD5",
-      "reason": "These three embedded texts match no identifier on licenses/allowed.json by name. Match each one, add an identifier through the ordinary process, or get an approval."
+      "reason": "Preserve the three embedded LLVM support notices."
     },
     {
       "id": "apache-llvm-exception",
       "kind": "terms",
       "component": "LLVH and Dragonbox in Hermes 260318099.0.5",
-      "reason": "This expression is not on licenses/allowed.json, and docs/architecture/05-dependencies.md no longer allows it by name. Decision A in mobile-preview-license-decisions.md still calls it settled by that rule. Restore the rule, add it to the allowlist through the ordinary process, or record an approval."
+      "reason": "Keep the LLVM exception with the pinned LLVM support and Dragonbox notices."
     },
     {
       "id": "native-supporting-documentation",
       "kind": "obligation",
       "component": "Lucent dtoa.c and g_fmt.c in Hermes",
-      "reason": "The Lucent notices ask to appear in supporting documentation. The package and client/apple/README.md carry them. No maintainer has recorded which documentation accompanies a distribution."
+      "reason": "Include both Lucent notices in the package and client/apple/README.md."
     }
   ]
 }

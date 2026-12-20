@@ -102,7 +102,7 @@ class PackagingRulesTest(unittest.TestCase):
         self.assertNotIn("codesign --force", PACKAGE)
         self.assertNotIn("IOS_CERTIFICATE", PACKAGE)
         self.assertNotIn("embedded.mobileprovision", PACKAGE)
-        self.assertIn("sdk/local/hermesvm.xcframework", PACKAGE)
+        self.assertIn("sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework", PACKAGE)
         self.assertNotIn("ditto \"$sdk\"", PACKAGE)
 
     def test_pending_reviews_grant_no_approval(self):
@@ -334,7 +334,7 @@ class PushConfigTest(unittest.TestCase):
         self.assertIs(PENDING["grantsApproval"], False)
         self.assertGreaterEqual(len(PENDING["items"]), 1)
         self.assertIn("failed closed", PREFLIGHT)
-        self.assertIn("pending_reviews()", PREFLIGHT)
+        self.assertIn('open_reviews("ios")', PREFLIGHT)
         self.assertNotIn("licenses/allowed.json", (APPLE / "tools" / "apple_push_config.py").read_text())
         ignore = (APPLE / ".gitignore").read_text()
         self.assertIn("push.production.properties", ignore)

@@ -12,6 +12,14 @@ Permissive licenses in `licenses/allowed.json` are allowed without separate main
 
 Any license outside `licenses/allowed.json` (copyleft such as LGPL/GPL/AGPL/MPL, separate patent terms, CC-BY material that ships, source-available, non-commercial, or missing terms) requires approval from a maintainer other than the author, recorded here or in `docs/architecture/android-license-decisions.md`.
 
+### Apple previews
+
+Approval and merge of this policy by a maintainer other than the author records the following limited exception for `ai.droverhand.client`. It covers internal iOS TestFlight and a notarized Mac Catalyst DMG on a **public GitHub prerelease**. External TestFlight groups, App Store releases, general availability, standalone SDK distribution and Android are outside this decision.
+
+For React Native 0.88.2 and stock Hermes 260318099.0.5, accept SocketRocket 0.7.1 with its separate Facebook patent grant, the embedded LLVH ConvertUTF, regex and MD5 terms, and Apache-2.0 WITH LLVM-exception for LLVH and Dragonbox. Include the SocketRocket copyright, header and patent texts. Include the Lucent notices in each package and the accompanying [Apple README](../../client/apple/README.md#native-component-notices). The stock iOS runtime includes Boost.Context under BSL-1.0. Retain its notice.
+
+[Preview pins](../../client/apple/notices/preview-approvals.json) bind this decision to each channel, its audited slices, the upstream archives, component inventory and notices. Changes require review in the same PR as the updated pins. The protected environment still requires release approval. See [decision C](mobile-preview-license-decisions.md#apple-preview-reviews) for the risk and review reminder.
+
 ## Bundled component review
 
 A bundled third-party component under different permissive terms requires review and explicit notice verification before adoption (see `client/audit/run.sh` for reviewed npm inputs).

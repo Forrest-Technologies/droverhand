@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from apple_push_config import load_push_config
-from apple_release import fail, pending_reviews, verify_framework_slices
+from apple_release import fail, open_reviews, verify_framework_slices
 
 
 def load_verify():
@@ -45,11 +45,11 @@ def main(argv: list[str] | None = None) -> int:
         require_unsigned=args.require_unsigned,
     )
     verify_framework_slices(args.app / "Frameworks", "ios-arm64")
-    pending = pending_reviews()
+    pending = open_reviews("ios")
     push = load_push_config()
     print(f"identity={report['identity']}")
     print(f"unsigned={report['unsigned']}")
-    print(f"pendingReviews={len(pending['items'])}")
+    print(f"pendingReviews={len(pending)}")
     print(f"pushConfigured={str(push.configured).lower()}")
     print("signingGate=Apple Distribution certificate and App Store profile for ai.droverhand.client")
     print("keychainGate=signed Release.entitlements with the production Keychain group")
@@ -60,10 +60,10 @@ def main(argv: list[str] | None = None) -> int:
 
     lines = [
         "Distribution preflight failed closed.",
-        "Pending maintainer reviews remain:",
+        "Pending maintainer reviews remain:" if pending else "No maintainer review remains open.",
     ]
-    for item in pending["items"]:
-        lines.append(f" - {item['id']} ({item['kind']}): {item['reason']}")
+    for name, missing in pending.items():
+        lines.append(f" - {name}. Missing: {'; '.join(missing)}")
     lines.extend(
         [
             "Signing and profile gates remain:",

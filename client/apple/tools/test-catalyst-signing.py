@@ -15,11 +15,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from catalyst_release import CATALYST_SLICE, MAC_IDENTITY, write_entitlements, write_info_plist
-from signing_fixtures import ARCHIVES, FINGERPRINT, FRAMEWORKS, MACHO, PREFIX, REPO, TEAM, SigningCase
+from signing_fixtures import FINGERPRINT, FRAMEWORKS, MACHO, PREFIX, TEAM, SigningCase
 
 
 APP_ID = f"{PREFIX}.{MAC_IDENTITY}"
-REVIEW = "https://github.com/Forrest-Technologies/droverhand/issues/1836#issuecomment-1"
 NOTARY = "sample-notary-profile"
 
 
@@ -33,19 +32,10 @@ class CatalystSigningTest(SigningCase):
         self.app = self.candidate / "DroverHand.app"
         self.signed = self.output / "drover-macos-arm64-0.1.0-signed.dmg"
         self.notarized = self.output / "drover-macos-arm64-0.1.0-signed-notarized.dmg"
-        self.write_slice_review()
         self.write_profile()
         self.write_candidate()
 
     # Fixtures
-
-    def write_slice_review(self, **changes):
-        (self.apple / "notices" / "catalyst-slice-review.json").write_text(json.dumps({
-            "slice": CATALYST_SLICE,
-            "frameworks": {name: hashlib.sha256(name.encode()).hexdigest() for name in ARCHIVES},
-            "review": REVIEW,
-            **changes,
-        }))
 
     def write_profile(self, **changes):
         self.write_profile_document(
@@ -139,18 +129,14 @@ class CatalystSigningTest(SigningCase):
         self.assert_not_signed(review)
 
     def test_an_ios_review_does_not_open_the_mac_slices(self):
-        self.assertFalse((REPO / "client/apple/notices/catalyst-slice-review.json").exists())
-        for changes in (
-            {"slice": "ios-arm64"},
-            {"frameworks": {"core.tar.gz": "0" * 64}},
-            {"review": ""},
-            {"review": "https://example.invalid/issues/1836"},
-        ):
-            with self.subTest(changes):
-                self.write_slice_review(**changes)
-                self.assert_not_signed("catalyst-slice-review.json must link")
-        (self.apple / "notices" / "catalyst-slice-review.json").unlink()
-        self.assert_not_signed("catalyst-slice-review.json must link")
+        path = self.apple / "notices/preview-approvals.json"
+        pins = json.loads(path.read_text())["previews"]
+        for mac in (pins["ios"], "0" * 64, None):
+            with self.subTest(mac=mac):
+                path.write_text(json.dumps({"previews": {**pins, "mac": mac}}))
+                self.assert_not_signed("Review changed mac preview inputs")
+        path.unlink()
+        self.assert_not_signed("Review changed mac preview inputs")
 
     def test_signing_stays_closed_without_the_audited_slice_check(self):
         self.remove_slice_check()
@@ -158,7 +144,7 @@ class CatalystSigningTest(SigningCase):
 
     def test_unsuitable_profiles_are_refused_before_signing(self):
         cases = {
-            "the iOS app": (dict(entitlements={"com.apple.application-identifier": f"{PREFIX}.ai.droverhand.client"}), "explicit App ID"),
+            "the retired desktop app": (dict(entitlements={"com.apple.application-identifier": f"{PREFIX}.com.forresttechnologies.drover.client"}), "explicit App ID"),
             "a wildcard": (dict(entitlements={"com.apple.application-identifier": f"{PREFIX}.*"}), "explicit App ID"),
             "no prefix": (dict(ApplicationIdentifierPrefix=[]), "exactly one App ID prefix"),
             "another team": (dict(TeamIdentifier=["OTHERSAMPL"]), "different team"),

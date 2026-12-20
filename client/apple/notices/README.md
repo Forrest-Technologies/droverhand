@@ -24,8 +24,10 @@ They write a deterministic `THIRD-PARTY-NOTICES.txt` into the staging app.
 
 Both preflights check the exact unsigned app. It must carry every notice text word for word and the current review list. Its three embedded frameworks must match the hashes in [the audit pins](../audit/pins.json), recorded apart for iOS and Mac Catalyst. Signing rewrites those files, so run preflight before signing.
 
-Pending items stay in [pending-reviews.json](pending-reviews.json). Distribution preflight fails while that list is non-empty. Unsigned local staging builds still succeed.
+[pending-reviews.json](pending-reviews.json) inventories terms that need the [Apple preview policy](../../../docs/architecture/05-dependencies.md#apple-previews). Removing a required entry fails the inventory check.
 
-Run `python3 client/apple/tools/test-notices.py` and `python3 client/audit/test_native_notices.py` for the offline checks. They need no Apple SDK.
+## Record an approval
 
-The iOS Hermes slice in `sdk/local/hermesvm.xcframework` is the Boost.Context-disabled rebuild. React Native still carries Boost headers, so the Boost license ships in both packages.
+Review changes in one PR. Run `python3 client/apple/tools/apple_preview.py scopes` from the repository root. Compare the printed inputs with the policy and audit, including the exact iOS and Catalyst binaries. Update the affected digests in [preview-approvals.json](preview-approvals.json) in that PR. An independent maintainer reviews the change before merge. The two digests detect changes automatically. Nobody needs to post them in a comment.
+
+Run `python3 client/apple/tools/test-notices.py` and `python3 client/audit/test_native_notices.py` for the offline checks. Both packages carry the Boost license. The upstream iOS binary includes Boost.Context. Catalyst uses its own slice from the same archive.

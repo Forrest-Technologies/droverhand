@@ -58,9 +58,9 @@ class CatalystPackagingRulesTest(unittest.TestCase):
             self.assertNotIn(name, BUILD)
         self.assertNotIn("com.forresttechnologies.drover.client", BUILD)
 
-    def test_ios_production_identity_is_not_the_mac_candidate(self):
+    def test_mac_and_ios_share_the_release_identity(self):
         self.assertIn("<string>ai.droverhand.client</string>", PROD_PLIST)
-        self.assertNotIn(MAC_IDENTITY, PROD_PLIST)
+        self.assertEqual(MAC_IDENTITY, "ai.droverhand.client")
         self.assertIn(MAC_IDENTITY, PACKAGE)
         self.assertNotIn("ai.droverhand.client.dev", PACKAGE)
 
@@ -123,7 +123,7 @@ class CatalystPackagingRulesTest(unittest.TestCase):
             write_entitlements(path)
             self.assertEqual(plistlib.loads(path.read_bytes()), planned)
 
-    def test_info_plist_rewrites_the_production_template_to_the_mac_identity(self):
+    def test_info_plist_keeps_the_release_id_and_sets_mac_platform_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "Info.plist"
             parsed = write_info_plist(path, "0.1.0-preview.2")
@@ -135,7 +135,7 @@ class CatalystPackagingRulesTest(unittest.TestCase):
         self.assertEqual(info["CFBundleSupportedPlatforms"], ["MacOSX"])
         self.assertIs(info["LSRequiresIPhoneOS"], False)
         self.assertEqual(info["LSMinimumSystemVersion"], "14.0")
-        self.assertNotEqual(info["CFBundleIdentifier"], "ai.droverhand.client")
+        self.assertNotEqual(info["CFBundleIdentifier"], "com.forresttechnologies.drover.client")
 
     def test_ios_layout_fixture_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -159,14 +159,14 @@ class CatalystPackagingRulesTest(unittest.TestCase):
     def test_notices_and_preflight_fail_closed(self):
         notices = (TOOLS / "package-catalyst-notices.py").read_text()
         helpers = (TOOLS / "catalyst_release.py").read_text()
-        self.assertIn(MAC_IDENTITY, helpers)
+        self.assertIn("Application: {MAC_IDENTITY}", helpers)
         self.assertIn("notice_sections", helpers)
         self.assertIn("load_js_packages", helpers)
         self.assertIn('app / "Contents" / "Resources"', helpers)
         self.assertIs(PENDING["grantsApproval"], False)
         self.assertGreaterEqual(len(PENDING["items"]), 1)
         self.assertIn("failed closed", PREFLIGHT)
-        self.assertIn("pending_reviews()", PREFLIGHT)
+        self.assertIn('open_reviews("mac")', PREFLIGHT)
         self.assertIn("verify_framework_slices(", PREFLIGHT)
         self.assertIn("allow-jit", PREFLIGHT)
         self.assertNotIn("licenses/allowed.json", PACKAGE)
@@ -218,7 +218,7 @@ class CatalystPackagingRulesTest(unittest.TestCase):
 
     def test_catalyst_docs_record_the_release_path(self):
         docs = (APPLE / "CATALYST.md").read_text()
-        for name in ("release-catalyst.sh", "sign-catalyst.sh", "notarize-catalyst.sh", "catalyst-slice-review.json"):
+        for name in ("release-catalyst.sh", "sign-catalyst.sh", "notarize-catalyst.sh", "preview-approvals.json"):
             self.assertIn(name, docs)
         self.assertIn(MAC_IDENTITY, docs)
         self.assertIn("allow-jit", docs)

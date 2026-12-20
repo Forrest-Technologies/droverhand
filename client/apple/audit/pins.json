@@ -31,6 +31,10 @@
       "sha256": "1b2ee3f860abde01346c1688e0d4d42992b93f9096bbe17dc6abc789887d99a9",
       "bytes": 4954680
     },
+    "stockSimulator": {
+      "sha256": "d054a8ba71425d65fef0a4ed27380174a66adc8019862378cb066a7e1bb0bc70",
+      "bytes": 12804632
+    },
     "stockIosArm64": {
       "sha256": "5c91a78e33e5303f195c6879599cd1999bdf17092e8cef7d7f7eab4ebfe20bdd",
       "bytes": 6360048,
@@ -82,7 +86,7 @@
     "ios-arm64": {
       "React": "5c44df132abd84dc0a2d3d33af3b1c288c8cb806ec4aa889fb2a31f07ff4a4d0",
       "ReactNativeDependencies": "22714e51389ca88f44cc38ea1466e21dcb2a9f9b32123468bcd9ba615ca19c78",
-      "hermesvm": "cfeb2bb9b95c1cc365cf09dd618244d32e54908e398029f9b2e8f94c12636ccb"
+      "hermesvm": "5c91a78e33e5303f195c6879599cd1999bdf17092e8cef7d7f7eab4ebfe20bdd"
     },
     "ios-arm64_x86_64-maccatalyst": {
       "React": "473600cd8f32b971042ef7dacb47827747e92bfc56a8ce8307c2fc2d4522d38d",

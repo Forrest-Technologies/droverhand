@@ -101,7 +101,7 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool, 
         fail("A .NET assembly is present in the Apple staging app")
     if f"Application: {RELEASE_IDENTITY}\nVersion: {version} ({build})\n" not in notices.read_text(encoding="utf-8"):
         fail("Packaged notices must name the production identity and this version")
-    verify_packaged_notices(notices)
+    verify_packaged_notices(notices, "ios")
     detail = codesign_text(app)
     unsigned = "code object is not signed at all" in detail
     if require_unsigned and not unsigned:

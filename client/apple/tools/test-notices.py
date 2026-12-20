@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import apple_release
 import catalyst_release
+import preview_approvals
 from apple_release import sha256_bytes
 
 PACKAGES = [{"name": "@sample/package", "version": "1.0.0", "license": "MIT", "licenseText": "Sample license text."}]
@@ -31,18 +33,18 @@ class NoticePackageTest(unittest.TestCase):
     def rendered(self):
         return {
             "ios": apple_release.render_notices(version="0.1.0", build="1", js_packages=PACKAGES, sdk=self.sdk),
-            "catalyst": catalyst_release.render_catalyst_notices(version="0.1.0", js_packages=PACKAGES, sdk=self.sdk),
+            "mac": catalyst_release.render_catalyst_notices(version="0.1.0", js_packages=PACKAGES, sdk=self.sdk),
         }
 
-    def verify(self, text):
+    def verify(self, text, platform="ios"):
         path = self.root / apple_release.NOTICE_ASSET
         path.write_text(text, encoding="utf-8")
-        apple_release.verify_packaged_notices(path)
+        apple_release.verify_packaged_notices(path, platform)
 
-    def test_both_packages_carry_every_notice_and_open_review(self):
+    def test_both_packages_carry_every_notice_and_scoped_review(self):
         for platform, text in self.rendered().items():
             with self.subTest(platform):
-                self.verify(text)
+                self.verify(text, platform)
                 self.assertIn("For SocketRocket software", text)
                 self.assertIn('"Software" means the SocketRocket software', text)
                 self.assertIn("Copyright 2012 Square Inc.", text)
@@ -54,8 +56,9 @@ class NoticePackageTest(unittest.TestCase):
         text = self.rendered()
         self.assertIn("Application: ai.droverhand.client\nVersion: 0.1.0 (1)\n", text["ios"])
         self.assertNotIn(CATALYST, text["ios"])
-        self.assertIn(f"Application: {catalyst_release.MAC_IDENTITY}\n", text["catalyst"])
-        self.assertNotIn("built without Boost.Context", text["catalyst"])
+        self.assertIn(f"Application: {catalyst_release.MAC_IDENTITY}\n", text["mac"])
+        self.assertIn("stock hermesvm.xcframework ios-arm64 with Boost.Context", text["ios"])
+        self.assertNotIn("with Boost.Context", text["mac"])
 
     def test_losing_any_single_notice_fails(self):
         text = self.rendered()["ios"]
@@ -69,7 +72,18 @@ class NoticePackageTest(unittest.TestCase):
     def test_an_edited_review_list_fails(self):
         with self.assertRaises(SystemExit) as raised:
             self.verify(self.rendered()["ios"].replace("socketrocket-patents-v2", "cleared"))
-        self.assertIn("pending reviews", str(raised.exception))
+        self.assertIn("maintainer reviews", str(raised.exception))
+
+    def test_a_package_names_its_own_channel_and_cannot_pass_as_the_other_platform(self):
+        text = self.rendered()
+        self.assertIn("Channel: TestFlight, internal testers only\n", text["ios"])
+        self.assertIn("Channel: Notarized disk image in a public GitHub prerelease\n", text["mac"])
+        for rendered in text.values():
+            self.assertEqual(rendered.count("Status: approved for this preview."), 4)
+            self.assertNotIn("Status: open.", rendered)
+            self.assertNotIn("unsigned", rendered.split("1. Native frameworks")[0])
+        with self.assertRaises(SystemExit):
+            self.verify(text["ios"], "mac")
 
     def test_a_missing_or_changed_hermes_license_fails(self):
         (self.sdk / "hermes" / "LICENSE").write_text("other terms")
@@ -89,6 +103,58 @@ class NoticePackageTest(unittest.TestCase):
         with patch.object(apple_release, "NOTICES", notices), self.assertRaises(SystemExit) as raised:
             apple_release.pending_reviews()
         self.assertIn("socketrocket-patents-v2", str(raised.exception))
+
+
+class PreviewApprovalTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.notices = self.root / "notices"
+        shutil.copytree(apple_release.NOTICES, self.notices)
+
+    def test_the_scopes_match_the_packages(self):
+        self.assertEqual(preview_approvals.PLATFORMS["ios"]["application"], apple_release.RELEASE_IDENTITY)
+        self.assertEqual(preview_approvals.PLATFORMS["mac"]["application"], catalyst_release.MAC_IDENTITY)
+        self.assertEqual(preview_approvals.PLATFORMS["mac"]["slice"], CATALYST)
+        for platform in ("ios", "mac"):
+            self.assertEqual(preview_approvals.missing(platform, self.notices), [])
+
+    def test_missing_policy_closes_both_channels(self):
+        (self.notices / "preview-approvals.json").unlink()
+        for platform in ("ios", "mac"):
+            self.assertTrue(preview_approvals.missing(platform, self.notices))
+
+    def test_either_identity_or_channel_change_invalidates_the_scope(self):
+        for key in ("application", "channel"):
+            changed = {**preview_approvals.PLATFORMS["ios"], key: "other"}
+            with self.subTest(key), patch.dict(preview_approvals.PLATFORMS, ios=changed):
+                self.assertTrue(preview_approvals.missing("ios", self.notices))
+
+    def test_changed_terms_inventory_or_notice_hash_requires_review(self):
+        for name in ("components.json", "pending-reviews.json", "texts.sha256"):
+            with self.subTest(name):
+                path = self.notices / name
+                original = path.read_text()
+                if name.endswith(".json"):
+                    data = json.loads(original)
+                    data["components" if name == "components.json" else "items"][0]["name"] = "changed"
+                    path.write_text(json.dumps(data))
+                else:
+                    path.write_text("changed")
+                for platform in ("ios", "mac"):
+                    self.assertTrue(preview_approvals.missing(platform, self.notices))
+                path.write_text(original)
+
+    def test_the_supporting_document_must_carry_the_notices(self):
+        with patch.object(preview_approvals, "REPO_ROOT", self.root):
+            self.assertTrue(preview_approvals.missing("ios", self.notices))
+            doc = self.root / "client/apple/README.md"
+            doc.parent.mkdir(parents=True)
+            doc.write_text("No notices")
+            missing = preview_approvals.missing("mac", self.notices)
+            for name in ("dtoa-NOTICE.txt", "gfmt-NOTICE.txt"):
+                self.assertIn(name, missing[0])
 
 
 class FrameworkSliceTest(unittest.TestCase):
@@ -118,7 +184,7 @@ class FrameworkSliceTest(unittest.TestCase):
         self.assertEqual(set(slices), {"ios-arm64", CATALYST})
         for name in ("React", "ReactNativeDependencies", "hermesvm"):
             self.assertNotEqual(slices["ios-arm64"][name], slices[CATALYST][name])
-        self.assertEqual(slices["ios-arm64"]["hermesvm"], pins["hermes"]["localIosArm64"]["sha256"])
+        self.assertEqual(slices["ios-arm64"]["hermesvm"], pins["hermes"]["stockIosArm64"]["sha256"])
         self.assertEqual(slices[CATALYST]["hermesvm"], pins["hermes"]["stockCatalyst"]["sha256"])
         self.assertEqual(slices["ios-arm64"]["ReactNativeDependencies"], pins["socketRocket"]["iosArm64DependenciesSha256"])
 

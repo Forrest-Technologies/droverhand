@@ -18,6 +18,7 @@ NOTICES = APPLE_ROOT / "notices"
 sys.path.insert(0, str(CLIENT_ROOT / "audit"))
 import native_notices
 import npm_notices
+import preview_approvals
 
 NOTICE_ASSET = "THIRD-PARTY-NOTICES.txt"
 DEV_IDENTITY = "ai.droverhand.client.dev"
@@ -134,6 +135,15 @@ def pending_reviews() -> dict:
     return pending
 
 
+def open_reviews(platform: str) -> dict[str, list[str]]:
+    """Map each review that still holds this platform to its missing evidence."""
+    items = pending_reviews()["items"]
+    if not items:
+        fail("Apple preview review inventory is empty.")
+    missing = preview_approvals.missing(platform, NOTICES)
+    return {item["id"]: missing for item in items} if missing else {}
+
+
 def license_file(package_dir: Path) -> Path | None:
     for name in ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING"):
         path = package_dir / name
@@ -193,15 +203,22 @@ def verified_hermes_text(sdk: Path) -> str:
     return hermes_text
 
 
-def pending_section() -> str:
+def review_section(platform: str) -> str:
+    lines = []
+    missing = open_reviews(platform)
+    for item in pending_reviews()["items"]:
+        if item["id"] in missing:
+            lines.append(f"{native_notices.review_lines([item])} Status: open.")
+        else:
+            lines.append(f"- {item['id']} ({item['kind']}): {item['component']}. Status: approved for this preview.")
     return section(
-        "5. Pending maintainer reviews",
-        "Distribution stays closed while any of these remain.\n\n"
-        + native_notices.review_lines(pending_reviews()["items"]),
+        "5. Maintainer reviews",
+        f"Channel: {preview_approvals.PLATFORMS[platform]['channel']}\n"
+        "Distribution stays closed while any review is open.\n\n" + "\n".join(lines),
     )
 
 
-def notice_sections(frameworks: list[str], js_packages: list[dict[str, str]], sdk: Path) -> str:
+def notice_sections(platform: str, frameworks: list[str], js_packages: list[dict[str, str]], sdk: Path) -> str:
     """The notices that the iOS and Mac Catalyst packages share."""
     texts = verify_vendored_texts()
     vendored = [f"----- {title} -----\n{native_notices.notice_text(texts[key])}\n" for title, key in VENDORED_TEXTS]
@@ -220,7 +237,7 @@ def notice_sections(frameworks: list[str], js_packages: list[dict[str, str]], sd
                 "The MIT option applies to fast_float.\n\n" + "\n".join(vendored),
             ),
             section("4. JavaScript packages in the Apple host bundle", "\n".join(javascript)),
-            pending_section(),
+            review_section(platform),
             npm_notices.render(),
         ]
     )
@@ -231,15 +248,16 @@ def render_notices(*, version: str, build: str, js_packages: list[dict[str, str]
         "DroverHand Apple React host — third-party notices",
         f"Application: {RELEASE_IDENTITY}",
         f"Version: {version} ({build})",
-        "These notices ship with the unsigned staging app.",
+        "These notices ship inside the app. Signing does not change them.",
         "This file grants no license approval and no permission to distribute.",
-        "Pending maintainer reviews remain listed at the end.",
+        "Maintainer reviews and their status are listed in section 5.",
         "",
         notice_sections(
+            "ios",
             [
                 "React Native 0.88.2 React.xcframework ios-arm64",
                 "React Native 0.88.2 ReactNativeDependencies.xcframework ios-arm64",
-                "Hermes 260318099.0.5 local/hermesvm.xcframework ios-arm64, built without Boost.Context",
+                "Hermes 260318099.0.5 stock hermesvm.xcframework ios-arm64 with Boost.Context 1.86.0",
                 "Archive SHA-256 values are in client/apple/frameworks.sha256.",
             ],
             js_packages,
@@ -249,10 +267,10 @@ def render_notices(*, version: str, build: str, js_packages: list[dict[str, str]
     return "\n".join(parts).rstrip() + "\n"
 
 
-def verify_packaged_notices(path: Path) -> None:
+def verify_packaged_notices(path: Path, platform: str) -> None:
     """Require every notice in the exact app, word for word."""
     expected = {name: native_notices.notice_text(text) for name, text in verify_vendored_texts().items()}
-    expected["the pending reviews"] = pending_section().rstrip()
+    expected["the maintainer reviews"] = review_section(platform).rstrip()
     expected["the npm notices"] = npm_notices.render().rstrip()
     native_notices.require_packaged(path.read_text(encoding="utf-8"), expected, str(path))
 

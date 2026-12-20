@@ -2,12 +2,12 @@
 
 The [apple-preview workflow](../.github/workflows/apple-preview.yml) releases the shared client from `develop`. A maintainer can also release it [from their own Mac](#release-from-your-own-mac). Both use the scripts in `client/apple/tools`.
 
-**Distribution is closed today.** The signers refuse while any license gate is open, and there is no override. The workflow has never signed, uploaded or published anything.
+Signing requires matching [Apple preview inputs](architecture/05-dependencies.md#apple-previews) and protected environment approval. Keep TestFlight limited to internal testers.
 
 | App | Identity | Where it goes | Details |
 | --- | --- | --- | --- |
 | iOS | `ai.droverhand.client` | TestFlight | [RELEASE.md](../client/apple/RELEASE.md#sign-and-prepare-an-ipa) |
-| Mac, as a notarized DMG | `com.forresttechnologies.drover.client` | GitHub prerelease `macos-v<version>` | [CATALYST.md](../client/apple/CATALYST.md#release-from-a-maintainers-mac) |
+| Mac, as a notarized DMG | `ai.droverhand.client` | GitHub prerelease `macos-v<version>` | [CATALYST.md](../client/apple/CATALYST.md#release-from-a-maintainers-mac) |
 
 ## What the workflow does
 
@@ -31,7 +31,7 @@ Approve the newest waiting run and reject the older ones. Approving an older com
 | iOS build number | Workflow run number plus 100 |
 | Mac version | `<marketing version>-preview.<iOS build number>` |
 
-`0.1.0-preview.4` already shipped for the Mac identity, so the count starts at 101. A rerun keeps its number. You can rerun a failed job until App Store Connect accepts the build or the Mac prerelease exists. After that, use a new run.
+`0.1.0-preview.4` already shipped under the earlier Mac identity, so the count starts at 101. A rerun keeps its number. You can rerun a failed job until App Store Connect accepts the build or the Mac prerelease exists. After that, use a new run.
 
 ## Before the first release
 
@@ -39,40 +39,29 @@ The settings below were read from GitHub on 2026-12-19. Secret values cannot be 
 
 ### License reviews
 
-1. Close every item in [pending-reviews.json](../client/apple/notices/pending-reviews.json): `socketrocket-patents-v2`, `hermes-llvh-embedded-texts`, `apache-llvm-exception` and `native-supporting-documentation`. The proposed SocketRocket exception is [not in force](architecture/mobile-preview-license-decisions.md#c-and-d-provisional-acceptance-of-facebook-patents-components). It covers internal TestFlight only, so do not add external testers.
-2. For the Mac, also add [catalyst-slice-review.json](../client/apple/CATALYST.md#gates). The proposed SocketRocket exception excludes the Mac, so the Mac needs its own approval.
-3. Revise the packaged notices. They still describe an unsigned app with pending reviews.
+Review the [pinned inputs](../client/apple/notices/README.md#record-an-approval) in the policy PR. Keep external testers out of App Store Connect groups for this build. The Mac DMG is public.
 
 ### Pinned SDK
 
-React Native and stock Hermes come from Maven Central and are checked against [frameworks.sha256](../client/apple/frameworks.sha256). iOS also needs the audited Hermes rebuild without Boost.Context, which exists only on a maintainer's Mac. A new build would have a different hash and fail the audit. Decide whether the project may host that binary, then pack it once:
+React Native and stock Hermes come from Maven Central. The fetcher verifies all three [archive hashes](../client/apple/frameworks.sha256). Use a new directory to reproduce CI locally.
 
 ```sh
-python3 client/apple/tools/provision_sdk.py pack-hermes /path/to/pinned/apple-sdk /path/to/output
+python3 client/apple/tools/provision_sdk.py fetch /path/to/new/apple-sdk
 ```
-
-The command refuses any other binary and checks the result against [hermes-ios.sha256](../client/apple/hermes-ios.sha256). Attach the file to a release with the tag `apple-sdk-hermes-260318099.0.5`. Until then, both builds stop with a download error: the packaging scripts need the complete SDK, also for the Mac.
 
 ### GitHub environment
 
-The `apple-preview` environment exists with the wrong settings. An open platform fails the run until they are right.
-
-| Setting | Now | Required |
-| --- | --- | --- |
-| Required reviewers | None | At least one |
-| Deployment branches and tags | Tag `v*-ios-preview.*` | Only the branch `develop` |
-
-Remove the tag rule even before the reviews close. A new tag on an old commit would run the retired release workflow from that commit, and this environment would hand it the secrets without approval.
+The `apple-preview` environment accepts only the `develop` branch. Either `VelocityLabs` or `steven-forresttechnologies` must approve deployment. Administrator bypass is disabled. The workflow checks the reviewer requirement and branch restriction before signing.
 
 ### Secrets in `apple-preview`
 
 | Secret | State | Value |
 | --- | --- | --- |
 | `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD` | Present | Apple Distribution certificate and key as a `.p12` |
-| `IOS_PROFILE_BASE64` | Present, likely for the earlier app | App Store Connect profile for `ai.droverhand.client`, with that certificate |
+| `IOS_PROFILE_BASE64` | Present, contents unverified | App Store Connect profile for `ai.droverhand.client`, with that certificate |
 | `IOS_ASC_KEY_BASE64`, `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID` | Present | App Store Connect API key that may upload builds |
 | `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` | Present | Developer ID Application certificate and key as a `.p12` |
-| `MACOS_PROFILE_BASE64` | **Missing** | Developer ID profile for `com.forresttechnologies.drover.client`, with that certificate |
+| `MACOS_PROFILE_BASE64` | **Missing** | Developer ID profile for `ai.droverhand.client`, with that certificate |
 | `APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID` | Present | API key for notarization |
 
 Each `.p12` must hold exactly one identity. Encode a file with `base64 -i <file> | tr -d '\n'`.
@@ -80,8 +69,16 @@ Each `.p12` must hold exactly one identity. Encode a file with `base64 -i <file>
 ### Apple account
 
 1. Register the explicit App ID `ai.droverhand.client` and create its app record in App Store Connect. The earlier iOS client used `com.forresttechnologies.drover.client`, so this is a separate app. It installs beside the earlier one and does not update it.
-2. Confirm that the Mac app may replace the last released Mac client. It uses the same identity and starts signed out. The workflow does not write the [desktop update feed](desktop-updates.md).
+2. Install the Mac preview as a new app and sign in again. Move or rename the older DroverHand.app first if you want to keep it. The workflow does not write the [desktop update feed](desktop-updates.md).
 3. Create an internal TestFlight group for the new app.
+
+### Create the Mac profile
+
+1. In [Apple Developer Profiles](https://developer.apple.com/account/resources/profiles/list), click **+** and choose **Developer ID** under Distribution.
+2. Select **Mac Catalyst** and the explicit App ID `ai.droverhand.client`. The Mac and iOS releases share the identifier and use separate profiles.
+3. Select the **Developer ID Application** certificate that matches the signing identity in `MACOS_CERTIFICATE_BASE64`. If several are listed, verify the certificate before proceeding.
+4. Name the profile **DroverHand Mac Catalyst Developer ID**, generate it and download the `.provisionprofile`. Keep the file outside the repository.
+5. Verify the team, identifier, Keychain group, certificate and expiry before storing the base64-encoded profile as `MACOS_PROFILE_BASE64` in the protected `apple-preview` environment.
 
 ### Push
 

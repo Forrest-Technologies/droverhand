@@ -28,8 +28,7 @@ drover_require_sdk() {
     "$sdk/core/ReactNativeHeaders.xcframework" \
     "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework" \
     "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependenciesHeaders.xcframework" \
-    "$sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework" \
-    "$sdk/local/hermesvm.xcframework"
+    "$sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework"
   do
     if [[ ! -e "$path" ]]; then
       echo "Missing pinned framework: $path" >&2
@@ -37,7 +36,6 @@ drover_require_sdk() {
     fi
   done
   if [[ $missing -ne 0 ]]; then
-    echo "iOS needs sdk/local/hermesvm.xcframework built without Boost.Context. Catalyst uses the stock Hermes slice." >&2
     return 1
   fi
   if [[ -f "$sdk/core.tar.gz" && -f "$sdk/dependencies.tar.gz" && -f "$sdk/hermes.tar.gz" ]]; then

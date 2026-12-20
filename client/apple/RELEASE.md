@@ -43,7 +43,7 @@ A configured unsigned candidate still cannot register for push. `DroverPush` rep
 
 ## Sign and prepare an IPA
 
-You can run this path from your own Mac. The [apple-preview workflow](../../docs/ios-release.md) runs the same packager and signer for each `develop` preview. **Distribution is closed today.** The signer refuses while any license gate is open, and it has no override.
+You can run this path from your own Mac. The [apple-preview workflow](../../docs/ios-release.md) runs the same packager and signer for each `develop` preview. The signer refuses while any license gate is open, and it has no override.
 
 List what is still missing. This command reads no credential:
 
@@ -64,7 +64,7 @@ python3 tools/testflight_signing.py check /path/to/output/drover-ios-0.1.0-7.ipa
 
 | Gate | Rule |
 | --- | --- |
-| License reviews | [notices/pending-reviews.json](notices/pending-reviews.json) is empty. |
+| License reviews | [preview-approvals.json](notices/preview-approvals.json) must match this platform’s [reviewed inputs](notices/README.md#record-an-approval). |
 | Audited frameworks | The embedded frameworks match the recorded iOS slices. The check comes with the notice work for [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). Signing stays closed in a tree without it. |
 | Build tools | Apple silicon, Xcode 27.3, Node.js 26, and the three pinned SDK archives with the SHA-256 values in `frameworks.sha256`. |
 | Staging app | Passes `verify-testflight.py`, matches the version and build, and is unsigned. Code exists only in the app and its three frameworks, for arm64 iOS devices. |
@@ -82,12 +82,12 @@ Uploading the IPA to App Store Connect is a separate step. [upload-testflight.sh
 
 Distribution preflight fails closed while any of these remain:
 
-1. Maintainer review of every item in [notices/pending-reviews.json](notices/pending-reviews.json) under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836).
+1. Check the [Apple preview policy](../../docs/architecture/05-dependencies.md#apple-previews) against the package and intended channel.
 2. An Apple Distribution certificate and App Store Connect profile for `ai.droverhand.client`.
 3. A payload signed with those real credentials that carries the production Keychain access group so upgrade-session restore can persist.
 4. Push stays unavailable on the unsigned candidate. After opt-in, a later signed build must carry production `aps-environment` that matches the Expo project UUID.
 
-No real certificate, profile or Apple signature has been used with this path yet, and App Store Connect has not validated an IPA from it. The packaged notices still describe an unsigned staging app; revise that wording when the reviews close.
+No real certificate, profile or Apple signature has been used with this path yet, and App Store Connect has not validated an IPA from it. The upload passes no internal-only setting, so nothing here stops someone from adding external testers in App Store Connect.
 
 Preflight also ties the packaged notices and the three embedded frameworks to the recorded iOS slices. See [notices/README.md](notices/README.md).
 

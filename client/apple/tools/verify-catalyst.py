@@ -121,7 +121,7 @@ def inspect_app(
     heading = f"Application: {MAC_IDENTITY}\nVersion: {parsed['shortVersion']} ({parsed['bundleVersion']})\n"
     if heading not in paths["notices"].read_text(encoding="utf-8"):
         fail("Packaged notices must name the current Mac identity and this version")
-    verify_packaged_notices(paths["notices"])
+    verify_packaged_notices(paths["notices"], "mac")
     planned_path = entitlements or (app.parent / ENTITLEMENTS_NAME)
     unsigned = False if signed else inspect_unsigned(app, planned_path, require_unsigned=require_unsigned)
     return {

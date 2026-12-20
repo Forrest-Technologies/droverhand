@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from apple_release import fail, pending_reviews, verify_framework_slices
+from apple_release import fail, open_reviews, verify_framework_slices
 from catalyst_release import CATALYST_SLICE, MAC_IDENTITY
 
 
@@ -45,20 +45,20 @@ def main(argv: list[str] | None = None) -> int:
         entitlements=args.entitlements,
     )
     verify_framework_slices(args.app / "Contents" / "Frameworks", CATALYST_SLICE)
-    pending = pending_reviews()
+    pending = open_reviews("mac")
     print(f"identity={report['identity']}")
     print(f"unsigned={report['unsigned']}")
-    print(f"pendingReviews={len(pending['items'])}")
+    print(f"pendingReviews={len(pending)}")
     print("signingGate=Developer ID Application identity and the existing Mac notarization secrets")
     print(f"keychainGate=signed Catalyst.entitlements with the {MAC_IDENTITY} Keychain group")
     print("jitGate=Catalyst entitlements must not carry com.apple.security.cs.allow-jit")
 
     lines = [
         "Distribution preflight failed closed.",
-        "Pending maintainer reviews remain:",
+        "Pending maintainer reviews remain:" if pending else "No maintainer review remains open.",
     ]
-    for item in pending["items"]:
-        lines.append(f" - {item['id']} ({item['kind']}): {item['reason']}")
+    for name, missing in pending.items():
+        lines.append(f" - {name}. Missing: {'; '.join(missing)}")
     lines.extend(
         [
             "Signing and profile gates remain:",
