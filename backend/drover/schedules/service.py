@@ -1703,15 +1703,20 @@ class Initiative:
         )
         async with self._scope(access).begin() as work:
             await work.connection.execute(
-                """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,paused_until,quiet_hours)
-                   VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(space_id,bot_id,audience_user_id)
-                   DO UPDATE SET paused_until=excluded.paused_until,updated_at=now()""",
+                """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,paused_until,
+                   quiet_hours,next_check_at)
+                   VALUES($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT(space_id,bot_id,audience_user_id)
+                   DO UPDATE SET paused_until=excluded.paused_until,updated_at=now(),
+                   next_check_at=CASE WHEN bot_initiative.level <> 'off'
+                       THEN coalesce(bot_initiative.next_check_at,excluded.next_check_at)
+                       ELSE bot_initiative.next_check_at END""",
                 access.space_id,
                 bot_id,
                 access.user_id,
                 paused_until,
                 # Kept only by a first row: the defaults the person was just shown, in their zone.
                 json.dumps({"start": quiet.start, "end": quiet.end, "time_zone": quiet.timeZone}),
+                now + timedelta(minutes=self.policy.limit("InitiativeCheckMinutes")),
             )
             await work.commit()
         return await self.get(access, bot_id, selected)

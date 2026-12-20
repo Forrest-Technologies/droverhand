@@ -187,6 +187,7 @@ async def test_first_pause_keeps_the_device_zone_for_quiet_hours(
     paused = await client.put(f"{url}/pause", json={"paused": True, "timeZone": "Asia/Kolkata"})
     assert paused.status_code == 200, paused.text
     quiet = {"start": "21:00", "end": "07:00", "timeZone": "Asia/Kolkata"}
+    assert paused.json()["nextCheckAt"] is not None
     assert paused.json()["quietHours"] == quiet
     _assert_midnight(paused.json()["pausedUntil"], "Asia/Kolkata")
 
@@ -194,6 +195,7 @@ async def test_first_pause_keeps_the_device_zone_for_quiet_hours(
     assert reread.json()["quietHours"] == quiet
 
     resumed = await client.put(f"{url}/pause", json={"paused": False, "timeZone": "UTC"})
+    assert resumed.json()["nextCheckAt"] == paused.json()["nextCheckAt"]
     assert resumed.json()["pausedUntil"] is None
     assert resumed.json()["quietHours"] == quiet
 
@@ -251,3 +253,35 @@ async def test_settings_of_another_person_stay_untouched_by_a_first_pause(
     assert theirs is not None
     assert (theirs["paused_until"], theirs["zone"]) == (None, "UTC")
     assert await database.fetchval("SELECT count(*) FROM bot_initiative") == 2
+
+
+@pytest.mark.parametrize("tokens", [42, "42", "9223372036854775807"])
+async def test_token_budget_round_trip(seeded: Seeded, tokens: int | str) -> None:
+    client, url, _, _ = seeded
+    saved = await client.put(url, json=_settings({"tokens": tokens}))
+    assert saved.status_code == 200, saved.text
+    assert (await client.get(url)).json()["dailyBudget"] == {"tokens": int(tokens), "cost": None}
+
+
+@pytest.mark.parametrize("tokens", [True, 1.5, "01", "1e2", "0", "-1", "9223372036854775808"])
+async def test_invalid_token_budget_is_refused(seeded: Seeded, tokens: object) -> None:
+    client, url, _, _ = seeded
+    assert (await client.put(url, json=_settings({"tokens": tokens}))).status_code == 400
+
+
+@pytest.mark.parametrize("level", ["off", "draft"])
+async def test_resume_repairs_only_enabled_unscheduled_rows(
+    seeded: Seeded, database: asyncpg.Connection[Any], level: str
+) -> None:
+    client, url, access, bot_id = seeded
+    await database.execute(
+        """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,level,paused_until)
+           VALUES($1,$2,$3,$4,now())""",
+        access.space_id,
+        bot_id,
+        access.user_id,
+        level,
+    )
+    resumed = await client.put(f"{url}/pause", json={"paused": False, "timeZone": "UTC"})
+    assert resumed.status_code == 200
+    assert (resumed.json()["nextCheckAt"] is not None) == (level != "off")

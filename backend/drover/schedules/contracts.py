@@ -215,9 +215,15 @@ class QuietHoursBody(WireModel):
     timeZone: str
 
 
+def _token_count(value: object) -> object:
+    if isinstance(value, str) and len(value) <= 19 and re.fullmatch(r"[1-9][0-9]*", value):
+        return int(value)
+    return value
+
+
 class DailyBudgetBody(WireModel):
     cost: WireCost | None = None
-    tokens: int | None = None
+    tokens: Annotated[int, BeforeValidator(_token_count), Field(le=2**63 - 1)] | None = None
 
 
 class InitiativeKindsBody(WireModel):
