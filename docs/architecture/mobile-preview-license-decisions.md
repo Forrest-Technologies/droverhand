@@ -1,19 +1,17 @@
 # Mobile preview license decisions
 
-For [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836), Brian and Steven can review each decision independently on [PR #1837](https://github.com/Forrest-Technologies/droverhand/pull/1837). DroverHand stays Apache-2.0. The [license policy](05-dependencies.md#license-policy-enforced) allows permissive licenses without approval. Only the decisions about other terms are left: B, C, D and E.
-
-This sheet records those proposals and two reported maintainer agreements. Merging it approves none of B, C or D. It gives no counsel clearance and no permission to distribute.
+For [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836), the [dependency policy](05-dependencies.md#licenses-that-need-approval) records the exceptions. DroverHand stays Apache-2.0.
 
 ## Record the votes
 
-Each maintainer can copy the decision IDs into a review and write **approve**, **decline** or **defer** for each, with any conditions. Silence or a general PR approval leaves individual decisions pending. Record each vote, date and review link before implementing an exception. Where the votes differ, keep the affected distribution blocked.
+The Apple preview decision is recorded in the policy PR. For the remaining Android proposals, record each vote, date and review link before implementing an exception. Where the votes differ, keep the affected distribution blocked.
 
 | ID | Recommended decision | Recorded status |
 | --- | --- | --- |
-| A | Permissive terms in bundled components: MIT for fast_float where offered, BSL-1.0 for Boost, the LLVM exception, NCSA, Lucent (dtoa), IJG and Zlib. | Settled by the [permissive rule](05-dependencies.md#permissive-licenses). No vote needed. Ship the notices. |
+| A | Use allowed permissive terms and ship their notices. | The LLVM exception is scoped to the [Apple previews](#apple-preview-reviews). Android review remains open. |
 | B | Permit only the [identified Android Public Suffix List](android-release-license-review.md#decision-1-keep-cookie-behavior-or-wait-for-a-replacement) after recorded approval and source-access checks. | Reported targeted acceptance, 2026-12-19. Not in force. |
-| C | Temporarily accept SocketRocket 0.7.1 for internal iOS TestFlight previews, and [for Mac Catalyst previews](#apple-preview-reviews), under the conditions below. | Reported provisional acceptance for both, 2026-12-19. Not in force. |
-| D | Temporarily accept bolts-tasks 1.4.0 via Fresco 3.7.0 for Google Play internal testing under the same conditions. | Reported provisional acceptance, 2026-12-19. Not in force. |
+| C | Accept SocketRocket 0.7.1 for the two [Apple previews](#apple-preview-reviews). | Effective on independent maintainer approval and merge of the [policy](05-dependencies.md#apple-previews). |
+| D | Temporarily accept bolts-tasks 1.4.0 via Fresco 3.7.0 for Google Play internal testing under the Android conditions below. | Reported provisional acceptance, 2026-12-19. Not in force. |
 | E | Pursue the MIT Bolts replacement and investigate removing SocketRocket while retaining React Native. Track each separately, even if a preview exception is approved. | Pending |
 | N1 | `jsc-safe-url` 0.2.4, a 0BSD Metro helper. | Settled. 0BSD is on the allowlist. |
 | N2 | `caniuse-lite` 1.0.30001835, the CC-BY-4.0 Browserslist dataset. | Settled as a [development-only tool](05-dependencies.md#development-only-tools), cleared by name. Needs approval if a bundle ever includes the data. |
@@ -21,11 +19,11 @@ Each maintainer can copy the decision IDs into a review and write **approve**, *
 | N4 | `css-in-js-utils` 3.1.0, MIT code with CC-BY-4.0 README documentation. | Settled. The code is MIT and the documentation does not ship. Cleared by name. |
 | N5 | `inline-style-prefixer` 7.0.1, the same split as N4. | Settled, as N4. |
 
-A and N1 to N5 need no vote. An embedded text that matches no listed identifier, such as the Henry Spencer regex and Solar Designer notices in Hermes LLVH, is added to the allowlist by an ordinary pull request if it passes the permissive test, and needs approval if it does not. Decision B is MPL-2.0 data in a shipped package, so it [needs approval](05-dependencies.md#licenses-that-need-approval). If declined, retain the current block until a tested replacement preserves cookie boundaries. The permissive rule accepts no separate patent terms, so C and D need approval too.
+N1 to N5 need no further vote for their original scope.
 
 ## Open on both platforms
 
-Checked on 2026-12-19 against `develop` at `3684c34cd`, issue #1836 and pull requests #1837, #1858, #1860, #1865 and #1866. This table records what is missing. It approves nothing.
+Historical snapshot of `develop` at `3684c34cd` on 2026-12-19. The [Apple decision below](#apple-preview-reviews) supersedes the iOS and Mac columns.
 
 | Decision | Android Play internal | iOS TestFlight | Mac Catalyst |
 | --- | --- | --- | --- |
@@ -38,34 +36,15 @@ Checked on 2026-12-19 against `develop` at `3684c34cd`, issue #1836 and pull req
 
 Three facts to settle these from:
 
-- **The LLVM rule was dropped without a recorded decision.** #1860 merged a policy that said the exception "only adds permission" and passes. The merge of #1858 (`7c24e1ab3`) replaced that document with a shorter one that leaves the sentence out, and its description does not mention this. Row A above still relies on the old text. The checks follow the policy as it stands, so the review stays open until maintainers restore the sentence or decide otherwise.
+- The earlier general LLVM permission was dropped in #1858. The Apple exception leaves the Android review unchanged.
 - **Merging the Play workflow was not a license approval.** #1866 set the upload to run on every push to `develop`. Its description says the Android SDK license still needs maintainer approval and that the pull request does not grant it. The workflow keeps that trigger and now stops at the distribution preflight.
 - **Only Firebase has an open issue (#1856).** #1836 closed when #1837 delivered the process. The review lists of both platforms still point to it.
 
 ## Apple preview reviews
 
-On 2026-12-19 Brian also reported that both maintainers agreed to the four open Apple reviews, for internal TestFlight on iOS and for Mac Catalyst. This extends decision C to the Mac, which the first report below excluded.
+On 2026-12-19 Brian reported both maintainers’ agreement, including a public GitHub prerelease of the notarized Mac DMG. The [Apple preview policy](05-dependencies.md#apple-previews) takes effect when independently reviewed and merged. The review includes both framework sets and all four notice decisions. No separate digest votes, counsel attestation or replacement-owner form is required. This records a project risk decision and makes no claim of legal clearance.
 
-This is Brian's report. It links no review or comment from either maintainer and names no counsel disposition. All four reviews stay open on both platforms, and no expiry period has started.
-
-[preview-approvals.json](../../client/apple/notices/preview-approvals.json) holds the evidence for each review, for iOS and the Mac apart. The signers, the preflights and the release workflow read it. Each review needs:
-
-- an approval from each maintainer, with its date and a link to their own GitHub review or comment
-- for SocketRocket, also a dated counsel disposition that names each distributing entity, and a replacement owner with a review date
-- for the Lucent notices, also the document that accompanies the distribution. The proposal is `client/apple/README.md`, which carries both notices.
-
-Each maintainer can use a single review or comment for multiple scopes by quoting each approved SHA-256. Print each scope in full with `python3 client/apple/tools/apple_preview.py scopes`. It holds the identity, the channel, the three framework hashes, and the versions, terms and notice hashes of the components. Changing any of them voids the approval. SocketRocket approvals expire six months after the second one. The other reviews remain valid for unchanged inputs.
-
-| Review | iOS scope | Mac scope |
-| --- | --- | --- |
-| `socketrocket-patents-v2` | `82f1369408343e6cfdfd83f90db9a74d3ce4263695468b92597f9609f0b53b72` | `4967e95d841b8d8608c69adedc96afde03a34a10a3334fcb7c57263ab8301a72` |
-| `hermes-llvh-embedded-texts` | `22b7d2b59b9b1643ef051e99443d9e8f516b971ec0f58b4abe564959ce5ed659` | `f3aba590f25239cdfffe03bb59d5113260ed564e0f24ece3e7f237929694e266` |
-| `apache-llvm-exception` | `aed6e2023f39d3d0f4e373bddc94b4572e6aa1b7b907926cf626d2bd088ad4ce` | `d04e8438c886a41c625fc2452ca3b194ae5e3e89242f00a4c6778651efca3adb` |
-| `native-supporting-documentation` | `2b01e2457f5b5c4fcf5f4edddc6a1c9d09b30e5c620b40d60c5e1a4736cf37e9` | `a9f7848fa90cd355b61af95aaa2ad32dfa2f2d656ed3eef5384ace611a3a9e18` |
-
-**Mac channel confirmed.** Brian confirmed on 2026-12-19 that both maintainers agreed to distribute the pinned, notarized Mac Catalyst DMG for `ai.droverhand.client` as a public GitHub prerelease. Anyone can download it. The Mac scopes above use the new bundle ID and require fresh evidence. The iOS scopes have not changed. This is the only public channel covered by [decision C](#proposed-exception-conditions). The evidence requirements above still apply.
-
-These approvals cover only the pinned Apple previews. They add nothing to `licenses/allowed.json` and do not apply to Android.
+Keep TestFlight internal. Anyone can download the Mac prerelease. Review SocketRocket again by 2027-06-19 and consider upstream alternatives. This is a reminder. Changed inputs still block release until reviewed. See [how to check the pins](../../client/apple/notices/README.md#record-an-approval).
 
 ## Reported agreement on 2026-12-19
 
@@ -73,7 +52,7 @@ On 2026-12-19 Brian reported agreement to proceed with targeted acceptance of th
 
 It is not an independent formal review, not a GitHub review from each maintainer, not counsel clearance, not release authorization, and not permission to distribute. Steven’s comments on this pull request addressed development-only MPL tools. They did not record a separate GitHub vote for B, C or D. No independent formal review of B, C or D is claimed here.
 
-The reported agreement is not an approval under the policy, does not start the six-month clock, and does not enable TestFlight, Play, or any other distribution. Those steps still need the conditions below, a reviewed implementation change, and the remaining checks.
+The report alone authorizes no distribution. The [Apple policy](05-dependencies.md#apple-previews) governs C. The Android proposals still need the conditions below.
 
 ### B. Targeted acceptance of the OkHttp Public Suffix List
 
@@ -85,36 +64,15 @@ The reported agreement is not an approval under the policy, does not start the s
 | `publicsuffixes.gz` | `a1ef3d0e4ec2cbce14c1884ab0f3a4fef46e258de83530dc562ebb805bdb12fd` |
 | `NOTICE` | `8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a` |
 
-**What this report does not cover.** MPL-2.0 code, other data files, other OkHttp versions, other packages, other targets, and the development-only rule. MPL-2.0 does not join the allowlist.
-
-**Conditions before the exception can take effect.** Keep every condition in [Android decision 1](android-release-license-review.md#decision-1-keep-cookie-behavior-or-wait-for-a-replacement):
-
-1. Record the approval for this identified data file only, as a row in the policy's [approvals table](05-dependencies.md#licenses-that-need-approval). Accepting this sheet does not approve it.
-2. Archive the exact corresponding editable list and notices, and document how to reproduce the compiled data.
-3. Make that matching source available under MPL-2.0, with durable retrieval instructions, and verify access from the tester’s perspective.
-4. Recheck both Android packages against the hashes above and record the data separately in the release inventory.
-5. Repeat review if the OkHttp version, list, notice, source match, or target changes.
-
-Until those conditions and a reviewed implementation change are in place, Android distribution stays blocked.
-
-### C and D. Provisional acceptance of Facebook PATENTS components
-
-**Reported scope.**
-
-- **C.** SocketRocket 0.7.1 in the React Native 0.88.2 iOS framework, for internal TestFlight previews of `ai.droverhand.client` only.
-- **D.** bolts-tasks 1.4.0 via Fresco 3.7.0, for Google Play internal testing of `ai.droverhand.client` only.
-
-**What this report does not cover.** External testing, public releases, Catalyst (reported [separately](#apple-preview-reviews)), other products, automatic upgrades, later versions, and any claim that the Facebook patent grant is acceptable without the conditions below.
-
-**Conditions that still apply.** Provisional acceptance does not waive [the exception conditions](#proposed-exception-conditions):
+**Android only.** The [proposed conditions](#proposed-exception-conditions) below apply to D.
 
 1. Identify each distributing entity and obtain a dated counsel disposition on patent-grant exposure. If exposure is unresolved, hold distribution.
 2. Limit any later approval to the exact component, parent version, source and packaged hashes, target, build configuration and channel.
-3. Verify notices, hashes and blocking checks in the actual package before enabling either exception.
+3. Verify notices, hashes and blocking checks in the actual package before enabling D.
 4. Expire each exception six months after the second recorded approval, or sooner on a material change. The 2026-12-19 report is not that second recorded approval, so the clock has not started. No automatic renewal.
-5. Keep an exit plan: MIT Bolts replacement for D, and investigation of removing SocketRocket while retaining React Native for C.
+5. Keep an exit plan for the MIT Bolts replacement.
 
-Until counsel disposition, packaged-notice verification, assigned replacement owners and a reviewed implementation change are in place, iOS and Android distribution stay blocked.
+Android distribution stays blocked until these conditions are met.
 
 ## What C and D mean
 
@@ -122,13 +80,15 @@ Both versions have BSD copyright terms and a separate Facebook Additional Grant 
 
 The grant covers certain necessary Facebook patent claims for the component standing alone. It excludes claims infringed by modifications or combinations. Specified patent assertions can automatically terminate the grant without notice. The triggers reach certain conduct by subsidiaries, corporate affiliates and agents, including direct financial interests in assertions. They cover assertions against Facebook and its corporate group, assertions against others arising even partly from that group’s technology, products or services, and assertions relating to the component. Even an unrelated patent dispute with Facebook could trigger termination. The narrow exception for certain unrelated counterclaims applies only to the first category. This clause concerns the patent grant. It does not itself terminate the BSD copyright license. Each recipient must consider its own exposure. Removing the dependency from future builds cannot change prior distributions or guarantee reinstatement of a terminated grant.
 
-The benefit of temporary acceptance is earlier testing with upstream builds while replacements are evaluated. The cost is taking that exposure for the reviewed previews and potentially complicating downstream diligence. Internal testing still distributes software. The six-month limit below governs our internal release decisions. The upstream terms continue to apply.
+The benefit of temporary acceptance is earlier testing with upstream builds while replacements are evaluated. The cost is taking that exposure for the reviewed previews and potentially complicating downstream diligence. Internal testing still distributes software. The six-month limit below applies to Android only. The upstream terms continue to apply.
 
 ## Proposed exception conditions
 
+These conditions concern Android decision D only.
+
 1. **Confirm exposure before use.** Identify each distributing entity. Have qualified IP counsel assess relevant existing or contemplated assertions, affiliates, agents, financial interests and customer or investor commitments. Record a dated disposition without publishing privileged advice. If exposure is unresolved, hold distribution.
-2. **Limit each approval.** Require both maintainers' explicit assent for the exact component, parent version, source and packaged hashes, application identity, target, build configuration and channel. C covers internal TestFlight on iOS and, under [separate Mac approvals](#apple-preview-reviews), the pinned notarized Mac Catalyst DMG on a public GitHub prerelease. D covers the Play internal track only. Exclude external mobile testing, all other public distribution, other products and automatic upgrades.
-3. **Verify the actual package.** Before enabling either exception, record the approved scope and expiry in a reviewed implementation change. Inventory each target, ship the full applicable copyright, license, disclaimer and patent texts, and verify them in the final package. Test that missing notices, changed inputs, an expired decision or a different channel block distribution. Keep all unrelated checks active.
+2. **Limit each approval.** Require both maintainers' explicit assent for the exact component, parent version, source and packaged hashes, application identity, target, build configuration and channel. D covers the Play internal track only. Exclude external mobile testing, all other public distribution, other products and automatic upgrades.
+3. **Verify the actual package.** Before enabling D, record the approved scope and expiry in a reviewed implementation change. Inventory each target, ship the full applicable copyright, license, disclaimer and patent texts, and verify them in the final package. Test that missing notices, changed inputs, an expired decision or a different channel block distribution. Keep all unrelated checks active.
 4. **Expire and reassess.** Expire each exception six months after the second recorded approval, or sooner on a material change. Pause new distributions and review before any wider rollout, dependency or terms change, patent acquisition or assertion, relevant affiliate change, investment or acquisition discussions, enterprise IP warranties, or availability of a supported replacement. Require fresh approval to resume. No automatic renewal.
 5. **Keep an exit plan.** Assign an owner and review date for each replacement before use. If declined or expired, stop new affected distributions until replacement or renewed approval. If a possible termination event occurs, pause affected use and distribution and seek counsel about existing builds.
 

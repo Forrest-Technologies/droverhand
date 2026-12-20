@@ -53,7 +53,7 @@ SDK_SLICES = {
         f"hermesvm.xcframework/{CATALYST_SLICE}/hermesvm.framework"
     ),
 }
-IOS_HERMES_SLICE = "local/hermesvm.xcframework"
+IOS_HERMES_SLICE = "hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework/ios-arm64/hermesvm.framework"
 
 
 def parse_macos_version(version: str) -> dict[str, str]:
@@ -144,7 +144,7 @@ def require_catalyst_slices(sdk: Path) -> dict[str, Path]:
     ios_hermes = sdk / IOS_HERMES_SLICE
     catalyst_hermes = found["hermesvm.framework"]
     if catalyst_hermes.resolve() == ios_hermes.resolve():
-        fail("Catalyst packaging must not copy the iOS Hermes rebuild")
+        fail("Catalyst packaging must not copy the iOS Hermes slice")
     return found
 
 
@@ -249,7 +249,7 @@ def render_catalyst_notices(*, version: str, js_packages: list[dict[str, str]], 
                 f"React Native 0.88.2 ReactNativeDependencies.xcframework {CATALYST_SLICE}",
                 f"Hermes 260318099.0.5 stock hermesvm.xcframework {CATALYST_SLICE}",
                 "Archive SHA-256 values are in client/apple/frameworks.sha256.",
-                "The iOS local/hermesvm.xcframework rebuild is not the Catalyst copy source.",
+                "Catalyst uses the Mac slice of the upstream archive.",
             ],
             js_packages,
             sdk,

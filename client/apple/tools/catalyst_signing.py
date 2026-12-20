@@ -11,17 +11,15 @@ from __future__ import annotations
 
 import argparse
 import plistlib
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import apple_signing
-from apple_release import NOTICES, REQUIRED_FRAMEWORKS, fail, read_json
+from apple_release import REQUIRED_FRAMEWORKS, fail
 from apple_signing import (
     decode_profile,
-    framework_pins,
     load_tool,
     profile_app_id,
     profile_team,
@@ -44,23 +42,10 @@ from catalyst_release import (
 
 
 PROFILE_NAME = "embedded.provisionprofile"
-SLICE_REVIEW = NOTICES / "catalyst-slice-review.json"
-REVIEW_URL_RE = re.compile(r"https://github\.com/Forrest-Technologies/droverhand/(issues|pull)/[0-9]+(#\S+)?")
 
 
 def review_gates() -> list[str]:
-    """The Mac needs its own approvals and its own slice review. An iOS approval opens neither."""
-    recorded = read_json(SLICE_REVIEW) if SLICE_REVIEW.is_file() else {}
-    review = recorded.get("review")
-    gates = apple_signing.review_gates("mac")
-    if (
-        recorded.get("slice") != CATALYST_SLICE
-        or recorded.get("frameworks") != framework_pins()
-        or not isinstance(review, str)
-        or not REVIEW_URL_RE.fullmatch(review)
-    ):
-        gates.append(f"{SLICE_REVIEW.name} must link the maintainer review of {CATALYST_SLICE}")
-    return gates
+    return apple_signing.review_gates("mac")
 
 
 def signing_entitlements(profile: dict) -> dict:

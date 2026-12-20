@@ -1,8 +1,8 @@
 # Apple Hermes ZIP/miniz and SocketRocket audit
 
-This directory records whether ZIP/miniz code ships in the local iOS Hermes slice, and which SocketRocket notice belongs to the pinned React Native 0.88.2 Apple dependencies, for [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). It grants no license approval, no allowlist change, and no permission to distribute.
+This audit checks the pinned upstream iOS and Mac Catalyst binaries for ZIP/miniz and verifies the SocketRocket evidence for React Native 0.88.2.
 
-The unsigned iOS staging app copies `sdk/local/hermesvm.xcframework` ios-arm64 and `ReactNativeDependencies.xcframework` ios-arm64. The Mac Catalyst candidate copies the stock Catalyst slices. Those binaries stay outside the repository.
+The candidates use the stock slices in the upstream Hermes archive. The local rebuild is historical evidence only.
 
 ## What to read
 
@@ -23,6 +23,6 @@ export DROVER_APPLE_STAGED_APP=/path/to/DroverHand.app
 client/apple/audit/run.sh
 ```
 
-`DROVER_APPLE_STAGED_APP` is optional. When the SDK sits beside the local Hermes rebuild tree, the check also inspects `libhermesvm_a.a` and `zip.c.o`. Set `DROVER_APPLE_REBUILD_ROOT` to that tree if it is not the SDK parent.
+Set `DROVER_APPLE_STAGED_APP` to check the unsigned iOS app. The optional `DROVER_APPLE_REBUILD_ROOT` is only for reproducing the historical comparison.
 
 The check reads the SDK in place. It does not rebuild Hermes or edit notices. It also confirms the framework hashes that distribution preflight expects, and that the packaged SocketRocket texts match the recorded evidence. A passing run confirms the recorded hashes and the ZIP/miniz and SocketRocket observations in [RESULTS.md](RESULTS.md). Distribution preflight still fails closed.

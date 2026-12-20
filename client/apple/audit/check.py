@@ -192,16 +192,12 @@ def inspect_socketrocket(sdk: Path) -> None:
 
 def inspect_shipped_slices(sdk: Path) -> None:
     """Hold the slices that each package copies to the hashes its preflight expects."""
-    hermes = {
-        "ios-arm64": sdk / "local/hermesvm.xcframework",
-        "ios-arm64_x86_64-maccatalyst": sdk / "hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework",
-    }
     for target, pins in PINS["shippedSlices"].items():
         roots = {
             "React": sdk / "core/React.xcframework",
             "ReactNativeDependencies": sdk
             / "dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework",
-            "hermesvm": hermes[target],
+            "hermesvm": sdk / "hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework",
         }
         for name, digest in pins.items():
             path = roots[name] / target / f"{name}.framework" / name
@@ -281,15 +277,13 @@ def main() -> int:
     if sha256_file(APPLE_ROOT / "notices/texts/zip-UNLICENSE.txt") != PINS["zipUnlicenseSha256"]:
         fail("vendored ZIP Unlicense hash mismatch")
 
-    local = sdk / "local/hermesvm.xcframework/ios-arm64/hermesvm.framework/hermesvm"
-    sim = sdk / "local/hermesvm.xcframework/ios-arm64-simulator/hermesvm.framework/hermesvm"
     stock = (
         sdk
         / "hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework"
         / "ios-arm64/hermesvm.framework/hermesvm"
     )
-    inspect_hermes_slice(local, PINS["hermes"]["localIosArm64"], "local ios-arm64 hermesvm")
-    inspect_hermes_slice(sim, PINS["hermes"]["localIosArm64Simulator"], "local ios-arm64-simulator hermesvm")
+    simulator = stock.parents[2] / "ios-arm64_x86_64-simulator/hermesvm.framework/hermesvm"
+    inspect_hermes_slice(simulator, PINS["hermes"]["stockSimulator"], "stock simulator hermesvm")
     inspect_hermes_slice(stock, PINS["hermes"]["stockIosArm64"], "stock ios-arm64 hermesvm")
 
     catalyst = (
@@ -302,10 +296,7 @@ def main() -> int:
         fail("stock Catalyst hermesvm exports Boost.Context")
     inspect_shipped_slices(sdk)
 
-    local_symbols = run(["nm", str(local)])
     stock_symbols = run(["nm", str(stock)])
-    if "hoost_make_fcontext" in local_symbols:
-        fail("local ios-arm64 hermesvm still exports Boost.Context")
     if "hoost_make_fcontext" not in stock_symbols:
         fail("stock ios-arm64 hermesvm lost the Boost.Context control export")
 
@@ -324,26 +315,21 @@ def main() -> int:
         app = args.app
         staged_hermes = app / "Frameworks/hermesvm.framework/hermesvm"
         staged_deps = app / "Frameworks/ReactNativeDependencies.framework/ReactNativeDependencies"
-        if sha256_file(staged_hermes) != PINS["hermes"]["localIosArm64"]["sha256"]:
-            fail("staged hermesvm does not match the SDK local ios-arm64 slice")
+        if sha256_file(staged_hermes) != PINS["hermes"]["stockIosArm64"]["sha256"]:
+            fail("staged hermesvm does not match the SDK stock ios-arm64 slice")
         if sha256_file(staged_deps) != PINS["socketRocket"]["iosArm64DependenciesSha256"]:
             fail("staged ReactNativeDependencies does not match the SDK ios-arm64 slice")
-        inspect_hermes_slice(staged_hermes, PINS["hermes"]["localIosArm64"], "staged hermesvm")
+        inspect_hermes_slice(staged_hermes, PINS["hermes"]["stockIosArm64"], "staged hermesvm")
         notices = (app / "THIRD-PARTY-NOTICES.txt").read_text()
         for name in ("LICENSE", "PATENTS", "HEADER"):
             text = (APPLE_ROOT / f"notices/texts/socketrocket-0.7.1-{name}.txt").read_text().rstrip()
             if text not in notices:
                 fail(f"staged notices lack the SocketRocket {name} text; package the app again")
         if "socketrocket-patents-v2" not in notices:
-            fail("staged notices lost the open SocketRocket review")
+            fail("staged notices lost the SocketRocket review")
 
-    rebuild_root = args.rebuild_root
-    if rebuild_root is None:
-        candidate = sdk.parent
-        if (candidate / "scratch/source/build_iphoneos/lib/libhermesvm_a.a").is_file():
-            rebuild_root = candidate
-    if rebuild_root is not None:
-        inspect_rebuild(rebuild_root)
+    if args.rebuild_root is not None:
+        inspect_rebuild(args.rebuild_root)
 
     print("Apple Hermes ZIP/miniz markers are absent from the inspected iOS and Catalyst slices.")
     print("SocketRocket 0.7.1 headers match the pinned React Native 0.88.2 Apple SDK.")

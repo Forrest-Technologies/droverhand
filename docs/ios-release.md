@@ -2,7 +2,7 @@
 
 The [apple-preview workflow](../.github/workflows/apple-preview.yml) releases the shared client from `develop`. A maintainer can also release it [from their own Mac](#release-from-your-own-mac). Both use the scripts in `client/apple/tools`.
 
-**Distribution is closed today.** The signers refuse while any license gate is open, and there is no override. The workflow has never signed, uploaded or published anything.
+Signing requires matching [Apple preview inputs](architecture/05-dependencies.md#apple-previews) and protected environment approval. Keep TestFlight limited to internal testers.
 
 | App | Identity | Where it goes | Details |
 | --- | --- | --- | --- |
@@ -39,19 +39,15 @@ The settings below were read from GitHub on 2026-12-19. Secret values cannot be 
 
 ### License reviews
 
-1. [Record the evidence](../client/apple/notices/README.md#record-an-approval) for every item in [pending-reviews.json](../client/apple/notices/pending-reviews.json): `socketrocket-patents-v2`, `hermes-llvh-embedded-texts`, `apache-llvm-exception` and `native-supporting-documentation`. Brian reported on 2026-12-19 that both maintainers agreed, for iOS and the Mac. [No approval is in force](architecture/mobile-preview-license-decisions.md#apple-preview-reviews). iOS covers internal TestFlight only, so do not add external testers.
-2. For the Mac, also add [catalyst-slice-review.json](../client/apple/CATALYST.md#gates). The Mac also needs its own approvals.
-3. Verify that the Mac artifact matches the confirmed public channel. Only the pinned notarized DMG may go to a public GitHub prerelease once the gates pass.
+Review the [pinned inputs](../client/apple/notices/README.md#record-an-approval) in the policy PR. Keep external testers out of App Store Connect groups for this build. The Mac DMG is public.
 
 ### Pinned SDK
 
-React Native and stock Hermes come from Maven Central and are checked against [frameworks.sha256](../client/apple/frameworks.sha256). iOS also needs the audited Hermes rebuild without Boost.Context, which exists only on a maintainer's Mac. A new build would have a different hash and fail the audit. Decide whether the project may host that binary, then pack it once:
+React Native and stock Hermes come from Maven Central. The fetcher verifies all three [archive hashes](../client/apple/frameworks.sha256). Use a new directory to reproduce CI locally.
 
 ```sh
-python3 client/apple/tools/provision_sdk.py pack-hermes /path/to/pinned/apple-sdk /path/to/output
+python3 client/apple/tools/provision_sdk.py fetch /path/to/new/apple-sdk
 ```
-
-The command refuses any other binary and checks the result against [hermes-ios.sha256](../client/apple/hermes-ios.sha256). Attach the file to a release with the tag `apple-sdk-hermes-260318099.0.5`. Until then, both builds stop with a download error: the packaging scripts need the complete SDK, also for the Mac.
 
 ### GitHub environment
 

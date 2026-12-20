@@ -137,8 +137,11 @@ def pending_reviews() -> dict:
 
 def open_reviews(platform: str) -> dict[str, list[str]]:
     """Map each review that still holds this platform to its missing evidence."""
-    missing = {item["id"]: preview_approvals.status(platform, item, NOTICES)[0] for item in pending_reviews()["items"]}
-    return {name: evidence for name, evidence in missing.items() if evidence}
+    items = pending_reviews()["items"]
+    if not items:
+        fail("Apple preview review inventory is empty.")
+    missing = preview_approvals.missing(platform, NOTICES)
+    return {item["id"]: missing for item in items} if missing else {}
 
 
 def license_file(package_dir: Path) -> Path | None:
@@ -202,13 +205,12 @@ def verified_hermes_text(sdk: Path) -> str:
 
 def review_section(platform: str) -> str:
     lines = []
+    missing = open_reviews(platform)
     for item in pending_reviews()["items"]:
-        missing, expires = preview_approvals.status(platform, item, NOTICES)
-        if missing:
+        if item["id"] in missing:
             lines.append(f"{native_notices.review_lines([item])} Status: open.")
         else:
-            term = f" until {expires}" if expires else ""
-            lines.append(f"- {item['id']} ({item['kind']}): {item['component']}. Status: approved{term}.")
+            lines.append(f"- {item['id']} ({item['kind']}): {item['component']}. Status: approved for this preview.")
     return section(
         "5. Maintainer reviews",
         f"Channel: {preview_approvals.PLATFORMS[platform]['channel']}\n"
@@ -255,7 +257,7 @@ def render_notices(*, version: str, build: str, js_packages: list[dict[str, str]
             [
                 "React Native 0.88.2 React.xcframework ios-arm64",
                 "React Native 0.88.2 ReactNativeDependencies.xcframework ios-arm64",
-                "Hermes 260318099.0.5 local/hermesvm.xcframework ios-arm64, built without Boost.Context",
+                "Hermes 260318099.0.5 stock hermesvm.xcframework ios-arm64 with Boost.Context 1.86.0",
                 "Archive SHA-256 values are in client/apple/frameworks.sha256.",
             ],
             js_packages,
