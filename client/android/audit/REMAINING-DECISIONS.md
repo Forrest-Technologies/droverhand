@@ -1,12 +1,14 @@
 # Remaining Android distribution decisions
 
+The [Android Play internal policy](../../../docs/architecture/05-dependencies.md#android-play-internal) records the decision for the `develop` preview track. The items below document the earlier review and inform future reviews if dependencies or the channel change.
+
 This file records what still blocks Play internal testing of `ai.droverhand.client`. It grants no approval, no waiver, and no policy change.
 
-Notices now ship in the APK and Play bundle. Each release build writes a CycloneDX SBOM. Artifact checks compare the packages with the audit inventory. Distribution preflight fails closed while any item below is open. The `android-play-internal` workflow runs it on the signed packages and stops before the Google sign-in when it fails. Signed and unsigned builds for local testing remain available. The [decision sheet](../../../docs/architecture/mobile-preview-license-decisions.md#open-on-both-platforms) lists what is open on Android and Apple together.
+Notices ship in the APK and Play bundle. Each release build writes a CycloneDX SBOM. Artifact checks compare the packages with the audit inventory. The `android-play-internal` workflow stops before Google sign-in if the signed packages fail verification. The [decision sheet](../../../docs/architecture/mobile-preview-license-decisions.md#open-on-both-platforms) records the earlier state of the Android and Apple reviews.
 
 The [component inventory](../notices/components.json) holds the terms of every native component. The [maintainer worksheet](MAINTAINER-REVIEW.md#maintainer-decision-worksheet-for-follow-up-decision-pr) predates the merged policy.
 
-## Still required before distribution
+## Earlier Android review criteria
 
 1. **Bolts patent grant.** `bolts-tasks` 1.4.0 carries the Facebook patent grant, which [needs approval](../../../docs/architecture/05-dependencies.md#licenses-that-need-approval). [Decision D](../../../docs/architecture/mobile-preview-license-decisions.md#record-the-votes) is not in force. The [Bolts 1.5.0 debug experiment](../experiments/bolts/evidence/APK-RESULTS.md) passed on the Pixel Fold emulator. Adopting it requires a release dependency change, updated notices and inventory, and verification of the release candidate.
 2. **Public Suffix List.** The MPL-2.0 data in OkHttp 4.9.2 needs approval, and [decision B](../../../docs/architecture/mobile-preview-license-decisions.md#record-the-votes) is not in force. The notices link to the [verified matching source](../../../docs/architecture/android-release-license-review.md#public-suffix-list-source). The [OkHttp experiment](../experiments/publicsuffix/evidence/RESULTS.md) found no equivalent replacement.

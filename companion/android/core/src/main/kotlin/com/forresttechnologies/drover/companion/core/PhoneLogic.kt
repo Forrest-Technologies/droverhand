@@ -43,12 +43,21 @@ data class OfferedFolder(
 )
 
 @Serializable
+enum class CompanionAppearance {
+    DARK,
+    LIGHT,
+    SYSTEM,
+}
+
+@Serializable
 data class PhoneSettings(
     val fullAuto: Boolean = false,
     val allowSensitiveApps: Boolean = false,
     val pauseOnTouch: Boolean = true,
-    val allowedApps: List<String> = emptyList(),
     val offeredFolder: OfferedFolder? = null,
+    val appearance: CompanionAppearance = CompanionAppearance.DARK,
+    val paused: Boolean = false,
+    val simPaused: Boolean = false,
 ) {
     fun toScreenChoices(): ScreenChoices = ScreenChoices(
         askForEachApp = !fullAuto,
@@ -207,7 +216,32 @@ object CompanionUpdates {
 
     data class UpdateAvailable(val version: String, val downloadUrl: String)
 
-    private val semverPattern = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-[A-Za-z0-9.]+)?$")
+    data class Release(
+        val tag: String,
+        val draft: Boolean,
+        val prerelease: Boolean,
+        val assetNames: List<String>,
+    )
+
+    private val semverPattern = Regex("^(?:android-)?v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-[A-Za-z0-9.]+)?$")
+
+    /**
+     * Pick the first published release that carries the companion APK and is newer
+     * than the installed build. Drafts are ignored; a prerelease is allowed only on
+     * the android-v preview channel.
+     */
+    fun select(releases: List<Release>, currentVersion: String): UpdateAvailable? {
+        for (release in releases) {
+            if (release.draft) continue
+            if (release.prerelease && !release.tag.startsWith("android-v")) continue
+            if (ASSET_NAME !in release.assetNames) continue
+            if (compareVersions(release.tag, currentVersion) <= 0) break
+            val url = buildDownloadUrl(release.tag) ?: continue
+            val label = release.tag.removePrefix("android-").removePrefix("v")
+            return UpdateAvailable(label, url)
+        }
+        return null
+    }
 
     fun compareVersions(a: String, b: String): Int {
         val pa = parseTuple(a) ?: return 0

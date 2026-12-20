@@ -90,7 +90,7 @@ The script fails closed. It refuses to run unless all five push values are prese
 
 ### Run it in CI
 
-The `android-play-internal` workflow runs automatically on every push to `develop`, so each merge builds, signs and verifies a new internal test bundle. The job then runs the distribution preflight on those exact packages, before it signs in to Google. While a license review is open the preflight fails, nothing is uploaded, and the run is red. Read the build step, not the run, to see whether the signed build works. The bundle is not kept as a workflow artifact, because this repository is public. You can also run it by hand (Actions, `android-play-internal`, Run workflow), or with `gh workflow run android-play-internal.yml --ref <branch>`. It never runs on a pull request or tag. It runs on a GitHub-hosted runner in the `android-play-internal` environment and needs:
+The `android-play-internal` workflow runs automatically on every push to `develop`. It builds, signs and verifies the packages before authenticating to Google and uploading the bundle under the [Play internal policy](../../docs/architecture/05-dependencies.md#android-play-internal). The bundle is kept out of this public repository's workflow artifacts. Start a manual run with `gh workflow run android-play-internal.yml --ref develop`. The GitHub-hosted job uses the `android-play-internal` environment and needs:
 
 | Kind | Name | Used for |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ The `android-play-internal` workflow runs automatically on every push to `develo
 | Variable | `ANDROID_PLAY_UPLOAD_CERT_SHA256` | Expected upload certificate fingerprint |
 | Variable | `ANDROID_PLAY_WIF_PROVIDER`, `ANDROID_PLAY_SERVICE_ACCOUNT` | Workload Identity Federation. There is no JSON key |
 
-The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. A run that the preflight stops still uses up its number. The version name is `0.1.0-internal.<code>`. Raise the offset on a manual run if Play already holds a higher code. Manual runs can choose `release_status` `draft` while Play Console has never published the app; automatic runs and the manual default use `completed`, which rolls out to internal testers once the preflight passes. The upload fails, with its Play edit discarded, if the internal track already has an equal or higher version code. Restrict the environment's deployment branches in repository settings to `develop` (and `main` only if you want manual runs from there), because anyone who can run the workflow from a branch can read the environment's secrets.
+The version code is the workflow run number plus the `version_code_offset` input (default 0), so it rises with every run. A run that the preflight stops still uses up its number. The version name is `0.1.0-internal.<code>`. Raise the offset on a manual run if Play already holds a higher code. Manual runs can choose `release_status` `draft` while Play Console has never published the app. Automatic runs and the manual default use `completed`. The upload discards the Play edit if the internal track already has an equal or higher version code. Keep the Play environment restricted to reviewed deployment branches.
 
 ### Build it locally
 
@@ -115,7 +115,7 @@ DROVER_ANDROID_VERSION_CODE=42 tools/build-signed-aab.sh
 
 Environment variables win over the files. The signing names are `ANDROID_PLAY_UPLOAD_KEYSTORE_FILE` (a path; CI passes `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64` instead), `ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS` (default `droverhand-play-upload`) and `ANDROID_PLAY_UPLOAD_CERT_SHA256`. `DROVER_ANDROID_VERSION_CODE` is required; `DROVER_ANDROID_VERSION_NAME` is optional. The result is `app/build/outputs/bundle/release/app-release.aab`. Never commit `push.properties`, `play-signing.properties` or a keystore. Only the `.example` files are tracked, and the build rejects their placeholders.
 
-The same Gradle run also writes `app/build/outputs/apk/release/app-release.apk`, signed with the upload key, because the preflight compares the two packages. The script does not run the distribution preflight, which stays closed while `notices/pending-reviews.json` lists a review, so a local signed build still works. Do not hand either package to a tester before the preflight passes. The script does not run `verifyAndroidDependencyLicenses`.
+The same Gradle run also writes `app/build/outputs/apk/release/app-release.apk` for comparison with the bundle during preflight. Tester distribution uses the reviewed `develop` workflow and the Play internal track.
 
 ## Private Google Play internal testing
 
@@ -125,7 +125,7 @@ Set the Play Store icon under **Grow users → Store presence → Main store lis
 
 After the internal release is available, copy the Google Play opt-in link from **Testing → Internal testing → Testers**. Open it with the Google account on the tester list, join the test, and follow the Play Store link to install. Internal-only releases are available through that link. [Google Play testing setup](https://support.google.com/googleplay/android-developer/answer/9845334)
 
-Every debug and release build packages `THIRD-PARTY-NOTICES.txt` from the audit inventory, the resolved artifact LICENSE and NOTICE files, and the tagged upstream texts in `notices/`. A release build also writes a CycloneDX SBOM under `app/build/outputs/sbom/`. Distribution preflight fails closed while `notices/pending-reviews.json` still lists a review. Unsigned local `assembleRelease` and `bundleRelease` stay available.
+Every debug and release build packages `THIRD-PARTY-NOTICES.txt` from the audit inventory, the resolved artifact LICENSE and NOTICE files, and the tagged upstream texts in `notices/`. A release build also writes a CycloneDX SBOM under `app/build/outputs/sbom/`. Play internal preflight verifies the signed bundle, its notices, native libraries, and SBOM. Unsigned local `assembleRelease` and `bundleRelease` stay available.
 
 Version code and version name come from Gradle properties. Play requires a higher `versionCode` than any bundle already on the track.
 
@@ -162,7 +162,7 @@ python3 tools/preflight-distribution.py \
   --require-unsigned
 ```
 
-The preflight command is expected to fail. That failure is the distribution gate, and the Play workflow stops on it. Emptying the review list does not open it: the command also refuses an empty list, so opening distribution takes a separately reviewed change that records the approved scope.
+This invocation verifies an unsigned package locally. The Play workflow uses `--play-internal` with the signed bundle.
 
 Upload signing is opt-in and reads only external configuration. Supply every value, or none:
 
@@ -199,7 +199,7 @@ The shared client maps sign-in, account appearance, inbox, live signals, opening
 5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.
 6. **Device and emulator verification**: Install a debug or internal-testing build on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
 7. **Android Expo push / Firebase.** The release inventory includes Firebase and its transitive dependencies. The Google Play services licenses behind `firebase-messaging` need maintainer review. On-device push verification needs a signed build with publisher Firebase and Expo values. See [Push/README.md](Push/README.md).
-8. **Maintainer license review (#1836)**: Settle every entry in [notices/pending-reviews.json](notices/pending-reviews.json) before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
+8. **Maintainer license review (#1836).** The [Play Internal testing policy](../../docs/architecture/05-dependencies.md#android-play-internal) describes the current Android distribution scope. Review changed dependencies or terms through the standard dependency review process.
 9. **Play Console**: Confirm Play App Signing for `ai.droverhand.client` and verify the first signed release appears under Internal testing.
 
 

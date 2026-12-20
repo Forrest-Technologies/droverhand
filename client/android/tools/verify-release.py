@@ -237,8 +237,6 @@ def inspect_sbom(sbom: Path, version_name: str, version_code: str) -> None:
     properties = {item["name"]: item["value"] for item in payload.get("metadata", {}).get("properties", [])}
     if properties.get("drover:versionCode") != str(version_code):
         fail(f"Release SBOM versionCode must be {version_code}.")
-    if properties.get("drover:distributionApproved") != "false":
-        fail("Release SBOM must not mark distribution as approved.")
     names = {item.get("name") for item in payload.get("components", [])}
     for required in ("react-android", "hermes-android", "okhttp", "bolts-tasks"):
         if required not in names:

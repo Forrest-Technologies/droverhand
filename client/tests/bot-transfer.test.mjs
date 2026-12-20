@@ -719,3 +719,25 @@ test('UTF-8 encode and strict decode fallback matches TextEncoder/TextDecoder wi
         globalThis.TextDecoder = savedDecoder
     }
 })
+
+test('a delayed file preview cannot replace a newer review or be imported instead', async () => {
+    const started = Promise.withResolvers()
+    const first = Promise.withResolvers()
+    const file = JSON.stringify(sampleBotFile({ name: 'Newer' }))
+    const { request, calls } = await signedIn({
+        [`POST ${botsBase}/import/preview`]: init => {
+            if (JSON.parse(init.body).file === file) return Response.json(samplePreview({ name: 'Newer' }))
+            started.resolve()
+            return first.promise
+        },
+        [`POST ${botsBase}/import`]: () => Response.json(sampleBotSummary({ name: 'Newer' }), { status: 201 }),
+    })
+    const stale = request('previewBotImport', { ...scope, file: JSON.stringify(sampleBotFile()) })
+    await started.promise
+    const review = await request('previewBotImport', { ...scope, file })
+    first.resolve(Response.json(samplePreview()))
+    assert.equal(await stale, null)
+    const bot = await request('importBot', { ...scope, reviewId: review.reviewId, confirmed: true })
+    assert.equal(bot.name, 'Newer')
+    assert.deepEqual(calls.at(-1).body, { file })
+})

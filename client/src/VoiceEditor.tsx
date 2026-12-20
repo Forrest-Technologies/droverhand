@@ -74,15 +74,18 @@ export function SlotEditor({
     request,
     disabled,
     slot,
+    spaceSlot,
     value,
     change,
 }: Props & {
+    spaceSlot?: import('./voiceSettings').VoiceSlotName
     slot: VoiceSlot
     value: VoiceChoice | null
     change: (choice: VoiceChoice | null) => void
 }) {
     const [custom, showCustom] = useState(false)
     const sources = slot.sources.filter((source) => source.connectionId && !source.isServer)
+    if (spaceSlot) sources.sort((a, b) => a.connectionName.localeCompare(b.connectionName) || a.model.localeCompare(b.model))
     const index = sources.findIndex(
         (source) => source.connectionId === value?.connectionId && source.model === value.model,
     )
@@ -90,7 +93,7 @@ export function SlotEditor({
     const { data, notice } = useOptions<VoiceOption[]>(
         request,
         'listVoices',
-        source && value ? { connectionId: value.connectionId, model: value.model } : null,
+        spaceSlot !== 'listen' && source && value ? { connectionId: value.connectionId, model: value.model } : null,
     )
     return (
         <>
@@ -101,12 +104,13 @@ export function SlotEditor({
                 items={[
                     {
                         value: '',
-                        label: 'Use space default',
-                        detail: slot.selected?.voice || slot.selected?.model,
+                        label: spaceSlot ? 'Automatic' : 'Use space default',
+                        detail: !spaceSlot || slot.selected?.automatic ? slot.selected?.voice || slot.selected?.model : undefined,
                     },
                     ...sources.map((item, i) => ({
                         value: String(i),
                         label: item.connectionName,
+                        note: spaceSlot && item.isPrivateAddress ? 'On your network' : undefined,
                         detail: item.model,
                     })),
                 ]}
@@ -119,13 +123,17 @@ export function SlotEditor({
                         change({ connectionId: item.connectionId, model: item.model, voice: null })
                 }}
             />
-            {!sources.length && <T kind="sub">This space has no connected model for a separate voice.</T>}
+            {!spaceSlot && !sources.length && <T kind="sub">This space has no connected model for a separate voice.</T>}
             {value && !source && (
-                <T kind="sub">The saved model is unavailable. Choose another or use the space default.</T>
+                <T kind="sub">
+                    {spaceSlot
+                        ? 'The saved model is unavailable. Choose another model or Automatic.'
+                        : 'The saved model is unavailable. Choose another or use the space default.'}
+                </T>
             )}
-            {source?.isPrivateAddress && <T kind="sub">This connection uses a private address.</T>}
+            {!spaceSlot && source?.isPrivateAddress && <T kind="sub">This connection uses a private address.</T>}
             {notice}
-            {source && value && (
+            {spaceSlot !== 'listen' && source && value && (
                 <>
                     {data && data.length > 0 && (
                         <Choices

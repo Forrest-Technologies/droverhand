@@ -114,6 +114,12 @@
       "source": ".github/workflows/ci.yml",
       "date": "2026-12-19"
     },
+    "companion-artifact": {
+      "level": "offline",
+      "shows": "The workflow builds, tests, lints, signs, and verifies the companion APK and uploads signed-companion-apk. It has not run yet, and the artifact is not attached to a GitHub release.",
+      "source": ".github/workflows/android-companion-release.yml",
+      "date": "2026-12-20"
+    },
     "develop-ci": {
       "level": "offline",
       "shows": "Checks on develop at 3684c34cd passed, except the Play upload.",
@@ -227,6 +233,24 @@
       "shows": "main at 93ac1d61b still holds the .NET server. Draft #1279 promotes develop.",
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
+    },
+    "react-chat-speech": {
+      "level": "sample",
+      "shows": "Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark.",
+      "source": "client/browser/chatSpeech.mjs",
+      "date": "2026-12-20"
+    },
+    "react-model-management": {
+      "level": "sample",
+      "shows": "Chromium fixtures cover searching and favoriting models in Connections and the picker, member access, administrator edits to capabilities, prices and voice, stale changes and confirmed resets at 360 and 1280 px in light and dark.",
+      "source": "client/browser/modelManagement.mjs",
+      "date": "2026-12-20"
+    },
+    "react-crew-management": {
+      "level": "sample",
+      "shows": "Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes.",
+      "source": "client/browser/crewManagement.mjs",
+      "date": "2026-12-20"
     },
     "react-tool-servers": {
       "level": "sample",
@@ -1011,16 +1035,16 @@
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-speech-roundtrip"],
+      "evidence": ["react-chat-speech", "python-speech-roundtrip"],
       "operations": ["SpeakText"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs"],
       "actions": ["speakText"],
-      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts", "client/src/nativeSpeechPlayback.ts", "client/src/call/audioHold.ts"],
-      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "client/tests/native-speech-playback.test.mjs", "backend/tests/test_media.py"],
+      "sources": ["client/src/Chat.tsx", "client/src/SpeechBar.tsx", "client/src/speechControls.ts", "client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts", "client/src/nativeSpeechPlayback.ts", "client/src/call/audioHold.ts"],
+      "tests": ["client/browser/chatSpeech.mjs", "client/tests/speech-controls.test.mjs", "client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "client/tests/native-speech-playback.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 413, "role": "related"}
       ],
-      "gap": "Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.",
+      "gap": "Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.",
       "package": "spoken-messages"
     },
     {
@@ -1029,17 +1053,17 @@
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-speech-roundtrip"],
+      "evidence": ["react-chat-speech", "python-speech-roundtrip"],
       "operations": ["TranscribeRecording"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs"],
       "actions": ["transcribeRecording"],
-      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserRecorder.ts", "client/src/recording.ts", "client/src/nativeRecorder.ts", "client/src/call/audioHold.ts"],
-      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "client/tests/native-recorder.test.mjs", "backend/tests/test_media.py"],
+      "sources": ["client/src/Chat.tsx", "client/src/SpeechBar.tsx", "client/src/speechControls.ts", "client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserRecorder.ts", "client/src/recording.ts", "client/src/nativeRecorder.ts", "client/src/call/audioHold.ts"],
+      "tests": ["client/browser/chatSpeech.mjs", "client/tests/speech-controls.test.mjs", "client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "client/tests/native-recorder.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 1823, "role": "related"},
         {"number": 413, "role": "related"}
       ],
-      "gap": "Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.",
+      "gap": "Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.",
       "package": "spoken-messages"
     },
     {
@@ -1250,19 +1274,19 @@
       "id": "bots.import-export",
       "title": "Import a bot from a file and export one",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["bot-transfer-smoke"],
+      "evidence": ["react-crew-management", "bot-transfer-smoke"],
       "botInventory": ["bot.lifecycle.export", "secondary.bot_list_import"],
       "operations": ["ImportBot", "PreviewBotImport", "ExportBot"],
       "legacySources": ["src/Drover.Native/Pages/ImportForm.cs", "src/Drover.Native/Pages/Bots/BotReview.cs"],
       "actions": ["exportBot", "previewBotImport", "importBot"],
-      "sources": ["client/src/botTransfer.ts", "client/src/botTransferHandlers.ts"],
-      "tests": ["backend/tests/test_bots_postgres.py", "client/tests/bot-transfer.test.mjs"],
+      "sources": ["client/src/Crew.tsx", "client/src/CrewActions.tsx", "client/src/botTransfer.ts", "client/src/botTransferHandlers.ts"],
+      "tests": ["client/browser/crewManagement.mjs", "backend/tests/test_bots_postgres.py", "client/tests/bot-transfer.test.mjs"],
       "issues": [
         {"number": 1845, "role": "tracks"}
       ],
-      "gap": "The transport supports export, preview and confirmed import. Crew has no transfer controls.",
+      "gap": "Verify native file selection and saving with the Wave 31 Crew controls.",
       "package": "bot-extras"
     },
     {
@@ -1300,18 +1324,19 @@
       "id": "bots.picture-generation",
       "title": "Generate a bot picture",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "sample",
+      "evidence": ["react-crew-management"],
       "botInventory": ["look.picture_generate"],
       "operations": ["GenerateBotLookOptions"],
       "legacySources": ["src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs"],
       "actions": ["botPictureOptions", "generateBotPictures", "chooseGeneratedPortrait"],
-      "sources": ["client/src/botPictureOptions.ts", "client/src/botPictureOptionsHandlers.ts"],
-      "tests": ["backend/tests/test_looks.py", "client/tests/bot-picture-options.test.mjs"],
+      "sources": ["client/src/Crew.tsx", "client/src/GeneratePortrait.tsx", "client/src/botPictureOptions.ts", "client/src/botPictureOptionsHandlers.ts"],
+      "tests": ["client/browser/crewManagement.mjs", "backend/tests/test_looks.py", "client/tests/bot-picture-options.test.mjs"],
       "issues": [
         {"number": 1845, "role": "tracks"}
       ],
-      "gap": "The shared transport can generate and stage a picture. Crew still only offers upload.",
+      "gap": "Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.",
       "package": "bot-extras"
     },
     {
@@ -1522,21 +1547,21 @@
       "id": "bots.notify",
       "title": "Choose when a bot notifies you",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-bot-notify"],
+      "evidence": ["react-crew-management", "python-bot-notify"],
       "botInventory": ["secondary.chat_bot_notify"],
       "operations": ["GetBotNotify", "SetBotNotify"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs"],
       "actions": ["botNotify", "setBotNotify"],
-      "sources": ["client/src/botNotifyHandlers.ts"],
-      "tests": ["backend/tests/test_push.py", "client/tests/bot-notify.test.mjs", "client/tests/integration-bot-notify.test.mjs"],
+      "sources": ["client/src/Crew.tsx", "client/src/CrewActions.tsx", "client/src/botNotifyHandlers.ts"],
+      "tests": ["client/browser/crewManagement.mjs", "backend/tests/test_push.py", "client/tests/bot-notify.test.mjs", "client/tests/integration-bot-notify.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 364, "role": "related"},
         {"number": 599, "role": "related"}
       ],
-      "gap": "Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.",
+      "gap": "Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting.",
       "package": "push"
     },
     {
@@ -1735,20 +1760,21 @@
       "id": "space.voice-avatars",
       "title": "Voice service, keys and avatar accounts for a space",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "sample",
+      "evidence": ["react-chat-speech"],
       "botInventory": ["secondary.space_voice_and_avatars"],
       "operations": ["SaveVoiceSettings", "SampleLiveVoice", "GetSimliSettings", "DeleteSimliKey", "SaveSimliKey", "GetTalkingAvatarSettings", "DeleteTalkingAvatarKey", "SaveTalkingAvatarKey"],
       "legacyRoutes": ["/voice"],
       "legacySources": ["src/Drover.Native/Pages/Voice/VoicePage.cs", "src/Drover.Native/Pages/Voice/AvatarConnectionView.cs", "src/Drover.Native/Pages/Voice/VoiceRowView.cs"],
       "actions": ["saveVoiceSettings", "sampleLiveVoice", "simliSettings", "saveSimliKey", "deleteSimliKey", "talkingAvatarSettings", "saveTalkingAvatarKey", "deleteTalkingAvatarKey"],
-      "sources": ["client/src/voiceSettings.ts", "client/src/voiceSettingsHandlers.ts"],
-      "tests": ["backend/tests/test_voice_postgres.py", "client/tests/voice-settings.test.mjs"],
+      "sources": ["client/src/SpaceVoice.tsx", "client/src/Preferences.tsx", "client/src/speechControls.ts", "client/src/voiceSettings.ts", "client/src/voiceSettingsHandlers.ts"],
+      "tests": ["client/browser/chatSpeech.mjs", "client/tests/speech-controls.test.mjs", "backend/tests/test_voice_postgres.py", "client/tests/voice-settings.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1830, "role": "related"}
       ],
-      "gap": "Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.",
+      "gap": "Verify Wave 32 samples on native devices and key management with live avatar services.",
       "package": "models-admin"
     },
     {
@@ -1794,16 +1820,16 @@
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-catalog-roundtrip"],
+      "evidence": ["react-model-management", "python-catalog-roundtrip"],
       "operations": ["SetModelFavorite", "ListSpaceModels", "SetModelSettings", "ClearModelSettings", "SetModelVision", "SetModelVoice"],
       "legacySources": ["src/Drover.Native/Pages/Models/ModelCatalogList.cs"],
       "actions": ["spaceModels", "setModelFavorite", "setModelSettings", "clearModelSettings", "setModelVision", "setModelVoice"],
-      "sources": ["client/src/catalogSettings.ts", "client/src/catalogSettingsHandlers.ts"],
-      "tests": ["client/integration/run.mjs", "client/tests/catalog-settings.test.mjs", "backend/tests/test_models.py"],
+      "sources": ["client/src/Connections.tsx", "client/src/ModelPicker.tsx", "client/src/ModelList.tsx", "client/src/ModelDetail.tsx", "client/src/ModelSettingsForm.tsx", "client/src/catalogSettings.ts", "client/src/catalogSettingsHandlers.ts"],
+      "tests": ["client/browser/modelManagement.mjs", "client/tests/model-management.test.mjs", "client/integration/run.mjs", "client/tests/catalog-settings.test.mjs", "backend/tests/test_models.py"],
       "issues": [
         {"number": 581, "role": "related"}
       ],
-      "gap": "The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.",
+      "gap": "Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.",
       "package": "models-admin"
     },
     {
@@ -2468,14 +2494,14 @@
       "id": "release.companion-apk",
       "title": "Publish the Companion",
       "scope": "companion",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "missing"},
       "tested": "none",
       "legacySources": ["src/Drover.Companion/Phone/CompanionUpdates.cs"],
-      "evidence": ["releases"],
+      "evidence": ["releases", "companion-artifact"],
       "issues": [
         {"number": 1862, "role": "tracks"}
       ],
-      "gap": "The release page offers only the old app. No workflow signs or publishes the Kotlin one, and an update over the old app needs the same signing key.",
+      "gap": "The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.",
       "package": "companion"
     },
     {

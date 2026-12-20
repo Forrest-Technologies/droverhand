@@ -3,7 +3,7 @@
 export const sections = {
     profile: ['Profile', 'bot identity name handle purpose description'],
     instructions: ['Instructions', 'reply style writing ignore shared space'],
-    look: ['Look', 'picture character symbol portrait expressions'],
+    look: ['Look', 'generate picture image character symbol portrait expressions'],
     voice: ['Voice', 'speak read aloud calls live speech dictation space defaults'],
     avatar: ['Live avatar', 'face video calls simli talking still'],
     model: ['Model', 'connection identifier provider reasoning effort built-in web search structured output screen reader vision space default'],
@@ -17,7 +17,7 @@ export const sections = {
     rules: ['Rules', 'inherited checks enable disable locked trial try sentence conditions block redact'],
     routines: ['Routines', 'schedule automation trigger pause daily review weekdays cron time zone run once'],
     sandbox: ['Sandbox', 'policy private team sharing chosen bots network allowed hosts allowlist internet idle timeout minutes desktop screen access'],
-    team: ['Team and availability', 'build limits children bots it may levels depth beneath reports to parent pause resume duplicate copy remove delete'],
+    team: ['Team and availability', 'build limits children bots it may levels depth beneath reports to parent pause resume duplicate copy export file remove delete'],
 } as const
 
 export type Section = keyof typeof sections

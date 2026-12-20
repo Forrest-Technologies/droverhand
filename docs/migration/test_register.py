@@ -29,6 +29,12 @@ class RegisterTest(unittest.TestCase):
     def test_the_committed_register_is_consistent(self):
         self.assertEqual(register.check(), [])
 
+    def test_sample_evidence_after_wave_four_is_not_server_only(self):
+        for name in ("bots.picture-generation", "bots.import-export", "bots.notify"):
+            item = capability(self.inventory, name)
+            label = register.tested(item, "missing", self.inventory)
+            self.assertEqual(label, register.TESTED[item["tested"]])
+
     def test_a_gap_needs_a_package_and_an_explanation(self):
         del capability(self.inventory, "git.connections")["gap"]
         self.assertReports("git.connections: a missing capability needs a gap", self.problems())

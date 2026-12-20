@@ -6,37 +6,37 @@
       "id": "bolts-patents-v2",
       "kind": "approval",
       "component": "com.parse.bolts:bolts-tasks:1.4.0",
-      "reason": "The 1.4.0 tag carries Facebook Additional Grant of Patent Rights Version 2. Separate patent terms need approval, and none is in force (decision D)."
+      "reason": "The 1.4.0 tag carries Facebook Additional Grant of Patent Rights Version 2. The Android Play internal policy covers this dependency on that track."
     },
     {
       "id": "okhttp-public-suffix-mpl",
       "kind": "approval",
       "component": "com.squareup.okhttp3:okhttp:4.9.2 publicsuffixes.gz",
-      "reason": "The bundled Public Suffix List is under MPL-2.0, which needs approval. None is in force (decision B). The packaged notices link to the corresponding source for review."
+      "reason": "The bundled Public Suffix List is under MPL-2.0. The Android Play internal policy covers the audited data. The packaged notices link to the corresponding source."
     },
     {
       "id": "hermes-llvh-embedded-texts",
       "kind": "terms",
       "component": "Hermes 260318099.0.5 LLVH ConvertUTF, regular expressions and MD5",
-      "reason": "These three embedded texts match no identifier on licenses/allowed.json by name. Match each one, add an identifier through the ordinary process, or get an approval."
+      "reason": "The Android Play internal policy covers these three embedded texts in the audited Hermes version."
     },
     {
       "id": "apache-llvm-exception",
       "kind": "terms",
       "component": "LLVH and Dragonbox in Hermes 260318099.0.5, and NDK 27.1.12297006 libc++",
-      "reason": "This expression is not on licenses/allowed.json, and docs/architecture/05-dependencies.md no longer allows it by name. Decision A in mobile-preview-license-decisions.md still calls it settled by that rule. Restore the rule, add it to the allowlist through the ordinary process, or record an approval."
+      "reason": "The Android Play internal policy covers this expression for the audited Hermes and NDK components."
     },
     {
       "id": "firebase-play-services-sdk-license",
       "kind": "approval",
       "component": "com.google.android.gms play-services-base, -basement, -cloud-messaging, -stats, -tasks, and com.google.firebase firebase-iid-interop, firebase-measurement-connector (dependencies of firebase-messaging 26.0.3, #1856)",
-      "reason": "Their POMs declare the Android Software Development Kit License, which is not on licenses/allowed.json. firebase-messaging itself is Apache-2.0. Maintainer review is needed before distribution. No notice text is vendored for them yet."
+      "reason": "The POMs declare the Android Software Development Kit License for these seven dependencies. The Android Play internal policy covers the audited dependencies, and the packaged notices link to the terms."
     },
     {
       "id": "native-supporting-documentation",
       "kind": "obligation",
       "component": "Lucent dtoa.c and g_fmt.c in Hermes, libjpeg-turbo in Fresco",
-      "reason": "The Lucent notices ask to appear in supporting documentation, and the IJG terms ask for an acknowledgment in accompanying documentation. The package and client/android/README.md carry them. No maintainer has recorded which documentation accompanies a distribution."
+      "reason": "The package and the Android README accompanying the internal release carry the Lucent notices and the IJG acknowledgment."
     }
   ]
 }

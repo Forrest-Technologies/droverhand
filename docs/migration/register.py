@@ -87,7 +87,7 @@ def load_issues():
 
 
 def audit_entries(text):
-    block = re.search(r"```json bot-editor-react-audit\n(.*?)\n```", text, re.S)
+    block = re.search(r"```json bot-editor-react-audit\n(.*?)\n```", text, re.DOTALL)
     if not block:
         raise ValueError("The bot editor audit has no machine-readable block")
     return {entry["id"]: entry["status"] for entry in json.loads(block.group(1))["entries"]}
@@ -131,14 +131,14 @@ def operation_ids(contract):
 def registered_actions(path):
     """Read action names from actions.ts and the arrays it spreads."""
     text = path.read_text(encoding="utf-8")
-    block = re.search(r"export const implementedActions = \[(.*?)\n\]", text, re.S).group(1)
-    names = re.findall(r"^\s*'(\w+)'", block, re.M)
+    block = re.search(r"export const implementedActions = \[(.*?)\n\]", text, re.DOTALL).group(1)
+    names = re.findall(r"^\s*'(\w+)'", block, re.MULTILINE)
     for spread in re.findall(r"\.\.\.(\w+)", block):
         module = re.search(r"import \{[^}]*\b" + spread + r"\b[^}]*\} from '\./([^']+)'", text)
         if not module:
             raise ValueError("Cannot find the import of " + spread)
         source = (path.parent / module.group(1)).read_text(encoding="utf-8")
-        array = re.search(r"export const " + spread + r"\b[^=]*= \[(.*?)\]", source, re.S)
+        array = re.search(r"export const " + spread + r"\b[^=]*= \[(.*?)\]", source, re.DOTALL)
         if not array:
             raise ValueError("Cannot read the action list " + spread)
         names += re.findall(r"'(\w+)'", array.group(1))
@@ -146,7 +146,7 @@ def registered_actions(path):
 
 
 def gateway_actions(text):
-    return re.findall(r"^\| `(\w+)` \|", text, re.M)
+    return re.findall(r"^\| `(\w+)` \|", text, re.MULTILINE)
 
 
 def pending_reviews(inventory, platform):
@@ -174,9 +174,7 @@ def platform_rows(inventory, platform):
     """Every capability a person on this platform could expect, with its state there."""
     for item in inventory["capabilities"]:
         override = item.get("hosts", {}).get(platform, {})
-        if item["scope"] == "shared" and platform in SHARED_HOSTS:
-            yield item, override.get("state", item["states"]["wave4"]), override
-        elif item["scope"] == "host" and platform in item["platforms"]:
+        if item["scope"] == "shared" and platform in SHARED_HOSTS or item["scope"] == "host" and platform in item["platforms"]:
             yield item, override.get("state", item["states"]["wave4"]), override
         elif item["scope"] == platform:
             yield item, item["states"]["wave4"], override
@@ -319,11 +317,11 @@ def slug(heading):
 
 
 def prose(text):
-    return re.sub(r"```.*?```", "", text, flags=re.S)
+    return re.sub(r"```.*?```", "", text, flags=re.DOTALL)
 
 
 def anchors(text):
-    return {slug(heading) for heading in re.findall(r"^#+ (.+)$", prose(text), re.M)}
+    return {slug(heading) for heading in re.findall(r"^#+ (.+)$", prose(text), re.MULTILINE)}
 
 
 def check_links(pages):
@@ -349,7 +347,7 @@ def check_links(pages):
 
 
 def git(*arguments):
-    result = subprocess.run(["git", "-C", str(ROOT), *arguments], capture_output=True, text=True)
+    result = subprocess.run(["git", "-C", str(ROOT), *arguments], capture_output=True, text=True, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or "git failed")
     return result.stdout
@@ -422,10 +420,14 @@ def package_link(name, prefix=""):
     return f"[{name}]({prefix}work-packages.md#{slug(name)})" if name else "None"
 
 
-def tested(item, state):
+def tested(item, state, inventory):
     """The level on record. A missing feature can still have a tested server side."""
     words = TESTED[item["tested"]]
-    return words + ", server only" if state == "missing" and item["tested"] != "none" else words
+    if state != "missing" or item["tested"] == "none":
+        return words
+    if any(inventory["evidence"][key]["level"] == "sample" for key in item.get("evidence", [])):
+        return words
+    return words + ", server only"
 
 
 def released(item, inventory):
@@ -462,7 +464,7 @@ def render_matrix(inventory):
             [
                 detail(item),
                 *[STATES[item["states"][key]] for key in ("dotnet", "develop", "wave4")],
-                tested(item, item["states"]["wave4"]),
+                tested(item, item["states"]["wave4"], inventory),
                 released(item, inventory),
                 issue_links(with_role(item, "tracks")),
                 package_link(item.get("package")),
@@ -485,7 +487,7 @@ def render_capabilities(inventory):
             states = item["states"]
             text += f"\n### {item['id']}\n\n**{item['title']}.** "
             text += f".NET: {STATES[states['dotnet']].lower()}. develop: {STATES[states['develop']].lower()}. "
-            text += f"Wave 4: {STATES[states['wave4']].lower()}. Tested: {tested(item, states['wave4']).lower()}.\n\n"
+            text += f"Wave 4: {STATES[states['wave4']].lower()}. Tested: {tested(item, states['wave4'], inventory).lower()}.\n\n"
             lines = []
             if item.get("gap"):
                 lines.append("Gap: " + item["gap"])
@@ -546,7 +548,7 @@ def render_platform(inventory, key):
         host = key in SHARED_HOSTS
         values = []
         for item, state, override in others:
-            row = [detail(item, "../"), STATES[state], tested(item, state)]
+            row = [detail(item, "../"), STATES[state], tested(item, state, inventory)]
             if host:
                 row += [TESTED[override["tested"]] if "tested" in override else (
                     TESTED[item["tested"]] if item["scope"] == "host" else "")]  # fmt: skip
@@ -700,7 +702,7 @@ def render_shared(inventory):
     names = [inventory["platforms"][key]["title"] for key in SHARED_HOSTS]
     rows = [
         [detail(i, "../"), *[STATES[i.get("hosts", {}).get(k, {}).get("state", i["states"]["wave4"])] for k in SHARED_HOSTS],
-         tested(i, i["states"]["wave4"])]
+         tested(i, i["states"]["wave4"], inventory)]
         for i in items
     ]  # fmt: skip
     return text + table(["Capability", *names, "Tested"], rows)
@@ -754,7 +756,7 @@ def update_issues(save):
     current = {}
     for number in wanted:
         command = ["gh", "issue", "view", str(number), "-R", REPOSITORY, "--json", "title,state"]
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
         if result.returncode:
             return [f"#{number}: {result.stderr.strip()}"]
         current[str(number)] = json.loads(result.stdout)

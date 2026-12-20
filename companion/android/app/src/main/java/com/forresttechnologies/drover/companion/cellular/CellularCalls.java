@@ -67,7 +67,7 @@ public final class CellularCalls extends InCallService {
     private static final String SUBSCRIPTION = "subscription-id";
     private static final String SESSION = "session";
 
-    private static Setup setup;
+    private static volatile Setup setup;
 
     private static void component(Context context, Class<?> type, boolean enabled) {
         int state = enabled ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
@@ -399,9 +399,14 @@ public final class CellularCalls extends InCallService {
     public static boolean isConfigured(Context context) {
         SharedPreferences settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE);
         if (!migrateLegacyAccount(settings)) return false;
-        return enabled(context) && settings.getString(SESSION, null) != null
+        return settings.getString(SESSION, null) != null
             && settings.getString(ACCOUNT_COMPONENT, null) != null
             && settings.getString(ACCOUNT_TOKEN, null) != null;
+    }
+
+    /** True while the setup dialog, permission prompts, SIM choice or Shizuku check is still running. */
+    public static boolean setupRunning() {
+        return setup != null;
     }
 
     public static String session(Context context) {

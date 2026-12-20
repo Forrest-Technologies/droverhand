@@ -746,6 +746,10 @@ async function handleApi(request, response, url, fixture) {
         return
     }
     const space = `/api/spaces/${fixture.spaceId}`
+    if (url.pathname === `${space}/voice/options` && request.method === 'GET') {
+        const empty = { sources: [] }
+        return json(response, 200, { listen: empty, speak: empty, live: empty, limits: {} })
+    }
     if (url.pathname === `${space}/bots` && request.method === 'GET') {
         json(response, 200, [
             {

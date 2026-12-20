@@ -26,6 +26,7 @@ export type AppleEntryHost = {
     attachmentFetch?: AttachmentFetch
     files?: HostFileOperations
     push?: PushHostOptions
+    speech?: import('./speechControls.ts').SpeechHost
     call?: CallHostFactory
 }
 
@@ -48,6 +49,7 @@ export function createAppleEntryTransport(host: AppleEntryHost): Request {
         files: host.files,
         push: host.push,
         call: host.call,
+        speech: host.speech,
     })
 }
 

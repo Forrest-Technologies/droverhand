@@ -138,6 +138,7 @@ export function createBotPictureOptionsHandlers(gateway: AttachmentGateway, stag
             undefined,
             maxOfferResponseBytes,
             'The server’s picture options could not be read.',
+            args.signal,
         )
         const offer = readBotPictureOffer(raw)
         rememberOffer(scope, botId, offer)
@@ -161,6 +162,7 @@ export function createBotPictureOptionsHandlers(gateway: AttachmentGateway, stag
             JSON.stringify(body),
             responseBytes,
             oversizeMessage,
+            args.signal,
         )
         if (latestGenerate.get(botId) !== sequence) {
             throw new BotPictureOptionsProblem('A newer picture request replaced this one.')
@@ -192,8 +194,15 @@ export function createBotPictureOptionsHandlers(gateway: AttachmentGateway, stag
         body: string | undefined,
         maxBytes: number,
         oversizeText: string,
+        signal: unknown,
     ): Promise<unknown> {
+        if (signal !== undefined && !(signal instanceof AbortSignal)) {
+            throw new BotPictureOptionsProblem('The cancel signal could not be read.')
+        }
+        if (signal?.aborted) throw cancelled()
         const controller = new AbortController()
+        const cancel = () => controller.abort(cancelled())
+        signal?.addEventListener('abort', cancel)
         let timedOut = false
         const timer = setTimeout(() => {
             timedOut = true
@@ -210,6 +219,7 @@ export function createBotPictureOptionsHandlers(gateway: AttachmentGateway, stag
                 controller.signal,
                 'application/json',
             )
+            if (signal?.aborted) throw cancelled()
             if (!response.ok) throw await mapRefusal(response, botId)
             const declared = contentLength(response.headers.get('content-length'))
             if (declared !== null && declared > maxBytes) {
@@ -217,6 +227,7 @@ export function createBotPictureOptionsHandlers(gateway: AttachmentGateway, stag
             }
             const bytes = await readBoundedBytes(response, maxBytes, controller.signal, oversizeText)
             ensurePictureScope(gateway, scope)
+            if (signal?.aborted) throw cancelled()
             return parseJson(bytes)
         } catch (error) {
             if (!stillInScope(gateway, scope) || error instanceof AttachmentScopeChanged) {
@@ -227,6 +238,7 @@ export function createBotPictureOptionsHandlers(gateway: AttachmentGateway, stag
             }
             throw error
         } finally {
+            signal?.removeEventListener('abort', cancel)
             clearTimeout(timer)
             // Lets go of an unread or oversized answer body without buffering it.
             controller.abort()
@@ -301,6 +313,12 @@ function contentLength(value: string | null): number | null {
 function stillInScope(gateway: AttachmentGateway, scope: AttachmentScope): boolean {
     const current = gateway.scope()
     return current !== null && sameScope(current, scope)
+}
+
+function cancelled(): Error {
+    const error = new Error('Picture request cancelled.')
+    error.name = 'AbortError'
+    return error
 }
 
 function scopeChangedError(): Error {

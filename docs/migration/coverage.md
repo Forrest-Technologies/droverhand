@@ -7,9 +7,9 @@
 | State | .NET | develop | Wave 4 |
 | --- | --- | --- | --- |
 | Implemented | 113 | 50 | 52 |
-| Partial | 5 | 18 | 18 |
+| Partial | 5 | 19 | 18 |
 | Preserved | 0 | 2 | 2 |
-| Missing | 6 | 57 | 55 |
+| Missing | 6 | 56 | 55 |
 | Retired | 0 | 4 | 4 |
 | Not applicable | 6 | 0 | 0 |
 | Unknown | 2 | 1 | 1 |
@@ -22,6 +22,7 @@
 | --- | --- | --- |
 | [Grant tools, set approvals and review changed tools](capabilities.md#botstools) | Partial | Implemented |
 | [Create, run and stop routines, including ones started by a call](capabilities.md#botsroutines) | Partial | Implemented |
+| [Publish the Companion](capabilities.md#releasecompanion-apk) | Partial | Missing |
 | [iPhone app on TestFlight](capabilities.md#releaseios-testflight) | Missing | Partial |
 | [Mac app as a notarized download](capabilities.md#releasemac-dmg) | Missing | Partial |
 
@@ -91,8 +92,8 @@ These are new work, not regressions.
 | Highest level on record | Capabilities |
 | --- | --- |
 | None | 27 |
-| Offline tests | 54 |
-| Sample in an app | 28 |
+| Offline tests | 52 |
+| Sample in an app | 30 |
 | Running server | 23 |
 | Physical device | 0 |
 | Real service | 0 |

@@ -1,0 +1,106 @@
+# Reusable companion build. Pull-request callers must stay free of secrets and
+# environments; the protected release caller adds signing and publishing.
+name: android-companion-build
+
+on:
+  workflow_call:
+    outputs:
+      version_code:
+        description: version code used for the release APK
+        value: ${{ jobs.build.outputs.version_code }}
+      version_name:
+        description: version name used for the release APK
+        value: ${{ jobs.build.outputs.version_name }}
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build and test the companion
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      version_code: ${{ steps.version.outputs.code }}
+      version_name: ${{ steps.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Choose the companion version
+        id: version
+        run: |
+          code=$((3000 + GITHUB_RUN_NUMBER))
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "name=0.1.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Test, lint, verify licenses, and build the release APK
+        working-directory: companion/android
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          ../../client/android/gradlew -p . :core:test :app:verifyLicenses :app:verifyReleaseApk :app:lintDebug --no-daemon \
+            "-Pdrover.versionCode=$VERSION_CODE" "-Pdrover.versionName=$VERSION_NAME"
+      - name: Check the release APK
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          apk=companion/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          badging=$("$tools/aapt2" dump badging "$apk")
+          grep -Fq "package: name='com.forresttechnologies.drover.companion' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$badging"
+          "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/companion-manifest.txt"
+          for component in \
+            'ScreenService' \
+            'NotificationReader' \
+            'CellularCalls' \
+            'ShizukuProvider'; do
+            grep -Fq "$component" "$RUNNER_TEMP/companion-manifest.txt"
+          done
+      - name: Test the signing script with a throwaway key
+        working-directory: companion/android
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          temp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/companion-signing-test.XXXXXX")
+          trap 'rm -rf "$temp"' EXIT
+          keytool -genkeypair -keystore "$temp/test.p12" -storetype PKCS12 -alias companion-test \
+            -storepass testpass -keypass testpass -dname "CN=Companion Signing Test" \
+            -keyalg RSA -keysize 2048 -validity 3650 >/dev/null
+          sha=$(keytool -list -v -keystore "$temp/test.p12" -storepass testpass -alias companion-test |
+            awk '/SHA256:/ { gsub(":", "", $NF); print tolower($NF) }' | head -n 1)
+          keystore_base64=$(base64 -w0 "$temp/test.p12")
+          ANDROID_KEYSTORE_BASE64="$keystore_base64" \
+            ANDROID_KEYSTORE_PASSWORD=testpass \
+            ANDROID_SIGNING_KEY_ALIAS=companion-test \
+            ANDROID_SIGNING_CERT_SHA256="$sha" \
+            bash tools/sign-release-apk.sh "$apk" "$temp/droverhand-companion.apk"
+          (cd "$temp" && sha256sum -c droverhand-companion.apk.sha256)
+          set +e
+          failure=$(ANDROID_KEYSTORE_BASE64="$keystore_base64" \
+            ANDROID_KEYSTORE_PASSWORD=testpass \
+            ANDROID_SIGNING_KEY_ALIAS=companion-test \
+            ANDROID_SIGNING_CERT_SHA256=0000000000000000000000000000000000000000000000000000000000000000 \
+            bash tools/sign-release-apk.sh "$apk" "$temp/wrong.apk" 2>&1)
+          status=$?
+          set -e
+          if [[ "$status" -eq 0 ]]; then
+            echo "The signing script accepted a wrong certificate digest." >&2
+            exit 1
+          fi
+          grep -Fq "certificate does not match" <<< "$failure"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-companion-apk
+          path: companion/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14

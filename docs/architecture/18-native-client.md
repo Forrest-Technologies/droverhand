@@ -1,5 +1,7 @@
 # 18. The native client
 
+> **Retired.** [ADR 0058](../adr/0058-retire-the-uno-client.md) retired this .NET native client. This page is kept as migration history; its build commands are not part of the current repository. The current clients are the React web, Android and Apple apps and the Kotlin Android companion.
+
 One codebase that draws DroverHand's interface natively on the web, on Android, and on desktop. It replaced the Razor component library and its two hosts. The decision is [ADR 0015](../adr/0015-one-native-client.md). This section is the working manual: a person or an agent changing a screen should need nothing else.
 
 The Blazor web client (`Drover.Ui`, `Drover.Web`) and the MAUI Android shell (`Drover.App`) were retired on 2026-11-20 by the owner's decision, ahead of the verification the retirement gate below asked for. That verification stays open against this client. The server serves this client's browser build at `/`. What the retired projects still had that this client, the server, or the shared folders needed was moved, not deleted: the tests of shared and framework-free code and the recorded event logs to `tests/Drover.Presentation.Tests`, the design tokens' specification to `Theme/tokens.css`, and the shared browser, transport, and Android files stay in `src/Shared`.
@@ -18,10 +20,10 @@ The Blazor web client (`Drover.Ui`, `Drover.Web`) and the MAUI Android shell (`D
 | `src/Drover.Native` | Uno single project, in `Drover.Native.slnx` | The app: tokens, controls, layouts, shell, pages, platform code |
 | `src/Shared/Transport` | Source files, linked | `AntiforgeryHandler` (compiled into the browser build); `AppRequests`, `NativeSession`, `NativeSessionTokens`, `ServerAddress` (compiled into the device builds) |
 | `src/Shared/Web` | Browser files, linked | `boot.js`, `cookies.js`, `push.js`, `push-worker.js`, `voice.js`, `voice-worklet.js`, `service-worker.published.js`, the icons: copied into the browser build, which the server serves at the root |
-| `src/Shared/Android` | Source files, linked | UnifiedPush registration, transport, receivers and delivery service, notifications, shares in (`AndroidShares`), files out (`AndroidFileDelivery`, `DocumentDestination`), and `IncomingIntents`, written for the retired Android shell; compiled into the Android build |
+| `src/Shared/Android` | Source files, linked | UnifiedPush registration, transport, receivers and delivery service, notifications, shares in (`AndroidShares`), files out (`AndroidFileDelivery`, `DocumentDestination`), and `IncomingIntents`, written for the retired Android shell; compiled into the retired Android build |
 | `tests/Drover.Presentation.Tests` | xunit, in `Drover.slnx` | Router, view models, wording, token parity and contrast, the interface rules for native source, and the shared web files (service worker, the retiring `/native/` worker, the HTML preview) in a real Chromium |
 
-`Drover.Native` has its own solution file because it needs workloads the main solution's build does not have (`wasm-tools`, Android). The [Android preview workflow](../android-preview.md) builds and signs the Uno Android head on protected preview tags.
+`Drover.Native` had its own solution file because it needed workloads the main solution's build did not have (`wasm-tools`, Android). The Android head is retired; no .NET Android build runs.
 
 The Android host selects OpenGL ES while the Vulkan rotation bug is outstanding. On model `CPH2749`, it selects
 software rasterization. OpenGL ES left the app surface black after scrolling a long conversation and rotating that
@@ -51,7 +53,7 @@ src/Drover.Native/
 | --- | --- | --- |
 | Web | `net11.0-browserwasm` | Builds, publishes, and runs in Chromium under the server's security headers |
 | Desktop: Linux, macOS, Windows | `net11.0-desktop` | Linux Release builds and renders its first screen under virtual X11 with the bundled font fallback. Linux, Windows and macOS start in CI and pass the [screen checks](#screen-checks) |
-| Android | `net11.0-android` | Release build and signed development APK verified with SDK 37 and Java 21. The API 35 emulator checks text editing and passes the [screen checks](#screen-checks). |
+| Android | `net11.0-android` | Retired by ADR 0058. No .NET Android build runs. |
 | iOS | `net11.0-ios` | Hosted macOS compiles an unsigned device build, builds the simulator app and runs the shared screen checks. Device Release builds use the static registrar with runtime block lookup for the scene shortcut callback until the binding supplies its block proxy. The second launch verifies that the saved sign-in is restored from the system credential store. The [release workflow](../ios-release.md) packages a simulator build and can sign and upload a device build to TestFlight. |
 
 Uno 7 removed Mac Catalyst. macOS uses the desktop head. This is confirmed by the upstream [migration guide](https://github.com/unoplatform/uno/blob/30034eefe42ecf5f3e3fff7d49a05340aaa0152e/doc/articles/migrating-to-uno-7/project-setup.md#mac-catalyst-is-removed).
@@ -62,7 +64,6 @@ Uno 7 removed Mac Catalyst. macOS uses the desktop head. This is confirmed by th
 # Build one target (-warnaserror holds the same rules as the rest of DroverHand)
 dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -warnaserror
 dotnet build src/Drover.Native -f net11.0-browserwasm -p:DroverNativeTargetFrameworks=net11.0-browserwasm -warnaserror     # needs: dotnet workload install wasm-tools
-dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -warnaserror         # needs the Android SDK
 dotnet build src/Drover.Native -f net11.0-ios -p:DroverNativeTargetFrameworks=net11.0-ios -p:DroverEnableApple=true -p:RuntimeIdentifier=iossimulator-arm64 -p:CodesignKey=- -warnaserror
 
 # Run on desktop
@@ -179,11 +180,6 @@ so each shows the same controls.
 # Desktop: build the app with the checks, then run them (Linux needs a display: xvfb-run -a in front)
 dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -p:DroverUiChecks=true -o <folder>
 dotnet run --project tests/Drover.Native.UITests -- desktop <folder>/Drover.Native.dll
-
-# Android: install a build with the checks on the one device adb sees, then run them
-dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -p:DroverUiChecks=true -o <folder>
-adb install -r <folder>/*-Signed.apk
-dotnet run --project tests/Drover.Native.UITests -- android
 ```
 
 ## Android proof
@@ -979,11 +975,17 @@ and [03-run-lifecycle.md](03-run-lifecycle.md#live-calls). The server does the w
 makes the speech, and holds the call with the speech model. The client carries sound between the device and the
 server and shows where things stand.
 
+Chat appends the transcript to the editable draft and leaves sending to the person. The shared speech
+controls (`client/src/speechControls.ts`) pass the server byte limit to capture and transcription. Cancelling,
+switching conversations, resetting the session or entering the background stops the operation. The controls
+clear the recording buffer and ignore late transcripts. Starting a call stops dictation or reply playback.
+Settings → Voice lets space admins select transcription, read-aloud and live models, preview voices and
+manage avatar service keys.
+
 The React browser recorder (`client/src/browserRecorder.ts`) requests the microphone only on explicit start.
 It keeps clips in memory, discards unfinished ones on cancellation, session reset (including account or space
 changes) or page exit, and stops after five minutes by default (ten minutes maximum). Browser timers can run late
-in background tabs. The composer must discard a finished clip it still holds after a reset, and pass the server's
-recording byte limit to both capture and transcription. The recorder itself makes no network requests.
+in background tabs. The recorder itself makes no network requests.
 
 The React Apple and Android recorder (`client/src/nativeRecorder.ts`) keeps the same contract over the call's
 microphone ports. It asks for permission only on explicit start and returns 24,000-a-second mono PCM16 as a WAV
@@ -994,12 +996,11 @@ before using the engine. A system interruption reported by the native module als
 On Android a failed microphone read releases the capture and is reported the same way, as an interruption that
 cannot resume, so the unfinished recording is discarded. The event does not end a live call, which keeps
 playing but sends no more microphone audio; nothing on screen says so yet.
-No screen uses this recorder yet. The composer must cancel capture when the app leaves the foreground.
 
 The browser playback adapter (`client/src/browserSpeechPlayback.ts`) opens Web Audio from a user gesture,
 then loads one reply or voice sample into memory. It treats raw PCM as 24 kHz mono signed 16-bit audio
 and uses the browser decoder for encoded clips. A new clip in the tab, session reset or page exit stops
-playback. Call controls must stop reply playback before starting a live call.
+playback.
 
 The React Apple and Android playback adapter (`client/src/nativeSpeechPlayback.ts`) plays one reply or voice
 sample through the live call's speaker ports. It accepts 24 kHz mono signed 16-bit PCM only and refuses MP3,
@@ -1012,8 +1013,7 @@ heard, and a speaker that stops advancing for five seconds or reports an interru
 session reset or a new clip stops it. A call stops it before building its ports and keeps the engine until
 they close. Playback and dictation exclude each other even while loading audio or awaiting permission.
 Playback never opens the microphone and refuses an engine that is already open. Android plays it
-on the call's audio route and volume. No screen uses this adapter yet. The screen that does must stop it when
-the app leaves the foreground.
+on the call's audio route and volume.
 
 **Two platform services**, in `src/Drover.Presentation/Platform`, one implementation per head:
 

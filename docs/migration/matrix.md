@@ -15,7 +15,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Create the first account on a new server](capabilities.md#accessfirst-run-setup) | Implemented | Missing | Missing | Running server, server only | No | None | [first-run](work-packages.md#first-run) |
+| [Create the first account on a new server](capabilities.md#accessfirst-run-setup) | Implemented | Missing | Missing | Running server | No | None | [first-run](work-packages.md#first-run) |
 | [Sign in, restore a session and sign out](capabilities.md#accesssign-in) | Implemented | Implemented | Implemented | Running server | From source, web | None | None |
 | [Create an account where registration is open](capabilities.md#accessregistration) | Missing | Missing | Missing | Offline tests, server only | No | None | [accounts](work-packages.md#accounts) |
 | [Change a password or use a reset code](capabilities.md#accesspassword) | Missing | Missing | Missing | Offline tests, server only | No | None | [accounts](work-packages.md#accounts) |
@@ -46,8 +46,8 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Offline tests | From source, web | None | [settings-status](work-packages.md#settings-status) |
-| [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Missing | Running server, server only | No | None | [spoken-messages](work-packages.md#spoken-messages) |
-| [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Missing | Running server, server only | No | None | [spoken-messages](work-packages.md#spoken-messages) |
+| [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Missing | Running server | No | None | [spoken-messages](work-packages.md#spoken-messages) |
+| [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Missing | Running server | No | None | [spoken-messages](work-packages.md#spoken-messages) |
 
 ## Files and sharing
 
@@ -76,10 +76,10 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Name, handle, description and instructions](capabilities.md#botsidentity) | Implemented | Implemented | Implemented | Sample in an app | From source, web | [#1847](https://github.com/Forrest-Technologies/droverhand/issues/1847) | None |
 | [Read-only details of a bot](capabilities.md#botsread-only-details) | Implemented | Preserved | Preserved | Sample in an app | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Create, pause, move, duplicate and remove a bot](capabilities.md#botslifecycle) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Import a bot from a file and export one](capabilities.md#botsimport-export) | Implemented | Missing | Missing | Running server, server only | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
+| [Import a bot from a file and export one](capabilities.md#botsimport-export) | Implemented | Missing | Missing | Running server | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Model, limits on output, reasoning, search and fallbacks](capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Sample in an app | From source, web | [#1846](https://github.com/Forrest-Technologies/droverhand/issues/1846) | None |
 | [Bot picture and emoji](capabilities.md#botslook) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Generate a bot picture](capabilities.md#botspicture-generation) | Implemented | Missing | Missing | Offline tests, server only | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
+| [Generate a bot picture](capabilities.md#botspicture-generation) | Implemented | Missing | Missing | Sample in an app | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [bot-extras](work-packages.md#bot-extras) |
 | [Generated sprite animation](capabilities.md#botssprite-animation) | Implemented | Retired | Retired | Offline tests | No | None | None |
 | [Choose a live avatar for a bot](capabilities.md#botslive-avatar) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Choose how a bot sounds](capabilities.md#botsvoice) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
@@ -92,9 +92,9 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Sandbox policy, network, timeout, desktop and tools](capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Sandbox size](capabilities.md#botssandbox-size) | Implemented | Preserved | Preserved | Offline tests | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
 | [Team, run and judged-check limits, and requests from bots](capabilities.md#botslimits) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Meet the first bot](capabilities.md#botsonboarding) | Implemented | Missing | Missing | Sample in an app, server only | No | None | [first-run](work-packages.md#first-run) |
+| [Meet the first bot](capabilities.md#botsonboarding) | Implemented | Missing | Missing | Sample in an app | No | None | [first-run](work-packages.md#first-run) |
 | [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Implemented | Missing | Missing | Running server, server only | No | None | [space-automation](work-packages.md#space-automation) |
-| [Choose when a bot notifies you](capabilities.md#botsnotify) | Implemented | Missing | Missing | Running server, server only | No | None | [push](work-packages.md#push) |
+| [Choose when a bot notifies you](capabilities.md#botsnotify) | Implemented | Missing | Missing | Running server | No | None | [push](work-packages.md#push) |
 
 ## Sandboxes
 
@@ -125,7 +125,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Rules for every bot in a space](capabilities.md#spacerules) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 | [All routines in a space, and turning off your own](capabilities.md#spaceroutines) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 | [Defaults for new and existing bots](capabilities.md#spacebot-defaults) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
-| [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
+| [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Implemented | Missing | Missing | Sample in an app | No | None | [models-admin](work-packages.md#models-admin) |
 | [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 
 ## Models
@@ -133,7 +133,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Add, test, re-key and remove model connections](capabilities.md#modelsconnections) | Implemented | Partial | Partial | Running server | From source, web | None | [models-admin](work-packages.md#models-admin) |
-| [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Missing | Running server, server only | No | None | [models-admin](work-packages.md#models-admin) |
+| [Favorite models and per-model settings](capabilities.md#modelscatalog-settings) | Implemented | Missing | Missing | Running server | No | None | [models-admin](work-packages.md#models-admin) |
 | [Decision model and fast computer use](capabilities.md#modelsdecision-model) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
 
 ## Tools and extensions
@@ -236,7 +236,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Publish the Companion](capabilities.md#releasecompanion-apk) | Implemented | Missing | Missing | None | No | [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | [companion](work-packages.md#companion) |
+| [Publish the Companion](capabilities.md#releasecompanion-apk) | Implemented | Partial | Missing | None | No | [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862) | [companion](work-packages.md#companion) |
 | [Run the server from source with compose](capabilities.md#releaseserver) | Implemented | Implemented | Implemented | Running server | From source | None | None |
 | [Promote develop to production](capabilities.md#releasemain-promotion) | Implemented | Partial | Partial | None | From source | None | [server-release](work-packages.md#server-release) |
 | [Android app on Google Play internal testing](capabilities.md#releaseandroid-play) | Implemented | Partial | Partial | Offline tests | No | [#1641](https://github.com/Forrest-Technologies/droverhand/issues/1641) | [android-release](work-packages.md#android-release) |

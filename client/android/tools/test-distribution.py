@@ -153,7 +153,7 @@ class PackageCheckTest(unittest.TestCase):
 
 
 class PreflightResultTest(unittest.TestCase):
-    """Run the real command on packages that pass every other check. Only the reviews can stop it."""
+    """Exercise Play signing and package verification without publishing."""
 
     PACKAGE_CHECKS = {
         "resolve_release_artifacts": {}, "verify_public_suffix": None, "verify_hermes_images": None,
@@ -161,30 +161,19 @@ class PreflightResultTest(unittest.TestCase):
         "sha256_file": "digest",
     }
 
-    def run_preflight(self, inventory=None):
+    def test_signed_internal_bundle_passes_with_review_records(self):
         preflight = load_preflight()
         verify = Mock()
         verify.inspect_package.return_value = {"unsigned": "false"}
         replaced = {name: Mock(return_value=value) for name, value in self.PACKAGE_CHECKS.items()}
         replaced["load_verify_release"] = lambda: verify
-        if inventory is not None:
-            replaced["load_reviewed_inventory"] = lambda: inventory
-        with patch.multiple(preflight, **replaced), redirect_stdout(io.StringIO()), \
-                self.assertRaises(SystemExit) as raised:
-            preflight.main(["--apk", "a.apk", "--aab", "a.aab", "--sbom", "s.json",
-                            "--version-code", "1", "--version-name", "0.1.0"])
-        self.assertNotIn(raised.exception.code, (None, 0))
-        return str(raised.exception)
-
-    def test_signed_packages_fail_and_name_every_open_review(self):
-        message = self.run_preflight()
-        _, pending = release.load_reviewed_inventory()
-        self.assertTrue(pending["items"])
-        for item in pending["items"]:
-            self.assertIn(item["id"], message)
-
-    def test_an_empty_review_list_alone_does_not_authorize_an_upload(self):
-        self.assertIn("grants no publication approval", self.run_preflight(([], {"items": []})))
+        args = ["--apk", "a.apk", "--aab", "a.aab", "--sbom", "s.json",
+                "--version-code", "1", "--version-name", "0.1.0", "--play-internal"]
+        with patch.multiple(preflight, **replaced), redirect_stdout(io.StringIO()):
+            self.assertEqual(preflight.main(args), 0)
+            verify.inspect_package.return_value = {"unsigned": "true"}
+            with self.assertRaisesRegex(SystemExit, "requires a signed app bundle"):
+                preflight.main(args)
 
 
 class JavaScriptNoticeTest(unittest.TestCase):

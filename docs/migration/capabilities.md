@@ -8,7 +8,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.first-run-setup
 
-**Create the first account on a new server.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Create the first account on a new server.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
 - Gap: Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
 - Work package: [first-run](work-packages.md#first-run)
@@ -302,13 +302,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.read-aloud
 
-**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.
+- Gap: Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
+- Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
-- Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-speech-playback.test.mjs](../../client/tests/browser-speech-playback.test.mjs), [client/tests/native-speech-playback.test.mjs](../../client/tests/native-speech-playback.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
-- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserSpeechPlayback.ts](../../client/src/browserSpeechPlayback.ts), [client/src/nativeSpeechPlayback.ts](../../client/src/nativeSpeechPlayback.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
+- Tests: [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs), [client/tests/speech-controls.test.mjs](../../client/tests/speech-controls.test.mjs), [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-speech-playback.test.mjs](../../client/tests/browser-speech-playback.test.mjs), [client/tests/native-speech-playback.test.mjs](../../client/tests/native-speech-playback.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/SpeechBar.tsx](../../client/src/SpeechBar.tsx), [client/src/speechControls.ts](../../client/src/speechControls.ts), [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserSpeechPlayback.ts](../../client/src/browserSpeechPlayback.ts), [client/src/nativeSpeechPlayback.ts](../../client/src/nativeSpeechPlayback.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs)
 - Server operations: `SpeakText`
 - Client actions: `speakText`
@@ -316,13 +317,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.dictation
 
-**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.
+- Gap: Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
+- Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
-- Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [client/tests/native-recorder.test.mjs](../../client/tests/native-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
-- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserRecorder.ts](../../client/src/browserRecorder.ts), [client/src/recording.ts](../../client/src/recording.ts), [client/src/nativeRecorder.ts](../../client/src/nativeRecorder.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
+- Tests: [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs), [client/tests/speech-controls.test.mjs](../../client/tests/speech-controls.test.mjs), [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [client/tests/native-recorder.test.mjs](../../client/tests/native-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/SpeechBar.tsx](../../client/src/SpeechBar.tsx), [client/src/speechControls.ts](../../client/src/speechControls.ts), [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserRecorder.ts](../../client/src/browserRecorder.ts), [client/src/recording.ts](../../client/src/recording.ts), [client/src/nativeRecorder.ts](../../client/src/nativeRecorder.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs)
 - Server operations: `TranscribeRecording`
 - Client actions: `transcribeRecording`
@@ -487,13 +489,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.import-export
 
-**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The transport supports export, preview and confirmed import. Crew has no transfer controls.
+- Gap: Verify native file selection and saving with the Wave 31 Crew controls.
 - Work package: [bot-extras](work-packages.md#bot-extras)
+- Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
 - Evidence, 2026-12-19: A disposable Python server exported a bot and accepted the previewed file as a distinct paused bot with matching instructions. The file host was in memory. [client/integration/run.mjs](../../client/integration/run.mjs)
-- Tests: [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py), [client/tests/bot-transfer.test.mjs](../../client/tests/bot-transfer.test.mjs)
-- Current source: [client/src/botTransfer.ts](../../client/src/botTransfer.ts), [client/src/botTransferHandlers.ts](../../client/src/botTransferHandlers.ts)
+- Tests: [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs), [backend/tests/test_bots_postgres.py](../../backend/tests/test_bots_postgres.py), [client/tests/bot-transfer.test.mjs](../../client/tests/bot-transfer.test.mjs)
+- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/CrewActions.tsx](../../client/src/CrewActions.tsx), [client/src/botTransfer.ts](../../client/src/botTransfer.ts), [client/src/botTransferHandlers.ts](../../client/src/botTransferHandlers.ts)
 - Old source: [src/Drover.Native/Pages/ImportForm.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/ImportForm.cs), [src/Drover.Native/Pages/Bots/BotReview.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotReview.cs)
 - Server operations: `ImportBot`, `PreviewBotImport`, `ExportBot`
 - Client actions: `exportBot`, `previewBotImport`, `importBot`
@@ -526,12 +529,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.picture-generation
 
-**Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: The shared transport can generate and stage a picture. Crew still only offers upload.
+- Gap: Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
 - Work package: [bot-extras](work-packages.md#bot-extras)
-- Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/bot-picture-options.test.mjs](../../client/tests/bot-picture-options.test.mjs)
-- Current source: [client/src/botPictureOptions.ts](../../client/src/botPictureOptions.ts), [client/src/botPictureOptionsHandlers.ts](../../client/src/botPictureOptionsHandlers.ts)
+- Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
+- Tests: [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs), [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/bot-picture-options.test.mjs](../../client/tests/bot-picture-options.test.mjs)
+- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/GeneratePortrait.tsx](../../client/src/GeneratePortrait.tsx), [client/src/botPictureOptions.ts](../../client/src/botPictureOptions.ts), [client/src/botPictureOptionsHandlers.ts](../../client/src/botPictureOptionsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs)
 - Server operations: `GenerateBotLookOptions`
 - Client actions: `botPictureOptions`, `generateBotPictures`, `chooseGeneratedPortrait`
@@ -672,7 +676,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.onboarding
 
-**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app, server only.
+**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
 - Gap: Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
 - Work package: [first-run](work-packages.md#first-run)
@@ -701,13 +705,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.notify
 
-**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
+- Gap: Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - Work package: [push](work-packages.md#push)
+- Evidence, 2026-12-20: Chromium fixtures cover paused bot import, export, generated portrait staging and personal notification settings at 360 and 1280 px in both themes. [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs)
 - Evidence, 2026-12-20: Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised. [client/integration/bot-notify.mjs](../../client/integration/bot-notify.mjs)
-- Tests: [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/bot-notify.test.mjs](../../client/tests/bot-notify.test.mjs), [client/tests/integration-bot-notify.test.mjs](../../client/tests/integration-bot-notify.test.mjs)
-- Current source: [client/src/botNotifyHandlers.ts](../../client/src/botNotifyHandlers.ts)
+- Tests: [client/browser/crewManagement.mjs](../../client/browser/crewManagement.mjs), [backend/tests/test_push.py](../../backend/tests/test_push.py), [client/tests/bot-notify.test.mjs](../../client/tests/bot-notify.test.mjs), [client/tests/integration-bot-notify.test.mjs](../../client/tests/integration-bot-notify.test.mjs)
+- Current source: [client/src/Crew.tsx](../../client/src/Crew.tsx), [client/src/CrewActions.tsx](../../client/src/CrewActions.tsx), [client/src/botNotifyHandlers.ts](../../client/src/botNotifyHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/BotNotifyMenuViewModel.cs)
 - Server operations: `GetBotNotify`, `SetBotNotify`
 - Client actions: `botNotify`, `setBotNotify`
@@ -862,12 +867,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.voice-avatars
 
-**Voice service, keys and avatar accounts for a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Voice service, keys and avatar accounts for a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
+- Gap: Verify Wave 32 samples on native devices and key management with live avatar services.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py), [client/tests/voice-settings.test.mjs](../../client/tests/voice-settings.test.mjs)
-- Current source: [client/src/voiceSettings.ts](../../client/src/voiceSettings.ts), [client/src/voiceSettingsHandlers.ts](../../client/src/voiceSettingsHandlers.ts)
+- Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
+- Tests: [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs), [client/tests/speech-controls.test.mjs](../../client/tests/speech-controls.test.mjs), [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py), [client/tests/voice-settings.test.mjs](../../client/tests/voice-settings.test.mjs)
+- Current source: [client/src/SpaceVoice.tsx](../../client/src/SpaceVoice.tsx), [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/speechControls.ts](../../client/src/speechControls.ts), [client/src/voiceSettings.ts](../../client/src/voiceSettings.ts), [client/src/voiceSettingsHandlers.ts](../../client/src/voiceSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Voice/VoicePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/VoicePage.cs), [src/Drover.Native/Pages/Voice/AvatarConnectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/AvatarConnectionView.cs), [src/Drover.Native/Pages/Voice/VoiceRowView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/VoiceRowView.cs)
 - Old routes: `/voice`
 - Server operations: `SaveVoiceSettings`, `SampleLiveVoice`, `GetSimliSettings`, `DeleteSimliKey`, `SaveSimliKey`, `GetTalkingAvatarSettings`, `DeleteTalkingAvatarKey`, `SaveTalkingAvatarKey`
@@ -905,13 +911,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### models.catalog-settings
 
-**Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
+- Gap: Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
 - Work package: [models-admin](work-packages.md#models-admin)
+- Evidence, 2026-12-20: Chromium fixtures cover searching and favoriting models in Connections and the picker, member access, administrator edits to capabilities, prices and voice, stale changes and confirmed resets at 360 and 1280 px in light and dark. [client/browser/modelManagement.mjs](../../client/browser/modelManagement.mjs)
 - Evidence, 2026-12-20: The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model. [client/integration/run.mjs](../../client/integration/run.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/catalog-settings.test.mjs](../../client/tests/catalog-settings.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
-- Current source: [client/src/catalogSettings.ts](../../client/src/catalogSettings.ts), [client/src/catalogSettingsHandlers.ts](../../client/src/catalogSettingsHandlers.ts)
+- Tests: [client/browser/modelManagement.mjs](../../client/browser/modelManagement.mjs), [client/tests/model-management.test.mjs](../../client/tests/model-management.test.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/catalog-settings.test.mjs](../../client/tests/catalog-settings.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ModelPicker.tsx](../../client/src/ModelPicker.tsx), [client/src/ModelList.tsx](../../client/src/ModelList.tsx), [client/src/ModelDetail.tsx](../../client/src/ModelDetail.tsx), [client/src/ModelSettingsForm.tsx](../../client/src/ModelSettingsForm.tsx), [client/src/catalogSettings.ts](../../client/src/catalogSettings.ts), [client/src/catalogSettingsHandlers.ts](../../client/src/catalogSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Models/ModelCatalogList.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelCatalogList.cs)
 - Server operations: `SetModelFavorite`, `ListSpaceModels`, `SetModelSettings`, `ClearModelSettings`, `SetModelVision`, `SetModelVoice`
 - Client actions: `spaceModels`, `setModelFavorite`, `setModelSettings`, `clearModelSettings`, `setModelVision`, `setModelVoice`
@@ -1422,11 +1429,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.companion-apk
 
-**Publish the Companion.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Publish the Companion.** .NET: implemented. develop: partial. Wave 4: missing. Tested: none.
 
-- Gap: The release page offers only the old app. No workflow signs or publishes the Kotlin one, and an update over the old app needs the same signing key.
+- Gap: The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.
 - Work package: [companion](work-packages.md#companion)
 - Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Evidence, 2026-12-20: The workflow builds, tests, lints, signs, and verifies the companion APK and uploads signed-companion-apk. It has not run yet, and the artifact is not attached to a GitHub release. [.github/workflows/android-companion-release.yml](../../.github/workflows/android-companion-release.yml)
 - Old source: [src/Drover.Companion/Phone/CompanionUpdates.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Companion/Phone/CompanionUpdates.cs)
 - Tracking issues: [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862)
 

@@ -225,7 +225,8 @@ class DistributionGateTest(unittest.TestCase):
         command = self.steps[self.position(self.GATE)].split("run: |\n", 1)[1]
         for escape in ("||", "&", ";", "| ", "set +e", "exit "):
             self.assertNotIn(escape, command)
-        self.assertTrue(command.rstrip().endswith('--version-name "$VERSION_NAME"'), command)
+        self.assertIn('--version-name "$VERSION_NAME"', command)
+        self.assertTrue(command.rstrip().endswith('--play-internal'), command)
 
     def test_the_preflight_reads_the_packages_that_the_build_writes(self):
         gate = self.steps[self.position(self.GATE)]

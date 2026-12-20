@@ -3,6 +3,7 @@ import {
     type CatalogModel, type ScreenReaderChoice, type SpaceModelDefault,
     readCatalogModels, readerChoices, readSpaceModelDefault,
 } from './botModel.ts'
+import { readModelCatalogEntry } from './catalogSettings.ts'
 import { ApiError } from './http.ts'
 import type { DefinitionLocks } from './botDefinition.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
@@ -34,7 +35,14 @@ export async function handleBotEditor(http: ScopedHttp, action: string, args: Re
     if (action === 'modelOptions') return loadModelOptions(http, connectionIdOf(args))
     if (action === 'catalog') {
         const connection = connectionIdOf(args)
-        return readCatalog(await call(http, 'GET', spacePath(http, `/model-connections/${encodeURIComponent(connection)}/models`)))
+        const rows = await call(http, 'GET', spacePath(http, `/model-connections/${encodeURIComponent(connection)}/models`))
+        if (typeof args.detail === 'string') {
+            if (!Array.isArray(rows)) throw new DefinitionProblem('The model catalog could not be read.')
+            const item = rows.find(row => row?.model === args.detail)
+            if (!item) throw new ApiError(404, 'This model is no longer listed. Go back and reload the catalog.')
+            return readModelCatalogEntry(item)
+        }
+        return readCatalog(rows)
     }
     throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
 }

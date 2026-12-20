@@ -39,9 +39,9 @@ Almost every package that adds a screen registers actions in `client/src/actions
 
 **Model, decision model and voice connections.** An admin connects, tests, re-keys and removes a model in React, and does the same for the decision model, voice service and avatar accounts.
 
-- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
+- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Verify Wave 32 samples on native devices and key management with live avatar services.
 - [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
-- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
+- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
 - [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 
 Check before closing:
@@ -219,8 +219,8 @@ Tracking: None. Related: [#400](https://github.com/Forrest-Technologies/droverha
 **Remaining bot editor jobs.** Import, export, picture generation and read-only details are available from a bot.
 
 - [Read-only details of a bot](capabilities.md#botsread-only-details): preserved. Saving keeps the stored values. React shows only some of them.
-- [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. The transport supports export, preview and confirmed import. Crew has no transfer controls.
-- [Generate a bot picture](capabilities.md#botspicture-generation): missing. The shared transport can generate and stage a picture. Crew still only offers upload.
+- [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. Verify native file selection and saving with the Wave 31 Crew controls.
+- [Generate a bot picture](capabilities.md#botspicture-generation): missing. Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
 
 Check before closing:
 
@@ -270,8 +270,8 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): missing. Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.
-- [Dictate a message](capabilities.md#chatdictation): missing. Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.
+- [Read a reply aloud](capabilities.md#chatread-aloud): missing. Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
+- [Dictate a message](capabilities.md#chatdictation): missing. Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
 
 Check before closing:
 
@@ -307,7 +307,7 @@ Tracking: None. Related: [#500](https://github.com/Forrest-Technologies/droverha
 
 **Notifications.** A signed app receives a notification and opens its conversation. Each supported channel has a switch.
 
-- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. Chat lacks a per-bot notification toggle. Shared actions read and save the signed-in person’s preference independently of device push permission.
+- [Choose when a bot notifies you](capabilities.md#botsnotify): missing. Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - [Web push in the browser](capabilities.md#pushweb): missing. The server still sends web push. The React page has no service worker and cannot subscribe. Existing browser subscriptions were not checked.
 - [Push on iPhone and Android through Expo](capabilities.md#pushexpo): implemented. Built and tested offline. No signed app has received a real notification, and no push project is configured.
 - [Android push through UnifiedPush](capabilities.md#pushunifiedpush): missing. The new Android app supports only Firebase through Expo. People without Google services lose push. No record says this was intended.
@@ -403,7 +403,7 @@ Tracking: [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861
 
 - [Phone calls through the person's own SIM](capabilities.md#callscellular): partial. The bridge is ported but switched off by default. It has not run on a phone with the new app.
 - [Companion checks on a physical phone](capabilities.md#companiondevice-proof): missing. The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone.
-- [Publish the Companion](capabilities.md#releasecompanion-apk): missing. The release page offers only the old app. No workflow signs or publishes the Kotlin one, and an update over the old app needs the same signing key.
+- [Publish the Companion](capabilities.md#releasecompanion-apk): missing. The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.
 
 Check before closing:
 

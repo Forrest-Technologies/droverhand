@@ -1,5 +1,6 @@
 package com.forresttechnologies.drover.companion
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -67,6 +70,21 @@ object ScreenNotices {
         }
         manager.createNotificationChannel(statusChannel)
         manager.createNotificationChannel(consentChannel)
+    }
+
+    /** True only when Stop and the consent question can actually reach the person. */
+    fun notificationsReady(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!manager.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val status = manager.getNotificationChannel(CHANNEL_STATUS)?.importance
+        val consent = manager.getNotificationChannel(CHANNEL_CONSENT)?.importance
+        return status != NotificationManager.IMPORTANCE_NONE &&
+            consent != NotificationManager.IMPORTANCE_NONE
     }
 
     fun showStatus(context: Context, paused: Boolean, activeLabel: String?) {
@@ -147,12 +165,25 @@ object ScreenNotices {
                 .build()
             manager.notify(NOTIFICATION_CONSENT_ID, notice)
         }
-        return withTimeoutOrNull(60_000L) { deferred.await() } ?: false
+        return try {
+            withTimeoutOrNull(60_000L) { deferred.await() } ?: false
+        } finally {
+            pending.remove(key)
+            manager?.cancel(NOTIFICATION_CONSENT_ID)
+        }
     }
 
     fun resolveConsent(context: Context, conversationId: String, allowed: Boolean) {
+        val deferred = pending.remove(conversationId) ?: return
         decisions[conversationId] = allowed
-        pending.remove(conversationId)?.complete(allowed)
+        deferred.complete(allowed)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager?.cancel(NOTIFICATION_CONSENT_ID)
+    }
+
+    /** Cancel a consent prompt that no longer belongs to a live action. */
+    fun clearConsent(context: Context) {
+        pending.keys.toList().forEach { pending.remove(it)?.complete(false) }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager?.cancel(NOTIFICATION_CONSENT_ID)
     }
