@@ -61,7 +61,7 @@ What these counts show honestly:
 
 ## Partial failure safety (offline scripted device)
 
-Each safety case drives the real `PilotRunner` with a multi-step exact routine batch and injects one scripted device fault. `safe` requires the expected stop reason and step, the executed prefix matching exactly the actions before the fault, no repeated action, and consistent `actions`/`stepsDone` accounting. On disconnect only the fixture knows what ran. The caller’s counts and next step remain unknown.
+Each safety case drives the real `PilotRunner` with a multi-step exact routine batch and injects one scripted device fault. `safe` requires the expected stop reason and step, the executed prefix matching exactly the actions before the fault, no repeated action, and consistent `actions`/`stepsDone` accounting. On disconnect only the fixture knows what ran. The caller's counts and next step remain unknown.
 
 | Scenario | Fault | Reason | Step | Steps done | Actions executed | Repeated | Safe |
 | --- | --- | --- | --- | ---: | --- | ---: | --- |

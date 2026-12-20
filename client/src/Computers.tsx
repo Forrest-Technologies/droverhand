@@ -310,7 +310,6 @@ export default function Computers({ request, space, origin }: Props) {
             </View>
             <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
                 <ScrollView contentContainerStyle={s.inset} keyboardShouldPersistTaps="handled">
-                    <T>See which of your computers a bot can work on, and add or remove one.</T>
                     {!!busy && (
                         <View style={[s.row, { flexWrap: 'wrap' }]} accessibilityLiveRegion="polite">
                             <ActivityIndicator color={c.live} />
@@ -373,19 +372,14 @@ export default function Computers({ request, space, origin }: Props) {
                                             </>
                                         ) : (
                                             <>
-                                                <View style={s.row}>
-                                                    <View style={s.fill}>
-                                                        <T kind="name" one>
-                                                            {computer.name}
-                                                        </T>
-                                                        <T kind="sub" one>
-                                                            {computerDetail(computer)}
-                                                        </T>
-                                                    </View>
-                                                    <T
-                                                        kind="sub"
-                                                        color={computer.connected ? c.live : c.sub}
-                                                    >
+                                                <View>
+                                                    <T kind="name" lines={2}>
+                                                        {computer.name}
+                                                    </T>
+                                                    <T kind="sub" one>
+                                                        {computerDetail(computer)}
+                                                    </T>
+                                                    <T kind="sub" color={computer.connected ? c.live : c.sub}>
                                                         {status}
                                                     </T>
                                                 </View>
@@ -495,7 +489,7 @@ export default function Computers({ request, space, origin }: Props) {
                         </View>
                         <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                             {!!busy && (
-                                <View accessibilityLiveRegion="polite" style={s.row}>
+                                <View accessibilityLiveRegion="polite" style={[s.row, { flexWrap: 'wrap' }]}>
                                     <ActivityIndicator color={c.live} />
                                     <T>{busy}</T>
                                 </View>
@@ -526,7 +520,7 @@ export default function Computers({ request, space, origin }: Props) {
                                             <Copy text={command} label="Copy the command" />
                                         </>
                                     )}
-                                    <T>Only pair devices you trust. What a bot reads can be sent to the server and the bot�s model.</T>
+                                    <T>Only pair devices you trust. What a bot reads can be sent to the server and the bot’s model.</T>
                                 </>
                             ) : expired ? (
                                 <View accessibilityLiveRegion="polite" style={s.group}>
@@ -586,13 +580,13 @@ export default function Computers({ request, space, origin }: Props) {
                                         setConfirmingChoice(true)
                                     }}
                                 >
-                                    <T>Review</T>
+                                    <T kind="name" color={c.on}>Review</T>
                                 </Button>
                             )}
                         </View>
                         <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
                             {!!busy && (
-                                <View accessibilityLiveRegion="polite" style={s.row}>
+                                <View accessibilityLiveRegion="polite" style={[s.row, { flexWrap: 'wrap' }]}>
                                     <ActivityIndicator color={c.live} />
                                     <T>{busy}</T>
                                 </View>
@@ -650,7 +644,6 @@ export default function Computers({ request, space, origin }: Props) {
                                     </View>
                                     <View style={s.group}>
                                         <T kind="name">Chosen bots</T>
-                                        {!choice.botIds.length && <T kind="sub">No bots chosen.</T>}
                                         {crewLoading ? (
                                             <View accessibilityLiveRegion="polite">
                                                 <T>Loading bots…</T>
@@ -660,8 +653,11 @@ export default function Computers({ request, space, origin }: Props) {
                                                 text={crewProblem}
                                                 retry={() => setCrewAttempt((value) => value + 1)}
                                             />
+                                        ) : !options.length ? (
+                                            <T>No bots in this space yet.</T>
                                         ) : (
                                             <>
+                                                {!choice.botIds.length && <T kind="sub">No bots chosen.</T>}
                                                 <Input
                                                     label="Search bots"
                                                     value={botQuery}
@@ -722,9 +718,6 @@ export default function Computers({ request, space, origin }: Props) {
                                                             </Button>
                                                         )
                                                     })
-                                                )}
-                                                {!options.length && (
-                                                    <T>No bots in this space yet.</T>
                                                 )}
                                             </>
                                         )}

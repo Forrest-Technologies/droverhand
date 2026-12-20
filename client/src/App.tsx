@@ -652,7 +652,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
             }
         >
             <Icon
-                name={t === 'Computers' ? 'Phone' : t}
+                name={t}
                 color={tab === t ? c.intent : c.sub}
                 size={22}
             />
