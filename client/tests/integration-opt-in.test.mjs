@@ -4,7 +4,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { databaseSettings, servingSettings, writeKeys } from '../integration/python-server.mjs'
+import { createBrowserSession } from '../integration/browser-session.mjs'
+import { startSampleModel } from '../integration/model.mjs'
+import { databaseSettings, python, servingSettings, writeKeys } from '../integration/python-server.mjs'
 import { sampleFiles } from '../integration/sample-files.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -16,6 +18,15 @@ test('the disposable server smoke stays opt-in and out of npm test', () => {
     assert.equal(manifest.scripts.check.includes('integration'), false)
     const smoke = fs.readFileSync(path.join(root, 'integration/run.mjs'), 'utf8')
     assert.match(smoke, /createApiTransport/)
+    assert.match(smoke, /createBrowserEntryTransport/)
+    assert.match(smoke, /setupStatus/)
+    assert.match(smoke, /createFirstAccount/)
+    assert.match(smoke, /modelProviderKinds/)
+    assert.match(smoke, /createModelConnection/)
+    assert.match(smoke, /testModelConnection/)
+    assert.match(smoke, /rekeyModelConnection/)
+    assert.match(smoke, /removeModelConnection/)
+    assert.match(smoke, /fetchCatalog/)
     assert.match(smoke, /drover-1854-/)
     assert.match(smoke, /sample\.1854@example\.test/)
     assert.match(smoke, /createProject/)
@@ -27,7 +38,7 @@ test('the disposable server smoke stays opt-in and out of npm test', () => {
     assert.match(smoke, /cleanup/)
     assert.match(smoke, /--initialize-database/)
     assert.match(smoke, /--worker/)
-    assert.doesNotMatch(smoke, /dotnet|Drover\.Server/)
+    assert.doesNotMatch(smoke, /dotnet|Drover\.Server|seedSampleSpace/)
 })
 
 test('the sample file host keeps export bytes in memory', async () => {
@@ -88,5 +99,57 @@ test('the smoke generates separate private server keys', async () => {
         assert.notEqual(tickets, vault)
     } finally {
         fs.rmSync(work, { recursive: true, force: true })
+    }
+})
+
+test('the browser smoke session isolates HttpOnly cookies and hides Set-Cookie from script', async () => {
+    const origin = 'http://127.0.0.1:49999'
+    const sent = []
+    const session = createBrowserSession(origin, async (url, init) => {
+        sent.push({ url, cookie: new Headers(init.headers).get('cookie') })
+        const headers = new Headers({ 'content-type': 'application/json' })
+        if (new URL(url).pathname === '/login') {
+            headers.append('set-cookie', '__Host-Drover.Session=secret-session; Path=/; Secure; HttpOnly')
+            headers.append('set-cookie', 'XSRF-TOKEN=token-1; Path=/; Secure')
+        } else if (new URL(url).pathname === '/logout') {
+            headers.append('set-cookie', '__Host-Drover.Session=; Path=/; Max-Age=0; Secure; HttpOnly')
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers })
+    })
+
+    const loggedIn = await session.fetch(`${origin}/login`, { method: 'POST', credentials: 'include' })
+    assert.equal(loggedIn.headers.get('set-cookie'), null)
+    assert.deepEqual(loggedIn.headers.getSetCookie(), [])
+    assert.equal(session.hasCookie('__Host-Drover.Session'), true)
+    assert.equal(session.isHttpOnly('__Host-Drover.Session'), true)
+    assert.equal(session.isHttpOnly('XSRF-TOKEN'), false)
+    assert.equal(session.readCookie(), 'XSRF-TOKEN=token-1')
+
+    await session.fetch(`${origin}/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'x-xsrf-token': 'token-1' },
+    })
+    assert.equal(sent[1].cookie, '__Host-Drover.Session=secret-session; XSRF-TOKEN=token-1')
+    assert.equal(session.hasCookie('__Host-Drover.Session'), false)
+    assert.equal(session.calls[1].hasXsrf, true)
+    assert.equal(JSON.stringify(session.calls).includes('token-1'), false)
+    assert.equal(JSON.stringify(session.calls).includes('secret-session'), false)
+    await assert.rejects(session.fetch('https://other.example/api/setup', { method: 'GET' }), /foreign origin/)
+})
+
+test('the sample model checks bearer keys by hash without storing raw secrets', async () => {
+    const model = await startSampleModel()
+    try {
+        const key = 'sample-1854-key-unit-test'
+        const res = await fetch(`${model.baseUrl}/models`, {
+            headers: { authorization: `Bearer ${key}` },
+        })
+        assert.equal(res.status, 200)
+        assert.equal(model.hasBearerHit(key), true)
+        assert.equal(model.hasBearerHit('different-key'), false)
+        assert.equal(JSON.stringify(model.hits).includes(key), false)
+    } finally {
+        await model.close()
     }
 })

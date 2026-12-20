@@ -1,5 +1,6 @@
 // Local OpenAI-compatible model for the shared-client smoke. It answers only on loopback
 // and always returns the same labeled sample reply. No key, no network, no provider account.
+import { createHash } from 'node:crypto'
 import http from 'node:http'
 
 export const sampleModelId = 'sample-1854-model'
@@ -12,7 +13,8 @@ export async function startSampleModel() {
     const state = { refuseFailPrompt: false }
     const server = http.createServer((req, res) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-        hits.push({ method: req.method, path: url.pathname })
+        const authHash = req.headers.authorization ? bearerHash(req.headers.authorization) : null
+        hits.push({ method: req.method, path: url.pathname, authHash })
         if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/models')) {
             json(res, 200, {
                 object: 'list',
@@ -55,6 +57,10 @@ export async function startSampleModel() {
         origin,
         baseUrl: `${origin}/v1`,
         hits,
+        hasBearerHit(key, targetPath = '/v1/models') {
+            const expected = bearerHash(`Bearer ${key}`)
+            return hits.some((hit) => hit.path === targetPath && hit.authHash === expected)
+        },
         get refuseFailPrompt() {
             return state.refuseFailPrompt
         },
@@ -67,6 +73,10 @@ export async function startSampleModel() {
                 server.close(() => resolve())
             }),
     }
+}
+
+function bearerHash(value) {
+    return createHash('sha256').update(value).digest('hex')
 }
 
 function lastUserText(body) {
