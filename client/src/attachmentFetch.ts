@@ -19,57 +19,42 @@ export type AttachmentPlatformResponse = {
     } | null
 }
 
-type ByteStream = {
-    getReader?: () => {
-        read(): Promise<{ done: boolean; value?: Uint8Array }>
-        cancel(): Promise<void>
-    }
-}
-
-type StreamController = {
-    enqueue(chunk: Uint8Array): void
-    close(): void
-    error(reason: unknown): void
-}
-
-type ByteStreamConstructor = new (init: {
-    pull?(controller: StreamController): void | Promise<void>
-    cancel?(): void
-}) => ByteStream
-
 export type AttachmentPlatformFetch = (
     url: string,
     init: {
         method: string
         headers: Headers
-        body?: string | ByteStream
+        body?: string | Uint8Array
         redirect: 'manual'
         credentials: 'include' | 'omit'
         signal: AbortSignal
-        duplex?: 'half'
     },
 ) => Promise<AttachmentPlatformResponse>
 
+/** Matches the native attachment adapters. A larger declared upload is refused before it is buffered. */
+export const attachmentMaxBytes = 64 * 1024 * 1024
+
+const unreadable = 'The file could not be read.'
 const oversize = 'The body is larger than the limit.'
 
 /**
- * Turns a platform fetch into the attachment adapter. Upload bodies are pulled
- * chunk by chunk, Content-Length is set from the declared length, redirects stay
- * manual, and a download stops at the caller's byte limit.
+ * Turns a platform fetch into the attachment adapter. Upload bodies are
+ * collected into a bounded binary buffer so HTTP/1.1 browsers never require
+ * streaming request bodies, Content-Length is set from the collected byte
+ * length, redirects stay manual, and a download stops at the caller's limit.
  */
 export function createBoundedAttachmentFetch(
     fetchImpl: AttachmentPlatformFetch = defaultFetch(),
 ): AttachmentFetch {
     return async (url, init) => {
         const headers = new Headers(init.headers)
-        let body: string | ByteStream | undefined
-        let duplex: 'half' | undefined
+        let body: string | Uint8Array | undefined
         if (typeof init.body === 'string') {
             body = init.body
         } else if (init.body) {
-            setLength(headers, init.body.length)
-            body = uploadStream(init.body, init.signal)
-            duplex = 'half'
+            const bytes = await collectUpload(init.body, init.signal)
+            setLength(headers, bytes.byteLength)
+            body = bytes
         }
         const response = await fetchImpl(url, {
             method: init.method,
@@ -78,7 +63,6 @@ export function createBoundedAttachmentFetch(
             redirect: 'manual',
             credentials: init.credentials,
             signal: init.signal,
-            duplex,
         })
         return wrapAttachmentResponse(response)
     }
@@ -102,35 +86,35 @@ function defaultFetch(): AttachmentPlatformFetch {
 }
 
 function setLength(headers: Headers, length: number) {
-    if (!Number.isSafeInteger(length) || length < 0) throw new Error('The file could not be read.')
+    if (!Number.isSafeInteger(length) || length < 0) throw new Error(unreadable)
     try {
         headers.set('Content-Length', String(length))
     } catch {
-        // A browser forbids setting Content-Length from page script. The adapter still
-        // writes a stream of that length, and a native host can set the header.
+        // A browser forbids setting Content-Length from page script. Passing a
+        // Uint8Array body lets the browser set Content-Length itself over HTTP/1.1.
     }
 }
 
-function uploadStream(body: UploadBody, signal: AbortSignal): ByteStream {
-    const Stream = (globalThis as { ReadableStream?: ByteStreamConstructor }).ReadableStream
-    if (!Stream) throw new Error('This host cannot send a file.')
-    return new Stream({
-        async pull(controller) {
-            if (signal.aborted) {
-                controller.error(abortError())
-                return
-            }
-            const chunk = await body.next(signal)
-            if (!chunk) {
-                controller.close()
-                return
-            }
-            controller.enqueue(chunk)
-        },
-        cancel() {
-            // The handler's abort signal stops the next pull.
-        },
-    })
+async function collectUpload(body: UploadBody, signal: AbortSignal): Promise<Uint8Array> {
+    if (!Number.isSafeInteger(body.length) || body.length < 0) throw new Error(unreadable)
+    if (body.length > attachmentMaxBytes) throw new Error(oversize)
+    if (signal.aborted) throw abortError()
+    const out = new Uint8Array(body.length)
+    let offset = 0
+    for (;;) {
+        if (signal.aborted) throw abortError()
+        const chunk = await observe(signal, body.next(signal))
+        if (!chunk) break
+        if (!(chunk instanceof Uint8Array)) throw new Error(unreadable)
+        if (offset + chunk.byteLength > body.length || offset + chunk.byteLength > attachmentMaxBytes) {
+            throw new Error(oversize)
+        }
+        out.set(chunk, offset)
+        offset += chunk.byteLength
+    }
+    if (signal.aborted) throw abortError()
+    if (offset !== body.length) throw new Error(unreadable)
+    return out
 }
 
 async function readBounded(

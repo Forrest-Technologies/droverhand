@@ -25,6 +25,8 @@ const sampleName = 'Sample Browser'
 const sampleBot = 'Sample bot browser'
 const sampleHello = 'Sample browser hello'
 const sampleProject = 'Sample browser project'
+const sampleUploadName = 'sample-browser-note.txt'
+const sampleUploadBody = 'Sample browser project file uploaded over HTTP/1.1.\n'
 
 const owned = {
     work: null,
@@ -282,6 +284,7 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     const apiRequests = []
     const seenAssets = new Map()
     const runStreams = []
+    const projectUploads = []
     let allowSignIn401 = false
     let allowSession401 = true
     let reloading = false
@@ -341,6 +344,20 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
             runStreams.push({
                 status: res.status(),
                 contentType: res.headers()['content-type'] ?? '',
+            })
+        }
+        if (
+            res.request().method() === 'POST' &&
+            /^\/api\/spaces\/[^/]+\/projects\/[^/]+\/files$/.test(url.pathname)
+        ) {
+            const reqHeaders = res.request().headers()
+            projectUploads.push({
+                status: res.status(),
+                name: url.searchParams.get('name') ?? '',
+                contentType: reqHeaders['content-type'] ?? '',
+                location: res.headers().location ?? '',
+                hasXsrf: Boolean(reqHeaders['x-xsrf-token']),
+                hasAuthorization: Boolean(reqHeaders.authorization),
             })
         }
         if (res.status() >= 400) {
@@ -508,10 +525,9 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     await page.getByRole('button', { name: 'Close', exact: true }).click()
     evidence.push(`exported conversation Markdown in Chromium (${exportFilename}) with sent message and streamed reply`)
 
-    // 6. Project creation, Files view, and reload persistence.
-    // Note: binary file upload via Chromium fetch() over loopback HTTP/1.1 currently fails with
-    // net::ERR_ALPN_NEGOTIATION_FAILED because createBoundedAttachmentFetch sends ReadableStream
-    // with duplex:'half'; documented as a known gap rather than modifying production files here.
+    // 6. Project creation, real Chromium filechooser upload over HTTP/1.1, and reload persistence.
+    const sampleUploadPath = path.join(workDir, sampleUploadName)
+    await fs.writeFile(sampleUploadPath, sampleUploadBody, 'utf8')
     await page.getByRole('button', { name: 'Projects', exact: true }).click()
     await page.getByRole('button', { name: 'New', exact: true }).click()
     await page.getByLabel('Project name').fill(sampleProject)
@@ -522,6 +538,38 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     await page.getByRole('button', { name: 'Upload file', exact: true }).waitFor({ timeout: 15_000 })
     await page.getByText('No shared files.').waitFor({ timeout: 15_000 })
 
+    const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 15_000 }),
+        page.getByRole('button', { name: 'Upload file', exact: true }).click(),
+    ])
+    await chooser.setFiles(sampleUploadPath)
+    await page.getByText(sampleUploadName, { exact: true }).first().waitFor({ timeout: 15_000 })
+    check(
+        (await page.getByText('No shared files.').count()) === 0,
+        'uploaded project file replaced empty files state',
+        0,
+    )
+    check(
+        projectUploads.length === 1 &&
+            projectUploads[0].status === 201 &&
+            projectUploads[0].name === sampleUploadName &&
+            projectUploads[0].contentType === 'application/octet-stream' &&
+            projectUploads[0].location.includes('/projects/') &&
+            projectUploads[0].hasXsrf &&
+            !projectUploads[0].hasAuthorization,
+        'real Chromium filechooser project file upload succeeded over HTTP/1.1 without retry',
+        true,
+    )
+    const downloadStatus = await page.evaluate(async (locationPath) => {
+        const res = await fetch(locationPath, { credentials: 'include', redirect: 'manual' })
+        return { status: res.status, text: await res.text() }
+    }, projectUploads[0].location)
+    check(
+        downloadStatus.status === 200 && downloadStatus.text === sampleUploadBody,
+        'uploaded project file bytes match sample payload on loopback server',
+        true,
+    )
+
     await reloadPage(page, () => {
         reloading = true
     }, () => {
@@ -529,7 +577,12 @@ async function driveChromium({ origin, password, expectedCsp, workDir }) {
     })
     await page.getByRole('button', { name: 'Projects', exact: true }).click()
     await page.getByText(sampleProject, { exact: true }).first().waitFor({ timeout: 15_000 })
-    evidence.push(`created ${sampleProject}, opened Files view, and verified project persisted across reload`)
+    await page.getByText(sampleProject, { exact: true }).first().click()
+    await page.getByRole('button', { name: 'Files', exact: true }).click()
+    await page.getByText(sampleUploadName, { exact: true }).first().waitFor({ timeout: 15_000 })
+    evidence.push(
+        `created ${sampleProject}, uploaded ${sampleUploadName} via Chromium filechooser over HTTP/1.1, verified stored bytes, and confirmed persistence across reload`,
+    )
 
     // 7. Sign-out and reload stays signed out.
     allowSession401 = true

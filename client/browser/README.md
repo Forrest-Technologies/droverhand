@@ -46,7 +46,7 @@ What the live Chromium smoke checks:
 3. Sending a chat message streams the reply over SSE through the disposable Python API, single worker, and loopback sample model.
 4. Reloading the page restores the signed-in session from the `HttpOnly` cookie and reloads persisted messages from PostgreSQL.
 5. Exporting the conversation as Markdown downloads a real `.md` file in Chromium containing both the sent message and the streamed reply.
-6. Creating a project, opening its Files tab, and reloading to confirm project persistence.
+6. Creating a project, uploading a labeled sample file through Chromium’s filechooser over HTTP/1.1 (`POST /api/spaces/{spaceId}/projects/{projectId}/files`), confirming stored bytes, and reloading to confirm project and file persistence.
 7. Signing out clears `__Host-Drover.Session`, returns to the login screen, and keeps the browser signed out across reload.
 
 ## What the rendering proof checks
@@ -67,7 +67,6 @@ The sample server is a labeled fixture for this proof. The reduced viewport chec
 - A production browser host, service worker, or web install flow
 - Live calls and web push
 - Cancelled system file picker dialog in a real browser page
-- Browser binary uploads (project files, chat attachments, bot pictures) over HTTP/1.1 in Chromium: `createBoundedAttachmentFetch` currently sends a `ReadableStream` request body with `duplex: 'half'`, which Chromium rejects over HTTP/1.1 with `net::ERR_ALPN_NEGOTIATION_FAILED`
 - Sending a message in light mode
 - Shipping `react-native-web` as a product dependency
 - Hosted HTTPS reverse-proxy TLS termination or separate preview origin framing
