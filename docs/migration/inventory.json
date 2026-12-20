@@ -1605,14 +1605,16 @@
       "tested": "offline",
       "botInventory": ["secondary.space_bot_defaults"],
       "operations": ["GetBotDefaults", "SetBotDefaults", "ApplyBotDefaults", "PreviewBotDefaults", "PreviewBotDefaultsSave"],
+      "actions": ["botDefaults", "previewBotDefaultsSave", "setBotDefaults", "previewBotDefaults", "applyBotDefaults"],
+      "sources": ["client/src/botDefaults.ts", "client/src/botDefaultsHandlers.ts"],
       "legacyRoutes": ["/bot-defaults"],
       "legacySources": ["src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs"],
-      "tests": ["backend/tests/test_defaults.py"],
+      "tests": ["client/tests/bot-defaults.test.mjs", "backend/tests/test_defaults.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1433, "role": "related"}
       ],
-      "gap": "No React screen.",
+      "gap": "Wave 7 adds read, preview, save and apply actions. The settings screen and live verification remain open.",
       "package": "space-automation"
     },
     {

@@ -818,12 +818,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Defaults for new and existing bots.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen.
+- Gap: Wave 7 adds read, preview, save and apply actions. The settings screen and live verification remain open.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_defaults.py](../../backend/tests/test_defaults.py)
+- Tests: [client/tests/bot-defaults.test.mjs](../../client/tests/bot-defaults.test.mjs), [backend/tests/test_defaults.py](../../backend/tests/test_defaults.py)
+- Current source: [client/src/botDefaults.ts](../../client/src/botDefaults.ts), [client/src/botDefaultsHandlers.ts](../../client/src/botDefaultsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/BotDefaults/BotDefaultsPage.cs)
 - Old routes: `/bot-defaults`
 - Server operations: `GetBotDefaults`, `SetBotDefaults`, `ApplyBotDefaults`, `PreviewBotDefaults`, `PreviewBotDefaultsSave`
+- Client actions: `botDefaults`, `previewBotDefaultsSave`, `setBotDefaults`, `previewBotDefaults`, `applyBotDefaults`
 - Bot settings: `secondary.space_bot_defaults`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1433](https://github.com/Forrest-Technologies/droverhand/issues/1433)
 
