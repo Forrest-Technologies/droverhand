@@ -34,7 +34,7 @@ Shared features use one implementation. Host evidence is blank where nobody reco
 | [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | Missing | No remove or download control. The old client could remove but not download. | [files-projects](../work-packages.md#files-projects) |
 | [Read-only details of a bot](../capabilities.md#botsread-only-details) | Preserved | Saving keeps the stored values. React shows only some of them. | [bot-extras](../work-packages.md#bot-extras) |
 | [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | No import or export control. Crew mentions files only in part. | [bot-extras](../work-packages.md#bot-extras) |
-| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | The server can make picture options. React can only upload one. | [bot-extras](../work-packages.md#bot-extras) |
+| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | The shared transport can generate and stage a picture. Crew still only offers upload. | [bot-extras](../work-packages.md#bot-extras) |
 | [Routine call deliveries, pause and limits](../capabilities.md#botsroutine-deliveries) | Missing | Server operations only. The old client had no screen either. | [space-automation](../work-packages.md#space-automation) |
 | [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Saving keeps the stored size. React neither shows nor changes it. | [sandbox](../work-packages.md#sandbox) |
 | [Meet the first bot](../capabilities.md#botsonboarding) | Missing | Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices. | [first-run](../work-packages.md#first-run) |

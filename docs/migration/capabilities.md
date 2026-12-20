@@ -511,11 +511,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: The server can make picture options. React can only upload one.
+- Gap: The shared transport can generate and stage a picture. Crew still only offers upload.
 - Work package: [bot-extras](work-packages.md#bot-extras)
-- Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py)
+- Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/bot-picture-options.test.mjs](../../client/tests/bot-picture-options.test.mjs)
+- Current source: [client/src/botPictureOptions.ts](../../client/src/botPictureOptions.ts), [client/src/botPictureOptionsHandlers.ts](../../client/src/botPictureOptionsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs)
 - Server operations: `GenerateBotLookOptions`
+- Client actions: `botPictureOptions`, `generateBotPictures`, `chooseGeneratedPortrait`
 - Bot settings: `look.picture_generate`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 
@@ -1521,11 +1523,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Client smoke against a disposable server.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: running server.
 
-- Gap: The Duo and Android harnesses still expect the retired .NET server.
+- Gap: Both harnesses use Python. Device sign-in and native Android TLS still need verification against the new stack.
 - Work package: [quality](work-packages.md#quality)
 - Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
 - Evidence, 2026-12-19: Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out. [client/browser/README.md](../../client/browser/README.md)
-- Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs)
+- Evidence, 2026-12-19: With disposable PostgreSQL and Python 3.13, Android Node ports passed login, restore, streamed reply, history and logout. Duo reached ready and shut down on SIGTERM. Neither run launched a device. [client/integration/README.md](../../client/integration/README.md)
+- Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs), [client/tests/android-live-stack.test.mjs](../../client/tests/android-live-stack.test.mjs)
 - Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)
 

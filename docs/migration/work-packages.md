@@ -220,7 +220,7 @@ Tracking: None. Related: [#400](https://github.com/Forrest-Technologies/droverha
 
 - [Read-only details of a bot](capabilities.md#botsread-only-details): preserved. Saving keeps the stored values. React shows only some of them.
 - [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. No import or export control. Crew mentions files only in part.
-- [Generate a bot picture](capabilities.md#botspicture-generation): missing. The server can make picture options. React can only upload one.
+- [Generate a bot picture](capabilities.md#botspicture-generation): missing. The shared transport can generate and stage a picture. Crew still only offers upload.
 
 Check before closing:
 
@@ -511,7 +511,7 @@ Tracking: [#1834](https://github.com/Forrest-Technologies/droverhand/issues/1834
 
 - [Keyboard, names, contrast and 360 px checks](capabilities.md#qualityaccessibility): partial. Sample checks covered keyboard use at 360 and 1280 px in three themes. No screen reader check is on record, and the old automated screen checks have no replacement in CI.
 - [Automated screen checks on each platform](capabilities.md#qualityui-checks): missing. The old workflows opened screens in the browser and on Android. CI now runs unit tests and builds bundles, and renders no screen.
-- [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke): partial. The Duo and Android harnesses still expect the retired .NET server.
+- [Client smoke against a disposable server](capabilities.md#qualityintegration-smoke): partial. Both harnesses use Python. Device sign-in and native Android TLS still need verification against the new stack.
 - [Guides match the new apps](capabilities.md#qualitydocs): partial. README.md links to deleted guides and advertises desktop builds. docs/capabilities.md and architecture section 18 describe the old client.
 - [The .NET to Python project inventory check](capabilities.md#qualitybackend-inventory): partial. inventory.py compares against src/, which is gone, so it fails. Retire it or point it at dotnet-final.
 
