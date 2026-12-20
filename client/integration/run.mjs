@@ -20,6 +20,7 @@ import { SystemStatusProblem } from '../src/systemStatus.ts'
 import { createBrowserSession } from './browser-session.mjs'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
 import { sampleFiles } from './sample-files.mjs'
+import { exerciseSecondSpace } from './second-space.mjs'
 import { sampleTheme, sampleThemeExtension } from './sample-theme.mjs'
 import { databaseSettings, python, servingSettings, writeKeys } from './python-server.mjs'
 
@@ -280,6 +281,25 @@ async function main() {
     check(afterSecondLogout == null, 'restore after device login sign-out', null, afterSecondLogout)
     evidence.push(`signed in again via device login as ${person.displayName} <${person.account}> and signed out`)
     check(server.exitCode === null && worker.exitCode === null, 'server and worker stayed up', true)
+
+    let open
+    await exerciseSecondSpace({
+        origin,
+        first: { email: sampleEmail, password: samplePassword },
+        spare: JSON.parse(sampleExtensionPackage),
+        check,
+        refuse,
+        // Open registration forbids private addresses, which the loopback sample model needs, so
+        // the API restarts only now that every run is over. The worker keeps running.
+        reopen: async () => {
+            await stopProcess(server)
+            const settings = { pgPort, appPassword: passwords.app, serverPort, keys, files, openRegistration: true }
+            open = startProcess([], servingSettings(settings), serverLog)
+            await waitForReady(origin, open)
+        },
+    })
+    check(open.exitCode === null && worker.exitCode === null, 'reopened server and worker stayed up', true)
+    evidence.push('kept a second registered space apart: extension and theme lists, stale requests and non-member routes')
 }
 
 async function exerciseFirstAccount({ origin, setupCode, password, store, request, browser, browserRequest }) {
@@ -1953,16 +1973,7 @@ function cleanup() {
 }
 
 async function removeOwned() {
-    await Promise.all(
-        owned.processes.map(async (child) => {
-            if (stopped(child)) return
-            child.kill('SIGTERM')
-            await waitExit(child, 10_000)
-            if (stopped(child)) return
-            child.kill('SIGKILL')
-            await waitExit(child, 5_000)
-        }),
-    )
+    await Promise.all(owned.processes.map(stopProcess))
     if (owned.model) await owned.model.close().catch(() => {})
     if (owned.container) {
         // Docker may still be making it when a signal arrives.
@@ -1970,6 +1981,15 @@ async function removeOwned() {
         await run('docker', ['rm', '-f', '-v', owned.container], { allowFail: true })
     }
     if (owned.work) await fs.rm(owned.work, { recursive: true, force: true }).catch(() => {})
+}
+
+async function stopProcess(child) {
+    if (stopped(child)) return
+    child.kill('SIGTERM')
+    await waitExit(child, 10_000)
+    if (stopped(child)) return
+    child.kill('SIGKILL')
+    await waitExit(child, 5_000)
 }
 
 async function exerciseMappedActions(request, scope, { bot, thread, connection, history, files }) {

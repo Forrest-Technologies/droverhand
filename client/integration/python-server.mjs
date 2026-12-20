@@ -53,6 +53,7 @@ export function servingSettings({
     webRoot,
     dbHost = '127.0.0.1',
     bind = '127.0.0.1',
+    openRegistration = false,
 }) {
     const env = {
         ...database(pgPort, dbHost),
@@ -65,6 +66,11 @@ export function servingSettings({
         Runs__Workers: '1',
     }
     if (webRoot) env.NativeClient__Path = webRoot
+    // The server refuses to start with registration open while private addresses are allowed.
+    if (openRegistration) {
+        env.Drover__Policy__Rules__OpenRegistration = 'true'
+        env.Drover__Policy__Rules__AllowPrivateAddresses = 'false'
+    }
     return env
 }
 
