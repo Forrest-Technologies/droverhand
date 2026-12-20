@@ -20,6 +20,7 @@ import { handleBotSandbox, SandboxGrantError } from './botSandboxHandlers.ts'
 import { handleBotModelFallbacks } from './botModelFallbacksHandlers.ts'
 import { handleBotToolGrant } from './botToolGrantHandlers.ts'
 import { handleBotLifecycle } from './botLifecycleHandlers.ts'
+import { createBotTransferHandlers } from './botTransferHandlers.ts'
 import { handleMemory } from './memoryHandlers.ts'
 import {
     createProjectFileHandlers,
@@ -121,6 +122,7 @@ export function createDroverClient(options: DroverClientOptions) {
     const screen = createScreenAccess(session, filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
     const projectFiles = createProjectFileHandlers(filesGateway, options.files)
+    const botTransfer = createBotTransferHandlers(filesGateway, scopedHttp, options.files)
     const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
@@ -194,6 +196,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botLifecycle(action: string, args: Record<string, unknown>) {
             return handleBotLifecycle(scopedHttp(), action, args)
+        },
+        async botTransfer(action: string, args: Record<string, unknown> = {}) {
+            return botTransfer.handle(action, args)
         },
         async botVoice(action: string, args: Record<string, unknown> = {}) {
             return handleBotVoice(scopedHttp(), action, args)

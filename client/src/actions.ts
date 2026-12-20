@@ -9,6 +9,7 @@ import { botSandboxActions } from './botSandboxHandlers.ts'
 import { botModelFallbackActions } from './botModelFallbacksHandlers.ts'
 import { botToolGrantActions } from './botToolGrantHandlers.ts'
 import { botLifecycleActions } from './botLifecycleHandlers.ts'
+import { botTransferActions } from './botTransferHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
 import { projectActions } from './projectHandlers.ts'
 import { toolConnectionActions } from './toolConnectionHandlers.ts'
@@ -44,6 +45,7 @@ export const implementedActions = [
     ...botModelFallbackActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
+    ...botTransferActions,
     ...botVoiceActions,
     ...botRuleActions,
     ...spaceRuleActions,
@@ -166,6 +168,7 @@ async function dispatch(
         ...modelConnectionWrites,
         ...decisionModelWrites,
         ...botDefaultsAdminActions,
+        ...botTransferActions,
         ...spaceRuleWrites,
         ...waitingResponseWrites,
         ...screenAccessActions,
@@ -184,6 +187,7 @@ async function dispatch(
     if (botModelFallbackActions.some((name) => name === action)) return client.botModelFallbacks(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)
     if (botLifecycleActions.some((name) => name === action)) return client.botLifecycle(action, args)
+    if (botTransferActions.some((name) => name === action)) return client.botTransfer(action, args)
     if (botVoiceActions.some((name) => name === action)) return client.botVoice(action, args)
     if (botRuleActions.some((name) => name === action)) return client.botRules(action, args)
     if (spaceRuleActions.some((name) => name === action)) return client.spaceRules(action, args)

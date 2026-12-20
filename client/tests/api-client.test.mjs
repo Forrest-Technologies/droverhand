@@ -16,6 +16,7 @@ import { pushActions } from '../src/pushHandlers.ts'
 import { callActions } from '../src/callHandlers.ts'
 import { botSandboxActions } from '../src/botSandboxHandlers.ts'
 import { botModelFallbackActions } from '../src/botModelFallbacksHandlers.ts'
+import { botTransferActions } from '../src/botTransferHandlers.ts'
 import { memoryStore, refreshKey } from '../src/session.ts'
 
 const password = 'correct-horse-battery'
@@ -476,6 +477,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...modelConnectionActions,
         ...decisionModelActions,
         ...botDefaultsActions,
+        ...botTransferActions,
         ...waitingResponseActions,
         ...screenAccessActions,
     ])
