@@ -10,6 +10,7 @@ It starts its own resources, then drives the real `createApiTransport` against a
 - a loopback OpenAI-compatible sample model that returns `Sample 1854 reply`, offers `sample-1854-model` and `sample-1854-model-alt`, and fails the labeled prompt `Sample 1854 fail` until the smoke lets that retry succeed
 - a first-run sample account labeled `Sample 1854`, and at the end a second registered account labeled `Sample 1854 second` with its own space
 - a sample bot labeled `Sample bot 1854`
+- a simulated computer labeled `Sample 1854 computer`: an identity held in memory that pairs with a generated code over v1
 - in-memory file picks and saves labeled for this run
 
 It does not use a real model provider, an existing account, or another worktree. Production registration of `createApiTransport` stays unchanged.
@@ -62,8 +63,15 @@ Through `createApiTransport` in device mode and `createBrowserEntryTransport` in
     - the client validates the returned theme files and checks the names against the current account’s space
     - a review taken in the first space cannot be imported in the second, or after switching back, and the second space cannot remove the first's extension by id (`404`)
     - each account gets `404` from the other's space, theme and extension routes, including preview, import and removal; browser mode lists the first space's theme
+29. Computers (`connectors.mjs`): `connectors`, `createConnectorPairing`, `setConnectorBots` and `removeConnector` in device mode, after the API restarts with its default settings (pairing and refresh share the sign-in attempt limit, ten a minute for each address, and a restart starts the count again):
+    - the list starts empty, and an unused code adds nothing to it
+    - a code replaced by a newer one, an expired code and a used code each answer `401`. The expired case sets `pairing_expires_at` of that one unused row into the past using the application role inside the sample owner’s `TenantScope` in the disposable database, instead of waiting ten minutes
+    - the simulated computer then pairs once and lists as connected, offering no folders, agents or screen, with both switches off and every bot allowed
+    - unconfirmed bot choices and removals are refused by the client and change nothing; confirmed choices (the sample bot, the same list with the limit off, no bot) are read back; an unknown bot id answers `400` and changes nothing
+    - after the confirmed removal the list is empty, the computer's refresh token goes from `200` to `401`, and repeating the removal or choosing bots for it answers `404`
+    - the server and worker output holds no pairing code or computer token. Neither is printed or written by the harness
 
-No direct HTTP seeding of space content remains. Setup, first-account creation, model connection management, catalog refresh, catalog settings and favorites, status reads, inert extension import/removal, space theme discovery, bot editing, rules, routines, and chat all run through the real shared transport. The direct HTTP calls are the `/health/ready` readiness probe, two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400, and in the second-space phase `POST /api/register` with its antiforgery request (the shared client has no registration action), the closed-registration check, and the non-member refusals with their own-space controls (the shared client stops those requests itself). Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, connect an extension, or call a live provider.
+No direct HTTP seeding of space content remains. Setup, first-account creation, model connection management, catalog refresh, catalog settings and favorites, status reads, inert extension import/removal, space theme discovery, bot editing, rules, routines, and chat all run through the real shared transport. The direct HTTP calls are the `/health/ready` readiness probe, a session read to identify the fixture owner, two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400, and in the second-space phase `POST /api/register` with its antiforgery request (the shared client has no registration action), the closed-registration check, the non-member refusals with their own-space controls (the shared client stops those requests itself), and in the computers phase `POST /api/connector/pair` and `POST /api/connector/refresh`, which only a computer calls. That phase also makes the one direct database write described in step 29. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, connect an extension, pair a real computer, or call a live provider.
 
 ## Failures and cleanup
 
@@ -86,6 +94,8 @@ Two sibling opt-in harnesses share the same Python server bootstrap (`client/int
 - Member or admin permissions inside one space: no v1 route invites or adds a member, so the second account is only ever the owner of its own space and a non-member of the first
 - Tenant isolation beyond the space, extension and theme routes above (`backend/tests/` covers row-level security), or one account that belongs to two spaces
 - Chat attachments, cancellation, and bot lifecycle actions such as pause or move
+- The connector program, its state report, job claims, `local.*` and screen tools, or what a bot choice does to a run: the simulated computer only pairs and refreshes
+- Computer actions in browser mode, the 10-computer cap, `AllowLocalConnectors` turned off, or another member's or space's computers
 - Connecting an extension's tool server (`connectExtension`), or applying or drawing a space theme; the smoke stays on an inert rule-only extension and an inert theme-only one
 - `spaceThemes` for a member who is not the owner
 - Sentence-rule drafting, judged dry-runs, enabling a schedule, run-once, and incoming-call routines

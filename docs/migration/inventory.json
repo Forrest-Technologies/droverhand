@@ -258,6 +258,12 @@
       "source": "client/integration/run.mjs",
       "date": "2026-12-19"
     },
+    "python-connector-smoke": {
+      "level": "server",
+      "shows": "A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved.",
+      "source": "client/integration/connectors.mjs",
+      "date": "2026-12-20"
+    },
     "python-space-isolation": {
       "level": "server",
       "shows": "Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces.",
@@ -1564,21 +1570,22 @@
       "title": "Paired computers: pair, choose bots and remove",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-connector-smoke"],
       "botInventory": ["secondary.connector_bot_access"],
       "operations": ["ListConnectors", "CreateConnectorPairing", "RemoveConnector", "SetConnectorBots"],
       "legacyRoutes": ["/computers"],
       "legacySources": ["src/Drover.Native/Pages/Computers/ComputersPage.cs", "src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs", "src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs"],
       "actions": ["connectors", "createConnectorPairing", "removeConnector", "setConnectorBots"],
       "sources": ["client/src/connectorHandlers.ts", "client/src/connectors.ts"],
-      "tests": ["client/tests/connectors.test.mjs", "backend/tests/test_connectors_postgres.py"],
+      "tests": ["client/integration/connectors.mjs", "client/tests/connectors.test.mjs", "backend/tests/test_connectors_postgres.py"],
       "issues": [
         {"number": 1538, "role": "related"},
         {"number": 1600, "role": "related"},
         {"number": 1601, "role": "related"},
         {"number": 1633, "role": "related"}
       ],
-      "gap": "The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and live pairing verification.",
+      "gap": "The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.",
       "package": "computers-page"
     },
     {
@@ -2713,7 +2720,7 @@
       "tested": "server",
       "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
       "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs", "client/tests/android-live-stack.test.mjs"],
-      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip", "python-status-smoke", "python-extensions-smoke", "python-theme-discovery", "python-space-isolation"],
+      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip", "python-status-smoke", "python-extensions-smoke", "python-theme-discovery", "python-space-isolation", "python-connector-smoke"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],

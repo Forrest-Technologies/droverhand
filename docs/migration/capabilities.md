@@ -748,11 +748,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### computers.page
 
-**Paired computers: pair, choose bots and remove.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Paired computers: pair, choose bots and remove.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and live pairing verification.
+- Gap: The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.
 - Work package: [computers-page](work-packages.md#computers-page)
-- Tests: [client/tests/connectors.test.mjs](../../client/tests/connectors.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Evidence, 2026-12-20: A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved. [client/integration/connectors.mjs](../../client/integration/connectors.mjs)
+- Tests: [client/integration/connectors.mjs](../../client/integration/connectors.mjs), [client/tests/connectors.test.mjs](../../client/tests/connectors.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
 - Current source: [client/src/connectorHandlers.ts](../../client/src/connectorHandlers.ts), [client/src/connectors.ts](../../client/src/connectors.ts)
 - Old source: [src/Drover.Native/Pages/Computers/ComputersPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ComputersPage.cs), [src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs), [src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs)
 - Old routes: `/computers`
@@ -1572,6 +1573,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-20: Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
+- Evidence, 2026-12-20: A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved. [client/integration/connectors.mjs](../../client/integration/connectors.mjs)
 - Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs), [client/tests/android-live-stack.test.mjs](../../client/tests/android-live-stack.test.mjs)
 - Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)

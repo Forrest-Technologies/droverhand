@@ -67,7 +67,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Missing | Missing | Missing | None |
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Paired computers: pair, choose bots and remove](../capabilities.md#computerspage) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Git accounts, sign-in, tokens and bot access](../capabilities.md#gitconnections) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Approval levels for a space](../capabilities.md#spaceapprovals) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Shared instructions and reply style](../capabilities.md#spaceinstructions) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

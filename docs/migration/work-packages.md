@@ -156,7 +156,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 **Computers and takeover.** A person pairs a computer or phone, chooses which bots use it, and takes over and hands back a screen.
 
 - [Take over a bot screen and hand it back](capabilities.md#chattakeover): missing. Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
-- [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and live pairing verification.
+- [Paired computers: pair, choose bots and remove](capabilities.md#computerspage): missing. The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and pairing with a real device.
 
 Check before closing:
 

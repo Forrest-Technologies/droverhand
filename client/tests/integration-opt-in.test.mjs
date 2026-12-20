@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createBrowserSession } from '../integration/browser-session.mjs'
+import { connectorActions } from '../src/connectorHandlers.ts'
 import { startSampleModel } from '../integration/model.mjs'
 import { databaseSettings, python, servingSettings, writeKeys } from '../integration/python-server.mjs'
 import { sampleFiles } from '../integration/sample-files.mjs'
@@ -155,6 +156,22 @@ test('the second-space phase uses public routes and runs after the first space c
     assert.match(helper, /createApiTransport/)
     assert.match(helper, /createBrowserEntryTransport/)
     assert.doesNotMatch(helper, /\b(INSERT INTO|UPDATE \w+ SET|DELETE FROM|SELECT .+ FROM)\b|psql|docker|DATABASE_URL/)
+})
+
+test('the computers phase simulates an identity only and keeps its secrets in memory', () => {
+    const read = (name) => fs.readFileSync(path.join(root, 'integration', name), 'utf8')
+    const expiry = read('expire_pairing.py')
+    assert.match(expiry, /user=APPLICATION_ROLE/)
+    assert.match(expiry, /TenantScope\(pool, TenantContext/)
+    assert.doesNotMatch(read('run.mjs'), /psql|UPDATE connectors/)
+    const phase = read('connectors.mjs')
+    for (const action of connectorActions) assert.match(phase, new RegExp(`'${action}'`))
+    const routes = [...phase.matchAll(/asComputer\('([a-z]+)'/g)].map((match) => match[1])
+    assert.deepEqual([...new Set(routes)].sort(), ['pair', 'refresh'])
+    assert.equal(phase.match(/fetch\(/g).length, 1)
+    assert.doesNotMatch(phase, /\/jobs|\/state|console\.|node:fs|node:child_process|writeFile|process\./)
+    const smoke = read('run.mjs')
+    assert.ok(smoke.indexOf('await exerciseSecondSpace(') < smoke.indexOf('await exerciseConnectors('))
 })
 
 test('the smoke generates separate private server keys', async () => {

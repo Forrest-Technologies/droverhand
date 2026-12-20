@@ -18,6 +18,7 @@ import { ProjectProblem } from '../src/projects.ts'
 import { memoryStore } from '../src/session.ts'
 import { SystemStatusProblem } from '../src/systemStatus.ts'
 import { createBrowserSession } from './browser-session.mjs'
+import { exerciseConnectors } from './connectors.mjs'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
 import { sampleFiles } from './sample-files.mjs'
 import { exerciseSecondSpace } from './second-space.mjs'
@@ -170,7 +171,7 @@ async function main() {
 
     await exerciseSpaceThemes(request, scope)
 
-    await exerciseBrowserSession({
+    const ownerId = await exerciseBrowserSession({
         origin,
         password: samplePassword,
         scope,
@@ -300,6 +301,37 @@ async function main() {
     })
     check(open.exitCode === null && worker.exitCode === null, 'reopened server and worker stayed up', true)
     evidence.push('kept a second registered space apart: extension and theme lists, stale requests and non-member routes')
+
+    // Pairing and refresh share the sign-in attempt limit (ten a minute for each address), so this
+    // phase gets a restarted API and uses eight of them. It goes back to the default settings.
+    await stopProcess(open)
+    const last = startProcess([], serving, serverLog)
+    await waitForReady(origin, last)
+    await request('login', { address: origin, email: sampleEmail, password: samplePassword })
+    await exerciseConnectors({
+        origin,
+        request,
+        scope,
+        botName: sampleBot,
+        expire: (connector) =>
+            run(python(repository), [path.join(repository, 'client/integration/expire_pairing.py'), scope.space, ownerId, connector], {
+                env: {
+                    PYTHONPATH: path.join(repository, 'backend'),
+                    PYTHONDONTWRITEBYTECODE: '1',
+                    Database__Port: String(pgPort),
+                    Database__AppPassword: passwords.app,
+                },
+            }),
+        logs: async () => {
+            const files = [serverLog, path.join(owned.work, 'worker.log')]
+            return (await Promise.all(files.map((file) => fs.readFile(file, 'utf8')))).join('')
+        },
+        check,
+        refuse,
+    })
+    await request('logout')
+    check(last.exitCode === null && worker.exitCode === null, 'connector phase server and worker stayed up', true)
+    evidence.push('listed, limited and removed a simulated computer; refused superseded, expired and used codes')
 }
 
 async function exerciseFirstAccount({ origin, setupCode, password, store, request, browser, browserRequest }) {
@@ -1532,6 +1564,9 @@ async function exerciseBrowserSession({ origin, password, scope, connection, mod
         true,
     )
 
+    const response = await browser.fetch(`${origin}/api/session`, { credentials: 'include', redirect: 'manual' })
+    const { userId } = JSON.parse(await response.text())
+    check(response.ok && Boolean(userId), 'browser session identifies the fixture owner', true)
     await browserRequest('logout')
     const signOutCall = [...browser.calls].reverse().find((item) => item.method === 'POST' && item.path === '/api/sign-out')
     check(signOutCall?.xsrfHash === rotatedXsrfHash, 'browser sign-out sent rotated X-XSRF-TOKEN', true)
@@ -1549,6 +1584,7 @@ async function exerciseBrowserSession({ origin, password, scope, connection, mod
         true,
     )
     evidence.push('verified browser-mode HttpOnly cookies, XSRF rotation, 400 antiforgery refusals, writes, and sign-out')
+    return userId
 }
 
 async function exerciseAutomation(request, scope, bot) {
