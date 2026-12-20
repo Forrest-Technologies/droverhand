@@ -1,5 +1,6 @@
 import { waitingResponseActions } from '../src/waitingResponseHandlers.ts'
 import { screenAccessActions } from '../src/screenAccessHandlers.ts'
+import { botPictureOptionsActions } from '../src/botPictureOptionsHandlers.ts'
 import { modelConnectionActions } from '../src/modelConnectionHandlers.ts'
 import { botDefaultsActions } from '../src/botDefaultsHandlers.ts'
 import { decisionModelActions } from '../src/decisionModelHandlers.ts'
@@ -478,6 +479,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botDefaultsActions,
         ...waitingResponseActions,
         ...screenAccessActions,
+        ...botPictureOptionsActions,
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {

@@ -2,8 +2,8 @@
 
 import type { AttachmentGateway } from './attachmentHandlers.ts'
 import type { HostFileOperations } from './attachmentHost.ts'
-import { isUuid } from './attachmentBounds.ts'
-import { createPictureCache, openPictureScope, readSpacePicture } from './picture.ts'
+import { isUuid, type AttachmentScope } from './attachmentBounds.ts'
+import { createPictureCache, openPictureScope, readSpacePicture, type PictureBytes } from './picture.ts'
 import { createPortraitStage, type PortraitSave } from './portrait.ts'
 
 export const pictureActions = ['picture', 'choosePortrait'] as const
@@ -43,6 +43,12 @@ export function createPictureHandlers(gateway: AttachmentGateway, files: HostFil
         },
         choosePortrait(args: Record<string, unknown> = {}) {
             return portraits.choose(args)
+        },
+        stagePortrait(scope: AttachmentScope, botId: string, picture: PictureBytes) {
+            return portraits.stage(scope, botId, picture)
+        },
+        clearStagedBot(botId: string) {
+            portraits.clearBot(botId)
         },
         prepareSave(args: Record<string, unknown>): Promise<PortraitSave> {
             return portraits.prepareSave(args)

@@ -39,6 +39,7 @@ type StagedPortrait = {
     uri: string
     picture: PictureBytes
     scope: AttachmentScope
+    botId?: string
 }
 
 const pickProblem = 'Choose a PNG, JPEG, or WebP picture that can be read.'
@@ -53,6 +54,15 @@ export function createPortraitStage(gateway: AttachmentGateway, files: HostFileO
         dispose() {
             stop()
             staged = null
+        },
+        stage(scope: AttachmentScope, botId: string, picture: PictureBytes): { uri: string } {
+            ensurePictureScope(gateway, scope)
+            const uri = pictureUri(picture)
+            staged = { uri, picture, scope, botId }
+            return { uri }
+        },
+        clearBot(botId: string) {
+            if (staged?.botId === botId) staged = null
         },
         async choose(args: Record<string, unknown> = {}): Promise<PortraitChoice> {
             const scope = openPictureScope(gateway, args)
@@ -100,7 +110,7 @@ export function createPortraitStage(gateway: AttachmentGateway, files: HostFileO
                     return { args: { ...args, portrait: args.portrait }, uploaded: null, previousFile }
                 }
                 const held = staged
-                if (!held || held.uri !== args.portrait || !sameScope(held.scope, scope)) {
+                if (!held || held.uri !== args.portrait || !sameScope(held.scope, scope) || (held.botId && held.botId !== botId)) {
                     throw new Error('Choose a picture first.')
                 }
                 const fileId = await uploadPortrait(gateway, scope, botId, held.picture)

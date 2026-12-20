@@ -46,6 +46,7 @@ import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import { handleSpaceRules } from './spaceRulesHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
+import { createBotPictureOptionsHandlers } from './botPictureOptionsHandlers.ts'
 import {
     unavailableCallRuntime,
     type CallHostFactory,
@@ -120,6 +121,10 @@ export function createDroverClient(options: DroverClientOptions) {
     const attachments = createAttachmentHandlers(filesGateway)
     const screen = createScreenAccess(session, filesGateway)
     const pictures = createPictureHandlers(filesGateway, options.files)
+    const botPictureOptions = createBotPictureOptionsHandlers(filesGateway, {
+        stage: (scope, botId, picture) => pictures.stagePortrait(scope, botId, picture),
+        clearBot: (botId) => pictures.clearStagedBot(botId),
+    })
     const projectFiles = createProjectFileHandlers(filesGateway, options.files)
     const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
@@ -142,9 +147,17 @@ export function createDroverClient(options: DroverClientOptions) {
             const save = action === 'saveSandbox' ? handleBotSandbox : handleBotDefinition
             const saved = await save(scopedHttp(), action, prepared.args)
             pictures.keepSave(prepared)
+            if (prepared.uploaded || prepared.previousFile) {
+                botPictureOptions.clearBot(prepared.uploaded?.botId ?? (typeof args.bot === 'string' ? args.bot : null))
+            }
             return saved
         } catch (error) {
-            if (error instanceof SandboxGrantError && error.definitionSaved) pictures.keepSave(prepared)
+            if (error instanceof SandboxGrantError && error.definitionSaved) {
+                pictures.keepSave(prepared)
+                if (prepared.uploaded || prepared.previousFile) {
+                    botPictureOptions.clearBot(prepared.uploaded?.botId ?? (typeof args.bot === 'string' ? args.bot : null))
+                }
+            }
             else await pictures.rollbackSave(prepared)
             throw error
         }
@@ -178,6 +191,9 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         choosePortrait(args: Record<string, unknown> = {}) {
             return pictures.choosePortrait(args)
+        },
+        botPictureOptions(action: string, args: Record<string, unknown> = {}) {
+            return botPictureOptions.handle(action, args)
         },
         async botEditor(action: string, args: Record<string, unknown>) {
             return handleBotEditor(scopedHttp(), action, args)

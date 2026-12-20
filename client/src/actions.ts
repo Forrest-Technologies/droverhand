@@ -28,6 +28,7 @@ import { turnActions } from './turnActionHandlers.ts'
 import { spaceInstructionActions } from './spaceInstructionsHandlers.ts'
 import { voiceOptionActions } from './voiceOptionsHandlers.ts'
 import { pictureActions } from './pictureHandlers.ts'
+import { botPictureOptionsActions } from './botPictureOptionsHandlers.ts'
 import { conversationActions } from './conversationHandlers.ts'
 import { conversationExportActions } from './conversationExport.ts'
 import { typingActions } from './chatTyping.ts'
@@ -67,6 +68,7 @@ export const implementedActions = [
     ...replyStyleActions,
     ...voiceOptionActions,
     ...pictureActions,
+    ...botPictureOptionsActions,
     ...conversationActions,
     ...conversationExportActions,
     ...typingActions,
@@ -169,6 +171,7 @@ async function dispatch(
         ...spaceRuleWrites,
         ...waitingResponseWrites,
         ...screenAccessActions,
+        ...botPictureOptionsActions,
     ]
     if (spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
@@ -210,6 +213,7 @@ async function dispatch(
     if (conversationExportActions.some((name) => name === action)) return client.exportConversation(args)
     if (action === 'picture') return client.picture(args)
     if (action === 'choosePortrait') return client.choosePortrait(args)
+    if (botPictureOptionsActions.some((name) => name === action)) return client.botPictureOptions(action, args)
     if (action === 'appearance') return client.appearance()
     if (action === 'setAppearance') {
         return client.setAppearance({
