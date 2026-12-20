@@ -10,11 +10,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Create the first account on a new server.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.
+- Gap: Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
 - Work package: [first-run](work-packages.md#first-run)
 - Evidence, 2026-12-19: Compose, with the Python server: the page loaded, setup by API returned 201, and a browser signed in and received the event stream. No model run, call or 360 px check. [https://github.com/Forrest-Technologies/droverhand/pull/1835](https://github.com/Forrest-Technologies/droverhand/pull/1835)
 - Evidence, 2026-12-19: README.md tells a new owner to open /setup. [README.md](../../README.md)
+- Evidence, 2026-12-19: Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px. [client/browser/firstRun.mjs](../../client/browser/firstRun.mjs)
+- Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
 - Tests: [backend/tests/test_accounts.py](../../backend/tests/test_accounts.py), [client/tests/first-account.test.mjs](../../client/tests/first-account.test.mjs)
+- Current source: [client/src/FirstAccount.tsx](../../client/src/FirstAccount.tsx)
 - Old source: [src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs)
 - Old routes: `/setup`
 - Server operations: `GetSetupStatus`, `CreateFirstAccount`
@@ -647,10 +650,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.onboarding
 
-**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app, server only.
 
-- Gap: After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.
+- Gap: Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
 - Work package: [first-run](work-packages.md#first-run)
+- Evidence, 2026-12-19: Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px. [client/browser/firstRun.mjs](../../client/browser/firstRun.mjs)
+- Current source: [client/src/FirstBot.tsx](../../client/src/FirstBot.tsx)
 - Old source: [src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs)
 - Old routes: `/setup/bot`
 - Bot settings: `secondary.meet_bot_onboarding`

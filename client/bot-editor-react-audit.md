@@ -8,10 +8,10 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 54 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 55 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 17 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
+| `missing` | 16 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
@@ -19,9 +19,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 59 |
-| All required TypeScript actions registered | 59 |
-| Reachable on a live `createApiTransport` host | 54 |
+| Current React screen present (`yes` or `partial`) | 60 |
+| All required TypeScript actions registered | 60 |
+| Reachable on a live `createApiTransport` host | 55 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -95,7 +95,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `limits.max_judged_checks` | editable | yes | yes | yes | Run limits accepts zero or an empty field. The server checks its own ceiling. |
 | `limits.accepts_bot_requests` | editable | yes | yes | yes | Memory and initiative switch. |
 | `secondary.bot_list_import` | missing | partial | no | no | Crew lists bots through `bots`. There is no import or preview. |
-| `secondary.meet_bot_onboarding` | missing | no | no | no | Empty crew asks an admin to add a bot. No MeetBot flow. |
+| `secondary.meet_bot_onboarding` | editable | yes | yes | yes | Wave 5 FirstBot uses a ready connection and opens the new bot’s main chat. Tested with offline Chromium fixtures. |
 | `secondary.space_bot_defaults` | missing | no | no | no | Editor loads defaults only as fail-open locks. No Bot Defaults screen. |
 | `secondary.space_approvals` | editable | yes | yes | yes | Settings Approvals. `approvals` and `setApprovals`. |
 | `secondary.space_instructions` | editable | yes | yes | yes | Settings can load and save shared instructions and reply style. |
@@ -117,7 +117,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 
 - Delivery history and advanced call setup remain outside the editor. Rule removal requires confirmation and has no undo.
 - Definition review starts in Tool permissions. Connections has no comparison view.
-- The model default action copies the current choice. Editing the shared space fallback list, space defaults administration and first-bot onboarding remain open.
+- The model default action copies the current choice. Editing the shared space fallback list and administering space defaults remain open.
 - Voice sample playback, actual calls, live video rendering and still-image generation are separate from choosing an identity. The editor makes no preview calls.
 - Sandbox sizing and console access still lack editors.
 
@@ -180,14 +180,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 54,
+    "editable": 55,
     "preserved": 3,
     "pilot_only": 0,
-    "missing": 17,
+    "missing": 16,
     "serverPresent": 74,
-    "screenPresent": 59,
-    "tsComplete": 59,
-    "liveReachable": 54
+    "screenPresent": 60,
+    "tsComplete": 60,
+    "liveReachable": 55
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -247,7 +247,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"limits.max_judged_checks","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"limits.accepts_bot_requests","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot"]},
     {"id":"secondary.bot_list_import","status":"missing","screen":"partial","ts":"no","server":"yes","live":"no","actions":["bots"]},
-    {"id":"secondary.meet_bot_onboarding","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"secondary.meet_bot_onboarding","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["connections","modelProviderKinds","createModelConnection","testModelConnection","fetchCatalog","catalog","newBot","makeBot","bots","open"]},
     {"id":"secondary.space_bot_defaults","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.space_approvals","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["approvals","setApprovals"]},
     {"id":"secondary.space_instructions","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
