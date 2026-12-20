@@ -32,7 +32,10 @@ export function groupSample(mode: GroupSample) {
         tool(4, 'plan.read', 'Read the plan', { ceiling: 'off', ceilingBotName: 'Scout' }),
         tool(5, 'local.run', 'Run a command', { sensitivity: 'critical', alwaysAsks: true }),
         tool(6, 'local.write_file', 'Write a file', { sensitivity: 'write', ceiling: 'ask' }),
-        tool(7, 'archive.search', 'Search the observatory archive for recent viewing conditions', connection),
+        tool(7, 'archive.search', 'Search the observatory archive for recent viewing conditions', {
+            ...connection,
+            description: 'Finds clear skies and cloud cover in archived sessions.',
+        }),
         tool(8, 'archive.note', 'Add an observation', {
             ...connection,
             sensitivity: 'write',

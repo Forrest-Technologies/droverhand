@@ -250,11 +250,16 @@ function FastComputerUse({ state, manage, busy, toggle }: {
                     />
                 ) : <T>{state.fastComputerUse ? 'On' : 'Off'}</T>}
             </View>
-            {!!block && <T>{state.fastComputerUse ? 'Paused. ' : ''}{block}</T>}
+            {!!block && (
+                <View accessibilityLiveRegion="polite">
+                    <T>{state.fastComputerUse ? 'Paused. ' : ''}{block}</T>
+                </View>
+            )}
             <T kind="sub">
-                Bots need an available screen, permission to read it and your approval.
-                The provider can receive screen text and permitted screenshots to choose
-                actions. Each action still needs permission.
+                When on, bots with screen access can use this space’s decision model to choose
+                screen actions. The decision model’s provider can receive screen text and
+                permitted screenshots. Each action still needs the bot’s screen permission and
+                your approval. Turning it off stops new plans.
             </T>
         </View>
     )

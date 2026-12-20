@@ -5,7 +5,7 @@ import { Button, T, Input, Problem, Row, s } from './ui'
 import { type Bot, type Request, failure } from './client'
 import { useTheme } from './theme'
 
-import { grantProblem, type CrewTool as Tool } from './botToolGrants'
+import { grantProblem, toolSearchRows, type CrewTool as Tool } from './botToolGrants'
 import Review from './ToolReview'
 import GroupAccess from './GroupAccess'
 import { toolGroups, type ToolGroup } from './toolGroups'
@@ -68,6 +68,9 @@ export default function Tools({
         else if (group) openGroup('')
         else back()
     }
+    function clearSearch() {
+        setFilter('')
+    }
     useBackAction(!!selected || !!group, goBack)
     async function save() {
         if (!selected || busy || grant === selected.grant) return
@@ -83,12 +86,9 @@ export default function Tools({
             setBusy(false)
         }
     }
-    const query = filter.trim().toLowerCase()
-    const rows: (Tool | ToolGroup)[] = group
-        ? group.tools
-        : query
-          ? items.filter((t) => [t.name, t.title, t.connectionName].join(' ').toLowerCase().includes(query))
-          : groups.map((entry) => (entry.tools.length === 1 ? entry.tools[0] : entry))
+    const query = filter.trim()
+    const searching = !!query
+    const rows: (Tool | ToolGroup)[] = group ? group.tools : toolSearchRows(groups, filter)
     function apply(saved: Tool[]) {
         const changed = new Map(saved.map((row) => [row.toolId, row]))
         setItems((rows) => rows.map((row) => changed.get(row.toolId) ?? row))
@@ -193,14 +193,24 @@ export default function Tools({
             ) : (
                 <>
                     {!group && (
-                        <Input
-                            label="Find a tool"
-                            value={filter}
-                            onChangeText={setFilter}
-                            clearButtonMode="while-editing"
-                        />
+                        <View style={[s.row, { alignItems: 'stretch' }]}>
+                            <View style={s.fill}>
+                                <Input
+                                    label="Find a tool"
+                                    value={filter}
+                                    onChangeText={setFilter}
+                                    autoCapitalize="none"
+                                    autoCorrect={false}
+                                />
+                            </View>
+                            {!!filter && (
+                                <Button title="Clear search" press={clearSearch}>
+                                    <T>Clear</T>
+                                </Button>
+                            )}
+                        </View>
                     )}
-                    {query && groups.some((entry) => entry.tools.length > 1) && (
+                    {searching && groups.some((entry) => entry.tools.length > 1) && (
                         <T kind="sub">Clear the search to change a whole group.</T>
                     )}
                     <FlatList
@@ -247,7 +257,14 @@ export default function Tools({
                         }
                         ListEmptyComponent={
                             !error && !busy ? (
-                                <T kind="sub">{filter ? 'No matching tools.' : 'No tools available.'}</T>
+                                <View accessibilityLiveRegion="polite" style={s.group}>
+                                    <T kind="sub">{searching ? 'No matching tools.' : 'No tools available.'}</T>
+                                    {searching ? (
+                                        <T kind="sub">Try another word or clear the search.</T>
+                                    ) : (
+                                        <T kind="sub">Connect a tool server to add tools.</T>
+                                    )}
+                                </View>
                             ) : undefined
                         }
                     />
