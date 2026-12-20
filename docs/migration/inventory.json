@@ -1567,14 +1567,16 @@
       "tested": "offline",
       "botInventory": ["secondary.space_rules"],
       "operations": ["ListSpaceRules", "CreateSpaceRule", "GetSpaceRuleOptions", "RemoveSpaceRule", "UpdateSpaceRule"],
+      "actions": ["spaceRules", "spaceRuleOptions", "createSpaceRule", "updateSpaceRule", "removeSpaceRule"],
+      "sources": ["client/src/spaceRulesHandlers.ts"],
       "legacyRoutes": ["/rules"],
       "legacySources": ["src/Drover.Native/Pages/Rules/RulesPage.cs"],
-      "tests": ["backend/tests/test_rules_postgres.py"],
+      "tests": ["client/tests/space-rules.test.mjs", "backend/tests/test_rules_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1447, "role": "related"}
       ],
-      "gap": "A bot can opt out of a space rule in React. The rules themselves cannot be made, changed or removed there.",
+      "gap": "Wave 7 adds administration actions. The settings screen and live verification remain open.",
       "package": "space-automation"
     },
     {

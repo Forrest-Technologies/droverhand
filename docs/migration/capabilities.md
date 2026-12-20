@@ -789,12 +789,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Rules for every bot in a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot can opt out of a space rule in React. The rules themselves cannot be made, changed or removed there.
+- Gap: Wave 7 adds administration actions. The settings screen and live verification remain open.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Tests: [client/tests/space-rules.test.mjs](../../client/tests/space-rules.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Current source: [client/src/spaceRulesHandlers.ts](../../client/src/spaceRulesHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Rules/RulesPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Rules/RulesPage.cs)
 - Old routes: `/rules`
 - Server operations: `ListSpaceRules`, `CreateSpaceRule`, `GetSpaceRuleOptions`, `RemoveSpaceRule`, `UpdateSpaceRule`
+- Client actions: `spaceRules`, `spaceRuleOptions`, `createSpaceRule`, `updateSpaceRule`, `removeSpaceRule`
 - Bot settings: `secondary.space_rules`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1447](https://github.com/Forrest-Technologies/droverhand/issues/1447)
 
