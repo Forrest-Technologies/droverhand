@@ -145,7 +145,7 @@ The rules of the space's installed extensions come with `GET /api/spaces/{spaceI
 
 ## What is kept
 
-One row in `extension_installs` ([02-data-model.md](02-data-model.md)): the extension's id, its name and description, the SHA-256 of the file's text, the file itself, the tool connection made from it once there is one, the values of its settings that are not secret, who imported it, and when. What it offers is read from the kept file each time. Import, connect, and remove are written to the audit log as `extension.imported`, `extension.connected`, and `extension.removed`.
+One row in `extension_installs` ([02-data-model.md](02-data-model.md)): the extension's id, its name and description, the SHA-256 of the submitted UTF-8 text, the package as `jsonb`, the tool connection made from it once there is one, the values of its settings that are not secret, who imported it, and when. The server reads what the extension offers from the stored JSON. PostgreSQL can change whitespace and key order, so verifying the original hash requires the submitted text. Import, connect, and remove are written to the audit log as `extension.imported`, `extension.connected`, and `extension.removed`.
 
 A row imported under version 1 of the format, when a file could hold a bot, is read as what is left of it (`ExtensionPackages.ReadKept`): its bot became an ordinary bot of the space when it was imported, so the part is dropped. A row with nothing left says it holds nothing and can be removed.
 

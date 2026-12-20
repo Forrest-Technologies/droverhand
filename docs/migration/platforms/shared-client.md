@@ -83,7 +83,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Themes added by an extension](../capabilities.md#accountextension-themes) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Themes added by an extension](../capabilities.md#accountextension-themes) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Usage by bot and the costliest runs](../capabilities.md#systemusage) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Server status and health checks](../capabilities.md#systemstatus) | Missing | Missing | Missing | Missing | Running server, server only |
 | [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | Missing | Missing | Missing | None |

@@ -8,6 +8,7 @@ import { createBrowserSession } from '../integration/browser-session.mjs'
 import { startSampleModel } from '../integration/model.mjs'
 import { databaseSettings, python, servingSettings, writeKeys } from '../integration/python-server.mjs'
 import { sampleFiles } from '../integration/sample-files.mjs'
+import { sampleTheme, sampleThemeExtension } from '../integration/sample-theme.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -42,6 +43,8 @@ test('the disposable server smoke stays opt-in and out of npm test', () => {
     assert.match(smoke, /importExtension/)
     assert.match(smoke, /removeExtension/)
     assert.match(smoke, /ExtensionProblem/)
+    assert.match(smoke, /spaceThemes/)
+    assert.doesNotMatch(smoke, /setAppearance/)
     assert.match(smoke, /drover-1854-/)
     assert.match(smoke, /sample\.1854@example\.test/)
     assert.match(smoke, /createProject/)
@@ -58,6 +61,17 @@ test('the disposable server smoke stays opt-in and out of npm test', () => {
     assert.match(smoke, /--initialize-database/)
     assert.match(smoke, /--worker/)
     assert.doesNotMatch(smoke, /dotnet|Drover\.Server|seedSampleSpace|connectExtension/)
+})
+
+test('the sample theme extension holds one theme under an id DroverHand has not taken', () => {
+    const server = fs.readFileSync(path.join(root, '../backend/drover/extensions/package.py'), 'utf8')
+    const reserved = [...server.match(/_RESERVED = \{([^}]*)\}/)[1].matchAll(/"([a-z-]+)"/g)].map((m) => m[1])
+    assert.ok(reserved.length > 0)
+    assert.equal([...reserved, 'daybreak'].includes(sampleTheme.id), false)
+    assert.match(sampleTheme.id, /^[a-z]+(?:-[a-z]+)*$/)
+    assert.ok(Buffer.byteLength(JSON.stringify(sampleTheme)) <= 32 * 1024)
+    assert.deepEqual(sampleThemeExtension.contents, [{ kind: 'theme', theme: sampleTheme }])
+    assert.equal('settings' in sampleThemeExtension, false)
 })
 
 test('the sample file host keeps export bytes in memory', async () => {

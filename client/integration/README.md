@@ -36,27 +36,28 @@ Through `createApiTransport` in device mode and `createBrowserEntryTransport` in
 5. Model catalog settings and favorites roundtrip on a disposable connection: space model choices (`spaceModels`), connection-scoped favorites (`setModelFavorite`), initial and partial pricing/capability overrides preserving untouched overrides across catalog refresh (`setModelSettings`), stale-edit refusals (`StaleModelCatalogSettings`) without mutating server state, vision toggles (`setModelVision`), partial voice flag toggles and clearing (`setModelVoice`), clearing operator overrides (`clearModelSettings`), 404 refusals for missing connections/models, and cleanup of the disposable connection
 6. Policy and space status reads (`policyStatus` and `spaceStatus`) in device and browser modes: `self_hosted` policy rules, server and space status rows including the tested sample model connection, and local cross-origin/target-override refusals (`SystemStatusProblem`)
 7. Inert sample extension roundtrip (`extensions`, `previewExtension`, `importExtension`, `removeExtension`): initial empty list, local remote-URL and unsupported-version refusals (`ExtensionProblem`), pasted-text preview without persisting, unconfirmed and tampered import refusals, confirmed import with single-use `reviewId` enforcement, picked-file duplicate preview (`alreadyInstalled: true`, `canImport: false`) and both local and server (`400`) duplicate refusals, 404 refusals for missing/repeat removal, and confirmed removal without connecting any extension
-8. Browser-mode cookie and antiforgery flow through `createBrowserEntryTransport`: `HttpOnly` session and antiforgery cookies, `XSRF-TOKEN` rotation on sign-in, 400 refusals on missing or stale `X-XSRF-TOKEN`, cookie-authenticated reads (including `policyStatus` and `spaceStatus`) and writes, and sign-out clearing the session cookie
-9. Bot creation, instructions edit/reload, and 409 refusal when removing a connection used by a bot
-10. Manual sample rule creation, dry-run, update, toggle, removal, and safe refusals
-11. Disabled sample schedule creation, time-zone update, listing, removal, and safe refusals
-12. Inbox, including after the main thread is opened
-13. Opening the sample bot's main thread
-14. History before and after a send
-15. Send of `Sample 1854 hello`
-16. The run event stream until the sample reply arrives
-17. Replay of that same run from sequence 0
-18. Search, reactions, and Markdown export of the sample conversation
-19. Conversation model override to the alternate sample model, then clear back to the bot
-20. Rewrite of the sample reply, then edit-and-resend of the sample hello
-21. Create and edit a project, including bot scope, then create a thread in that project and move it
-22. Project file and removal roundtrip: upload binary and text project files through the shared transport (`uploadProjectFile`), verify exact downloaded bytes through the fake host `save` port (`downloadProjectFile`), refuse unconfirmed `removeProjectFile` and `removeProject` locally without mutating server state, confirm file removal (`removeProjectFile` with `confirmed: true`) and 404 on repeat download/removal, confirm project removal (`removeProject` with `confirmed: true`) with an attached conversation and remaining file, and verify the unrelated project stays while the detached conversation retains its messages in `thread`, `inbox`, and `history`
-23. A labeled failed run, then retry until the sample reply arrives
-24. Marking the thread seen
-25. Export the sample bot to memory, preview its file, confirm import and verify a distinct paused copy with the original instructions
-26. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
+8. Space theme discovery (`spaceThemes`) with one sample theme extension (the built-in theme file renamed to `sample-dusk`, in `sample-theme.mjs`): no themes before import or after preview; after the confirmed import exactly that theme, with its id, name, the extension's name as `source` and a `file` holding the same JSON as the imported theme (the server keeps the package as `jsonb`, so key order is not the author's); none again after removal. The account appearance is read before and after and does not change. The theme is never applied
+9. Browser-mode cookie and antiforgery flow through `createBrowserEntryTransport`: `HttpOnly` session and antiforgery cookies, `XSRF-TOKEN` rotation on sign-in, 400 refusals on missing or stale `X-XSRF-TOKEN`, cookie-authenticated reads (including `policyStatus` and `spaceStatus`) and writes, and sign-out clearing the session cookie
+10. Bot creation, instructions edit/reload, and 409 refusal when removing a connection used by a bot
+11. Manual sample rule creation, dry-run, update, toggle, removal, and safe refusals
+12. Disabled sample schedule creation, time-zone update, listing, removal, and safe refusals
+13. Inbox, including after the main thread is opened
+14. Opening the sample bot's main thread
+15. History before and after a send
+16. Send of `Sample 1854 hello`
+17. The run event stream until the sample reply arrives
+18. Replay of that same run from sequence 0
+19. Search, reactions, and Markdown export of the sample conversation
+20. Conversation model override to the alternate sample model, then clear back to the bot
+21. Rewrite of the sample reply, then edit-and-resend of the sample hello
+22. Create and edit a project, including bot scope, then create a thread in that project and move it
+23. Project file and removal roundtrip: upload binary and text project files through the shared transport (`uploadProjectFile`), verify exact downloaded bytes through the fake host `save` port (`downloadProjectFile`), refuse unconfirmed `removeProjectFile` and `removeProject` locally without mutating server state, confirm file removal (`removeProjectFile` with `confirmed: true`) and 404 on repeat download/removal, confirm project removal (`removeProject` with `confirmed: true`) with an attached conversation and remaining file, and verify the unrelated project stays while the detached conversation retains its messages in `thread`, `inbox`, and `history`
+24. A labeled failed run, then retry until the sample reply arrives
+25. Marking the thread seen
+26. Export the sample bot to memory, preview its file, confirm import and verify a distinct paused copy with the original instructions
+27. Sign-out, after which restore returns no session, followed by device sign-in (`login`) and final sign-out
 
-No direct HTTP seeding remains. Setup, first-account creation, model connection management, catalog refresh, catalog settings and favorites, status reads, inert extension import/removal, bot editing, rules, routines, and chat all run through the real shared transport; the only direct HTTP calls are the `/health/ready` readiness probe and two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, connect an extension, or call a live provider.
+No direct HTTP seeding remains. Setup, first-account creation, model connection management, catalog refresh, catalog settings and favorites, status reads, inert extension import/removal, space theme discovery, bot editing, rules, routines, and chat all run through the real shared transport; the only direct HTTP calls are the `/health/ready` readiness probe and two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, connect an extension, or call a live provider.
 
 ## Failures and cleanup
 
@@ -78,7 +79,8 @@ Two sibling opt-in harnesses share the same Python server bootstrap (`client/int
 - Native device hosts, push, and live calls
 - A second space, a second account, or tenant isolation
 - Chat attachments, cancellation, and bot lifecycle actions such as pause or move
-- Connecting an extension's tool server (`connectExtension`) or importing extension themes; the smoke stays on an inert rule-only sample extension
+- Connecting an extension's tool server (`connectExtension`), or applying or drawing a space theme; the smoke stays on an inert rule-only extension and an inert theme-only one
+- `spaceThemes` in browser mode or for a member who is not the owner
 - Sentence-rule drafting, judged dry-runs, enabling a schedule, run-once, and incoming-call routines
 - Device and browser host verification before maintainers retire the rollback `index.js` entry
 - npm test and npm run check, which stay offline and never start this harness

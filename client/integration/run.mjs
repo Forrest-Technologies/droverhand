@@ -7,6 +7,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { createApiTransport } from '../src/actions.ts'
 import { bytesHandle } from '../src/attachmentHost.ts'
 import { createBrowserEntryTransport } from '../src/browserLiveEntry.ts'
@@ -19,6 +20,7 @@ import { SystemStatusProblem } from '../src/systemStatus.ts'
 import { createBrowserSession } from './browser-session.mjs'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
 import { sampleFiles } from './sample-files.mjs'
+import { sampleTheme, sampleThemeExtension } from './sample-theme.mjs'
 import { databaseSettings, python, servingSettings, writeKeys } from './python-server.mjs'
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -164,6 +166,8 @@ async function main() {
     await exerciseStatusReads(request, scope, origin)
 
     await exerciseExtensions(request, scope, { restored, files: hostFiles })
+
+    await exerciseSpaceThemes(request, scope)
 
     await exerciseBrowserSession({
         origin,
@@ -1365,6 +1369,52 @@ async function exerciseExtensions(request, scope, { restored, files }) {
     evidence.push(
         `verified inert extension ${sampleExtensionId} list, preview, confirmed import, duplicate handling, and removal (${imported.id})`,
     )
+}
+
+// Discovery only: an imported theme is offered to the space, and the account's look stays as it was.
+async function exerciseSpaceThemes(request, scope) {
+    const look = await request('appearance', scope)
+    const noThemes = async (step) => {
+        const themes = await request('spaceThemes', scope)
+        check(Array.isArray(themes) && themes.length === 0, step, 0, themes.length)
+    }
+    await noThemes('space themes empty before theme import')
+
+    const pack = JSON.stringify(sampleThemeExtension)
+    const { id, name, intent } = sampleTheme
+    const preview = await request('previewExtension', { ...scope, package: pack })
+    check(
+        preview.canImport === true &&
+            preview.connection === null &&
+            isDeepStrictEqual(preview.parts, { settings: [], themes: [{ id, name, intent }], rules: [] }),
+        'theme extension preview holds only the sample theme',
+        true,
+    )
+    await noThemes('space themes empty after theme preview')
+
+    const imported = await request('importExtension', {
+        ...scope,
+        reviewId: preview.reviewId,
+        confirmed: true,
+        package: pack,
+    })
+    check(imported.connection === null, 'imported theme extension has no connection', null)
+    const themes = await request('spaceThemes', scope)
+    check(themes.length === 1, 'space themes offer the imported theme', 1, themes.length)
+    check(themes[0].id === id && themes[0].name === name, 'space theme id and name', true)
+    check(themes[0].source === sampleThemeExtension.name, 'space theme names its extension', true)
+    // The server keeps the package as jsonb, which reorders object keys, so compare the JSON.
+    check(isDeepStrictEqual(JSON.parse(themes[0].file), sampleTheme), 'space theme file is the imported theme', true)
+
+    await request('removeExtension', { ...scope, extension: imported.id })
+    await noThemes('space themes empty after theme extension removal')
+    check((await request('extensions', scope)).length === 0, 'theme extension removed', 0)
+    check(
+        isDeepStrictEqual(await request('appearance', scope), look),
+        'theme discovery left the account appearance unchanged',
+        true,
+    )
+    evidence.push(`listed space theme ${id} from ${sampleThemeExtension.id} only while installed, never applied`)
 }
 
 async function exerciseBrowserSession({ origin, password, scope, connection, model, browser, browserRequest, preLoginXsrf }) {

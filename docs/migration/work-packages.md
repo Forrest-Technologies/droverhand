@@ -351,7 +351,7 @@ Tracking: None. Related: [#605](https://github.com/Forrest-Technologies/droverha
 **Status, About and small preferences.** A person sees server status, app version and notices, and the remaining display choices.
 
 - [Conversation display preferences](capabilities.md#chatdisplay-preferences): partial. Scrolling, width, layout, time and busy behavior exist. The send shortcut and status bar choices do not.
-- [Themes added by an extension](capabilities.md#accountextension-themes): missing. The client can list extension theme files for the active space and has a file check that no screen calls yet. React still needs Appearance choices, local persistence and fallback when a theme leaves the space.
+- [Themes added by an extension](capabilities.md#accountextension-themes): missing. The client can list extension theme files for the active space. The file validator has offline tests only. React still needs to use it for Appearance choices, local persistence and fallback when a theme leaves the space.
 - [Server status and health checks](capabilities.md#systemstatus): missing. The client can read policy and stored health observations. React still needs a status screen.
 - [About, version and licenses in the app](capabilities.md#systemabout): missing. No React screen shows the version or notices. The Apple and Android license reviews ask which documentation carries the notices.
 
