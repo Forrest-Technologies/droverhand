@@ -12,6 +12,7 @@ import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwrigh
 import { checkFirstRun } from './firstRun.mjs'
 import { checkDecisionModel } from './decisionModel.mjs'
 import { checkBotDefaults } from './botDefaults.mjs'
+import { checkSpaceRules } from './spaceRules.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
 const sampleEmail = 'sample.1844@example.test'
@@ -119,6 +120,7 @@ async function main() {
     await checkWaitingRuns(page)
     await checkDecisionModel(context, origin, checkLayouts)
     await checkBotDefaults(owned.browser, origin, await context.storageState())
+    await checkSpaceRules(context, origin, checkLayouts)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 

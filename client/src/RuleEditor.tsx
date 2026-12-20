@@ -156,7 +156,6 @@ export function RuleTrial({
 
 export default function RuleEditor(props: EditorProps & { item?: BotRule }) {
     const { item, request, bot, review } = props
-    const c = useTheme()
     const settings = useOptions<BotRuleOptions>(request, 'ruleOptions', { bot })
     const [body, set] = useState<BotRuleBody | undefined>(() => item && bodyFromRule(item))
     const [line, write] = useState('')
@@ -213,7 +212,6 @@ export default function RuleEditor(props: EditorProps & { item?: BotRule }) {
         show(false)
         set({ ...body, ...edit })
     }
-    const choices = body ? allowedEffects(body) : []
     const problem = body ? draftProblem(body, settings.data) : ''
     const offer = settings.data?.sentenceRules
     return (
@@ -259,60 +257,12 @@ export default function RuleEditor(props: EditorProps & { item?: BotRule }) {
                             </T>
                         )
                     )}
-                    <View style={s.group}>
-                        <T kind="name">Choose a starting point</T>
-                        <View style={{ backgroundColor: c.panel, borderRadius: s.panel.borderRadius }}>
-                            <Row
-                                title="Ask before changes"
-                                detail="Review writes and critical actions"
-                                icon="›"
-                                press={busy ? undefined : () => set(starter(false))}
-                            />
-                            <Row
-                                title="Quiet hours"
-                                detail="Block changes overnight"
-                                icon="›"
-                                press={busy ? undefined : () => set(starter(true))}
-                            />
-                            <Row
-                                title="Build your own"
-                                detail="Choose a check and an action"
-                                icon="›"
-                                press={
-                                    busy
-                                        ? undefined
-                                        : () => set({ ...starter(false), name: '', conditions: [] })
-                                }
-                            />
-                        </View>
-                    </View>
+                    <RuleStarters busy={busy} set={set} />
                 </>
             ) : (
                 <>
                     {!!note && <T>{note}</T>}
-                    <Field
-                        label="Rule name"
-                        value={body.name}
-                        maxLength={100}
-                        onChangeText={(name) => update({ name })}
-                    />
-                    <Pick
-                        title="When"
-                        items={options(moments)}
-                        value={body.checkpoint}
-                        choose={(checkpoint) => update({ checkpoint })}
-                    />
-                    <RuleConditions
-                        body={body}
-                        settings={settings.data}
-                        change={(conditions) => update({ conditions })}
-                    />
-                    <Pick
-                        title="Then"
-                        value={choices.includes(body.effect) ? body.effect : 'Choose an action'}
-                        items={choices.map((value) => ({ value, label: effects[value] }))}
-                        choose={(effect) => update({ effect })}
-                    />
+                    <RuleFields body={body} settings={settings.data} update={update} />
                     {problem ? (
                         <Problem text={problem} />
                     ) : (
@@ -343,6 +293,77 @@ export default function RuleEditor(props: EditorProps & { item?: BotRule }) {
             )}
             <Button title="Cancel edit" press={exit.close} />
             {exit.prompt}
+        </>
+    )
+}
+
+export function RuleStarters({ busy, set }: { busy?: boolean; set: (body: BotRuleBody) => void }) {
+    const c = useTheme()
+    return (
+        <View style={s.group}>
+            <T kind="name">Choose a starting point</T>
+            <View style={{ backgroundColor: c.panel, borderRadius: s.panel.borderRadius }}>
+                <Row
+                    title="Ask before changes"
+                    detail="Review writes and critical actions"
+                    icon="›"
+                    press={busy ? undefined : () => set(starter(false))}
+                />
+                <Row
+                    title="Quiet hours"
+                    detail="Block changes overnight"
+                    icon="›"
+                    press={busy ? undefined : () => set(starter(true))}
+                />
+                <Row
+                    title="Build your own"
+                    detail="Choose a check and an action"
+                    icon="›"
+                    press={busy ? undefined : () => set({ ...starter(false), name: '', conditions: [] })}
+                />
+            </View>
+        </View>
+    )
+}
+
+export function RuleFields({
+    body,
+    settings,
+    scope = 'bot',
+    update,
+}: {
+    body: BotRuleBody
+    settings?: BotRuleOptions
+    scope?: 'bot' | 'space'
+    update: (change: Partial<BotRuleBody>) => void
+}) {
+    const choices = allowedEffects(body)
+    return (
+        <>
+            <Field
+                label="Rule name"
+                value={body.name}
+                maxLength={100}
+                onChangeText={(name) => update({ name })}
+            />
+            <Pick
+                title="When"
+                items={options(moments)}
+                value={body.checkpoint}
+                choose={(checkpoint) => update({ checkpoint })}
+            />
+            <RuleConditions
+                body={body}
+                settings={settings}
+                scope={scope}
+                change={(conditions) => update({ conditions })}
+            />
+            <Pick
+                title="Then"
+                value={choices.includes(body.effect) ? body.effect : 'Choose an action'}
+                items={choices.map((value) => ({ value, label: effects[value] }))}
+                choose={(effect) => update({ effect })}
+            />
         </>
     )
 }

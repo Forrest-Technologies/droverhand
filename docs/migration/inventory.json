@@ -236,7 +236,7 @@
     },
     "python-browser-smoke": {
       "level": "server",
-      "shows": "Chromium passed 47 checks twice against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out.",
+      "shows": "Chromium passed 51 checks including a single HTTP/1.1 project upload and stored-byte verification against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out.",
       "source": "client/browser/README.md",
       "date": "2026-12-19"
     },
@@ -1067,11 +1067,12 @@
       "title": "Project files: list and upload",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "implemented", "wave4": "implemented"},
-      "tested": "offline",
+      "tested": "server",
       "operations": ["ListProjectFiles", "UploadProjectFile"],
       "actions": ["projectFiles", "uploadProjectFile"],
       "sources": ["client/src/ProjectView.tsx"],
-      "tests": ["client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
+      "evidence": ["python-browser-smoke"],
+      "tests": ["client/browser/live.mjs", "client/tests/browserLiveEntry.test.mjs", "client/tests/projects.test.mjs", "backend/tests/test_files_postgres.py"]
     },
     {
       "id": "projects.removal",
@@ -1568,15 +1569,15 @@
       "botInventory": ["secondary.space_rules"],
       "operations": ["ListSpaceRules", "CreateSpaceRule", "GetSpaceRuleOptions", "RemoveSpaceRule", "UpdateSpaceRule"],
       "actions": ["spaceRules", "spaceRuleOptions", "createSpaceRule", "updateSpaceRule", "removeSpaceRule"],
-      "sources": ["client/src/spaceRulesHandlers.ts"],
+      "sources": ["client/src/spaceRulesHandlers.ts", "client/src/SpaceRules.tsx", "client/src/spaceRuleDraft.ts"],
       "legacyRoutes": ["/rules"],
       "legacySources": ["src/Drover.Native/Pages/Rules/RulesPage.cs"],
-      "tests": ["client/tests/space-rules.test.mjs", "backend/tests/test_rules_postgres.py"],
+      "tests": ["client/browser/spaceRules.mjs", "client/tests/space-rule-draft.test.mjs", "client/tests/space-rules.test.mjs", "backend/tests/test_rules_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1447, "role": "related"}
       ],
-      "gap": "Wave 7 adds administration actions. The settings screen and live verification remain open.",
+      "gap": "Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.",
       "package": "space-automation"
     },
     {
@@ -2626,7 +2627,7 @@
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
-      "gap": "Chromium project uploads fail on HTTP/1.1 with streaming request bodies. The Duo and Android harnesses still expect the retired .NET server.",
+      "gap": "The Duo and Android harnesses still expect the retired .NET server.",
       "package": "quality"
     },
     {

@@ -5,6 +5,7 @@ import { changes, moveBlock, type Block, type Rules } from './instructions'
 import { initial, editable, type Choice, type Policy } from './approvals'
 import Notifications from './Notifications'
 import BotDefaultsSettings from './BotDefaultsSettings'
+import SpaceRules from './SpaceRules'
 import { useTheme } from './theme'
 import { SettingSwitch, Button, Input, Problem, Row, T, s } from './ui'
 type Personal = { style: string; presets: { name: string; text: string }[]; limit: number }
@@ -48,6 +49,7 @@ export default function Preferences(props: Props) {
             />
             <Row title={labels.instructions} detail={props.space} press={() => open('instructions')} />
             <BotDefaultsSettings request={props.request} manage={props.manage} space={props.space} />
+            {props.manage && <SpaceRules request={props.request} space={props.space} />}
             <Row
                 title={labels.approvals}
                 detail={'Tool requests in ' + props.space}

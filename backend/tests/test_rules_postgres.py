@@ -180,6 +180,57 @@ async def test_space_and_bot_rules_through_production_boundary(
         ).status_code == 404
 
 
+@pytest.mark.parametrize("for_all_bots", [False, True], ids=["bot", "space"])
+async def test_a_rule_keeps_its_place_unless_a_position_is_sent(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool, for_all_bots: bool
+) -> None:
+    owner, _member, space, bot = await seed_space(database, app_pool)
+    tickets = Tickets([Fernet.generate_key()])
+    app = create_app(app_pool, tickets)
+    base = f"/api/spaces/{space}"
+    path = f"{base}/rules" if for_all_bots else f"{base}/bots/{bot}/rules"
+    async with await _client(app, tickets, owner) as admin:
+        identifiers: dict[str, str] = {}
+
+        def body(name: str, **changes: object) -> dict[str, object]:
+            written = _body(name).model_dump(mode="json", by_alias=True, exclude_none=True)
+            return written | changes
+
+        async def create(name: str, **changes: object) -> None:
+            created = await admin.post(path, json=body(name, **changes))
+            assert created.status_code == 201
+            identifiers[name] = created.json()["id"]
+
+        async def change(name: str, **changes: object) -> int:
+            changed = await admin.put(f"{path}/{identifiers[name]}", json=body(name, **changes))
+            assert changed.status_code == 200
+            return int(changed.json()["position"])
+
+        async def order() -> list[str]:
+            listed = (await admin.get(path)).json()
+            assert [rule["position"] for rule in listed] == list(range(len(listed)))
+            return [rule["name"] for rule in listed]
+
+        for name in ("first", "second", "third"):
+            await create(name)
+        assert await order() == ["first", "second", "third"]
+
+        assert await change("first", enabled=False) == 0
+        assert await change("second", effect="ask") == 1
+        assert await change("second", position=None) == 1
+        assert await order() == ["first", "second", "third"]
+
+        assert await change("third", position=0) == 0
+        assert await order() == ["third", "first", "second"]
+        assert await change("third", position=99) == 2
+        assert await order() == ["first", "second", "third"]
+
+        await create("fourth", position=1)
+        assert await order() == ["first", "fourth", "second", "third"]
+        await create("fifth")
+        assert await order() == ["first", "fourth", "second", "third", "fifth"]
+
+
 async def test_suggestion_generation_projection_and_answers_stay_private(
     database: asyncpg.Connection[Any], app_pool: DatabasePool
 ) -> None:

@@ -26,9 +26,12 @@ test('the live Chromium Python browser smoke stays opt-in and out of npm test an
     assert.match(live, /XSRF-TOKEN/)
     assert.match(live, /page\.reload/)
     assert.match(live, /waitForEvent\('download'/)
+    assert.match(live, /waitForEvent\('filechooser'/)
+    assert.match(live, /setFiles\(/)
     assert.match(live, /Project name/)
     assert.match(live, /Sign out/)
     assert.match(live, /cleanup/)
+    assert.doesNotMatch(live, /ERR_ALPN_NEGOTIATION_FAILED/)
     assert.doesNotMatch(live, /dotnet|Drover\.Server|Drover\.Presentation\.Tests|SecurityHeaders\.cs|:8080/)
 })
 

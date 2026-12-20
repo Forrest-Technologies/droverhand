@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { View } from 'react-native'
 import type { BotRuleBody, BotRuleOptions, RuleCondition } from './botRules'
-import { builtins, conditionChoices, conditionLabels, kinds, weekdays } from './ruleDraft'
+import { builtins, conditionChoices, conditionLabels, describe, kinds, weekdays } from './ruleDraft'
 import { deviceZone } from './routineSchedule'
 import { actions, Field, options, Pick } from './AutomationControls'
 import { Button, T, s } from './ui'
@@ -188,10 +188,12 @@ function Fields({
 export default function RuleConditions({
     body,
     settings,
+    scope,
     change,
 }: {
     body: BotRuleBody
     settings?: BotRuleOptions
+    scope: 'bot' | 'space'
     change: (conditions: RuleCondition[]) => void
 }) {
     const [adding, add] = useState(false)
@@ -200,6 +202,14 @@ export default function RuleConditions({
         <>
             {!conditions.length && <T>No conditions. This rule applies every time.</T>}
             {conditions.map((c, index) => {
+                if (scope === 'space' && c.kind === 'judged')
+                    return (
+                        <View key={index} style={s.group}>
+                            <T kind="name">{index ? 'And if' : 'If'} — Model judgment</T>
+                            <T>{describe(c)}</T>
+                            <T kind="sub">This saved judgment stays unchanged.</T>
+                        </View>
+                    )
                 const key = c.kind === 'not_in_list' && c.argument == null ? 'addresses' : c.kind
                 const label = conditionLabels[key] ?? key
                 return (
@@ -240,7 +250,7 @@ export default function RuleConditions({
                     title="Condition"
                     value=""
                     disabled={false}
-                    items={conditionChoices(body, settings).map((value) => ({
+                    items={conditionChoices(body, settings, scope).map((value) => ({
                         value,
                         label: conditionLabels[value],
                     }))}
