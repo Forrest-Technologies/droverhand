@@ -1,0 +1,177 @@
+"""Fixed sentences the computer tells a bot or its person.
+
+Ported word for word from ScreenJobs.cs, AllowedApps.cs, DriverStore.cs, CuaDriverScreen.cs,
+ScreenPlatform.cs, ScreenNotifications.cs and ClipboardText.cs in dotnet-final.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+NO_SCREEN_SENTENCE: Final = (
+    "This computer does not offer its screen. Its person can turn on "
+    '"Let bots use this screen" in the desktop app there.'
+)
+ROUTINE_SENTENCE: Final = (
+    "A routine cannot use this computer's screen, because nobody may be at the computer."
+)
+TAKEN_BACK_SENTENCE: Final = "The person took the screen back. Ask them before you try again."
+INCOMPLETE_SENTENCE: Final = "The job came without what it needs."
+NOT_LISTED_SENTENCE: Final = (
+    "That window is not in the last list of windows. List the windows again, then use an id "
+    "from the list."
+)
+NO_PICTURE_YET_SENTENCE: Final = (
+    "Look at that window first: x and y are in the pixels of its last picture."
+)
+UNKNOWN_KEY_SENTENCE: Final = (
+    "One of those keys is not a key this computer presses. Use the names the key tool lists, "
+    "in lower case."
+)
+BAD_PICTURE_SENTENCE: Final = "The screen gave no picture that can be sent. Try again."
+FAILED_SENTENCE: Final = "The screen could not do that."
+QUEUE_TIME_SENTENCE: Final = "The steps took too long together, so the rest were not done."
+LOCKED_QUEUE_SENTENCE: Final = "The computer was locked, so the rest of the steps were not done."
+UNNAMED_BOT: Final = "A bot"
+TREE_CUT_LINE: Final = "(The rest of the tree was left out.)"
+NO_TREE_SENTENCE: Final = "No accessibility tree was available. Use local_look with a picture."
+REFUSED_KEYS_SENTENCE: Final = (
+    "That key combination is refused on this computer: it locks the screen, ends the session, "
+    "opens a place to run commands, or deletes for good."
+)
+REFUSED_TEXT_SENTENCE: Final = (
+    "That text is refused on this computer: it has the shape of a command that destroys data "
+    "or runs a download. If the person wants it, they type it themselves."
+)
+SECURE_FIELD_SENTENCE: Final = (
+    "That is a password field, and a bot never types into one. Ask the person to type it on "
+    "their own screen, then continue."
+)
+UNKNOWN_FIELD_SENTENCE: Final = (
+    "This computer cannot tell whether that is a password field, so nothing is typed there. "
+    "Look at the window again and name an element from its tree, or ask the person to type it."
+)
+UNIDENTIFIED_APP_SENTENCE: Final = (
+    "This computer could not tell which app that window belongs to, so no bot is let into it."
+)
+DIRECTION_SENTENCE: Final = "The direction is up, down, left or right."
+QUEUE_MIX_SENTENCE: Final = (
+    "A queue acts by points in a picture or by the window's tree, not both. Send them as two "
+    "queues."
+)
+TOUCH_SENTENCE: Final = (
+    "A touch is 1 to 5 fingers, each through 1 to 16 places, and lasts at most 30 seconds. "
+    "Only a touch of one finger holds still first."
+)
+OPEN_WHAT_SENTENCE: Final = (
+    "Give app, the name of an app as the computer shows it, or link, a web link. Not both."
+)
+WEB_LINK_SENTENCE: Final = "The link is a web link that starts with https:// or http://."
+PHONE_CLIPBOARD_SENTENCE: Final = (
+    "Android lets only the app in front, or the keyboard, read the clipboard, so this phone "
+    "cannot give a bot what it holds. Ask the person to paste it into the conversation."
+)
+EMPTY_CLIPBOARD_SENTENCE: Final = "The clipboard holds no text."
+CLIPBOARD_WRITTEN_SENTENCE: Final = "The text is on the clipboard."
+CLIPBOARD_DISALLOWED_SENTENCE: Final = (
+    "The clipboard text looks like a secret, such as a password or a key, so it is not passed "
+    "to or from a bot. Ask the person to paste it themselves."
+)
+NO_CLIPBOARD_SENTENCE: Final = "This computer's screen has no clipboard a bot may use."
+NO_TOUCH_SENTENCE: Final = (
+    "This computer's screen takes no touches. Use a click, a key or a scroll."
+)
+NOTIFICATIONS_NOT_ON_THIS_COMPUTER_SENTENCE: Final = (
+    "Only an Android phone or tablet lets a bot read its notifications. This computer does not."
+)
+NOTIFICATION_HIDDEN_SENTENCE: Final = "Hidden: it looks like a code or a secret."
+STALE_ELEMENT_SENTENCE: Final = (
+    "That element is from an earlier look. Look at the window again and name an element from "
+    "its tree."
+)
+DRIVER_NOT_DONE_SENTENCE: Final = (
+    "The screen did not do that. Look at the window again, then try once more."
+)
+DRIVER_UNKNOWN_KEY_SENTENCE: Final = "This computer's screen cannot press one of those keys."
+DRIVER_OPEN_REFUSED_SENTENCE: Final = (
+    "This computer cannot say which program an app's name or a link would start, so a bot "
+    "cannot open one. Open it from the windows instead: a click on its icon, or a key such as "
+    "super."
+)
+CLIPBOARD_UNAVAILABLE_SENTENCE: Final = (
+    "This computer's clipboard could not be used. Try again, or ask the person to copy it "
+    "themselves."
+)
+DRIVER_START_FAILED_SENTENCE: Final = "This computer's screen could not be started."
+DRIVER_FETCH_FAILED_SENTENCE: Final = (
+    "The screen driver could not be downloaded. Check this computer's connection, then try again."
+)
+DRIVER_WRONG_FILE_SENTENCE: Final = (
+    "The screen driver on this computer is not the file Drover expects, so it was not started "
+    "and the file was removed. Try again to fetch it."
+)
+ELEVATED_SENTENCE: Final = "That window runs as administrator, so a bot cannot use it."
+NO_TREE_AVAILABLE_SENTENCE: Final = (
+    "No accessibility tree was available. Use local_look with a picture."
+)
+SCREEN_LOCKED_REPEAT_SENTENCE: Final = "The screen locked. Look again before continuing."
+NO_SESSION_SENTENCE: Final = (
+    "Drover found no desktop session here, so there is no screen for a bot to use. Open Drover "
+    "from your own desktop."
+)
+
+
+def in_use_sentence(computer: str, bot: str, idle_seconds: int) -> str:
+    return (
+        f"{computer}'s screen is in use by {bot} in another conversation. It is free again "
+        f"{idle_seconds} seconds after that conversation's last action, or at once when its "
+        f"person presses Pause and then Resume on {computer}."
+    )
+
+
+def paused_sentence(person: str, computer: str) -> str:
+    return f"{person} paused the screen of {computer}."
+
+
+def locked_sentence(computer: str) -> str:
+    return f"{computer} is locked."
+
+
+def background_sentence(app: str) -> str:
+    return f"{app} cannot be used in the background."
+
+
+def opened_sentence(app: str) -> str:
+    return f"{app} is open. List the windows again to use it."
+
+
+def needs_yes_sentence(bot: str, app: str) -> str:
+    return f"{bot} needs your yes to use {app}."
+
+
+def not_allowed_sentence(person: str, app: str) -> str:
+    return f"{person} did not allow {app} in this conversation."
+
+
+def cannot_ask_sentence(app: str) -> str:
+    return f"{app} needs its person's yes, and this computer has no way to ask for it yet."
+
+
+def refused_app_sentence(app: str) -> str:
+    return f"Bots are never let into {app} on this computer. Ask the person to do that part themselves."
+
+
+def whole_screen_sentence(app: str) -> str:
+    return (
+        f"The whole screen is not pictured while {app} is open, because what it shows is never "
+        "sent to a bot. Look at one window instead."
+    )
+
+
+def phone_blocked_window_sentence(app: str) -> str:
+    return (
+        f"Bots are never let into {app} on this phone. This applies only to that window.\n"
+        'Home works here. If offered, use local_key with this window and keys ["super"], '
+        "then local_windows.\n"
+        "Read the launcher's dock with local_look, or use local_open by app name if available."
+    )
