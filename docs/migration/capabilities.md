@@ -951,11 +951,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### tools.extensions
 
-**Import, connect and remove extensions.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Import, connect and remove extensions.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
 - Gap: The shared client supports extension review, import, connection and removal. React still needs a management screen.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [client/tests/extensions.test.mjs](../../client/tests/extensions.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Evidence, 2026-12-20: Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/extensions.test.mjs](../../client/tests/extensions.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
 - Current source: [client/src/extensions.ts](../../client/src/extensions.ts), [client/src/extensionHandlers.ts](../../client/src/extensionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs), [src/Drover.Native/Pages/Extensions/ExtensionReview.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionReview.cs), [src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs)
 - Old routes: `/extensions`
@@ -1005,11 +1006,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### system.status
 
-**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Server status and health checks.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
 - Gap: The client can read policy and stored health observations. React still needs a status screen.
 - Work package: [settings-status](work-packages.md#settings-status)
-- Tests: [client/tests/system-status.test.mjs](../../client/tests/system-status.test.mjs), [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
+- Evidence, 2026-12-20: Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/system-status.test.mjs](../../client/tests/system-status.test.mjs), [backend/tests/test_worker.py](../../backend/tests/test_worker.py)
 - Current source: [client/src/systemStatus.ts](../../client/src/systemStatus.ts), [client/src/systemStatusHandlers.ts](../../client/src/systemStatusHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Status/StatusPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Status/StatusPage.cs)
 - Old routes: `/status`
@@ -1561,6 +1563,8 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-19: With disposable PostgreSQL and Python 3.13, Android Node ports passed login, restore, streamed reply, history and logout. Duo reached ready and shut down on SIGTERM. Neither run launched a device. [client/integration/README.md](../../client/integration/README.md)
 - Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs), [client/tests/android-live-stack.test.mjs](../../client/tests/android-live-stack.test.mjs)
 - Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)

@@ -81,11 +81,11 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Partial | Partial | Partial | Offline tests |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Themes added by an extension](../capabilities.md#accountextension-themes) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Usage by bot and the costliest runs](../capabilities.md#systemusage) | Implemented | Implemented | Implemented | Implemented | Offline tests |
-| [Server status and health checks](../capabilities.md#systemstatus) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Server status and health checks](../capabilities.md#systemstatus) | Missing | Missing | Missing | Missing | Running server, server only |
 | [About, version and licenses in the app](../capabilities.md#systemabout) | Missing | Missing | Missing | Missing | None |
 | [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | Missing | Missing | Missing | None |
 | [Tabs, side panels, back and wide layouts](../capabilities.md#navshell) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

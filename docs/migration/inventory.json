@@ -258,6 +258,18 @@
       "source": "client/integration/run.mjs",
       "date": "2026-12-19"
     },
+    "python-extensions-smoke": {
+      "level": "server",
+      "shows": "Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-20"
+    },
+    "python-status-smoke": {
+      "level": "server",
+      "shows": "Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server.",
+      "source": "client/integration/run.mjs",
+      "date": "2026-12-20"
+    },
     "python-catalog-roundtrip": {
       "level": "server",
       "shows": "The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model.",
@@ -1801,13 +1813,14 @@
       "title": "Import, connect and remove extensions",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-extensions-smoke"],
       "operations": ["ListExtensions", "ImportExtension", "PreviewExtension", "RemoveExtension", "ConnectExtension"],
       "legacyRoutes": ["/extensions"],
       "legacySources": ["src/Drover.Native/Pages/Extensions/ExtensionsPage.xaml.cs", "src/Drover.Native/Pages/Extensions/ExtensionReview.cs", "src/Drover.Native/Pages/Extensions/ExtensionServerSteps.cs"],
       "actions": ["extensions", "previewExtension", "importExtension", "connectExtension", "removeExtension"],
       "sources": ["client/src/extensions.ts", "client/src/extensionHandlers.ts"],
-      "tests": ["client/tests/extensions.test.mjs", "backend/tests/test_extensions.py"],
+      "tests": ["client/integration/run.mjs", "client/tests/extensions.test.mjs", "backend/tests/test_extensions.py"],
       "issues": [
         {"number": 241, "role": "related"}
       ],
@@ -1871,13 +1884,14 @@
       "title": "Server status and health checks",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-status-smoke"],
       "operations": ["GetSpaceStatus", "GetStatus"],
       "legacyRoutes": ["/status"],
       "legacySources": ["src/Drover.Native/Pages/Status/StatusPage.cs"],
       "actions": ["policyStatus", "spaceStatus"],
       "sources": ["client/src/systemStatus.ts", "client/src/systemStatusHandlers.ts"],
-      "tests": ["client/tests/system-status.test.mjs", "backend/tests/test_worker.py"],
+      "tests": ["client/integration/run.mjs", "client/tests/system-status.test.mjs", "backend/tests/test_worker.py"],
       "issues": [
         {"number": 460, "role": "related"}
       ],
@@ -2684,7 +2698,7 @@
       "tested": "server",
       "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
       "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs", "client/tests/android-live-stack.test.mjs"],
-      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip"],
+      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip", "python-status-smoke", "python-extensions-smoke"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],

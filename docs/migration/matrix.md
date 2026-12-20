@@ -142,7 +142,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections) | Implemented | Partial | Partial | Offline tests | From source, web | None | [tools-admin](work-packages.md#tools-admin) |
 | [Phone provider and cellular voice settings](capabilities.md#toolsphone) | Implemented | Missing | Missing | Offline tests, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
-| [Import, connect and remove extensions](capabilities.md#toolsextensions) | Implemented | Missing | Missing | Offline tests, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
+| [Import, connect and remove extensions](capabilities.md#toolsextensions) | Implemented | Missing | Missing | Running server, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
 
 ## Appearance
 
@@ -156,7 +156,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Usage by bot and the costliest runs](capabilities.md#systemusage) | Implemented | Implemented | Implemented | Offline tests | From source, web | None | None |
-| [Server status and health checks](capabilities.md#systemstatus) | Implemented | Missing | Missing | Offline tests, server only | No | None | [settings-status](work-packages.md#settings-status) |
+| [Server status and health checks](capabilities.md#systemstatus) | Implemented | Missing | Missing | Running server, server only | No | None | [settings-status](work-packages.md#settings-status) |
 | [About, version and licenses in the app](capabilities.md#systemabout) | Implemented | Missing | Missing | None | No | None | [settings-status](work-packages.md#settings-status) |
 
 ## Navigation
