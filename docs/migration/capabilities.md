@@ -879,10 +879,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Decision model and fast computer use.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Sentence rules depend on this model, and React cannot connect one.
+- Gap: Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
-- Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts)
+- Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [client/tests/decision-model-form.test.mjs](../../client/tests/decision-model-form.test.mjs), [client/browser/decisionModel.mjs](../../client/browser/decisionModel.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
+- Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts), [client/src/DecisionModelEditor.tsx](../../client/src/DecisionModelEditor.tsx), [client/src/DecisionModelSettings.tsx](../../client/src/DecisionModelSettings.tsx)
 - Old source: [src/Drover.Native/Pages/Models/RuleChecksSection.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/RuleChecksSection.cs)
 - Server operations: `DisconnectDecisionModel`, `GetDecisionModel`, `SetDecisionModel`, `SetFastComputerUse`, `ReplaceDecisionModelKey`, `TestDecisionModel`
 - Client actions: `decisionModel`, `setDecisionModel`, `testDecisionModel`, `rekeyDecisionModel`, `removeDecisionModel`, `setFastComputerUse`

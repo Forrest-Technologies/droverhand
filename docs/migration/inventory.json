@@ -1683,13 +1683,13 @@
       "tested": "offline",
       "operations": ["DisconnectDecisionModel", "GetDecisionModel", "SetDecisionModel", "SetFastComputerUse", "ReplaceDecisionModelKey", "TestDecisionModel"],
       "actions": ["decisionModel", "setDecisionModel", "testDecisionModel", "rekeyDecisionModel", "removeDecisionModel", "setFastComputerUse"],
-      "sources": ["client/src/decisionModel.ts", "client/src/decisionModelHandlers.ts"],
+      "sources": ["client/src/decisionModel.ts", "client/src/decisionModelHandlers.ts", "client/src/DecisionModelEditor.tsx", "client/src/DecisionModelSettings.tsx"],
       "legacySources": ["src/Drover.Native/Pages/Models/RuleChecksSection.cs"],
-      "tests": ["client/tests/decision-model.test.mjs", "backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
+      "tests": ["client/tests/decision-model.test.mjs", "client/tests/decision-model-form.test.mjs", "client/browser/decisionModel.mjs", "backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
       "issues": [
         {"number": 1018, "role": "related"}
       ],
-      "gap": "Sentence rules depend on this model, and React cannot connect one.",
+      "gap": "Wave 6 adds settings under Connections. Verify with a live provider and paired computer.",
       "package": "models-admin"
     },
     {
