@@ -13,6 +13,7 @@ import { botTransferActions } from './botTransferHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
 import { projectActions } from './projectHandlers.ts'
 import { toolConnectionActions } from './toolConnectionHandlers.ts'
+import { gitConnectionActions, gitConnectionSpaceBound } from './gitConnectionHandlers.ts'
 import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
 import { modelConnectionActions, modelConnectionWrites } from './modelConnectionHandlers.ts'
 import { decisionModelActions, decisionModelWrites } from './decisionModelHandlers.ts'
@@ -54,6 +55,7 @@ export const implementedActions = [
     ...memoryActions,
     ...projectActions,
     ...toolConnectionActions,
+    ...gitConnectionActions,
     ...catalogRefreshActions,
     ...modelConnectionActions,
     ...decisionModelActions,
@@ -169,6 +171,7 @@ async function dispatch(
     const spaceBound = [
         ...modelConnectionWrites,
         ...decisionModelWrites,
+        ...gitConnectionSpaceBound,
         ...botDefaultsAdminActions,
         ...botTransferActions,
         ...spaceRuleWrites,
@@ -198,6 +201,7 @@ async function dispatch(
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
     if (projectActions.some((name) => name === action)) return client.projects(action, args)
     if (toolConnectionActions.some((name) => name === action)) return client.toolConnections(action, args)
+    if (gitConnectionActions.some((name) => name === action)) return client.gitConnections(action, args)
     if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)
     if (modelConnectionActions.some((name) => name === action)) return client.modelConnections(action, args)
     if (decisionModelActions.some((name) => name === action)) return client.decisionModel(action, args)

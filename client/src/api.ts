@@ -30,6 +30,7 @@ import { handleConversation } from './conversationHandlers.ts'
 import { exportConversation } from './conversationExport.ts'
 import { createChatTyping, handleTyping } from './chatTyping.ts'
 import { handleToolConnections } from './toolConnectionHandlers.ts'
+import { handleGitConnections } from './gitConnectionHandlers.ts'
 import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
 import { handleModelConnections } from './modelConnectionHandlers.ts'
 import { handleDecisionModel } from './decisionModelHandlers.ts'
@@ -239,6 +240,15 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async toolConnections(action: string, args: Record<string, unknown> = {}) {
             return handleToolConnections(scopedHttp(), action, args)
+        },
+        async gitConnections(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleGitConnections(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
         },
         async catalogRefresh(action: string, args: Record<string, unknown> = {}) {
             return handleCatalogRefresh(scopedHttp(), action, args)
