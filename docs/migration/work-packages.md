@@ -197,7 +197,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Server operations only. The old client had no screen either.
 - [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. React can allow initiative in memory settings. It cannot show, pause or steer it.
-- [Rules for every bot in a space](capabilities.md#spacerules): missing. Wave 7 adds administration actions. The settings screen and live verification remain open.
+- [Rules for every bot in a space](capabilities.md#spacerules): missing. Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. The actions are registered but no screen calls them.
 - [Defaults for new and existing bots](capabilities.md#spacebot-defaults): missing. Wave 7 adds read, preview, save and apply actions. The settings screen and live verification remain open.
 - [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks): missing. The actions are registered but no screen calls them. The old client had no screen either. A bot can already follow the space order.

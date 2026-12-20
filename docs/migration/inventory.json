@@ -1569,15 +1569,15 @@
       "botInventory": ["secondary.space_rules"],
       "operations": ["ListSpaceRules", "CreateSpaceRule", "GetSpaceRuleOptions", "RemoveSpaceRule", "UpdateSpaceRule"],
       "actions": ["spaceRules", "spaceRuleOptions", "createSpaceRule", "updateSpaceRule", "removeSpaceRule"],
-      "sources": ["client/src/spaceRulesHandlers.ts"],
+      "sources": ["client/src/spaceRulesHandlers.ts", "client/src/SpaceRules.tsx", "client/src/spaceRuleDraft.ts"],
       "legacyRoutes": ["/rules"],
       "legacySources": ["src/Drover.Native/Pages/Rules/RulesPage.cs"],
-      "tests": ["client/tests/space-rules.test.mjs", "backend/tests/test_rules_postgres.py"],
+      "tests": ["client/browser/spaceRules.mjs", "client/tests/space-rule-draft.test.mjs", "client/tests/space-rules.test.mjs", "backend/tests/test_rules_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1447, "role": "related"}
       ],
-      "gap": "Wave 7 adds administration actions. The settings screen and live verification remain open.",
+      "gap": "Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.",
       "package": "space-automation"
     },
     {
