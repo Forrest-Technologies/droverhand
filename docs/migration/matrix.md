@@ -43,8 +43,8 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Give a bot a secret on a card](capabilities.md#chatsecret-input) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [Cards a bot shows in the conversation](capabilities.md#chatagent-cards) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [See work handed to another bot and open it](capabilities.md#chatdelegation) | Implemented | Partial | Partial | Offline tests | From source, web | None | [chat-cards](work-packages.md#chat-cards) |
-| [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
-| [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
+| [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Implemented | Missing | Missing | Sample in an app | No | None | [chat-cards](work-packages.md#chat-cards) |
+| [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Implemented | Missing | Missing | Sample in an app | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Offline tests | From source, web | None | [settings-status](work-packages.md#settings-status) |
 | [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Missing | Running server | No | None | [spoken-messages](work-packages.md#spoken-messages) |
 | [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Missing | Running server | No | None | [spoken-messages](work-packages.md#spoken-messages) |

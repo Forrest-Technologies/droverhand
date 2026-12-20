@@ -29,8 +29,8 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Give a bot a secret on a card](../capabilities.md#chatsecret-input) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Cards a bot shows in the conversation](../capabilities.md#chatagent-cards) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [See work handed to another bot and open it](../capabilities.md#chatdelegation) | Partial | Partial | Partial | Partial | Offline tests |
-| [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Missing | Missing | Missing | Missing | Sample in an app |
+| [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Partial | Partial | Partial | Offline tests |
 | [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Missing | Missing | Missing | Running server |
 | [Dictate a message](../capabilities.md#chatdictation) | Missing | Missing | Missing | Missing | Running server |

@@ -176,8 +176,8 @@ Tracking: None. Related: [#651](https://github.com/Forrest-Technologies/droverha
 - [Give a bot a secret on a card](capabilities.md#chatsecret-input): missing. Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - [Cards a bot shows in the conversation](capabilities.md#chatagent-cards): missing. The message mapping keeps text, tool, file, image, source and quote parts. It drops card parts.
 - [See work handed to another bot and open it](capabilities.md#chatdelegation): partial. Run activity shows the delegation tool. There is no handoff card and no read-only view of the other bot's work conversation.
-- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.
-- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.
+- [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards): missing. Verify Wave 34 feedback, dismissal and draft decisions with a running worker and on native devices.
+- [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions): missing. Verify Wave 34 suggestion visibility across member accounts and real streamed runs on native devices.
 
 Check before closing:
 

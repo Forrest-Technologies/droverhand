@@ -228,6 +228,12 @@
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
     },
+    "react-conversation-cards": {
+      "level": "sample",
+      "shows": "Chromium fixtures at 360 and 1280 px in light and dark exercise feedback, dismissal, pending draft decisions and suggested rules with explicit scope. The fixture checks that notices alone cannot authorize a suggestion.",
+      "source": "client/browser/conversationCards.mjs",
+      "date": "2026-12-20"
+    },
     "react-chat-speech": {
       "level": "sample",
       "shows": "Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark.",
@@ -978,17 +984,18 @@
       "title": "Answer a message a bot sent on its own",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "sample",
+      "evidence": ["react-conversation-cards"],
       "operations": ["DismissOutreach", "GiveOutreachFeedback"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs"],
       "actions": ["dismissOutreach", "giveOutreachFeedback"],
-      "sources": ["client/src/chatCards.ts", "client/src/chatCardHandlers.ts", "client/src/view.ts"],
-      "tests": ["client/tests/chat-cards.test.mjs", "backend/tests/test_initiative_outreach.py"],
+      "sources": ["client/src/Chat.tsx", "client/src/ConversationCard.tsx", "client/src/conversationDecisions.ts", "client/src/chatCards.ts", "client/src/chatCardHandlers.ts", "client/src/view.ts"],
+      "tests": ["client/browser/conversationCards.mjs", "client/tests/conversation-decisions.test.mjs", "client/tests/chat-cards.test.mjs", "backend/tests/test_initiative_outreach.py"],
       "issues": [
         {"number": 1254, "role": "related"},
         {"number": 1259, "role": "related"}
       ],
-      "gap": "Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.",
+      "gap": "Verify Wave 34 feedback, dismissal and draft decisions with a running worker and on native devices.",
       "package": "chat-cards"
     },
     {
@@ -996,18 +1003,19 @@
       "title": "Accept or refuse a suggested rule",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
-      "tested": "offline",
+      "tested": "sample",
+      "evidence": ["react-conversation-cards"],
       "botInventory": ["secondary.chat_rule_suggestion"],
       "operations": ["AnswerRuleSuggestion"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs"],
       "actions": ["answerRuleSuggestion"],
-      "sources": ["client/src/chatCards.ts", "client/src/chatCardHandlers.ts", "client/src/view.ts"],
-      "tests": ["client/tests/chat-cards.test.mjs", "backend/tests/test_rules_postgres.py"],
+      "sources": ["client/src/Chat.tsx", "client/src/ConversationCard.tsx", "client/src/conversationDecisions.ts", "client/src/chatCards.ts", "client/src/chatCardHandlers.ts", "client/src/view.ts"],
+      "tests": ["client/browser/conversationCards.mjs", "client/tests/conversation-decisions.test.mjs", "client/tests/chat-cards.test.mjs", "backend/tests/test_rules_postgres.py"],
       "issues": [
         {"number": 1026, "role": "related"},
         {"number": 1018, "role": "related"}
       ],
-      "gap": "The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.",
+      "gap": "Verify Wave 34 suggestion visibility across member accounts and real streamed runs on native devices.",
       "package": "chat-cards"
     },
     {

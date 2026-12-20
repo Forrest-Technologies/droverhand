@@ -264,12 +264,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.outreach-cards
 
-**Answer a message a bot sent on its own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Answer a message a bot sent on its own.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: Chat needs dismiss and feedback controls. Reload history after responding to a draft because only history carries the approval.
+- Gap: Verify Wave 34 feedback, dismissal and draft decisions with a running worker and on native devices.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
-- Current source: [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
+- Evidence, 2026-12-20: Chromium fixtures at 360 and 1280 px in light and dark exercise feedback, dismissal, pending draft decisions and suggested rules with explicit scope. The fixture checks that notices alone cannot authorize a suggestion. [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs)
+- Tests: [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs), [client/tests/conversation-decisions.test.mjs](../../client/tests/conversation-decisions.test.mjs), [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ConversationCard.tsx](../../client/src/ConversationCard.tsx), [client/src/conversationDecisions.ts](../../client/src/conversationDecisions.ts), [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/OutreachCardViewModel.cs)
 - Server operations: `DismissOutreach`, `GiveOutreachFeedback`
 - Client actions: `dismissOutreach`, `giveOutreachFeedback`
@@ -277,12 +278,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.rule-suggestions
 
-**Accept or refuse a suggested rule.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Accept or refuse a suggested rule.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: The client can answer suggestions. Chat needs to refresh history on a suggestion event and show the author a choice.
+- Gap: Verify Wave 34 suggestion visibility across member accounts and real streamed runs on native devices.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
-- Current source: [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
+- Evidence, 2026-12-20: Chromium fixtures at 360 and 1280 px in light and dark exercise feedback, dismissal, pending draft decisions and suggested rules with explicit scope. The fixture checks that notices alone cannot authorize a suggestion. [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs)
+- Tests: [client/browser/conversationCards.mjs](../../client/browser/conversationCards.mjs), [client/tests/conversation-decisions.test.mjs](../../client/tests/conversation-decisions.test.mjs), [client/tests/chat-cards.test.mjs](../../client/tests/chat-cards.test.mjs), [backend/tests/test_rules_postgres.py](../../backend/tests/test_rules_postgres.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/ConversationCard.tsx](../../client/src/ConversationCard.tsx), [client/src/conversationDecisions.ts](../../client/src/conversationDecisions.ts), [client/src/chatCards.ts](../../client/src/chatCards.ts), [client/src/chatCardHandlers.ts](../../client/src/chatCardHandlers.ts), [client/src/view.ts](../../client/src/view.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/RuleSuggestionCardViewModel.cs)
 - Server operations: `AnswerRuleSuggestion`
 - Client actions: `answerRuleSuggestion`

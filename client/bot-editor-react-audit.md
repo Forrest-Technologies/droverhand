@@ -8,10 +8,10 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 60 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 61 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 11 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
+| `missing` | 10 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
@@ -19,9 +19,9 @@ The same entries also track the evidence for each layer.
 | Reach | Count |
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
-| Current React screen present (`yes` or `partial`) | 63 |
+| Current React screen present (`yes` or `partial`) | 64 |
 | All required TypeScript actions registered | 69 |
-| Reachable on a live `createApiTransport` host | 60 |
+| Reachable on a live `createApiTransport` host | 61 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -102,7 +102,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.space_rules` | missing | no | no | no | Server space-rule routes remain. |
 | `secondary.space_voice_and_avatars` | editable | yes | yes | yes | Settings → Voice lets admins choose models and voices, play samples and manage avatar keys. |
 | `secondary.space_routines` | missing | no | yes | no | No space or mine routine lists. |
-| `secondary.chat_rule_suggestion` | missing | no | yes | no | The client can answer suggestions. Chat still needs the card. |
+| `secondary.chat_rule_suggestion` | editable | yes | yes | yes | The author can decline, reconsider or add a rule for one bot or all bots. |
 | `secondary.chat_bot_notify` | editable | yes | yes | yes | Change personal notifications on the Crew card. |
 | `secondary.chat_thread_model_override` | editable | yes | yes | yes | Chat settings Options lists models across connections and can choose or clear a thread override. |
 | `secondary.chat_bot_memory_notes` | editable | yes | yes | yes | Memory can load, add, change, forget and restore notes. Show in chat still requires thread. |
@@ -171,6 +171,10 @@ At `963522a80`, the [Chromium sample](browser/crewManagement.mjs) checks import 
 
 At `d6373afec`, the [Chromium speech sample](browser/chatSpeech.mjs) exercises voice edits, sample playback, avatar key replacement and confirmed removal with synthetic responses. It checks that members cannot edit space settings. No live keys or devices were used.
 
+### Wave 34 suggested rules
+
+The [Chromium sample](browser/conversationCards.mjs) at `8763c8f17` checks that the author sees a suggestion only after history confirms it. It exercises decline, reconsideration and scope selection using simulated responses.
+
 ## 6. Verification limits
 
 The fixture holds its data in memory. The TypeScript tests exercise handler paths with offline responses, including stale edits, refusal and partial success. No physical device, Android emulator, legacy native editor, production pilot gateway, live provider or real server was exercised. The inventory’s historical pilot coverage is unchanged.
@@ -188,14 +192,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 60,
+    "editable": 61,
     "preserved": 3,
     "pilot_only": 0,
-    "missing": 11,
+    "missing": 10,
     "serverPresent": 74,
-    "screenPresent": 63,
+    "screenPresent": 64,
     "tsComplete": 69,
-    "liveReachable": 60
+    "liveReachable": 61
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -262,7 +266,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.space_rules","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.space_voice_and_avatars","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
     {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
-    {"id":"secondary.chat_rule_suggestion","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["answerRuleSuggestion"]},
+    {"id":"secondary.chat_rule_suggestion","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["answerRuleSuggestion"]},
     {"id":"secondary.chat_bot_notify","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["botNotify","setBotNotify"]},
     {"id":"secondary.chat_thread_model_override","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["models","choose"]},
     {"id":"secondary.chat_bot_memory_notes","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["memory","addNote","changeNote","forgetNote","restoreNote"]},

@@ -48,7 +48,8 @@ test('audit covers every inventory id once and totals match the counted statuses
         'memory.enabled', 'memory.compaction', 'memory.compaction_threshold', 'memory.keep_recent_messages',
         'memory.note_character_limits', 'team.build_limits', 'limits.run_limits', 'limits.max_judged_checks',
         'secondary.chat_thread_model_override', 'bot.lifecycle.export', 'secondary.bot_list_import',
-        'look.picture_generate', 'secondary.chat_bot_notify', 'secondary.space_voice_and_avatars']) {
+        'look.picture_generate', 'secondary.chat_bot_notify', 'secondary.space_voice_and_avatars',
+        'secondary.chat_rule_suggestion']) {
         assert.equal(audit.entries.find(entry => entry.id === id)?.status, 'editable', id)
     }
 
@@ -116,10 +117,10 @@ test('audit covers every inventory id once and totals match the counted statuses
         counted.editable + counted.preserved + counted.pilot_only + counted.missing,
         74,
     )
-    assert.match(auditDoc, /\| `editable` \| 60 \|/)
+    assert.match(auditDoc, /\| `editable` \| 61 \|/)
     assert.match(auditDoc, /\| `preserved` \| 3 \|/)
     assert.match(auditDoc, /\| `pilot_only` \| 0 \|/)
-    assert.match(auditDoc, /\| `missing` \| 11 \|/)
+    assert.match(auditDoc, /\| `missing` \| 10 \|/)
     assert.match(auditDoc, /\| \*\*Total\*\* \| \*\*74\*\* \|/)
 })
 
