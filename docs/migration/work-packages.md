@@ -39,7 +39,7 @@ Almost every package that adds a screen registers actions in `client/src/actions
 
 **Model, decision model and voice connections.** An admin connects, tests, re-keys and removes a model in React, and does the same for the decision model, voice service and avatar accounts.
 
-- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
+- [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Verify Wave 32 samples on native devices and key management with live avatar services.
 - [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
 - [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. Verify Wave 30 favorites and administrator edits on native devices and against a live catalog. A concurrent change can still land between the last read and the write.
 - [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
@@ -270,8 +270,8 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): missing. Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.
-- [Dictate a message](capabilities.md#chatdictation): missing. Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.
+- [Read a reply aloud](capabilities.md#chatread-aloud): missing. Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
+- [Dictate a message](capabilities.md#chatdictation): missing. Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
 
 Check before closing:
 

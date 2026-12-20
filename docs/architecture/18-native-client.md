@@ -979,11 +979,17 @@ and [03-run-lifecycle.md](03-run-lifecycle.md#live-calls). The server does the w
 makes the speech, and holds the call with the speech model. The client carries sound between the device and the
 server and shows where things stand.
 
+Chat appends the transcript to the editable draft and leaves sending to the person. The shared speech
+controls (`client/src/speechControls.ts`) pass the server byte limit to capture and transcription. Cancelling,
+switching conversations, resetting the session or entering the background stops the operation. The controls
+clear the recording buffer and ignore late transcripts. Starting a call stops dictation or reply playback.
+Settings → Voice lets space admins select transcription, read-aloud and live models, preview voices and
+manage avatar service keys.
+
 The React browser recorder (`client/src/browserRecorder.ts`) requests the microphone only on explicit start.
 It keeps clips in memory, discards unfinished ones on cancellation, session reset (including account or space
 changes) or page exit, and stops after five minutes by default (ten minutes maximum). Browser timers can run late
-in background tabs. The composer must discard a finished clip it still holds after a reset, and pass the server's
-recording byte limit to both capture and transcription. The recorder itself makes no network requests.
+in background tabs. The recorder itself makes no network requests.
 
 The React Apple and Android recorder (`client/src/nativeRecorder.ts`) keeps the same contract over the call's
 microphone ports. It asks for permission only on explicit start and returns 24,000-a-second mono PCM16 as a WAV
@@ -994,12 +1000,11 @@ before using the engine. A system interruption reported by the native module als
 On Android a failed microphone read releases the capture and is reported the same way, as an interruption that
 cannot resume, so the unfinished recording is discarded. The event does not end a live call, which keeps
 playing but sends no more microphone audio; nothing on screen says so yet.
-No screen uses this recorder yet. The composer must cancel capture when the app leaves the foreground.
 
 The browser playback adapter (`client/src/browserSpeechPlayback.ts`) opens Web Audio from a user gesture,
 then loads one reply or voice sample into memory. It treats raw PCM as 24 kHz mono signed 16-bit audio
 and uses the browser decoder for encoded clips. A new clip in the tab, session reset or page exit stops
-playback. Call controls must stop reply playback before starting a live call.
+playback.
 
 The React Apple and Android playback adapter (`client/src/nativeSpeechPlayback.ts`) plays one reply or voice
 sample through the live call's speaker ports. It accepts 24 kHz mono signed 16-bit PCM only and refuses MP3,
@@ -1012,8 +1017,7 @@ heard, and a speaker that stops advancing for five seconds or reports an interru
 session reset or a new clip stops it. A call stops it before building its ports and keeps the engine until
 they close. Playback and dictation exclude each other even while loading audio or awaiting permission.
 Playback never opens the microphone and refuses an engine that is already open. Android plays it
-on the call's audio route and volume. No screen uses this adapter yet. The screen that does must stop it when
-the app leaves the foreground.
+on the call's audio route and volume.
 
 **Two platform services**, in `src/Drover.Presentation/Platform`, one implementation per head:
 

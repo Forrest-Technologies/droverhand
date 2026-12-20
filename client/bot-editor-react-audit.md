@@ -8,10 +8,10 @@ Reviewed 2026-12-18 for #1845 at `eaab3cf6`, based on `343b2c19`. The Rules and 
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| `editable` | 59 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
+| `editable` | 60 | A current React screen can change it, and every action that screen needs is registered on `createApiTransport`. |
 | `preserved` | 3 | The TypeScript definition save keeps the stored value. No current screen edits it. Some rows still show a read-only summary. |
 | `pilot_only` | 0 | A current React screen uses it, but at least one required action is missing from `implementedActions`, so Apple/Android live hosts fail closed. |
-| `missing` | 12 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
+| `missing` | 11 | The full job is absent. A partial screen can expose a subset, such as reading a stored value. |
 | **Total** | **74** | Every inventory ID is classified once. |
 
 The same entries also track the evidence for each layer.
@@ -21,7 +21,7 @@ The same entries also track the evidence for each layer.
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 63 |
 | All required TypeScript actions registered | 69 |
-| Reachable on a live `createApiTransport` host | 59 |
+| Reachable on a live `createApiTransport` host | 60 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
 
@@ -100,7 +100,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.space_approvals` | editable | yes | yes | yes | Settings Approvals. `approvals` and `setApprovals`. |
 | `secondary.space_instructions` | editable | yes | yes | yes | Settings can load and save shared instructions and reply style. |
 | `secondary.space_rules` | missing | no | no | no | Server space-rule routes remain. |
-| `secondary.space_voice_and_avatars` | missing | partial | yes | no | Space voice options remain read-only on screen. The transport supports voice settings, samples and avatar keys. |
+| `secondary.space_voice_and_avatars` | editable | yes | yes | yes | Settings → Voice lets admins choose models and voices, play samples and manage avatar keys. |
 | `secondary.space_routines` | missing | no | yes | no | No space or mine routine lists. |
 | `secondary.chat_rule_suggestion` | missing | no | yes | no | The client can answer suggestions. Chat still needs the card. |
 | `secondary.chat_bot_notify` | editable | yes | yes | yes | Change personal notifications on the Crew card. |
@@ -167,6 +167,10 @@ Single-worker Chromium at 360 and 1280 px in Daybreak and Front Office, dark and
 
 At `963522a80`, the [Chromium sample](browser/crewManagement.mjs) checks import review and confirmation, export contents, portrait staging before Save, and personal notifications without device registration. It uses touch, keyboard and pointer at 360 and 1280 px in light and dark. The earlier simulator results do not cover these controls.
 
+### Wave 32 space voice controls
+
+At `d6373afec`, the [Chromium speech sample](browser/chatSpeech.mjs) exercises voice edits, sample playback, avatar key replacement and confirmed removal with synthetic responses. It checks that members cannot edit space settings. No live keys or devices were used.
+
 ## 6. Verification limits
 
 The fixture holds its data in memory. The TypeScript tests exercise handler paths with offline responses, including stale edits, refusal and partial success. No physical device, Android emulator, legacy native editor, production pilot gateway, live provider or real server was exercised. The inventory’s historical pilot coverage is unchanged.
@@ -184,14 +188,14 @@ The coverage check reads this block. Status totals must stay equal to section 1.
   "deviceVerification": true,
   "totals": {
     "entries": 74,
-    "editable": 59,
+    "editable": 60,
     "preserved": 3,
     "pilot_only": 0,
-    "missing": 12,
+    "missing": 11,
     "serverPresent": 74,
     "screenPresent": 63,
     "tsComplete": 69,
-    "liveReachable": 59
+    "liveReachable": 60
   },
   "entries": [
     {"id":"bot.name","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["definition","updateBot","makeBot"]},
@@ -256,7 +260,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.space_approvals","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["approvals","setApprovals"]},
     {"id":"secondary.space_instructions","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
     {"id":"secondary.space_rules","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"secondary.space_voice_and_avatars","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
+    {"id":"secondary.space_voice_and_avatars","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
     {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
     {"id":"secondary.chat_rule_suggestion","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["answerRuleSuggestion"]},
     {"id":"secondary.chat_bot_notify","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["botNotify","setBotNotify"]},

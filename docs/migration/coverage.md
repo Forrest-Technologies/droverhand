@@ -91,8 +91,8 @@ These are new work, not regressions.
 | Highest level on record | Capabilities |
 | --- | --- |
 | None | 27 |
-| Offline tests | 53 |
-| Sample in an app | 29 |
+| Offline tests | 52 |
+| Sample in an app | 30 |
 | Running server | 23 |
 | Physical device | 0 |
 | Real service | 0 |

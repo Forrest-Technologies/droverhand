@@ -32,8 +32,8 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Answer a message a bot sent on its own](../capabilities.md#chatoutreach-cards) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Accept or refuse a suggested rule](../capabilities.md#chatrule-suggestions) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Conversation display preferences](../capabilities.md#chatdisplay-preferences) | Partial | Partial | Partial | Partial | Offline tests |
-| [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Missing | Missing | Missing | Running server, server only |
-| [Dictate a message](../capabilities.md#chatdictation) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Read a reply aloud](../capabilities.md#chatread-aloud) | Missing | Missing | Missing | Missing | Running server |
+| [Dictate a message](../capabilities.md#chatdictation) | Missing | Missing | Missing | Missing | Running server |
 | [Attach, upload and remove files before sending](../capabilities.md#filesattachments) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Preview a file and save it to the device](../capabilities.md#filespreview-save) | Partial | Partial | Partial | Partial | Offline tests |
 | [Files exchanged with a bot](../capabilities.md#filesexchanged) | Implemented | Implemented | Implemented | Implemented | Offline tests |
@@ -74,7 +74,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Rules for every bot in a space](../capabilities.md#spacerules) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [All routines in a space, and turning off your own](../capabilities.md#spaceroutines) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Defaults for new and existing bots](../capabilities.md#spacebot-defaults) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Voice service, keys and avatar accounts for a space](../capabilities.md#spacevoice-avatars) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Fallback models for a whole space](../capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Missing | Missing | Missing | Missing | Running server |

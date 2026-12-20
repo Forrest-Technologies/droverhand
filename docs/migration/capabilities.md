@@ -302,13 +302,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.read-aloud
 
-**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.
+- Gap: Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
+- Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
-- Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-speech-playback.test.mjs](../../client/tests/browser-speech-playback.test.mjs), [client/tests/native-speech-playback.test.mjs](../../client/tests/native-speech-playback.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
-- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserSpeechPlayback.ts](../../client/src/browserSpeechPlayback.ts), [client/src/nativeSpeechPlayback.ts](../../client/src/nativeSpeechPlayback.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
+- Tests: [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs), [client/tests/speech-controls.test.mjs](../../client/tests/speech-controls.test.mjs), [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-speech-playback.test.mjs](../../client/tests/browser-speech-playback.test.mjs), [client/tests/native-speech-playback.test.mjs](../../client/tests/native-speech-playback.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/SpeechBar.tsx](../../client/src/SpeechBar.tsx), [client/src/speechControls.ts](../../client/src/speechControls.ts), [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserSpeechPlayback.ts](../../client/src/browserSpeechPlayback.ts), [client/src/nativeSpeechPlayback.ts](../../client/src/nativeSpeechPlayback.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs)
 - Server operations: `SpeakText`
 - Client actions: `speakText`
@@ -316,13 +317,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### chat.dictation
 
-**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.
+- Gap: Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
+- Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
-- Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [client/tests/native-recorder.test.mjs](../../client/tests/native-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
-- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserRecorder.ts](../../client/src/browserRecorder.ts), [client/src/recording.ts](../../client/src/recording.ts), [client/src/nativeRecorder.ts](../../client/src/nativeRecorder.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
+- Tests: [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs), [client/tests/speech-controls.test.mjs](../../client/tests/speech-controls.test.mjs), [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [client/tests/native-recorder.test.mjs](../../client/tests/native-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/Chat.tsx](../../client/src/Chat.tsx), [client/src/SpeechBar.tsx](../../client/src/SpeechBar.tsx), [client/src/speechControls.ts](../../client/src/speechControls.ts), [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserRecorder.ts](../../client/src/browserRecorder.ts), [client/src/recording.ts](../../client/src/recording.ts), [client/src/nativeRecorder.ts](../../client/src/nativeRecorder.ts), [client/src/call/audioHold.ts](../../client/src/call/audioHold.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs)
 - Server operations: `TranscribeRecording`
 - Client actions: `transcribeRecording`
@@ -865,12 +867,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### space.voice-avatars
 
-**Voice service, keys and avatar accounts for a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Voice service, keys and avatar accounts for a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
-- Gap: Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
+- Gap: Verify Wave 32 samples on native devices and key management with live avatar services.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py), [client/tests/voice-settings.test.mjs](../../client/tests/voice-settings.test.mjs)
-- Current source: [client/src/voiceSettings.ts](../../client/src/voiceSettings.ts), [client/src/voiceSettingsHandlers.ts](../../client/src/voiceSettingsHandlers.ts)
+- Evidence, 2026-12-20: Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark. [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs)
+- Tests: [client/browser/chatSpeech.mjs](../../client/browser/chatSpeech.mjs), [client/tests/speech-controls.test.mjs](../../client/tests/speech-controls.test.mjs), [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py), [client/tests/voice-settings.test.mjs](../../client/tests/voice-settings.test.mjs)
+- Current source: [client/src/SpaceVoice.tsx](../../client/src/SpaceVoice.tsx), [client/src/Preferences.tsx](../../client/src/Preferences.tsx), [client/src/speechControls.ts](../../client/src/speechControls.ts), [client/src/voiceSettings.ts](../../client/src/voiceSettings.ts), [client/src/voiceSettingsHandlers.ts](../../client/src/voiceSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Voice/VoicePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/VoicePage.cs), [src/Drover.Native/Pages/Voice/AvatarConnectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/AvatarConnectionView.cs), [src/Drover.Native/Pages/Voice/VoiceRowView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/VoiceRowView.cs)
 - Old routes: `/voice`
 - Server operations: `SaveVoiceSettings`, `SampleLiveVoice`, `GetSimliSettings`, `DeleteSimliKey`, `SaveSimliKey`, `GetTalkingAvatarSettings`, `DeleteTalkingAvatarKey`, `SaveTalkingAvatarKey`

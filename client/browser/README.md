@@ -84,7 +84,15 @@ What the Chromium voice integration proof checks:
 
 ## Recording and read-aloud
 
-`src/browserRecorder.ts` and `src/browserSpeechPlayback.ts` are not mounted in the shared screens yet, so this proof runs them in a minimal harness page rather than the static web build:
+To check the shared screens in muted Chromium with fake microphone input and loopback responses, run
+
+```sh
+node client/browser/run.mjs --speech
+```
+
+This checks editable dictation without sending, reply playback, voice settings and samples, avatar key handling and member access. Set `DROVER_SPEECH_SCREENSHOTS` to a directory to save screenshots. Run the standard rendering check separately for the other screens.
+
+To exercise `src/browserRecorder.ts` and `src/browserSpeechPlayback.ts` in isolation, run
 
 ```sh
 node client/browser/speech.mjs
@@ -101,13 +109,13 @@ What it checks:
 5. A session reset stops playback. `pagehide` stops playback and discards a recording, on a real navigation and on a dispatched event.
 6. A session reset discards a recording while it is starting, running, or being read, ends its track and removes its listener, and the same recorder then records again. The reading case holds Chromium's own recorded data back until after the reset.
 
-The reset in this harness is a stand-in for the session's notification. A clip handed over before a reset belongs to the caller, and no screen holds one yet.
+The adapter harness simulates the session reset notification. The shared speech controls also discard late transcripts after cancellation.
 
 ## Gaps this work does not cover
 
 - A production browser host, service worker, or web install flow
 - Real physical microphone hardware, interactive browser permission prompt UI, playback acoustics, interruption, and WebSocket proxy buffering with a live speech provider
-- Recording and read-aloud controls in the shared screens, their transcription and speech requests, and audible output
+- End-to-end browser audio with a live transcription or speech service and audible output
 - Non-Chromium browsers (Safari/WebKit, Firefox)
 - Live avatars and web push
 - Cancelled system file picker dialog in a real browser page

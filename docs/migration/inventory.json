@@ -228,6 +228,12 @@
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
     },
+    "react-chat-speech": {
+      "level": "sample",
+      "shows": "Muted Chromium with fake audio and loopback responses exercises editable dictation without sending, reply playback, voice settings and samples, avatar keys and member restrictions at 360 and 1280 px in light and dark.",
+      "source": "client/browser/chatSpeech.mjs",
+      "date": "2026-12-20"
+    },
     "react-model-management": {
       "level": "sample",
       "shows": "Chromium fixtures cover searching and favoriting models in Connections and the picker, member access, administrator edits to capabilities, prices and voice, stale changes and confirmed resets at 360 and 1280 px in light and dark.",
@@ -1023,16 +1029,16 @@
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-speech-roundtrip"],
+      "evidence": ["react-chat-speech", "python-speech-roundtrip"],
       "operations": ["SpeakText"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs"],
       "actions": ["speakText"],
-      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts", "client/src/nativeSpeechPlayback.ts", "client/src/call/audioHold.ts"],
-      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "client/tests/native-speech-playback.test.mjs", "backend/tests/test_media.py"],
+      "sources": ["client/src/Chat.tsx", "client/src/SpeechBar.tsx", "client/src/speechControls.ts", "client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserSpeechPlayback.ts", "client/src/nativeSpeechPlayback.ts", "client/src/call/audioHold.ts"],
+      "tests": ["client/browser/chatSpeech.mjs", "client/tests/speech-controls.test.mjs", "client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-speech-playback.test.mjs", "client/tests/native-speech-playback.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 413, "role": "related"}
       ],
-      "gap": "Browser playback accepts supplied clips. Apple and Android share the call engine for PCM only. Reply controls, browser call coordination, encoded native playback and device verification remain open.",
+      "gap": "Verify Wave 32 playback on devices with live providers. Apple and Android require PCM and cannot play replies returned as WAV or MP3.",
       "package": "spoken-messages"
     },
     {
@@ -1041,17 +1047,17 @@
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-speech-roundtrip"],
+      "evidence": ["react-chat-speech", "python-speech-roundtrip"],
       "operations": ["TranscribeRecording"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs"],
       "actions": ["transcribeRecording"],
-      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserRecorder.ts", "client/src/recording.ts", "client/src/nativeRecorder.ts", "client/src/call/audioHold.ts"],
-      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "client/tests/native-recorder.test.mjs", "backend/tests/test_media.py"],
+      "sources": ["client/src/Chat.tsx", "client/src/SpeechBar.tsx", "client/src/speechControls.ts", "client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserRecorder.ts", "client/src/recording.ts", "client/src/nativeRecorder.ts", "client/src/call/audioHold.ts"],
+      "tests": ["client/browser/chatSpeech.mjs", "client/tests/speech-controls.test.mjs", "client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "client/tests/native-recorder.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 1823, "role": "related"},
         {"number": 413, "role": "related"}
       ],
-      "gap": "Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.",
+      "gap": "Verify Wave 32 draft insertion and cancellation with physical microphones and native permission prompts. #1823 tracks on-device dictation separately.",
       "package": "spoken-messages"
     },
     {
@@ -1748,20 +1754,21 @@
       "id": "space.voice-avatars",
       "title": "Voice service, keys and avatar accounts for a space",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "sample",
+      "evidence": ["react-chat-speech"],
       "botInventory": ["secondary.space_voice_and_avatars"],
       "operations": ["SaveVoiceSettings", "SampleLiveVoice", "GetSimliSettings", "DeleteSimliKey", "SaveSimliKey", "GetTalkingAvatarSettings", "DeleteTalkingAvatarKey", "SaveTalkingAvatarKey"],
       "legacyRoutes": ["/voice"],
       "legacySources": ["src/Drover.Native/Pages/Voice/VoicePage.cs", "src/Drover.Native/Pages/Voice/AvatarConnectionView.cs", "src/Drover.Native/Pages/Voice/VoiceRowView.cs"],
       "actions": ["saveVoiceSettings", "sampleLiveVoice", "simliSettings", "saveSimliKey", "deleteSimliKey", "talkingAvatarSettings", "saveTalkingAvatarKey", "deleteTalkingAvatarKey"],
-      "sources": ["client/src/voiceSettings.ts", "client/src/voiceSettingsHandlers.ts"],
-      "tests": ["backend/tests/test_voice_postgres.py", "client/tests/voice-settings.test.mjs"],
+      "sources": ["client/src/SpaceVoice.tsx", "client/src/Preferences.tsx", "client/src/speechControls.ts", "client/src/voiceSettings.ts", "client/src/voiceSettingsHandlers.ts"],
+      "tests": ["client/browser/chatSpeech.mjs", "client/tests/speech-controls.test.mjs", "backend/tests/test_voice_postgres.py", "client/tests/voice-settings.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1830, "role": "related"}
       ],
-      "gap": "Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.",
+      "gap": "Verify Wave 32 samples on native devices and key management with live avatar services.",
       "package": "models-admin"
     },
     {

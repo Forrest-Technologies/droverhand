@@ -46,8 +46,8 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Answer a message a bot sent on its own](capabilities.md#chatoutreach-cards) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [Accept or refuse a suggested rule](capabilities.md#chatrule-suggestions) | Implemented | Missing | Missing | Offline tests, server only | No | None | [chat-cards](work-packages.md#chat-cards) |
 | [Conversation display preferences](capabilities.md#chatdisplay-preferences) | Implemented | Partial | Partial | Offline tests | From source, web | None | [settings-status](work-packages.md#settings-status) |
-| [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Missing | Running server, server only | No | None | [spoken-messages](work-packages.md#spoken-messages) |
-| [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Missing | Running server, server only | No | None | [spoken-messages](work-packages.md#spoken-messages) |
+| [Read a reply aloud](capabilities.md#chatread-aloud) | Implemented | Missing | Missing | Running server | No | None | [spoken-messages](work-packages.md#spoken-messages) |
+| [Dictate a message](capabilities.md#chatdictation) | Implemented | Missing | Missing | Running server | No | None | [spoken-messages](work-packages.md#spoken-messages) |
 
 ## Files and sharing
 
@@ -125,7 +125,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Rules for every bot in a space](capabilities.md#spacerules) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 | [All routines in a space, and turning off your own](capabilities.md#spaceroutines) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 | [Defaults for new and existing bots](capabilities.md#spacebot-defaults) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
-| [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Implemented | Missing | Missing | Offline tests, server only | No | None | [models-admin](work-packages.md#models-admin) |
+| [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars) | Implemented | Missing | Missing | Sample in an app | No | None | [models-admin](work-packages.md#models-admin) |
 | [Fallback models for a whole space](capabilities.md#spacemodel-fallbacks) | Missing | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
 
 ## Models
