@@ -82,10 +82,31 @@ What the Chromium voice integration proof checks:
 6. No avatar claims: even when `/call/capabilities` answers `{ "videoAvailable": true }`, the browser socket uses `vf=bin&va=1` only, renders no video toggle, never sends `video_on`, and acknowledges synthetic binary avatar frames without switching off audio-only.
 7. Hanging up and `pagehide` send `hangup`, close the WebSocket, end every `MediaStreamTrack`, close every `AudioContext`, and leave the page ready for another call with zero CSP or page errors.
 
+## Recording and read-aloud
+
+`src/browserRecorder.ts` and `src/browserSpeechPlayback.ts` are not mounted in the shared screens yet, so this proof runs them in a minimal harness page rather than the static web build:
+
+```sh
+node client/browser/speech.mjs
+```
+
+It needs the client packages (for TypeScript) and the Playwright and Chromium described above. It starts no server: Playwright route interception answers a loopback origin with the harness, two generated clips, and the imported `src/*.ts` files transpiled by the installed TypeScript, all under `backend/drover/http.py`'s content security policy. Any other request fails the run. Chromium is muted, records only from its fake capture device (checked before a microphone opens), and requires a gesture before audio. Each scenario uses its own context and closes it.
+
+What it checks:
+
+1. Controls: a `data:` fetch is refused by `connect-src`, and playback started with no gesture is refused.
+2. A 0.4 s WAV clip and a PCM clip each play to the end, started by Enter, Space, or pointer.
+3. A recording started by Enter or pointer decodes to a non-silent clip. Cancelling while recording or while starting ends every track, and a disposed recorder refuses to start.
+4. A later playback stops an earlier one, whether it is audible, loading, or from another playback instance.
+5. A session reset stops playback. `pagehide` stops playback and discards a recording, on a real navigation and on a dispatched event.
+
+A reset does not stop a recording: the recorder leaves `cancel()` to its caller, and no screen calls it yet.
+
 ## Gaps this work does not cover
 
 - A production browser host, service worker, or web install flow
 - Real physical microphone hardware, interactive browser permission prompt UI, playback acoustics, interruption, and WebSocket proxy buffering with a live speech provider
+- Recording and read-aloud controls in the shared screens, their transcription and speech requests, and audible output
 - Non-Chromium browsers (Safari/WebKit, Firefox)
 - Live avatars and web push
 - Cancelled system file picker dialog in a real browser page
