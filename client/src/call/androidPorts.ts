@@ -34,7 +34,7 @@ export async function createAndroidCallPorts(
     } = {},
 ): Promise<AndroidCallPorts> {
     // Ends any dictation first: this call's ports close the shared microphone as they go.
-    const release = holdAudioForCall()
+    const release = await holdAudioForCall()
     let snapshot
     try {
         if (options.requestPermission === true) {

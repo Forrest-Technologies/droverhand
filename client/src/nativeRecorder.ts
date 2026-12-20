@@ -11,7 +11,7 @@ import { createAndroidMicrophone } from './call/androidPorts.ts'
 import type { AndroidVoiceNative } from './call/androidVoice.ts'
 import { createAppleMicrophone } from './call/appleMicrophone.ts'
 import { readAvailability, type AppleMediaNative } from './call/appleMedia.ts'
-import { holdAudioForDictation } from './call/audioHold.ts'
+import { holdAudioForDictation, queueDictationOpen } from './call/audioHold.ts'
 import { limits } from './call/frames.ts'
 import type { CaptureAvailability, MicrophonePort } from './call/ports.ts'
 import {
@@ -42,9 +42,6 @@ type AudioEngine = {
 
 const wavHeaderBytes = 44
 const inUse = 'The microphone is in use. End the call or recording first.'
-
-/** The native work of the last attempt. A new attempt waits, so a late close cannot reach it. */
-let settling: Promise<void> = Promise.resolve()
 
 export function createAppleRecorder(
     session: Pick<Session, 'onReset'>,
@@ -168,8 +165,7 @@ function createNativeRecorder(
         }
 
         /** Every await may outlast the recording, so each is followed by a settled check. */
-        const open = async (previous: Promise<void>) => {
-            await previous
+        const open = async () => {
             if (settled) return
             const engine = await native.snapshot()
             if (settled) return
@@ -198,7 +194,7 @@ function createNativeRecorder(
 
         discard = abandon
         const unsubscribe = session.onReset(abandon)
-        settling = open(settling).catch((error: unknown) => {
+        queueDictationOpen(open, (error) => {
             fail(error instanceof SpeechProblem ? error : microphoneRefusal('failed'))
         })
         return started

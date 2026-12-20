@@ -988,10 +988,10 @@ recording byte limit to both capture and transcription. The recorder itself make
 The React Apple and Android recorder (`client/src/nativeRecorder.ts`) keeps the same contract over the call's
 microphone ports. It asks for permission only on explicit start and returns 24,000-a-second mono PCM16 as a WAV
 file whose header counts towards the byte limit. At that rate the default 25 MiB holds about nine minutes. A
-live call and dictation share one audio engine: a recording is refused while a call holds it, and a call that
-starts ends the recording with a reason. A system interruption that the native module reports discards the
-recording too. The recorder does not watch the app's state: the composer cancels it when the app leaves the
-foreground. No screen uses it yet.
+live call and dictation share one audio engine. A recording is refused while a call holds it. Starting a
+call discards the recording and waits for any pending permission request or microphone setup to settle
+before using the engine. A system interruption reported by the native module also discards the recording.
+No screen uses this recorder yet. The composer must cancel capture when the app leaves the foreground.
 
 The browser playback adapter (`client/src/browserSpeechPlayback.ts`) opens Web Audio from a user gesture,
 then loads one reply or voice sample into memory. It treats raw PCM as 24 kHz mono signed 16-bit audio

@@ -1027,13 +1027,13 @@
       "operations": ["TranscribeRecording"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs"],
       "actions": ["transcribeRecording"],
-      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserRecorder.ts"],
-      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "backend/tests/test_media.py"],
+      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts", "client/src/browserRecorder.ts", "client/src/recording.ts", "client/src/nativeRecorder.ts", "client/src/call/audioHold.ts"],
+      "tests": ["client/integration/speech.mjs", "client/browser/speech.mjs", "client/tests/integration-speech.test.mjs", "client/tests/speech.test.mjs", "client/tests/browser-recorder.test.mjs", "client/tests/native-recorder.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 1823, "role": "related"},
         {"number": 413, "role": "related"}
       ],
-      "gap": "Browser capture cancels unfinished recordings on session reset. The composer still needs controls, transcription wiring, and cleanup of finished clips on a switch. Native capture remains open. #1823 tracks on-device dictation separately.",
+      "gap": "Browser, Apple and Android capture adapters discard unfinished recordings on session reset. Native tests use synthetic audio. The composer still needs controls, transcription wiring, cancellation on backgrounding and cleanup of finished clips on a switch. #1823 tracks on-device dictation separately.",
       "package": "spoken-messages"
     },
     {

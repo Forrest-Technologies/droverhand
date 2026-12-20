@@ -24,7 +24,7 @@ export async function createAppleCallPorts(
     },
 ): Promise<AppleCallPorts> {
     // Ends any dictation first: this call's ports close the shared microphone as they go.
-    const release = holdAudioForCall()
+    const release = await holdAudioForCall()
     let snapshot
     try {
         if (options.requestPermission !== false) {

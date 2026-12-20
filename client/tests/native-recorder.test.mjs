@@ -307,6 +307,31 @@ both('an interruption discards the recording rather than returning part of it', 
     assert.ok(media.closed())
 })
 
+both('a call waits for a pending dictation permission or microphone open to settle', async (platform) => {
+    for (const stage of ['request', 'open']) {
+        const media = setup(platform)
+        const gate = deferred()
+        media.gates[stage] = gate
+        const starting = media.recorder.start()
+        await tick()
+        delete media.gates[stage]
+        const calling = platforms[platform].callPorts(media.native)
+        await assert.rejects(starting, /A call started/)
+        await tick()
+        const requests = media.calls.filter((call) => call === 'request').length
+        gate.resolve()
+        const ports = await calling
+        try {
+            assert.equal(requests, 1, 'permission requests must not overlap')
+            assert.equal(media.state.microphone, false)
+            await ports.microphone.open(() => {})
+            assert.equal(media.state.microphone, true)
+        } finally {
+            ports.close()
+        }
+    }
+})
+
 both('a call ends the recording, and holds the engine until its ports close', async (platform) => {
     const media = setup(platform)
     const recording = await media.recorder.start()
