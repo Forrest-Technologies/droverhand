@@ -206,7 +206,9 @@ def extract_artifact_notices(artifacts: dict[str, Path]) -> list[tuple[str, str,
                     text = data.decode("utf-8")
                 except UnicodeDecodeError:
                     fail(f"{coordinate} {name} is not UTF-8 notice text.")
-                extracted.append((coordinate, name, text.replace("\r\n", "\n")))
+                text = text.replace("\r\n", "\n").rstrip()
+                if text:
+                    extracted.append((coordinate, name, text))
     return extracted
 
 
@@ -306,7 +308,7 @@ def render_notices(
     if not extracted:
         fail("No LICENSE or NOTICE files were extracted from the release artifacts.")
     for coordinate, name, text in extracted:
-        extracted_blocks.append(f"----- {coordinate} :: {name} -----\n{text.rstrip()}\n")
+        extracted_blocks.append(f"----- {coordinate} :: {name} -----\n{text}\n")
     parts.append(section("2. License and notice files extracted from the resolved artifacts", "\n".join(extracted_blocks)))
 
     vendored_order = [
@@ -392,7 +394,7 @@ def verify_packaged_notices(path: Path, artifacts: dict[str, Path]) -> str:
         data = archive.read(entry)
     expected = {name: native_notices.notice_text(text) for name, text in verify_vendored_texts().items()}
     for coordinate, name, text in extract_artifact_notices(artifacts):
-        expected[f"{coordinate} {name}"] = text.rstrip()
+        expected[f"{coordinate} {name}"] = text
     expected["the resolved artifact list"] = artifact_lines()
     expected["the IJG acknowledgment"] = IJG_ACKNOWLEDGMENT
     expected["the pending reviews"] = pending_section(pending).rstrip()

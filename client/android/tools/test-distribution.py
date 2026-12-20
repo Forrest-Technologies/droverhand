@@ -42,6 +42,8 @@ class PackageCheckTest(unittest.TestCase):
         self.libraries = {f"{abi}/libsample.so": f"sample {abi}".encode() for abi in ABIS}
         with zipfile.ZipFile(artifact, "w") as archive:
             archive.writestr("META-INF/LICENSE.txt", "Sample artifact license.\n")
+            archive.writestr("third_party_licenses.txt", "")
+            archive.writestr("META-INF/NOTICE.txt", " \r\n\t")
             for name, data in self.libraries.items():
                 archive.writestr(f"jni/{name}", data)
         self.artifacts = {row["coordinate"]: artifact for row in release.load_expected_artifacts()}
@@ -65,6 +67,8 @@ class PackageCheckTest(unittest.TestCase):
         return release.render_sbom(**arguments)
 
     def test_exact_packages_pass_for_both_formats(self):
+        self.assertNotIn("third_party_licenses.txt", self.notices)
+        self.assertNotIn("META-INF/NOTICE.txt", self.notices)
         for kind in PREFIXES:
             with self.subTest(kind):
                 path = self.package(kind)
