@@ -42,7 +42,7 @@ export async function handleSpaceRules(http: ScopedHttp, action: string, args: R
     if (action === 'updateSpaceRule') {
         const body = spaceRuleBody(args)
         const current = await unchanged(http, args.reviewed)
-        // The server moves a rule sent without a position to the end, which changes which rule decides.
+        // An older server moves a rule sent without a position to the end, which changes which rule decides.
         body.position ??= current.position
         return readSpaceRule(await call(http, 'PUT', `/${encodeURIComponent(current.id)}`, body))
     }
