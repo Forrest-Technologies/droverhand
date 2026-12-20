@@ -62,7 +62,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Preserved | Preserved | Preserved | Offline tests |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Meet the first bot](../capabilities.md#botsonboarding) | Missing | Missing | Missing | Missing | Sample in an app, server only |
-| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Missing | Missing | Missing | Missing | Offline tests, server only |
+| [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Choose when a bot notifies you](../capabilities.md#botsnotify) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Missing | Missing | Missing | None |
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Missing | Missing | Missing | Missing | Offline tests, server only |

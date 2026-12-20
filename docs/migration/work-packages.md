@@ -196,7 +196,7 @@ Tracking: None. Related: [#207](https://github.com/Forrest-Technologies/droverha
 **Space rules, routines, defaults and initiative.** An admin manages space rules, routines and defaults. A person sees and steers what a bot starts on its own.
 
 - [Routine call deliveries, pause and limits](capabilities.md#botsroutine-deliveries): missing. Server operations only. The old client had no screen either.
-- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen and live verification with a populated plan are missing.
+- [Initiative settings and the bot's plan](capabilities.md#botsinitiative): missing. Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.
 - [Rules for every bot in a space](capabilities.md#spacerules): missing. Wave 7 adds Rules for all bots in Settings. Verify live edits and recovery after conflicting updates.
 - [All routines in a space, and turning off your own](capabilities.md#spaceroutines): missing. The actions are registered but no screen calls them.
 - [Defaults for new and existing bots](capabilities.md#spacebot-defaults): missing. Wave 7 adds Bot defaults and impact previews in Settings. Verify live changes and conflict recovery.

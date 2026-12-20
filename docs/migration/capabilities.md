@@ -683,11 +683,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.initiative
 
-**Initiative settings and the bot's plan.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Initiative settings and the bot's plan.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen and live verification with a populated plan are missing.
+- Gap: Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py), [client/tests/bot-initiative.test.mjs](../../client/tests/bot-initiative.test.mjs)
+- Evidence, 2026-12-20: The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach. [client/integration/bot-initiative.mjs](../../client/integration/bot-initiative.mjs)
+- Tests: [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py), [client/tests/bot-initiative.test.mjs](../../client/tests/bot-initiative.test.mjs), [client/tests/integration-bot-initiative.test.mjs](../../client/tests/integration-bot-initiative.test.mjs), [backend/tests/test_initiative_settings_postgres.py](../../backend/tests/test_initiative_settings_postgres.py)
 - Current source: [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotInitiativePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotInitiativePage.cs)
 - Old routes: `/bots/{BotId}/initiative`
@@ -1580,6 +1581,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-20: Two owners in separate spaces shared package and theme IDs. Each saw only their own validated theme. Stale requests stopped locally and non-member requests returned 404. Switching accounts does not cover one account in two spaces. [client/integration/second-space.mjs](../../client/integration/second-space.mjs)
 - Evidence, 2026-12-20: A simulated connector paired through v1. The owner changed bot access and removed it. Expired and used codes were refused, and removal revoked refresh. No real computer or jobs were involved. [client/integration/connectors.mjs](../../client/integration/connectors.mjs)
 - Evidence, 2026-12-20: Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised. [client/integration/bot-notify.mjs](../../client/integration/bot-notify.mjs)
+- Evidence, 2026-12-20: The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach. [client/integration/bot-initiative.mjs](../../client/integration/bot-initiative.mjs)
 - Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs), [client/tests/android-live-stack.test.mjs](../../client/tests/android-live-stack.test.mjs)
 - Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)

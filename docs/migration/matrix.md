@@ -93,7 +93,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | [Sandbox size](capabilities.md#botssandbox-size) | Implemented | Preserved | Preserved | Offline tests | No | [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845) | [sandbox](work-packages.md#sandbox) |
 | [Team, run and judged-check limits, and requests from bots](capabilities.md#botslimits) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
 | [Meet the first bot](capabilities.md#botsonboarding) | Implemented | Missing | Missing | Sample in an app, server only | No | None | [first-run](work-packages.md#first-run) |
-| [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Implemented | Missing | Missing | Offline tests, server only | No | None | [space-automation](work-packages.md#space-automation) |
+| [Initiative settings and the bot's plan](capabilities.md#botsinitiative) | Implemented | Missing | Missing | Running server, server only | No | None | [space-automation](work-packages.md#space-automation) |
 | [Choose when a bot notifies you](capabilities.md#botsnotify) | Implemented | Missing | Missing | Running server, server only | No | None | [push](work-packages.md#push) |
 
 ## Sandboxes

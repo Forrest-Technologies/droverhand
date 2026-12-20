@@ -258,6 +258,12 @@
       "source": "client/integration/run.mjs",
       "date": "2026-12-19"
     },
+    "python-bot-initiative": {
+      "level": "server",
+      "shows": "The shared client read and changed budgets, paused and resumed, and managed a populated plan on a paused bot with initiative off. The sibling bot stayed unchanged. This did not exercise planning passes or outreach.",
+      "source": "client/integration/bot-initiative.mjs",
+      "date": "2026-12-20"
+    },
     "python-bot-notify": {
       "level": "server",
       "shows": "Two sessions for one person shared mute and unmute changes for one bot without affecting another bot. Missing bots returned 404. No push delivery or device permissions were exercised.",
@@ -1481,20 +1487,21 @@
       "title": "Initiative settings and the bot's plan",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "offline",
+      "tested": "server",
+      "evidence": ["python-bot-initiative"],
       "botInventory": ["secondary.bot_initiative_and_plan"],
       "operations": ["GetBotInitiative", "SetBotInitiative", "PauseBotInitiative", "GetBotPlan", "AddBotPlanEntry", "RemoveBotPlanEntry", "ChangeBotPlanEntry"],
       "legacyRoutes": ["/bots/{BotId}/initiative"],
       "legacySources": ["src/Drover.Native/Pages/Bots/BotInitiativePage.cs"],
       "actions": ["botInitiative", "setBotInitiative", "pauseBotInitiative", "botPlan", "addBotPlanEntry", "changeBotPlanEntry", "removeBotPlanEntry"],
       "sources": ["client/src/botInitiative.ts", "client/src/botInitiativeHandlers.ts"],
-      "tests": ["backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py", "client/tests/bot-initiative.test.mjs"],
+      "tests": ["backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py", "client/tests/bot-initiative.test.mjs", "client/tests/integration-bot-initiative.test.mjs", "backend/tests/test_initiative_settings_postgres.py"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1254, "role": "related"},
         {"number": 1259, "role": "related"}
       ],
-      "gap": "Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen and live verification with a populated plan are missing.",
+      "gap": "Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen is missing. The smoke exercised a populated plan with initiative off.",
       "package": "space-automation"
     },
     {
@@ -2731,7 +2738,7 @@
       "tested": "server",
       "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
       "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs", "client/tests/android-live-stack.test.mjs"],
-      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip", "python-status-smoke", "python-extensions-smoke", "python-theme-discovery", "python-space-isolation", "python-connector-smoke", "python-bot-notify"],
+      "evidence": ["python-client-smoke", "python-browser-smoke", "python-device-harnesses", "python-project-roundtrip", "python-catalog-roundtrip", "python-status-smoke", "python-extensions-smoke", "python-theme-discovery", "python-space-isolation", "python-connector-smoke", "python-bot-notify", "python-bot-initiative"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
