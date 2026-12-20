@@ -25,6 +25,11 @@ LICENSE_MARKERS = ("license", "notice", "patent", "copying")
 # Built from this checkout, so no upstream hash exists for it.
 APP_MODULE = "libappmodules.so"
 IJG_ACKNOWLEDGMENT = "This software is based in part on the work of the Independent JPEG Group."
+PUBLIC_SUFFIX_SOURCE_NOTICE = (
+    "The editable Public Suffix List bundled with OkHttp 4.9.2 is available under MPL-2.0 at\n"
+    "https://raw.githubusercontent.com/square/okhttp/3edf17ca8a5048912d19e84d0fc2a7941a97c07d/"
+    "okhttp/src/test/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat"
+)
 
 
 def fail(message: str) -> None:
@@ -357,7 +362,7 @@ def render_notices(
             "The texts below are the tagged upstream notices for the versions this release resolves. "
             "Boost appears as 1.86.0 Context in Hermes and 1.83.0 headers in React Native. "
             "fast_float is 8.0.0 in React Native and 8.1.0 in Hermes; both tags carry the same three license files. "
-            f"The MIT option applies.\n\n{IJG_ACKNOWLEDGMENT}\n\n"
+            f"The MIT option applies.\n\n{IJG_ACKNOWLEDGMENT}\n\n{PUBLIC_SUFFIX_SOURCE_NOTICE}\n\n"
             + "\n".join(vendored_blocks),
         )
     )
@@ -395,6 +400,7 @@ def verify_packaged_notices(path: Path, artifacts: dict[str, Path]) -> str:
         expected[f"{coordinate} {name}"] = text.rstrip()
     expected["the resolved artifact list"] = artifact_lines()
     expected["the IJG acknowledgment"] = IJG_ACKNOWLEDGMENT
+    expected["the OkHttp Public Suffix List source link"] = PUBLIC_SUFFIX_SOURCE_NOTICE
     expected["the pending reviews"] = pending_section(pending).rstrip()
     expected["the npm notices"] = npm_notices.render().rstrip()
     native_notices.require_packaged(data.decode("utf-8"), expected, path.name)

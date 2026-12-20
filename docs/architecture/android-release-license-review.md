@@ -24,6 +24,12 @@ Before any exception takes effect, require the following evidence under [MPL Â§Â
 | `publicsuffixes.gz` | `a1ef3d0e4ec2cbce14c1884ab0f3a4fef46e258de83530dc562ebb805bdb12fd` |
 | `NOTICE` | `8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a` |
 
+### Public Suffix List source
+
+[OkHttp's editable list at the 4.9.2 release commit](https://raw.githubusercontent.com/square/okhttp/3edf17ca8a5048912d19e84d0fc2a7941a97c07d/okhttp/src/test/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat) is publicly downloadable and has SHA-256 `cbbaa4b3ff5a9683c86c43ac1739dd9dc937fd0464f5e301aeb4728600581e4e`. The APK and bundle notices carry this link and the MPL license text.
+
+To reproduce the data, apply the [upstream generator's transformation](https://github.com/square/okhttp/blob/3edf17ca8a5048912d19e84d0fc2a7941a97c07d/okhttp/src/test/java/okhttp3/internal/publicsuffix/PublicSuffixListGenerator.java) to the pinned file. Skip comments and blank lines, separate lines beginning with `!` and remove that prefix, then sort each set by UTF-8 bytes. Join each set with a newline after every rule. Write the normal rules and then the exceptions, each prefixed by its byte length as a four-byte big-endian integer. The 8,845 rules and eight exceptions reproduce the decompressed resource byte for byte, with SHA-256 `431223ad7c331d1bbfc0e8d5096aa49831408383ccc064b6c8e35e2d4322acf5`.
+
 ## Decision 2. Replace Bolts 1.4.0
 
 The tagged source adds patent terms. [Decision D](mobile-preview-license-decisions.md#record-the-votes) proposes a temporary exception for internal Play testing while replacement proceeds. The 2026-12-19 report records provisional acceptance of that component. Keep 1.4.0 blocked unless every condition is met. Review a reproducible build of only `bolts-tasks` from [MIT 1.5.0](https://github.com/BoltsFramework/Bolts-Android/tree/54e9cb8bdd4950aa4d418dcbc0ea65414762aef5). The repository is archived and the tag is unsigned. No published replacement was verified. A temporary debug APK passed image loading, offline cache after restart and JPEG transcode on a foldable emulator.

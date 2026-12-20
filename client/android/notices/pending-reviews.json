@@ -12,7 +12,7 @@
       "id": "okhttp-public-suffix-mpl",
       "kind": "approval",
       "component": "com.squareup.okhttp3:okhttp:4.9.2 publicsuffixes.gz",
-      "reason": "The bundled Public Suffix List is under MPL-2.0, which needs approval. None is in force (decision B). The exact matching source list and recipient access to it are also missing."
+      "reason": "The bundled Public Suffix List is under MPL-2.0, which needs approval. None is in force (decision B). The packaged notices link to the corresponding source for review."
     },
     {
       "id": "hermes-llvh-embedded-texts",
