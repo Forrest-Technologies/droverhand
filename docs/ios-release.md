@@ -39,9 +39,9 @@ The settings below were read from GitHub on 2026-12-19. Secret values cannot be 
 
 ### License reviews
 
-1. Close every item in [pending-reviews.json](../client/apple/notices/pending-reviews.json): `socketrocket-patents-v2`, `hermes-llvh-embedded-texts`, `apache-llvm-exception` and `native-supporting-documentation`. The proposed SocketRocket exception is [not in force](architecture/mobile-preview-license-decisions.md#c-and-d-provisional-acceptance-of-facebook-patents-components). It covers internal TestFlight only, so do not add external testers.
-2. For the Mac, also add [catalyst-slice-review.json](../client/apple/CATALYST.md#gates). The proposed SocketRocket exception excludes the Mac, so the Mac needs its own approval.
-3. Revise the packaged notices. They still describe an unsigned app with pending reviews.
+1. [Record the evidence](../client/apple/notices/README.md#record-an-approval) for every item in [pending-reviews.json](../client/apple/notices/pending-reviews.json): `socketrocket-patents-v2`, `hermes-llvh-embedded-texts`, `apache-llvm-exception` and `native-supporting-documentation`. Brian reported on 2026-12-19 that both maintainers agreed, for iOS and the Mac. [No approval is in force](architecture/mobile-preview-license-decisions.md#apple-preview-reviews). iOS covers internal TestFlight only, so do not add external testers.
+2. For the Mac, also add [catalyst-slice-review.json](../client/apple/CATALYST.md#gates). The Mac also needs its own approvals.
+3. Verify that the Mac artifact matches the confirmed public channel. Only the pinned notarized DMG may go to a public GitHub prerelease once the gates pass.
 
 ### Pinned SDK
 
@@ -55,21 +55,14 @@ The command refuses any other binary and checks the result against [hermes-ios.s
 
 ### GitHub environment
 
-The `apple-preview` environment exists with the wrong settings. An open platform fails the run until they are right.
-
-| Setting | Now | Required |
-| --- | --- | --- |
-| Required reviewers | None | At least one |
-| Deployment branches and tags | Tag `v*-ios-preview.*` | Only the branch `develop` |
-
-Remove the tag rule even before the reviews close. A new tag on an old commit would run the retired release workflow from that commit, and this environment would hand it the secrets without approval.
+The `apple-preview` environment accepts only the `develop` branch. Either `VelocityLabs` or `steven-forresttechnologies` must approve deployment. Administrator bypass is disabled. The workflow checks the reviewer requirement and branch restriction before signing.
 
 ### Secrets in `apple-preview`
 
 | Secret | State | Value |
 | --- | --- | --- |
 | `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD` | Present | Apple Distribution certificate and key as a `.p12` |
-| `IOS_PROFILE_BASE64` | Present, likely for the earlier app | App Store Connect profile for `ai.droverhand.client`, with that certificate |
+| `IOS_PROFILE_BASE64` | Present, contents unverified | App Store Connect profile for `ai.droverhand.client`, with that certificate |
 | `IOS_ASC_KEY_BASE64`, `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID` | Present | App Store Connect API key that may upload builds |
 | `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` | Present | Developer ID Application certificate and key as a `.p12` |
 | `MACOS_PROFILE_BASE64` | **Missing** | Developer ID profile for `com.forresttechnologies.drover.client`, with that certificate |

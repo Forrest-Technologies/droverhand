@@ -166,7 +166,7 @@ class CatalystPackagingRulesTest(unittest.TestCase):
         self.assertIs(PENDING["grantsApproval"], False)
         self.assertGreaterEqual(len(PENDING["items"]), 1)
         self.assertIn("failed closed", PREFLIGHT)
-        self.assertIn("pending_reviews()", PREFLIGHT)
+        self.assertIn('open_reviews("mac")', PREFLIGHT)
         self.assertIn("verify_framework_slices(", PREFLIGHT)
         self.assertIn("allow-jit", PREFLIGHT)
         self.assertNotIn("licenses/allowed.json", PACKAGE)

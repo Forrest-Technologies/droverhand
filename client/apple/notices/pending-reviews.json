@@ -7,25 +7,25 @@
       "id": "socketrocket-patents-v2",
       "kind": "approval",
       "component": "SocketRocket 0.7.1 in React Native 0.88.2 ReactNativeDependencies.xcframework",
-      "reason": "The 0.7.1 tag carries Facebook Additional Grant of Patent Rights Version 2. Separate patent terms need approval, and none is in force (decision C). The proposal covers internal iOS TestFlight only and excludes Mac Catalyst."
+      "reason": "The 0.7.1 tag carries Facebook Additional Grant of Patent Rights Version 2. Separate patent terms need approval (decision C). Brian reported on 2026-12-19 that both maintainers agreed for internal iOS TestFlight and for Mac Catalyst. The two linked approvals, a counsel disposition and a replacement owner are not recorded."
     },
     {
       "id": "hermes-llvh-embedded-texts",
       "kind": "terms",
       "component": "Hermes 260318099.0.5 LLVH ConvertUTF, regular expressions and MD5",
-      "reason": "These three embedded texts match no identifier on licenses/allowed.json by name. Match each one, add an identifier through the ordinary process, or get an approval."
+      "reason": "These three embedded texts match no identifier on licenses/allowed.json by name. Brian reported on 2026-12-19 that both maintainers agreed. The two linked approvals are not recorded."
     },
     {
       "id": "apache-llvm-exception",
       "kind": "terms",
       "component": "LLVH and Dragonbox in Hermes 260318099.0.5",
-      "reason": "This expression is not on licenses/allowed.json, and docs/architecture/05-dependencies.md no longer allows it by name. Decision A in mobile-preview-license-decisions.md still calls it settled by that rule. Restore the rule, add it to the allowlist through the ordinary process, or record an approval."
+      "reason": "This expression is not on licenses/allowed.json, and docs/architecture/05-dependencies.md no longer allows it by name. Decision A in mobile-preview-license-decisions.md still calls it settled by that rule. Brian reported on 2026-12-19 that both maintainers agreed for the Apple previews. The two linked approvals are not recorded."
     },
     {
       "id": "native-supporting-documentation",
       "kind": "obligation",
       "component": "Lucent dtoa.c and g_fmt.c in Hermes",
-      "reason": "The Lucent notices ask to appear in supporting documentation. The package and client/apple/README.md carry them. No maintainer has recorded which documentation accompanies a distribution."
+      "reason": "The Lucent notices ask to appear in supporting documentation. The package and client/apple/README.md carry them. Brian reported on 2026-12-19 that both maintainers agreed. No linked approval records which documentation accompanies a distribution."
     }
   ]
 }

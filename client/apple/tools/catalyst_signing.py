@@ -49,10 +49,10 @@ REVIEW_URL_RE = re.compile(r"https://github\.com/Forrest-Technologies/droverhand
 
 
 def review_gates() -> list[str]:
-    """iOS and the Mac share one review list, so closing it for iOS must not open the Mac slices."""
+    """The Mac needs its own approvals and its own slice review. An iOS approval opens neither."""
     recorded = read_json(SLICE_REVIEW) if SLICE_REVIEW.is_file() else {}
     review = recorded.get("review")
-    gates = apple_signing.review_gates()
+    gates = apple_signing.review_gates("mac")
     if (
         recorded.get("slice") != CATALYST_SLICE
         or recorded.get("frameworks") != framework_pins()
