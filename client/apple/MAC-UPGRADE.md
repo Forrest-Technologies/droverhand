@@ -8,11 +8,11 @@ The inspection used only repository source, public platform documentation, and f
 
 | Client | Bundle identifier | Role |
 | --- | --- | --- |
-| Released Uno iOS and macOS desktop | `com.forresttechnologies.drover.client` | Current production registration |
+| Released Uno iOS and macOS desktop | `com.forresttechnologies.drover.client` | Legacy registration |
 | Apple development host | `ai.droverhand.client.dev` | Side-by-side development install |
-| Unsigned Apple staging candidate | `ai.droverhand.client` | Opt-in TestFlight packaging identity |
+| iOS and Catalyst releases | `ai.droverhand.client` | Separate TestFlight and Developer ID profiles |
 
-A Catalyst production candidate that replaces the released Mac app would use `com.forresttechnologies.drover.client`. The current Apple host does not ship that identifier. The iOS upgrade helper still keys off `ai.droverhand.client` and stays unchanged.
+Catalyst uses the same bundle identifier as the new iOS app. The old Mac app has a different identity. Both Mac apps use the same filename, so rename the old app before installing to keep both.
 
 ## What the released macOS desktop client stores
 

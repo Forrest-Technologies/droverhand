@@ -158,7 +158,7 @@ class CatalystSigningTest(SigningCase):
 
     def test_unsuitable_profiles_are_refused_before_signing(self):
         cases = {
-            "the iOS app": (dict(entitlements={"com.apple.application-identifier": f"{PREFIX}.ai.droverhand.client"}), "explicit App ID"),
+            "the retired desktop app": (dict(entitlements={"com.apple.application-identifier": f"{PREFIX}.com.forresttechnologies.drover.client"}), "explicit App ID"),
             "a wildcard": (dict(entitlements={"com.apple.application-identifier": f"{PREFIX}.*"}), "explicit App ID"),
             "no prefix": (dict(ApplicationIdentifierPrefix=[]), "exactly one App ID prefix"),
             "another team": (dict(TeamIdentifier=["OTHERSAMPL"]), "different team"),

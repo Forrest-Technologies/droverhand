@@ -58,12 +58,12 @@ Each maintainer can use a single review or comment for multiple scopes by quotin
 
 | Review | iOS scope | Mac scope |
 | --- | --- | --- |
-| `socketrocket-patents-v2` | `82f1369408343e6cfdfd83f90db9a74d3ce4263695468b92597f9609f0b53b72` | `3e42e0d3a43e186f4fa4088ead78f41826e5d51c1e666624eb8d02196827bfd0` |
-| `hermes-llvh-embedded-texts` | `22b7d2b59b9b1643ef051e99443d9e8f516b971ec0f58b4abe564959ce5ed659` | `09b7e9cfa94cd6aef88388c89650a36003e212c2f417b156d7e33dd58714169c` |
-| `apache-llvm-exception` | `aed6e2023f39d3d0f4e373bddc94b4572e6aa1b7b907926cf626d2bd088ad4ce` | `1741b4298a7ea5794db2ad94646aa849953622059127599816180eebf3e1ab5c` |
-| `native-supporting-documentation` | `2b01e2457f5b5c4fcf5f4edddc6a1c9d09b30e5c620b40d60c5e1a4736cf37e9` | `26ffe5b0b2fd6142711f104b8d7a6647193f61771493dbe90f912af55b774d5a` |
+| `socketrocket-patents-v2` | `82f1369408343e6cfdfd83f90db9a74d3ce4263695468b92597f9609f0b53b72` | `4967e95d841b8d8608c69adedc96afde03a34a10a3334fcb7c57263ab8301a72` |
+| `hermes-llvh-embedded-texts` | `22b7d2b59b9b1643ef051e99443d9e8f516b971ec0f58b4abe564959ce5ed659` | `f3aba590f25239cdfffe03bb59d5113260ed564e0f24ece3e7f237929694e266` |
+| `apache-llvm-exception` | `aed6e2023f39d3d0f4e373bddc94b4572e6aa1b7b907926cf626d2bd088ad4ce` | `d04e8438c886a41c625fc2452ca3b194ae5e3e89242f00a4c6778651efca3adb` |
+| `native-supporting-documentation` | `2b01e2457f5b5c4fcf5f4edddc6a1c9d09b30e5c620b40d60c5e1a4736cf37e9` | `a9f7848fa90cd355b61af95aaa2ad32dfa2f2d656ed3eef5384ace611a3a9e18` |
 
-**Mac channel confirmed.** Brian confirmed on 2026-12-19 that both maintainers agreed to distribute the pinned, notarized Mac Catalyst DMG for `com.forresttechnologies.drover.client` as a public GitHub prerelease. Anyone can download it. This is the only public channel covered by [decision C](#proposed-exception-conditions). The evidence requirements above still apply.
+**Mac channel confirmed.** Brian confirmed on 2026-12-19 that both maintainers agreed to distribute the pinned, notarized Mac Catalyst DMG for `ai.droverhand.client` as a public GitHub prerelease. Anyone can download it. The Mac scopes above use the new bundle ID and require fresh evidence. The iOS scopes have not changed. This is the only public channel covered by [decision C](#proposed-exception-conditions). The evidence requirements above still apply.
 
 These approvals cover only the pinned Apple previews. They add nothing to `licenses/allowed.json` and do not apply to Android.
 

@@ -2,7 +2,7 @@
 
 This directory owns the opt-in Apple development host for [#1850](https://github.com/Forrest-Technologies/droverhand/issues/1850). It hosts the shared React screens from `client/src/` with React Native 0.88.2 and Hermes. There is no .NET runtime.
 
-The shipped client stays `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Simulator builds embed the development Keychain group in the Mach-O sections `__TEXT,__entitlements` and `__TEXT,__ents_der`. Keep the ad-hoc host signature free of restricted entitlements or macOS refuses to launch the simulator app. Device builds stay unsigned. Mac Catalyst builds keep the toolchain linker signature and no Keychain entitlements. These development builds use no Apple account, certificate, provisioning profile, or distribution step.
+The legacy client used `com.forresttechnologies.drover.client`. This host uses `ai.droverhand.client.dev` so a development install cannot replace the release identity `ai.droverhand.client`. Simulator builds embed the development Keychain group in the Mach-O sections `__TEXT,__entitlements` and `__TEXT,__ents_der`. Keep the ad-hoc host signature free of restricted entitlements or macOS refuses to launch the simulator app. Device builds stay unsigned. Mac Catalyst builds keep the toolchain linker signature and no Keychain entitlements. These development builds use no Apple account, certificate, provisioning profile, or distribution step.
 
 ## Current mode
 

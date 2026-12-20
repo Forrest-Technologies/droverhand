@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build an unsigned Mac Catalyst release candidate for com.forresttechnologies.drover.client.
+# Build an unsigned Mac Catalyst release candidate for ai.droverhand.client.
 # Does not sign, notarize, upload, or talk to Apple. Development builds stay on tools/build.sh.
 # tools/release-catalyst.sh is the separate, opt-in path that signs.
 set -euo pipefail
