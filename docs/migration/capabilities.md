@@ -511,11 +511,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: The server can make picture options. React can only upload one.
+- Gap: The shared transport can generate and stage a picture. Crew still only offers upload.
 - Work package: [bot-extras](work-packages.md#bot-extras)
-- Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py)
+- Tests: [backend/tests/test_looks.py](../../backend/tests/test_looks.py), [client/tests/bot-picture-options.test.mjs](../../client/tests/bot-picture-options.test.mjs)
+- Current source: [client/src/botPictureOptions.ts](../../client/src/botPictureOptions.ts), [client/src/botPictureOptionsHandlers.ts](../../client/src/botPictureOptionsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs)
 - Server operations: `GenerateBotLookOptions`
+- Client actions: `botPictureOptions`, `generateBotPictures`, `chooseGeneratedPortrait`
 - Bot settings: `look.picture_generate`
 - Tracking issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845)
 

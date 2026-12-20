@@ -1211,11 +1211,13 @@
       "botInventory": ["look.picture_generate"],
       "operations": ["GenerateBotLookOptions"],
       "legacySources": ["src/Drover.Native/Pages/Bots/Parts/LookSectionView.cs"],
-      "tests": ["backend/tests/test_looks.py"],
+      "actions": ["botPictureOptions", "generateBotPictures", "chooseGeneratedPortrait"],
+      "sources": ["client/src/botPictureOptions.ts", "client/src/botPictureOptionsHandlers.ts"],
+      "tests": ["backend/tests/test_looks.py", "client/tests/bot-picture-options.test.mjs"],
       "issues": [
         {"number": 1845, "role": "tracks"}
       ],
-      "gap": "The server can make picture options. React can only upload one.",
+      "gap": "The shared transport can generate and stage a picture. Crew still only offers upload.",
       "package": "bot-extras"
     },
     {

@@ -220,7 +220,7 @@ Tracking: None. Related: [#400](https://github.com/Forrest-Technologies/droverha
 
 - [Read-only details of a bot](capabilities.md#botsread-only-details): preserved. Saving keeps the stored values. React shows only some of them.
 - [Import a bot from a file and export one](capabilities.md#botsimport-export): missing. No import or export control. Crew mentions files only in part.
-- [Generate a bot picture](capabilities.md#botspicture-generation): missing. The server can make picture options. React can only upload one.
+- [Generate a bot picture](capabilities.md#botspicture-generation): missing. The shared transport can generate and stage a picture. Crew still only offers upload.
 
 Check before closing:
 
