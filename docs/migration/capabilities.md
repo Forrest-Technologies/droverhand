@@ -218,9 +218,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Take over a bot screen and hand it back.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.
+- Gap: Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.
 - Work package: [computers-page](work-packages.md#computers-page)
-- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Current source: [client/src/ScreenRequest.tsx](../../client/src/ScreenRequest.tsx), [client/src/ScreenTarget.tsx](../../client/src/ScreenTarget.tsx)
 - Old source: [src/Drover.Native/Chat/ScreenPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Chat/ScreenPanel.cs), [src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs)
 - Server operations: `TakeOverScreen`, `HandBackScreen`, `GetScreenPreview`
 - Client actions: `takeOver`, `handBack`
@@ -230,9 +231,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Give a bot a secret on a card.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.
+- Gap: Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.
 - Work package: [chat-cards](work-packages.md#chat-cards)
-- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Tests: [client/tests/waiting-responses.test.mjs](../../client/tests/waiting-responses.test.mjs), [client/browser/waiting.mjs](../../client/browser/waiting.mjs), [backend/tests/test_sandboxes_postgres.py](../../backend/tests/test_sandboxes_postgres.py)
+- Current source: [client/src/SecretRequest.tsx](../../client/src/SecretRequest.tsx)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs)
 - Server operations: `SendBotSandboxSecretInput`, `GetBotSandboxSecretInput`
 - Client actions: `secretCard`, `sendSecret`
@@ -702,7 +704,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Sandbox console, screen and controls.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: Wave 5 maps sandbox status, snapshots and input. The React screen and console are still missing. Takeover does not guarantee exclusive control.
+- Gap: Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.
 - Work package: [sandbox](work-packages.md#sandbox)
 - Tests: [client/tests/screen-access.test.mjs](../../client/tests/screen-access.test.mjs), [backend/tests/test_sandbox_execution_postgres.py](../../backend/tests/test_sandbox_execution_postgres.py), [backend/tests/test_sandbox_live_output.py](../../backend/tests/test_sandbox_live_output.py)
 - Current source: [client/src/screenAccess.ts](../../client/src/screenAccess.ts), [client/src/screenAccessHandlers.ts](../../client/src/screenAccessHandlers.ts)

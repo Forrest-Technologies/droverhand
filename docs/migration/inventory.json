@@ -806,13 +806,14 @@
       "tested": "offline",
       "operations": ["TakeOverScreen", "HandBackScreen", "GetScreenPreview"],
       "actions": ["takeOver", "handBack"],
+      "sources": ["client/src/ScreenRequest.tsx", "client/src/ScreenTarget.tsx"],
       "legacySources": ["src/Drover.Native/Chat/ScreenPanel.cs", "src/Drover.Presentation/ViewModels/Chat/TakeoverCallViewModel.cs"],
-      "tests": ["client/tests/waiting-responses.test.mjs", "backend/tests/test_connectors_postgres.py"],
+      "tests": ["client/tests/waiting-responses.test.mjs", "client/browser/waiting.mjs", "backend/tests/test_connectors_postgres.py"],
       "issues": [
         {"number": 651, "role": "related"},
         {"number": 667, "role": "related"}
       ],
-      "gap": "Wave 5 maps takeover and handback. React still lacks the preview, control surface and handback form.",
+      "gap": "Wave 6 adds snapshot controls and handback in Runs. Live streaming, exclusive control and device verification remain open.",
       "package": "computers-page"
     },
     {
@@ -823,13 +824,14 @@
       "tested": "offline",
       "operations": ["SendBotSandboxSecretInput", "GetBotSandboxSecretInput"],
       "actions": ["secretCard", "sendSecret"],
+      "sources": ["client/src/SecretRequest.tsx"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/SecretInputCallViewModel.cs"],
-      "tests": ["client/tests/waiting-responses.test.mjs", "backend/tests/test_sandboxes_postgres.py"],
+      "tests": ["client/tests/waiting-responses.test.mjs", "client/browser/waiting.mjs", "backend/tests/test_sandboxes_postgres.py"],
       "issues": [
         {"number": 207, "role": "related"},
         {"number": 885, "role": "related"}
       ],
-      "gap": "Wave 5 maps the card and submission. The waiting run still needs a masked input and confirmation of the typing result.",
+      "gap": "Wave 6 adds a masked card and activity-based confirmation in Runs. Verify with a live sandbox.",
       "package": "chat-cards"
     },
     {
@@ -1461,7 +1463,7 @@
         {"number": 669, "role": "related"},
         {"number": 671, "role": "related"}
       ],
-      "gap": "Wave 5 maps sandbox status, snapshots and input. The React screen and console are still missing. Takeover does not guarantee exclusive control.",
+      "gap": "Wave 5 maps sandbox status, snapshots and input. Wave 6 adds screen controls for waiting runs. A standalone console is still missing. Takeover does not guarantee exclusive control.",
       "package": "sandbox"
     },
     {
