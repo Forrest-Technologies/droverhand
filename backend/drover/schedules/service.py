@@ -7,7 +7,7 @@ import itertools
 import json
 import secrets
 from collections.abc import Mapping
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
@@ -20,7 +20,7 @@ import asyncpg
 from drover import audit
 from drover.data import DatabasePool, TenantContext, TenantScope, TenantWork
 from drover.ids import uuid7
-from drover.memory.contracts import PlanEntryBody
+from drover.memory.service import MemoryPlans
 from drover.policy import Policy
 from drover.schedules.contracts import (
     BotInitiativeResponse,
@@ -1550,15 +1550,7 @@ class Initiative:
                 "readyDraft": stored_kinds.get("ready_draft", True),
             }
             feeds = cast(list[str], _json(row["feeds_text"], []))
-        plan: list[PlanEntryBody] = []
-        content = cast(dict[str, list[dict[str, object]]], _json(plan_raw, {}))
-        for list_name, entries in content.items():
-            for entry in entries:
-                plan.append(
-                    PlanEntryBody.model_validate(
-                        {**entry, "list": list_name}, strict=False, extra="ignore"
-                    )
-                )
+        plan = MemoryPlans._plan_entries(cast(dict[str, object], _json(plan_raw, {})))
         return BotInitiativeResponse(
             botAllowed=allowed,
             deploymentAllowed=self.policy.enabled("AllowInitiative"),
@@ -1665,7 +1657,7 @@ class Initiative:
                 json.dumps(sources),
                 json.dumps({"start": quiet.start, "end": quiet.end, "time_zone": quiet.timeZone}),
                 brief,
-                json.dumps(body.dailyBudget.model_dump()),
+                _budget_json(body.dailyBudget),
                 next_check,
                 next_brief,
                 body.actAfterUntrusted,
@@ -1689,7 +1681,13 @@ class Initiative:
         existing = await self.get(access, bot_id, time_zone or "UTC")
         if existing is None:
             return None
-        selected = existing.quietHours.timeZone
+        quiet = existing.quietHours
+        selected = quiet.timeZone
+        # A row nobody saved settings over holds only the default zone, so the device's ends the day.
+        never_saved = existing.nextBriefAt is None and existing.level != "off" and selected == "UTC"
+        if never_saved and time_zone:
+            with suppress(CronProblem):
+                selected = zone(time_zone).key
         try:
             selected_zone = zone(selected)
         except CronProblem as error:
@@ -1705,16 +1703,24 @@ class Initiative:
         )
         async with self._scope(access).begin() as work:
             await work.connection.execute(
-                """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,paused_until)
-                   VALUES($1,$2,$3,$4) ON CONFLICT(space_id,bot_id,audience_user_id)
+                """INSERT INTO bot_initiative(space_id,bot_id,audience_user_id,paused_until,quiet_hours)
+                   VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(space_id,bot_id,audience_user_id)
                    DO UPDATE SET paused_until=excluded.paused_until,updated_at=now()""",
                 access.space_id,
                 bot_id,
                 access.user_id,
                 paused_until,
+                # Kept only by a first row: the defaults the person was just shown, in their zone.
+                json.dumps({"start": quiet.start, "end": quiet.end, "time_zone": quiet.timeZone}),
             )
             await work.commit()
         return await self.get(access, bot_id, selected)
+
+
+def _budget_json(budget: DailyBudgetBody) -> str:
+    """The stored budget, with the cost as a JSON number that keeps every digit."""
+    cost = "null" if budget.cost is None else format(budget.cost, "f")
+    return f'{{"cost": {cost}, "tokens": {json.dumps(budget.tokens)}}}'
 
 
 def _next_brief(time_zone: str, brief: time, after: datetime) -> datetime:
