@@ -66,10 +66,27 @@ The sample server is a labeled fixture for this proof. The reduced viewport chec
 
 A call starts only when requested. The page uses the signed-in session on the same origin and asks for microphone access after the call is ready. Use HTTPS or localhost. Capture uses ScriptProcessorNode and playback uses scheduled audio buffers. The host offers audio only. Leaving the page ends the call.
 
+The Chromium voice integration proof exercises the same static web build under `backend/drover/http.py`'s content security policy against a disposable same-origin loopback sample API, synthetic RFC 6455 WebSocket voice frames, and Chromium's fake audio capture device only (no real microphone, provider keys, external calls, or Docker):
+
+```sh
+node client/browser/voice.mjs
+```
+
+What the Chromium voice integration proof checks:
+
+1. Explicit start: opening the signed-in chat makes zero capabilities, call probe, WebSocket, `getUserMedia`, or `AudioContext` calls.
+2. Pre-upgrade refusal (`409`) shows the server problem title without opening a WebSocket, speaker, or microphone.
+3. Permission denial (`NotAllowedError`) waits until `ready`, shows the browser site-settings sentence, and closes the WebSocket and Web Audio contexts.
+4. Cancelling while connecting closes the WebSocket and speaker without sending `hangup` or prompting for the microphone.
+5. Granted calls stream non-silent 24 kHz mono PCM16 frames from Chromium's fake audio device after `ready`, stay silent while muted without sending a `mute` frame, schedule synthetic bot PCM16 playback with real `AudioContext.currentTime` progress, send `interrupt` with mid-answer `heardMs` on `person_started`, drop stale post-interrupt captions/audio, and reset per-answer `heardMs` on follow-up speech.
+6. No avatar claims: even when `/call/capabilities` answers `{ "videoAvailable": true }`, the browser socket uses `vf=bin&va=1` only, renders no video toggle, never sends `video_on`, and acknowledges synthetic binary avatar frames without switching off audio-only.
+7. Hanging up and `pagehide` send `hangup`, close the WebSocket, end every `MediaStreamTrack`, close every `AudioContext`, and leave the page ready for another call with zero CSP or page errors.
+
 ## Gaps this work does not cover
 
 - A production browser host, service worker, or web install flow
-- Real microphone permission, playback, interruption and WebSocket proxy checks with a live provider
+- Real physical microphone hardware, interactive browser permission prompt UI, playback acoustics, interruption, and WebSocket proxy buffering with a live speech provider
+- Non-Chromium browsers (Safari/WebKit, Firefox)
 - Live avatars and web push
 - Cancelled system file picker dialog in a real browser page
 - Sending a message in light mode
