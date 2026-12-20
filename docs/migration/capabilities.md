@@ -318,7 +318,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
-- Gap: Browser capture and shared transcription exist separately. The composer still needs controls, cancellation on account or space changes, and native capture. #1823 tracks on-device dictation separately.
+- Gap: Browser capture cancels unfinished recordings on session reset. The composer still needs controls, transcription wiring, and cleanup of finished clips on a switch. Native capture remains open. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
 - Evidence, 2026-12-20: The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. Chromium tested capture and playback separately with synthetic audio. Neither test used a product screen or physical microphone. [client/integration/speech.mjs](../../client/integration/speech.mjs)
 - Tests: [client/integration/speech.mjs](../../client/integration/speech.mjs), [client/browser/speech.mjs](../../client/browser/speech.mjs), [client/tests/integration-speech.test.mjs](../../client/tests/integration-speech.test.mjs), [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)

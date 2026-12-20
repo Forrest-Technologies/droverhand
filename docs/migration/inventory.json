@@ -1033,7 +1033,7 @@
         {"number": 1823, "role": "related"},
         {"number": 413, "role": "related"}
       ],
-      "gap": "Browser capture and shared transcription exist separately. The composer still needs controls, cancellation on account or space changes, and native capture. #1823 tracks on-device dictation separately.",
+      "gap": "Browser capture cancels unfinished recordings on session reset. The composer still needs controls, transcription wiring, and cleanup of finished clips on a switch. Native capture remains open. #1823 tracks on-device dictation separately.",
       "package": "spoken-messages"
     },
     {

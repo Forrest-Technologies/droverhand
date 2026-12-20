@@ -5,6 +5,7 @@ import {
     recordingDefaultMaxDurationMs,
     recordingMaxDurationMs,
 } from '../src/browserRecorder.ts'
+import { createSession } from '../src/session.ts'
 import { transcribeRecordingOf } from '../src/speech.ts'
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
@@ -19,7 +20,7 @@ function fakeStream() {
     return { track, getTracks: () => [track] }
 }
 
-function setup(options = {}) {
+function setup(options = {}, liveSession) {
     const {
         supported = ['audio/webm;codecs=opus', 'audio/webm'],
         mimeType,
@@ -75,7 +76,7 @@ function setup(options = {}) {
             return () => resets.delete(listener)
         },
     }
-    const recorder = createBrowserRecorder(session, {
+    const recorder = createBrowserRecorder(liveSession ?? session, {
         mediaRecorder: FakeRecorder,
         getUserMedia: (constraints) => {
             asked.push(constraints)
@@ -300,6 +301,36 @@ test('a reset while the audio is being read discards it, however the read settle
         await assert.rejects(stopping, { name: 'AbortError' })
         await assert.rejects(session.done, { name: 'AbortError' })
     }
+})
+
+test('the browser session keeps capture in the same space and discards it on switch or sign-out', async () => {
+    const account = 'sample@example.test'
+    const session = createSession({
+        mode: 'browser',
+        pageOrigin: 'https://app.example.test',
+        fetch: async (url) => {
+            if (new URL(url).pathname !== '/api/session') return new Response(null, { status: 204 })
+            return Response.json({
+                userId: 'sample', email: account, displayName: 'Sample',
+                spaces: ['first', 'second'].map((id) => ({ id, kind: 'team', name: id, slug: id, role: 'member' })),
+            })
+        },
+    })
+    await session.restore()
+    session.useSpace(account, 'first')
+    const { recorder, streams, recorders } = setup({}, session)
+    const first = await recorder.start()
+    session.useSpace(account, 'first')
+    assert.equal(recorders[0].state, 'recording')
+    session.useSpace(account, 'second')
+    await assert.rejects(first.done, { name: 'AbortError' })
+    assert.ok(released(streams[0]))
+
+    const second = await recorder.start()
+    const discarded = assert.rejects(second.done, { name: 'AbortError' })
+    await session.signOut()
+    await discarded
+    assert.ok(released(streams[1]))
 })
 
 test('each reset ends only the attempt then under way, and the recorder records again', async () => {
