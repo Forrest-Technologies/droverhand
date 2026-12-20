@@ -888,11 +888,13 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Favorite models and per-model settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.
+- Gap: The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Tests: [client/tests/catalog-settings.test.mjs](../../client/tests/catalog-settings.test.mjs), [backend/tests/test_models.py](../../backend/tests/test_models.py)
+- Current source: [client/src/catalogSettings.ts](../../client/src/catalogSettings.ts), [client/src/catalogSettingsHandlers.ts](../../client/src/catalogSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Models/ModelCatalogList.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelCatalogList.cs)
 - Server operations: `SetModelFavorite`, `ListSpaceModels`, `SetModelSettings`, `ClearModelSettings`, `SetModelVision`, `SetModelVoice`
+- Client actions: `spaceModels`, `setModelFavorite`, `setModelSettings`, `clearModelSettings`, `setModelVision`, `setModelVoice`
 - Related issues: [#581](https://github.com/Forrest-Technologies/droverhand/issues/581)
 
 ### models.decision-model

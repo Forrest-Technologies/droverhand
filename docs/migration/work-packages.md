@@ -41,7 +41,7 @@ Almost every package that adds a screen registers actions in `client/src/actions
 
 - [Voice service, keys and avatar accounts for a space](capabilities.md#spacevoice-avatars): missing. Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
 - [Add, test, re-key and remove model connections](capabilities.md#modelsconnections): partial. Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
-- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. No favorite, price or capability setting in React. The old client never had controls for vision and voice flags.
+- [Favorite models and per-model settings](capabilities.md#modelscatalog-settings): missing. The shared client supports favorites, pricing and capabilities. React still needs controls for these settings. The old client never had controls for vision and voice flags.
 - [Decision model and fast computer use](capabilities.md#modelsdecision-model): missing. Wave 6 adds settings under Connections. Verify with a live provider and paired computer.
 
 Check before closing:

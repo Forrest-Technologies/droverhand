@@ -299,6 +299,7 @@ test('setModelSettings preserves unedited operator capabilities, pricing, curren
                 reasoningEfforts: ['medium', 'high'],
                 structuredOutput: true, // provider default (NOT in operatorSet)
                 futureCapability: 'kept-cap',
+                constructor: 'ignored',
             },
             price: {
                 inputPerMillion: 2.5,
@@ -314,6 +315,8 @@ test('setModelSettings preserves unedited operator capabilities, pricing, curren
                 'inputPerMillion',
                 'cachedInputPerMillion',
                 'futureCapability',
+                'constructor',
+                'toString',
                 'futurePrice',
             ],
         }),

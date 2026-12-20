@@ -912,25 +912,16 @@ function extractUnknownOverrides(
     raw: Record<string, unknown>,
     operatorSet: string[],
 ): PreservedUnknownOverrides {
-    const capabilities: Record<string, unknown> = {}
-    const pricing: Record<string, unknown> = {}
-    const rawCapabilities =
-        raw.capabilities && typeof raw.capabilities === 'object' && !Array.isArray(raw.capabilities)
-            ? (raw.capabilities as Record<string, unknown>)
-            : null
-    const rawPrice =
-        raw.price && typeof raw.price === 'object' && !Array.isArray(raw.price)
-            ? (raw.price as Record<string, unknown>)
-            : null
-    for (const name of operatorSet) {
-        if (abilityFieldSet.has(name) || priceEditFieldSet.has(name) || secretField.test(name)) continue
-        if (rawCapabilities && name in rawCapabilities && rawCapabilities[name] !== undefined && rawCapabilities[name] !== null) {
-            capabilities[name] = rawCapabilities[name]
-        } else if (rawPrice && name in rawPrice && rawPrice[name] !== undefined && rawPrice[name] !== null) {
-            pricing[name] = rawPrice[name]
-        }
+    const fields = new Set(operatorSet)
+    function preserved(value: unknown): Record<string, unknown> {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+        return Object.fromEntries(Object.entries(value).filter(([name, field]) =>
+            fields.has(name) && field != null &&
+            !abilityFieldSet.has(name) && !priceEditFieldSet.has(name) && !secretField.test(name) &&
+            name !== '__proto__' && name !== 'constructor' && name !== 'prototype',
+        ))
     }
-    return { capabilities, pricing }
+    return { capabilities: preserved(raw.capabilities), pricing: preserved(raw.price) }
 }
 
 function normalizeStoredEfforts(efforts: string[]): ReasoningEffortLevel[] | null {
