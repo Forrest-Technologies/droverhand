@@ -302,7 +302,7 @@
     },
     "python-speech-roundtrip": {
       "level": "server",
-      "shows": "The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. Chromium tested capture and playback separately with synthetic audio. Neither test used a product screen or physical microphone.",
+      "shows": "The shared device transport verified plain message text, voice selection, exact audio bytes and transcripts against Python with a synthetic loopback speech provider. The browser transport ran in Node with a cookie jar and verified audio bytes, transcripts, antiforgery checks, sign-out and no retries after provider errors. Chromium tested capture and playback separately with synthetic audio. These tests used no product screen or physical microphone.",
       "source": "client/integration/speech.mjs",
       "date": "2026-12-20"
     },
