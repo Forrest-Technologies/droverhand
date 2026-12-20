@@ -62,6 +62,7 @@ export const implementedActions = [
     'appearance',
     'attach',
     'bots',
+    'createFirstAccount',
     'detach',
     'draft',
     'history',
@@ -84,6 +85,7 @@ export const implementedActions = [
     'seen',
     'send',
     'setAppearance',
+    'setupStatus',
     'signals',
     'stop',
     'themes',
@@ -121,6 +123,17 @@ async function dispatch(
         const password = text(args, 'password', 'Enter an email and a password.')
         await client.bindForAuth(address, email)
         return client.signIn(email, password)
+    }
+    if (action === 'setupStatus') return client.setupStatus(text(args, 'server', 'Choose a server first.'))
+    if (action === 'createFirstAccount') {
+        const server = text(args, 'server', 'Choose a server first.')
+        const email = text(args, 'email', 'Enter an email and a password.')
+        const displayName = text(args, 'displayName', 'Enter your name.')
+        const password = text(args, 'password', 'Enter an email and a password.')
+        const setupCode = args.setupCode
+        if (setupCode !== null && typeof setupCode !== 'string') throw new Error('Enter the setup code.')
+        await client.bindForAuth(server, email)
+        return client.createFirstAccount(email, displayName, password, setupCode)
     }
     if (action === 'resume') {
         await client.bindForAuth(text(args, 'address', 'Choose a server first.'))
