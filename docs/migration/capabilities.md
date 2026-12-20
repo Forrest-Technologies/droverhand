@@ -871,9 +871,11 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 - Gap: Sentence rules depend on this model, and React cannot connect one.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
+- Tests: [client/tests/decision-model.test.mjs](../../client/tests/decision-model.test.mjs), [backend/tests/test_decisions.py](../../backend/tests/test_decisions.py), [backend/tests/test_decisions_client.py](../../backend/tests/test_decisions_client.py)
+- Current source: [client/src/decisionModel.ts](../../client/src/decisionModel.ts), [client/src/decisionModelHandlers.ts](../../client/src/decisionModelHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Models/RuleChecksSection.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/RuleChecksSection.cs)
 - Server operations: `DisconnectDecisionModel`, `GetDecisionModel`, `SetDecisionModel`, `SetFastComputerUse`, `ReplaceDecisionModelKey`, `TestDecisionModel`
+- Client actions: `decisionModel`, `setDecisionModel`, `testDecisionModel`, `rekeyDecisionModel`, `removeDecisionModel`, `setFastComputerUse`
 - Related issues: [#1018](https://github.com/Forrest-Technologies/droverhand/issues/1018)
 
 ## Tools and extensions

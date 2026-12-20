@@ -1668,8 +1668,10 @@
       "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
       "tested": "offline",
       "operations": ["DisconnectDecisionModel", "GetDecisionModel", "SetDecisionModel", "SetFastComputerUse", "ReplaceDecisionModelKey", "TestDecisionModel"],
+      "actions": ["decisionModel", "setDecisionModel", "testDecisionModel", "rekeyDecisionModel", "removeDecisionModel", "setFastComputerUse"],
+      "sources": ["client/src/decisionModel.ts", "client/src/decisionModelHandlers.ts"],
       "legacySources": ["src/Drover.Native/Pages/Models/RuleChecksSection.cs"],
-      "tests": ["backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
+      "tests": ["client/tests/decision-model.test.mjs", "backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
       "issues": [
         {"number": 1018, "role": "related"}
       ],
