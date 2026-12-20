@@ -141,7 +141,7 @@ declares no accessibility service.
 
 Every merge to `develop` builds and signs it with the DroverHand Android release key. The signed APK and its SHA-256
 are the `signed-companion-apk` artifact of the
-[Android Companion workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion.yml?query=branch%3Adevelop).
+[Android Companion release workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion-release.yml?query=branch%3Adevelop).
 Open the newest green run on `develop` and download `droverhand-companion.apk`; the same files are attached to the
 `android-v0.1.<run>` preview release and expire from the workflow after 30 days. The companion installs beside
 DroverHand, not over it, and is never submitted to Google Play.

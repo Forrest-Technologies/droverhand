@@ -30,7 +30,7 @@ The Gradle wrapper is the pinned one in `client/android`; there is no second wra
 
 ## Signed APK
 
-Every merge to `develop` runs [Android Companion](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion.yml?query=branch%3Adevelop), which:
+Every merge to `develop` runs [Android Companion release](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion-release.yml?query=branch%3Adevelop), which:
 
 1. runs `:core:test`, `:app:verifyLicenses`, `:app:verifyReleaseApk`, and `:app:lintDebug`;
 2. checks the APK's package, version, and accessibility/notification/Shizuku components;

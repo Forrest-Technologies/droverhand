@@ -117,7 +117,7 @@
     "companion-artifact": {
       "level": "offline",
       "shows": "The workflow builds, tests, lints, signs, verifies, and publishes the companion APK as signed-companion-apk and on an android-v preview release. It has not run yet.",
-      "source": ".github/workflows/android-companion.yml",
+      "source": ".github/workflows/android-companion-release.yml",
       "date": "2026-12-20"
     },
     "develop-ci": {

@@ -1,183 +1,24 @@
-# Builds the native Kotlin companion on every pull request that changes it, and on
-# every merge to develop builds, signs, and verifies the release APK with the
-# protected Android preview key (ADR 0045). The signed APK is the artifact
-# `signed-companion-apk`; the README links to this workflow.
+# Pull-request build for the native Kotlin companion. This workflow holds no
+# secrets and no environment; signing and publishing live in
+# android-companion-release.yml.
 name: android-companion
 
 on:
-  push:
-    branches: [develop]
   pull_request:
     paths:
       - 'companion/android/**'
       - '.github/workflows/android-companion.yml'
-  workflow_dispatch:
+      - '.github/workflows/android-companion-build.yml'
 
 permissions: {}
 
 concurrency:
-  group: android-companion-${{ github.ref }}
-  cancel-in-progress: false
+  group: android-companion-pr-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     name: Build and test the companion
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
     permissions:
       contents: read
-    outputs:
-      version_code: ${{ steps.version.outputs.code }}
-      version_name: ${{ steps.version.outputs.name }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        with:
-          packages: 'platforms;android-36 build-tools;36.0.0'
-          log-accepted-android-sdk-licenses: false
-      - name: Choose the companion version
-        id: version
-        run: |
-          code=$((3000 + GITHUB_RUN_NUMBER))
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "name=0.1.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-      - name: Test, lint, verify licenses, and build the release APK
-        working-directory: companion/android
-        env:
-          VERSION_CODE: ${{ steps.version.outputs.code }}
-          VERSION_NAME: ${{ steps.version.outputs.name }}
-        run: |
-          ../../client/android/gradlew -p . :core:test :app:verifyLicenses :app:verifyReleaseApk :app:lintDebug --no-daemon \
-            "-Pdrover.versionCode=$VERSION_CODE" "-Pdrover.versionName=$VERSION_NAME"
-      - name: Check the release APK
-        env:
-          VERSION_CODE: ${{ steps.version.outputs.code }}
-          VERSION_NAME: ${{ steps.version.outputs.name }}
-        run: |
-          apk=companion/android/app/build/outputs/apk/release/app-release-unsigned.apk
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          badging=$("$tools/aapt2" dump badging "$apk")
-          grep -Fq "package: name='com.forresttechnologies.drover.companion' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$badging"
-          "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/companion-manifest.txt"
-          for component in \
-            'ScreenService' \
-            'NotificationReader' \
-            'CellularCalls' \
-            'ShizukuProvider'; do
-            grep -Fq "$component" "$RUNNER_TEMP/companion-manifest.txt"
-          done
-      - name: Test the signing script with a throwaway key
-        working-directory: companion/android
-        run: |
-          apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          temp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/companion-signing-test.XXXXXX")
-          trap 'rm -rf "$temp"' EXIT
-          keytool -genkeypair -keystore "$temp/test.p12" -storetype PKCS12 -alias companion-test \
-            -storepass testpass -keypass testpass -dname "CN=Companion Signing Test" \
-            -keyalg RSA -keysize 2048 -validity 3650 >/dev/null
-          sha=$(keytool -list -v -keystore "$temp/test.p12" -storepass testpass -alias companion-test |
-            awk '/SHA256:/ { gsub(":", "", $NF); print tolower($NF) }' | head -n 1)
-          ANDROID_KEYSTORE_FILE="$temp/test.p12" \
-            ANDROID_KEYSTORE_PASSWORD=testpass \
-            ANDROID_SIGNING_KEY_ALIAS=companion-test \
-            ANDROID_SIGNING_CERT_SHA256="$sha" \
-            bash tools/sign-release-apk.sh "$apk" "$temp/droverhand-companion.apk"
-          test -f "$temp/droverhand-companion.apk.sha256"
-          if ANDROID_KEYSTORE_FILE="$temp/test.p12" \
-            ANDROID_KEYSTORE_PASSWORD=testpass \
-            ANDROID_SIGNING_KEY_ALIAS=companion-test \
-            ANDROID_SIGNING_CERT_SHA256=0000000000000000000000000000000000000000000000000000000000000000 \
-            bash tools/sign-release-apk.sh "$apk" "$temp/wrong.apk"; then
-            echo "The signing script accepted a wrong certificate digest." >&2
-            exit 1
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: unsigned-companion-apk
-          path: companion/android/app/build/outputs/apk/release/app-release-unsigned.apk
-          if-no-files-found: error
-          retention-days: 14
-
-  sign:
-    name: Sign the companion APK
-    needs: build
-    if: >-
-      github.repository_id == '1453320200' &&
-      github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: android-preview
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: unsigned-companion-apk
-          path: unsigned
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        with:
-          packages: 'build-tools;36.0.0'
-          log-accepted-android-sdk-licenses: false
-      - name: Align, sign, verify, and checksum
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_SIGNING_KEY_ALIAS: ${{ vars.ANDROID_SIGNING_KEY_ALIAS }}
-          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
-        run: |
-          bash companion/android/tools/sign-release-apk.sh \
-            unsigned/app-release-unsigned.apk \
-            release/droverhand-companion.apk
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signed-companion-apk
-          path: release/*
-          if-no-files-found: error
-          retention-days: 30
-
-  publish:
-    name: Publish the signed companion preview
-    needs: [build, sign]
-    if: >-
-      github.repository_id == '1453320200' &&
-      github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write # Create the android-v preview release and upload the signed APK.
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-companion-apk
-          path: release
-      - name: Check the checksum
-        run: cd release && sha256sum --check ./*.sha256
-      - name: Create or refresh the Android companion preview release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.build.outputs.version_name }}
-        run: |
-          tag="android-v$VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" release/* --clobber
-          else
-            gh release create "$tag" release/* --target "$GITHUB_SHA" --latest=false \
-              --title "DroverHand Companion $VERSION" \
-              --notes "Signed companion APK and its SHA-256. Installs beside DroverHand; it is not on Google Play."
-          fi
+    uses: ./.github/workflows/android-companion-build.yml # zizmor: ignore[self-repository] the callee stays on the same commit
