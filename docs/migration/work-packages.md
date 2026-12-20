@@ -61,8 +61,8 @@ Tracking: None. Related: [#52](https://github.com/Forrest-Technologies/droverhan
 
 **First-run setup.** A new owner goes from an empty server to a first reply without leaving React.
 
-- [Create the first account on a new server](capabilities.md#accessfirst-run-setup): missing. The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.
-- [Meet the first bot](capabilities.md#botsonboarding): missing. After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.
+- [Create the first account on a new server](capabilities.md#accessfirst-run-setup): missing. Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
+- [Meet the first bot](capabilities.md#botsonboarding): missing. Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
 
 Check before closing:
 
