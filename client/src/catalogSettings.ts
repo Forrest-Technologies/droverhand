@@ -196,6 +196,7 @@ export type ClearModelSettingsArgs = CatalogSettingsScopeArgs & {
     connectionId?: string
     connection?: string
     model: string
+    previous?: ModelCatalogEntry | null
 }
 
 export type SetModelVisionArgs = CatalogSettingsScopeArgs & {
@@ -584,8 +585,15 @@ export function checkStaleModelVision(
     const prevVision = previousEntry.capabilities.vision
     const currSet = currentEntry.capabilities.visionSetByOperator
     const prevSet = previousEntry.capabilities.visionSetByOperator
-    const targetSet = readsImages
-    if ((currVision !== prevVision && currVision !== readsImages) || (currSet !== prevSet && currSet !== targetSet)) {
+    // An explicit “off” and an inherited “off” both have visionSetByOperator=false.
+    // Clearing vision removes the override, so compare its source as well as the effective flag.
+    const currentOverride = currentEntry.operatorSet.includes('vision') ? currVision : null
+    const previousOverride = previousEntry.operatorSet.includes('vision') ? prevVision : null
+    if (
+        (currVision !== prevVision && currVision !== readsImages) ||
+        (currSet !== prevSet && currSet !== readsImages) ||
+        (currentOverride !== previousOverride && currentOverride !== (readsImages ? true : null))
+    ) {
         throw new StaleModelCatalogSettings(['vision'], currentEntry)
     }
 }

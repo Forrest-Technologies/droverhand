@@ -1,9 +1,11 @@
 import React, { useRef, useState } from 'react'
-import { ActivityIndicator, FlatList, ScrollView, View } from 'react-native'
+import { ActivityIndicator, FlatList, View } from 'react-native'
 import { failure, type Request, type Connection } from './client'
 import ToolServers from './ToolServers'
-import { filterCatalog, supported, type ModelInfo } from './catalog'
-import { Button, Icon, Input, Problem, Row, T, s } from './ui'
+import type { ModelInfo } from './catalog'
+import ModelList, { useFavorites } from './ModelList'
+import ModelDetail from './ModelDetail'
+import { Button, Icon, Problem, Row, T, s } from './ui'
 import { useTheme } from './theme'
 import { useOptions } from './EditorChoices'
 import DecisionModelSettings from './DecisionModelSettings'
@@ -11,57 +13,9 @@ import ModelSignIn from './ModelSignIn'
 import ModelConnectionEditor from './ModelConnectionEditor'
 import { removalProblem, testConnection, type TestResult } from './modelConnectionForm'
 
-function modelLabel(m: ModelInfo) {
-    return m.displayName || m.model
-}
 function friendly(value: string) {
     return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ')
 }
-function Facts({ entry }: { entry: ModelInfo }) {
-    const c = useTheme()
-    const cap = entry.capabilities,
-        features = supported(entry)
-    return (
-        <ScrollView contentContainerStyle={s.inset}>
-            <T kind="title" one>
-                {modelLabel(entry)}
-            </T>
-            {entry.displayName !== entry.model && (
-                <T kind="mono" one select>
-                    {entry.model}
-                </T>
-            )}
-            <T color={c.live}>{friendly(entry.state)}</T>
-            {!!entry.privacyMode && <T>Privacy: {friendly(entry.privacyMode)}</T>}
-            {cap.contextSize != null && (
-                <T>Context length: {cap.contextSize.toLocaleString()} tokens</T>
-            )}
-            {cap.maxOutputSize != null && (
-                <T>Maximum output: {cap.maxOutputSize.toLocaleString()} tokens</T>
-            )}
-            {!!features.length && (
-                <>
-                    <T kind="name">Supported features</T>
-                    <T>{features.join(', ')}</T>
-                </>
-            )}
-            {!!cap.reasoningEfforts?.length && (
-                <>
-                    <T kind="name">Reasoning effort</T>
-                    <T>{cap.reasoningEfforts.join(', ')}</T>
-                </>
-            )}
-            {!!entry.operatorSet?.length && (
-                <>
-                    <T kind="name">Set by an administrator</T>
-                    <T>{entry.operatorSet.map(friendly).join(', ')}</T>
-                </>
-            )}
-            <T kind="sub">Last seen {new Date(entry.lastSeenAt).toLocaleString()}</T>
-        </ScrollView>
-    )
-}
-
 type Props = {
     request: Request
     space: string
@@ -95,8 +49,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
         source ? { connection: source.id } : null,
     )
     const entries = fetched ?? catalog.data ?? []
-    const term = query.trim().toLowerCase()
-    const results = filterCatalog(entries, term)
+    const favorites = useFavorites(request, source?.id)
     const canEdit = manage && !tools
     const busy = !!working
 
@@ -110,7 +63,10 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     function reload() {
         reset()
         models.refresh()
-        if (source) catalog.refresh()
+        if (source) {
+            catalog.refresh()
+            favorites.refresh()
+        }
     }
     async function run(connection: Connection, action: 'test' | 'remove' | 'fetch' | 'signOut') {
         if ((!canEdit && action !== 'signOut') || pending.current) return
@@ -131,6 +87,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                 select(result.connection)
                 setTest(result)
                 catalog.refresh()
+                favorites.refresh()
                 setFetched(undefined)
                 search('')
                 models.refresh()
@@ -139,6 +96,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                 reset()
                 models.refresh()
                 catalog.refresh()
+                favorites.refresh()
             } else if (action === 'remove') {
                 await request('removeModelConnection', args)
                 reset()
@@ -148,6 +106,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                 const response = await request<{ succeeded: boolean; models: ModelInfo[] }>('fetchCatalog', args)
                 if (response.succeeded) {
                     setFetched(response.models)
+                    favorites.refresh()
                     search('')
                 } else report('The provider couldn’t return a catalog. The saved list is still available.')
             }
@@ -167,6 +126,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
         edit(false)
         reset()
         select(connection)
+        favorites.refresh()
         models.refresh()
         catalog.refresh()
     }
@@ -211,6 +171,15 @@ export default function Connections({ request, space, manage, onReady }: Props) 
         return <ToolServers request={request} space={space} manage={manage} tabs={tabs} />
     }
 
+    if (entry && model && !missing) {
+        return <ModelDetail request={request} connection={model} item={entry}
+            favorites={favorites} manage={canEdit} back={() => show(undefined)}
+            changed={() => {
+                setFetched(undefined)
+                catalog.refresh()
+            }} />
+    }
+
     const personal = model?.kind.endsWith('_signin')
     const active = model?.signInStatus === 'active'
     const ready = current?.status === 'ready' && (!personal || active) && test?.succeeded !== false
@@ -252,17 +221,16 @@ export default function Connections({ request, space, manage, onReady }: Props) 
             <View style={[s.bar, { borderColor: c.line }]}>
                 {!!source && (
                     <Button
-                        title={entry ? 'Back to catalog' : 'All connections'}
+                        title="All connections"
                         icon="‹"
                         disabled={busy}
                         press={() => {
-                            if (entry) show(undefined)
-                            else {
-                                reset()
-                                select(undefined)
-                                catalog.refresh()
-                                models.refresh()
-                            }
+                            show(undefined)
+                            reset()
+                            select(undefined)
+                            catalog.refresh()
+                            favorites.refresh()
+                            models.refresh()
                         }}
                     />
                 )}
@@ -272,14 +240,12 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                     </T>
                     <T kind="sub" one>{space}</T>
                 </View>
-                {!entry && (
-                    <Button
-                        title="Reload saved connections"
-                        icon="↻"
-                        disabled={busy || models.loading || catalog.loading}
-                        press={reload}
-                    />
-                )}
+                <Button
+                    title="Reload saved connections"
+                    icon="↻"
+                    disabled={busy || models.loading || catalog.loading}
+                    press={reload}
+                />
             </View>
             <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
                 {!source && !onReady && !busy && tabs}
@@ -292,8 +258,6 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                     <View style={s.inset}>
                         <T>This connection is no longer available. Go back to choose another.</T>
                     </View>
-                ) : entry ? (
-                    <Facts entry={entry} />
                 ) : !source && models.loading ? (
                     <View style={s.inset}>
                         <T>Loading connections…</T>
@@ -332,12 +296,14 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                         />
                     )
                 ) : (
-                    <FlatList
-                        data={results}
-                        contentContainerStyle={s.inset}
-                        keyboardShouldPersistTaps="handled"
-                        keyExtractor={(v) => v.model}
-                        ListHeaderComponent={
+                    <ModelList
+                        key={source.id}
+                        items={entries}
+                        favorites={favorites}
+                        query={query}
+                        search={search}
+                        choose={show}
+                        header={
                             <View style={s.group}>
                                 {model ? (
                                     <>
@@ -385,29 +351,12 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                         <T kind="name">Saved models</T>
                                     </>
                                 ) : null}
-                                {entries.length > 1 && (
-                                    <Input
-                                        label="Search models or features"
-                                        value={query}
-                                        onChangeText={search}
-                                        clearButtonMode="while-editing"
-                                    />
-                                )}
                             </View>
                         }
-                        renderItem={({ item }) => (
-                            <Row
-                                title={modelLabel(item)}
-                                detail={supported(item).join(', ') || friendly(item.state)}
-                                press={() => show(item)}
-                            />
-                        )}
-                        ListEmptyComponent={catalog.loading && !fetched ? (
+                        empty={catalog.loading && !fetched ? (
                             <T>Loading saved models…</T>
                         ) : catalog.notice ?? (
-                            <T>
-                                {term ? 'No matches.' : 'No models are saved in this catalog.'}
-                            </T>
+                            <T>No models are saved in this catalog.</T>
                         )}
                     />
                 )}
