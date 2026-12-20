@@ -2,6 +2,8 @@
 // Wire payloads stay in this module. No value here or in any problem message ever repeats
 // what the person typed into a secret field.
 
+import type { ActivityToolView, WaitingCallView } from './runDetail'
+
 // The server's sandbox screen and its limits for a typed value and a hand-back note.
 const screenWidth = 1024
 const screenHeight = 768
@@ -127,4 +129,24 @@ function isCoordinate(value: unknown, limit: number): value is number {
 function numberOf(value: unknown): number | undefined {
     const parsed = typeof value === 'string' && value.trim() ? Number(value) : value
     return typeof parsed === 'number' && Number.isInteger(parsed) ? parsed : undefined
+}
+
+/** A 204 also covers a refusal after the server claimed the call. Only its own
+ * completion event can confirm typing. Never render free text from a result. */
+export function typingResult(
+    tools: ActivityToolView[],
+    call: WaitingCallView,
+): 'typed' | 'unconfirmed' | 'unknown' {
+    const tool = tools.find((step) => step.toolCallId === call.id && step.toolName === call.toolName)
+    if (tool?.outcome !== 'completed' || tool.isError || !tool.preview) return 'unknown'
+    try {
+        const result: unknown = JSON.parse(tool.preview)
+        if (result && typeof result === 'object' && 'typed' in result) {
+            if (result.typed === true) return 'typed'
+            if (result.typed === false) return 'unconfirmed'
+        }
+    } catch {
+        // A missing or truncated preview does not establish the outcome.
+    }
+    return 'unknown'
 }

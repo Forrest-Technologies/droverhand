@@ -3,12 +3,15 @@ import { apiUrl } from './origin.ts'
 export class ApiError extends Error {
     readonly status: number
     readonly refusal?: string
+    /** The typed JSON body of a 409, such as the fresh list a person has to confirm. */
+    readonly conflict?: unknown
 
-    constructor(status: number, message: string, refusal?: string) {
+    constructor(status: number, message: string, refusal?: string, conflict?: unknown) {
         super(message)
         this.name = 'ApiError'
         this.status = status
         if (refusal) this.refusal = refusal
+        if (conflict !== undefined) this.conflict = conflict
     }
 }
 
@@ -187,7 +190,8 @@ async function refusal(response: FetchResponse): Promise<ApiError> {
             ? record.title
             : `The server refused the request (${response.status}).`
     const reason = typeof record.refusal === 'string' ? record.refusal : undefined
-    return new ApiError(response.status, title, reason)
+    const conflict = response.status === 409 && !type.includes('application/problem+json') ? value : undefined
+    return new ApiError(response.status, title, reason, conflict)
 }
 
 function link(timeoutMs: number, caller?: AbortSignal): Gate {
