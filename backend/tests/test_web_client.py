@@ -4,7 +4,6 @@ answer."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from unittest.mock import create_autospec
 
@@ -18,10 +17,10 @@ from drover.app import create_app
 from drover.config import accept_reference_names
 from drover.data import DatabasePool
 from drover.files import FileSettings
+from drover.http import _CSP
 from drover.web import ClientFiles
 
-ROOT = Path(__file__).resolve().parents[2]
-# The previous server's policy (src/Drover.Server/Security/SecurityHeaders.cs), with no preview site.
+# The Python server's default policy (backend/drover/http.py), with no preview site.
 POLICY = (
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
     "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
@@ -71,15 +70,8 @@ def _assert_previous_headers(response: httpx.Response) -> None:
     assert response.headers["cache-control"] == "no-cache, no-store"
 
 
-def test_the_policy_is_the_previous_servers_word_for_word() -> None:
-    source = ROOT / "src/Drover.Server/Security/SecurityHeaders.cs"
-    if source.exists():  # Checked while the previous server is in the repository.
-        constant = re.search(
-            r"ContentSecurityPolicy =\s*(.*?);\n", source.read_text(encoding="utf-8"), re.DOTALL
-        )
-        assert constant is not None
-        previous = "".join(re.findall(r'"([^"]*)"', constant.group(1)))
-        assert f"{previous}; frame-src 'none'" == POLICY
+def test_the_policy_matches_the_http_boundary_default() -> None:
+    assert f"{_CSP}; frame-src 'none'" == POLICY
 
 
 async def test_the_page_answers_the_root_and_every_client_address(web: Path) -> None:

@@ -8,6 +8,7 @@ import { crewTree } from './crewTree'
 import { useTheme } from './theme'
 
 type Props = {
+    role: string
     bots: Bot[]
     threads: Thread[]
     current?: Thread
@@ -17,7 +18,7 @@ type Props = {
     loading: boolean
     wide: boolean
 }
-export default function Inbox({ bots, threads, current, request, open, show, loading, wide }: Props) {
+export default function Inbox({ role, bots, threads, current, request, open, show, loading, wide }: Props) {
     const c = useTheme(),
         [journal, showRuns] = useState(false)
     const [query, setQuery] = useState(''),
@@ -116,7 +117,9 @@ export default function Inbox({ bots, threads, current, request, open, show, loa
                         onSubmitEditing={() => search()}
                     />
                 </View>
-                {journal && <Runs {...{ request, show, bots }} close={() => showRuns(false)} />}
+                {journal && (
+                    <Runs key={role} {...{ request, show, bots, role }} close={() => showRuns(false)} />
+                )}
                 {!query.trim() && (
                     <Button
                         title="Runs"

@@ -7,8 +7,11 @@ import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { buildStaticWeb, html } from './build.mjs'
+import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
 import { checkFirstRun } from './firstRun.mjs'
-import { buildStaticWeb, html, repository } from './build.mjs'
+import { checkDecisionModel } from './decisionModel.mjs'
+import { checkWaitingRuns } from './waiting.mjs'
 
 const sampleEmail = 'sample.1844@example.test'
 const sampleName = 'Sample 1844'
@@ -112,6 +115,8 @@ async function main() {
     await page.getByText(keyboardMessage).waitFor({ timeout: 5000 })
     await page.getByText(sampleReply).nth(1).waitFor({ timeout: 5000 })
     await checkNotificationPreference(page)
+    await checkWaitingRuns(page)
+    await checkDecisionModel(context, origin, checkLayouts)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 
@@ -433,52 +438,6 @@ function readJson(request) {
 function json(response, status, body) {
     response.writeHead(status, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(body))
-}
-
-async function contentSecurityPolicy() {
-    const source = await fs.readFile(path.join(repository, 'backend/drover/http.py'), 'utf8')
-    const definition = source.match(/^_CSP = \(\r?\n((?: +"[^"\\\r\n]*"\r?\n)+)\)/m)
-    assert.ok(definition, 'Expected the Python server CSP to be adjacent string literals')
-    // The sample server has no separate preview origin.
-    assert.ok(source.includes('self._policy = f"{_CSP}; frame-src {frames}"'))
-    const base = [...definition[1].matchAll(/"([^"]*)"/g)].map((match) => match[1]).join('')
-    return base + "; frame-src 'none'"
-}
-
-async function loadPlaywright() {
-    const candidates = [
-        process.env.DROVER_PLAYWRIGHT,
-        path.join(repository, 'tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'),
-        path.join(repository, 'tests/Drover.Presentation.Tests/bin/Debug/net11.0/.playwright/package/index.mjs'),
-        path.join(os.homedir(), '.nuget/packages/microsoft.playwright/1.65.1/.playwright/package/index.mjs'),
-    ].filter(Boolean)
-    for (const candidate of candidates) {
-        try {
-            await fs.access(candidate)
-            return import(candidate)
-        } catch {
-            // Try the next existing Playwright runtime from this repository's test tooling.
-        }
-    }
-    throw new Error('Playwright is unavailable. Build Drover.Presentation.Tests or set DROVER_PLAYWRIGHT.')
-}
-
-async function chromiumPath() {
-    if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE) return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
-    const cache = path.join(os.homedir(), 'Library/Caches/ms-playwright/chromium-1255')
-    const candidates = [
-        path.join(cache, 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'),
-        path.join(cache, 'chrome-mac/Chromium.app/Contents/MacOS/Chromium'),
-    ]
-    for (const candidate of candidates) {
-        try {
-            await fs.access(candidate)
-            return candidate
-        } catch {
-            // Keep looking for the Chromium this Playwright version already installed.
-        }
-    }
-    throw new Error('Chromium is unavailable. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE.')
 }
 
 async function cleanup() {
