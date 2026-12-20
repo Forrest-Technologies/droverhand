@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 from uuid import uuid4
 
@@ -12,7 +13,11 @@ from test_connectors_postgres import _paired, _seed
 from drover.accounts.credentials import Tickets
 from drover.catalog import builtins
 from drover.connectors.broker import ConnectorBroker
-from drover.connectors.contracts import ConnectorJobResultRequest
+from drover.connectors.contracts import (
+    ConnectorJobResultRequest,
+    ConnectorStateRequest,
+    PairConnectorRequest,
+)
 from drover.connectors.pilot import (
     PilotAction,
     PilotComputer,
@@ -23,9 +28,11 @@ from drover.connectors.pilot import (
 )
 from drover.connectors.pilot_plan import PilotPlan
 from drover.connectors.previews import ScreenPreviews
+from drover.connectors.service import Connectors
 from drover.data import DatabasePool
 from drover.decisions.service import Decisions
 from drover.policy import DEFAULT
+from drover.worker.browser_pilot import prepare_browser_pilot
 from drover.worker.ledger import Claim
 from drover.worker.tools import Governor
 
@@ -202,3 +209,115 @@ async def test_pilot_queue_dispatches_through_cross_process_broker_contract(
     assert await authority.interrupted() == "steered"
     await database.execute("UPDATE runs SET cancel_requested_at=now() WHERE id=$1", seed.run)
     assert await authority.interrupted() == "device_gone"
+
+
+async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_grant(
+    database: asyncpg.Connection[Any], app_pool: DatabasePool
+) -> None:
+    seed = await _seed(database)
+    args = {
+        "action": "pilot",
+        "tab": 7,
+        "plan": {
+            "goal": "one click",
+            "steps": [{"intent": "one", "do": "tap", "on": "One", "routine": True}],
+        },
+    }
+    await database.execute(
+        "UPDATE tools SET name='local.browser', definition_hash=$2 WHERE id=$1",
+        seed.tool,
+        next(t.definitionHash for t in builtins() if t.name == "local.browser"),
+    )
+    await database.execute(
+        "UPDATE tool_calls SET tool_name='local_browser',arguments=$2::jsonb,status='running' WHERE id=$1",
+        seed.call,
+        json.dumps(args),
+    )
+    await database.execute(
+        "INSERT INTO decision_connections (id,space_id,kind,model,status) VALUES($1,$2,'typesafe','test','ready')",
+        uuid4(),
+        seed.space,
+    )
+    await database.execute(
+        """UPDATE runs SET status='running',status_reason=NULL,lease_owner='worker-1',
+             lease_expires_at=now()+interval '45 seconds',attempt=1 WHERE id=$1""",
+        seed.run,
+    )
+    await database.execute(
+        """UPDATE spaces SET settings='{"fast_computer_use":true}' WHERE id=$1""", seed.space
+    )
+    service = Connectors(app_pool, DEFAULT)
+    pairing = await service.create_pairing(seed.space, seed.owner)
+    paired = await service.pair(
+        PairConnectorRequest(
+            code=pairing.code, name="Chromium", platform="browser", version="1.0.7"
+        )
+    )
+    await service.update_state(
+        paired.identity,
+        ConnectorStateRequest(
+            folders=[],
+            agents=[],
+            version="1.0.7",
+            allowRoutines=False,
+            allowShared=False,
+            browserEnabled=True,
+        ),
+    )
+    context = PilotContext(
+        seed.space,
+        seed.owner,
+        seed.owner,
+        seed.bot,
+        seed.thread,
+        seed.run,
+        seed.call,
+        "worker-1",
+        1,
+    )
+    claim = Claim(
+        seed.run, seed.space, seed.owner, "worker-1", 1, seed.thread, seed.bot, seed.owner
+    )
+    async with claim.begin(app_pool) as work:
+        prepared = await prepare_browser_pilot(work, context, args, DEFAULT)
+    authority = _DatabaseAuthority(
+        app_pool, prepared, DEFAULT, Decisions(app_pool, DEFAULT, None, seed.space, seed.owner)
+    )
+    actions = (PilotAction("local.click", {"do": "click", "on": "One"}),)
+    assert await authority.check_batch(actions) == "allow"
+    broker = ConnectorBroker(app_pool, ScreenPreviews())
+    peer = _BrokerTransport(broker, prepared)
+    async with asyncio.TaskGroup() as group:
+        pending = group.create_task(peer.batch("7", actions))
+        job = await broker.claim(paired.identity, wait_seconds=2)
+        assert job is not None and job.kind == "browser"
+        assert isinstance(job.request, dict) and job.request["tab"] == 7
+        assert "plan" not in job.request and "goal" not in job.request
+        await broker.result(
+            paired.identity,
+            job.id,
+            ConnectorJobResultRequest(
+                claimId=job.claimId, result={"ran": 1, "stop": "done", "tree": "ok"}
+            ),
+        )
+    assert pending.result().done
+    await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "browser",
+        {"action": "pilot", "tab": 8, "steps": []},
+        bot_id=seed.bot,
+    )
+    assert await broker.claim(paired.identity, wait_seconds=0.05) is None
+    await database.execute(
+        """UPDATE tool_calls SET arguments=jsonb_set(arguments,'{tab}','8') WHERE id=$1""",
+        seed.call,
+    )
+    assert await authority.check_batch(actions) == "refuse"
+    await database.execute(
+        "UPDATE tool_calls SET arguments=$2::jsonb WHERE id=$1", seed.call, json.dumps(args)
+    )
+    await database.execute("DELETE FROM tool_grants WHERE tool_id=$1", seed.tool)
+    assert await authority.check_batch(actions) == "refuse"

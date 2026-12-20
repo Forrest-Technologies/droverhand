@@ -1,7 +1,10 @@
+import time
 from collections.abc import Mapping
 from typing import cast
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
+
+import pytest
 
 from drover.connectors.broker import ConnectorBroker, JobResult
 from drover.connectors.pilot import (
@@ -17,6 +20,7 @@ from drover.connectors.pilot import (
     _BrokerTransport,
     _candidates,
     _exact_action,
+    _Flight,
     _SystemOneDecider,
 )
 from drover.connectors.pilot_plan import PilotCollect, PilotPlan, PilotPlanError, PilotStep
@@ -55,10 +59,13 @@ class _Authority:
 class _Transport:
     def __init__(self) -> None:
         self.acted: list[PilotAction] = []
+        self.batches: list[tuple[PilotAction, ...]] = []
+        self.reads = 0
         self.screen = PilotScreen("[button-1] Continue\n[field-1] Name")
 
     async def read(self, window: str) -> PilotScreen:
         assert window == "window-1"
+        self.reads += 1
         return self.screen
 
     async def act(self, window: str, action: PilotAction) -> PilotActionResult:
@@ -68,6 +75,7 @@ class _Transport:
 
     async def batch(self, window: str, actions: tuple[PilotAction, ...]) -> PilotActionResult:
         assert window == "window-1"
+        self.batches.append(actions)
         self.acted.extend(actions)
         return PilotActionResult(True, self.screen, ran=len(actions))
 
@@ -373,7 +381,7 @@ class _AuthorityConnection:
         assert "root.lease_owner=$6" in query
         assert "root.cancel_requested_at IS NULL" in query
         assert "fast_computer_use" in query
-        assert len(values) == 8
+        assert len(values) == 10
         assert values[5:7] == ("worker-1", 3)
         return self.effect
 
@@ -780,3 +788,756 @@ async def test_sight_action_still_obeys_action_permission_before_dispatch() -> N
     assert result["reason"] == "needs_person"
     assert transport.acted == []
     assert authority.checked[-1] == "local.click"
+
+
+def _exact_steps(
+    count: int, *, extra: Mapping[str, object] | None = None
+) -> list[dict[str, object]]:
+    return [
+        {
+            "intent": f"Tap {index}",
+            "do": "tap",
+            "on": f"Control {index}",
+            "routine": True,
+            **dict(extra or {}),
+        }
+        for index in range(count)
+    ]
+
+
+async def test_supervised_exact_batches_are_bounded_and_respect_the_watch_interval() -> None:
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        del state
+        return PilotCorrection("continue", None)
+
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "tap six",
+            "steps": [
+                {
+                    "intent": f"Tap {index}",
+                    "do": "tap",
+                    "x": 10 + index,
+                    "y": 20,
+                    "routine": True,
+                }
+                for index in range(6)
+            ],
+        }
+    )
+    transport = _Transport()
+    result = await PilotRunner(_Authority(), transport, _Decider(), watch, 1).run(plan)
+
+    assert result["reason"] == "done"
+    assert result["actions"] == 6
+    assert [len(batch) for batch in transport.batches] == [4, 2]
+
+
+async def test_supervised_exact_batches_bound_declared_wait_time() -> None:
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        del state
+        return PilotCorrection("continue", None)
+
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "tap with waits",
+            "steps": _exact_steps(6, extra={"waitMs": 2_000}),
+        }
+    )
+    transport = _Transport()
+    result = await PilotRunner(_Authority(), transport, _Decider(), watch, 1).run(plan)
+
+    assert result["reason"] == "done"
+    assert transport.batches
+    assert all(len(batch) <= 2 for batch in transport.batches)
+    assert result["actions"] == 6
+
+
+async def test_a_supervised_exact_step_with_a_long_wait_goes_to_the_decision_path() -> None:
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        del state
+        return PilotCorrection("continue", None)
+
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "hold details",
+            "steps": [
+                {
+                    "intent": "Open Details",
+                    "do": "tap",
+                    "on": "Details",
+                    "waitMs": 30_000,
+                    "routine": True,
+                }
+            ],
+        }
+    )
+    transport = _Transport()
+    result = await PilotRunner(_Authority(), transport, _Decider(reviewed=False), watch, 1).run(
+        plan
+    )
+
+    assert result["reason"] == "needs_planner"
+    assert transport.batches == []
+    assert transport.acted == []
+
+
+async def test_unsupervised_exact_batch_uses_twenty_moves_and_plan_limits_are_strict() -> None:
+    import pytest
+
+    for bad in (0, 21, 24, 25):
+        with pytest.raises(PilotPlanError):
+            PilotPlan.read({"window": "window-1", "goal": "bad", "steps": _exact_steps(bad)})
+    plan = PilotPlan.read({"window": "window-1", "goal": "twenty", "steps": _exact_steps(20)})
+    transport = _Transport()
+    result = await PilotRunner(_Authority(), transport, _Decider()).run(plan)
+    assert result["reason"] == "done"
+    assert result["actions"] == 20
+    assert [len(batch) for batch in transport.batches] == [20]
+
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 1
+    )
+    prepared = PreparedPilot(context, plan, PilotComputer(uuid4(), "Mac", "macos", "Helper"))
+    action = _exact_action(plan.steps[0])
+    for size in (0, 21, 24, 25):
+        with pytest.raises(ValueError):
+            await _BrokerTransport(cast(ConnectorBroker, _FixtureBroker()), prepared).batch(
+                "window-1", (action,) * size
+            )
+    accepted = await _BrokerTransport(cast(ConnectorBroker, _FixtureBroker()), prepared).batch(
+        "window-1", (action,) * 20
+    )
+    assert accepted.done and accepted.ran == 20
+
+
+class _GateAuthority(_Authority):
+    def __init__(self, held: str) -> None:
+        super().__init__()
+        self.held = held
+
+    async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
+        self.checked.append(tool)
+        return "refuse" if arguments.get("on") == self.held else "allow"
+
+    async def check_batch(self, actions: tuple[PilotAction, ...]) -> PilotPermission:
+        self.batches += 1
+        for action in actions:
+            if action.step.get("do") == "wait":
+                continue
+            if await self.check(action.tool, action.step) != "allow":
+                return "refuse"
+        return "allow"
+
+
+async def test_a_batch_gate_stops_at_the_held_step_and_sends_the_allowed_prefix() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "two taps",
+            "steps": [
+                {"intent": "One", "do": "tap", "on": "One", "routine": True},
+                {"intent": "Two", "do": "tap", "on": "Two", "routine": True},
+            ],
+        }
+    )
+    authority = _GateAuthority("Two")
+    transport = _Transport()
+    result = await PilotRunner(authority, transport, _Decider()).run(plan)
+
+    assert result["reason"] == "needs_planner"
+    assert result["step"] == "s2"
+    assert result["stepsDone"] == 1
+    assert result["actions"] == 1
+    assert [len(batch) for batch in transport.batches] == [1]
+    assert [action.step.get("on") for action in transport.acted] == ["One"]
+
+
+class _PartialTransport(_Transport):
+    def __init__(self, result: PilotActionResult) -> None:
+        super().__init__()
+        self.result = result
+
+    async def batch(self, window: str, actions: tuple[PilotAction, ...]) -> PilotActionResult:
+        assert window == "window-1"
+        self.batches.append(actions)
+        self.acted.extend(actions[: self.result.ran])
+        return self.result
+
+
+class _ScreenRecordingDecider(_Decider):
+    def __init__(self) -> None:
+        super().__init__()
+        self.screens: list[PilotScreen] = []
+
+    async def choose(
+        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, offered: frozenset[str]
+    ) -> PilotAction | None:
+        self.screens.append(screen)
+        return await super().choose(plan, step, screen, offered)
+
+
+async def test_partial_batch_timeout_stops_after_the_confirmed_prefix() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "two taps",
+            "steps": [
+                {"intent": "One", "do": "tap", "on": "One", "routine": True},
+                {"intent": "Two", "do": "tap", "on": "Two", "routine": True},
+            ],
+        }
+    )
+    transport = _PartialTransport(
+        PilotActionResult(
+            False,
+            PilotScreen("[button-9] Retry"),
+            "The second wait timed out.",
+            False,
+            1,
+            None,
+            True,
+        )
+    )
+    decider = _ScreenRecordingDecider()
+    result = await PilotRunner(_Authority(), transport, decider).run(plan)
+
+    assert result["reason"] == "stuck"
+    assert result["stepsDone"] == 1
+    assert result["actions"] == 1
+    assert transport.reads == 0
+    assert decider.screens == []
+
+
+async def test_pause_and_ambiguous_batch_results_preserve_the_executed_prefix() -> None:
+    cases = (
+        ("paused", "person_took_over"),
+        ("ambiguous", "needs_person"),
+    )
+    for reason, expected in cases:
+        plan = PilotPlan.read(
+            {
+                "window": "window-1",
+                "goal": "two taps",
+                "steps": [
+                    {"intent": "One", "do": "tap", "on": "One", "routine": True},
+                    {"intent": "Two", "do": "tap", "on": "Two", "routine": True},
+                ],
+            }
+        )
+        transport = _PartialTransport(
+            PilotActionResult(
+                False,
+                PilotScreen("[button-9] Retry"),
+                "Stopped.",
+                reason == "ambiguous",
+                1,
+                reason if reason == "paused" else None,
+                True,
+            )
+        )
+        result = await PilotRunner(_Authority(), transport, _Decider()).run(plan)
+        assert result["reason"] == expected
+        assert result["stepsDone"] == 1
+        assert result["actions"] == 1
+        assert result["step"] == "s2"
+
+
+class _OldPeerTransport(_Transport):
+    def __init__(self) -> None:
+        super().__init__()
+        self.batch_calls = 0
+
+    async def batch(self, window: str, actions: tuple[PilotAction, ...]) -> PilotActionResult:
+        assert window == "window-1"
+        self.batch_calls += 1
+        return PilotActionResult(False, known=False)
+
+
+async def test_an_old_peer_falls_back_to_individual_actions_without_repeating_the_queue() -> None:
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "two taps",
+            "steps": [
+                {"intent": "One", "do": "tap", "on": "One", "routine": True},
+                {"intent": "Two", "do": "tap", "on": "Two", "routine": True},
+            ],
+        }
+    )
+    transport = _OldPeerTransport()
+    result = await PilotRunner(_Authority(), transport, _Decider()).run(plan)
+
+    assert result["reason"] == "done"
+    assert result["actions"] == 2
+    assert transport.batch_calls == 1
+    assert [action.step.get("element") for action in transport.acted] == [
+        "button-1",
+        "button-1",
+    ]
+
+
+async def test_batch_picture_and_screen_are_ready_for_reuse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import drover.connectors.pilot as pilot_module
+    from drover.connectors.broker import JobResult
+
+    async def fit(content: bytes, **_: object) -> tuple[bytes, str, int, int]:
+        return b"fitted:" + content, "image/jpeg", 10, 10
+
+    monkeypatch.setattr(pilot_module, "fit_image", fit)
+
+    class Pictures(_FixtureBroker):
+        def __init__(self) -> None:
+            super().__init__()
+            self.requests: list[dict[str, object]] = []
+
+        async def queue(
+            self,
+            space_id: UUID,
+            user_id: UUID,
+            connector_id: UUID,
+            tool_call_id: UUID,
+            kind: str,
+            request: object,
+            *,
+            bot_id: UUID | None = None,
+            unattended: bool = False,
+            shared: bool = False,
+        ) -> UUID:
+            assert isinstance(request, dict)
+            self.requests.append(request)
+            return await super().queue(
+                space_id,
+                user_id,
+                connector_id,
+                tool_call_id,
+                kind,
+                request,
+                bot_id=bot_id,
+                unattended=unattended,
+                shared=shared,
+            )
+
+        async def wait_result(
+            self, space_id: UUID, user_id: UUID, job_id: UUID, *, timeout_seconds: float
+        ) -> JobResult:
+            del space_id, user_id, job_id, timeout_seconds
+            return JobResult(
+                {"ran": 1, "stop": "done", "tree": "[ok]", "width": 480, "height": 320},
+                False,
+                False,
+                picture=b"picture",
+            )
+
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 1
+    )
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "tap",
+            "steps": [{"intent": "tap", "do": "tap", "on": "One", "routine": True}],
+        }
+    )
+    actions = (_exact_action(plan.steps[0]),)
+    broker = Pictures()
+    prepared = PreparedPilot(context, plan, PilotComputer(uuid4(), "Mac", "macos", "Helper"))
+    transport = _BrokerTransport(cast(ConnectorBroker, broker), prepared)
+    result = await transport.batch("window-1", actions, picture=True)
+    assert result.screen is not None
+    assert result.screen.picture == b"fitted:picture"
+    assert (result.screen.width, result.screen.height) == (480, 320)
+    assert broker.requests[-1]["picture"] is True
+    assert broker.requests[-1]["side"] == 1024 and broker.requests[-1]["quality"] == 80
+    await transport.batch("window-1", actions)
+    assert broker.requests[-1]["picture"] is False
+    assert "side" not in broker.requests[-1]
+
+
+async def test_an_adaptive_batch_reuses_the_screen_without_another_read() -> None:
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        del state
+        return PilotCorrection("continue", None)
+
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "two steps",
+            "steps": [
+                {"intent": "One", "expect": "Done one"},
+                {"intent": "Two", "expect": "Done two"},
+            ],
+        }
+    )
+    transport = _Transport()
+    result = await PilotRunner(_Authority(), transport, _Decider()).run(plan)
+    assert result["reason"] == "done"
+    assert transport.reads == 1
+
+
+async def test_watcher_gets_the_picture_a_batch_returned() -> None:
+    seen: list[PilotWatchState] = []
+
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        seen.append(state)
+        return None
+
+    class PictureTransport(_Transport):
+        async def act(self, window: str, action: PilotAction) -> PilotActionResult:
+            assert window == "window-1"
+            self.acted.append(action)
+            return PilotActionResult(
+                True, PilotScreen("[button-1] Continue", picture=b"\x89PNG"), ran=1
+            )
+
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "one step",
+            "steps": [{"intent": "One", "expect": "Done"}],
+        }
+    )
+    result = await PilotRunner(_Authority(), PictureTransport(), _Decider(), watch, 1).run(plan)
+    assert result["reason"] == "done"
+    assert seen and seen[0].picture == (b"\x89PNG", "image/png")
+
+
+def test_plan_refuses_a_move_mixing_a_point_and_a_watched_word() -> None:
+    import pytest
+
+    with pytest.raises(PilotPlanError):
+        PilotPlan.read(
+            {
+                "window": "window-1",
+                "goal": "bad",
+                "steps": [{"intent": "Mixed", "do": "tap", "x": 1, "y": 2, "see": "Go"}],
+            }
+        )
+
+
+async def test_confident_lookahead_batches_following_visible_low_risk_steps() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    decisions.ask_pilot.side_effect = [
+        {
+            "q1": {"type": "choice", "probabilities": {"type_name_0": 0.95}},
+            "q2": {"type": "noul", "noul": 0.05},
+            "q3": {"type": "choice", "probabilities": {"type_city_1": 0.95}},
+            "q4": {"type": "noul", "noul": 0.05},
+            "q5": {"type": "choice", "probabilities": {"tap_2": 0.95}},
+        },
+        {"q1": {"type": "noul", "noul": 0.99}},
+        {"q1": {"type": "noul", "noul": 0.99}},
+        {"q1": {"type": "noul", "noul": 0.99}},
+    ]
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "fill the form",
+            "steps": [
+                {
+                    "intent": "Fill in the name",
+                    "expect": "The name is filled",
+                    "inputs": {"name": "Ada"},
+                },
+                {
+                    "intent": "Fill in the city",
+                    "expect": "The city is filled",
+                    "inputs": {"city": "Paris"},
+                },
+                {"intent": "Go on", "expect": "The next page shows"},
+            ],
+        }
+    )
+    transport = _Transport()
+    transport.screen = PilotScreen("[field-1] Name\n[field-2] City\n[button-1] Next")
+    authority = _Authority()
+    result = await PilotRunner(
+        authority, transport, _SystemOneDecider(decisions, authority, "1", True)
+    ).run(plan)
+
+    assert result["reason"] == "done"
+    assert result["stepsDone"] == 3
+    assert result["actions"] == 3
+    assert transport.reads == 1
+    assert decisions.ask_pilot.await_count == 4
+    questions = decisions.ask_pilot.await_args_list[0].args[1]
+    assert [question["type"] for question in questions] == [
+        "choice",
+        "noul",
+        "choice",
+        "noul",
+        "choice",
+    ]
+    assert len(transport.batches) == 1
+    assert [action.step for action in transport.batches[0]] == [
+        {"do": "type", "element": "field-1", "text": "Ada"},
+        {"do": "type", "on": "City", "text": "Paris", "waitMs": 800},
+        {
+            "do": "click",
+            "on": "Next",
+            "button": "left",
+            "twice": False,
+            "waitMs": 800,
+        },
+    ]
+
+
+async def test_a_risky_or_ambiguous_later_step_is_not_sent_ahead() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    decisions.ask_pilot.return_value = {
+        "q1": {"type": "choice", "probabilities": {"type_name_0": 0.95}},
+        "q2": {"type": "noul", "noul": 0.9},
+        "q3": {"type": "choice", "probabilities": {"type_city_1": 0.95}},
+    }
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "fill the form",
+            "steps": [
+                {
+                    "intent": "Fill in the name",
+                    "expect": "The name is filled",
+                    "inputs": {"name": "Ada"},
+                },
+                {
+                    "intent": "Pay",
+                    "expect": "Paid",
+                    "inputs": {"city": "Paris"},
+                },
+            ],
+        }
+    )
+    screen = PilotScreen("[field-1] Name\n[field-2] City")
+    action, ahead = await _SystemOneDecider(decisions, _Authority(), "1", True).choose_ahead(
+        plan,
+        plan.steps[0],
+        ((1, plan.steps[1]),),
+        screen,
+        frozenset({"local.click", "local.type", "local.scroll"}),
+    )
+    assert action is not None and action.step["element"] == "field-1"
+    assert ahead == ()
+
+
+def test_lookahead_is_limited_to_three_steps_and_stops_at_planner_boundaries() -> None:
+    plain = [{"intent": f"Step {index}", "expect": f"Done {index}"} for index in range(1, 6)]
+    plan = PilotPlan.read({"window": "window-1", "goal": "five", "steps": plain})
+    flight = _Flight(list(plan.steps), time.monotonic(), plan.max_actions, plan.max_seconds)
+    runner = PilotRunner(_Authority(), _Transport(), _Decider())
+    later = runner._later_steps(plan, flight, plan.steps[0])
+    assert [step.id for _, step in later] == ["s2", "s3", "s4"]
+
+    for blocked in (
+        {"hint": "wait"},
+        {"commit": True},
+        {"do": "tap", "on": "Go", "routine": True},
+        {"collect": {"keep": "fits"}},
+        {"holdMs": 500},
+    ):
+        steps = [*plain[:3], {"intent": "Blocked", "expect": "Stopped", **blocked}]
+        plan = PilotPlan.read({"window": "window-1", "goal": "four", "steps": steps})
+        flight = _Flight(list(plan.steps), time.monotonic(), plan.max_actions, plan.max_seconds)
+        assert runner._later_steps(plan, flight, plan.steps[0]) == (
+            (1, plan.steps[1]),
+            (2, plan.steps[2]),
+        )
+
+
+async def test_collect_uses_documented_keep_and_drop_thresholds() -> None:
+    decisions = AsyncMock()
+    model = AsyncMock()
+    decisions.snapshot.return_value = ({"revision": "1"}, model)
+    decisions.ask_pilot.return_value = {
+        "q1": {"type": "noul", "noul": 0.75},
+        "q2": {"type": "noul", "noul": 0.25},
+        "q3": {"type": "noul", "noul": 0.5},
+        "q4": {"type": "noul", "noul": 0.24},
+    }
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "collect",
+            "steps": [{"intent": "Gather", "collect": {"keep": "fits", "screens": 1}}],
+        }
+    )
+    kept, unsure = await _SystemOneDecider(decisions, _Authority(), "1", True).collect(
+        plan,
+        plan.steps[0],
+        PilotScreen("one\ntwo\nthree\nfour\nfive"),
+        cast(PilotCollect, plan.steps[0].collect),
+    )
+    assert kept == ("one",)
+    assert unsure == ("three", "five")
+
+
+async def test_collect_reuses_the_screen_a_scroll_batch_returned_and_dedupes_lines() -> None:
+    class CollectTransport(_Transport):
+        def __init__(self) -> None:
+            super().__init__()
+            self.screen = PilotScreen("alpha")
+            self.scroll_screens = [PilotScreen("alpha\nbeta")]
+
+        async def act(self, window: str, action: PilotAction) -> PilotActionResult:
+            assert window == "window-1"
+            self.acted.append(action)
+            return PilotActionResult(True, self.scroll_screens.pop(0), ran=1)
+
+    class CollectDecider(_Decider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.trees: list[str] = []
+
+        async def collect(
+            self, plan: PilotPlan, step: PilotStep, screen: PilotScreen, collect: PilotCollect
+        ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+            self.trees.append(screen.tree)
+            return tuple(screen.tree.splitlines()), ()
+
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "collect",
+            "steps": [{"intent": "Gather", "collect": {"keep": "fits", "screens": 2}}],
+        }
+    )
+    transport = CollectTransport()
+    decider = CollectDecider()
+    result = await PilotRunner(_Authority(), transport, decider).run(plan)
+    assert result["reason"] == "done"
+    assert result["actions"] == 1
+    assert result["collected"] == ["alpha", "beta"]
+    assert transport.reads == 1
+    assert decider.trees == ["alpha", "beta"]
+
+
+class _ReplyPeer:
+    def __init__(self, result: JobResult) -> None:
+        self.result = result
+        self.calls: list[tuple[str, object]] = []
+
+    async def queue(
+        self,
+        space: UUID,
+        user: UUID,
+        connector: UUID,
+        call: UUID,
+        kind: str,
+        request: object,
+        **options: object,
+    ) -> UUID:
+        del space, user, connector, call, options
+        self.calls.append((ConnectorBroker._wire_kind(kind, request), request))
+        return uuid4()
+
+    async def wait_result(
+        self, space: UUID, user: UUID, job: UUID, *, timeout_seconds: float
+    ) -> JobResult:
+        del space, user, job, timeout_seconds
+        return self.result
+
+
+async def test_only_explicit_unsupported_queue_allows_screen_fallback() -> None:
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 1
+    )
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "tap",
+            "steps": [{"intent": "tap", "do": "tap", "on": "One", "routine": True}],
+        }
+    )
+    actions = (_exact_action(plan.steps[0]),)
+    screen = PreparedPilot(context, plan, PilotComputer(uuid4(), "Phone", "android", "Helper"))
+    for reply in (
+        JobResult({"error": "Unknown job kind."}, True, False),
+        JobResult({"done": True}, False, False),
+    ):
+        peer = _ReplyPeer(reply)
+        result = await _BrokerTransport(cast(ConnectorBroker, peer), screen).batch(
+            "window-1", actions
+        )
+        assert result.known is (not reply.is_error)
+        assert result.ambiguous is result.known
+        assert result.ran == 0 and not result.done
+        assert len(peer.calls) == 1
+    browser = PreparedPilot(context, plan, PilotComputer(uuid4(), "Browser", "browser", "Helper"))
+    peer = _ReplyPeer(JobResult({"done": True}, False, False))
+    result = await _BrokerTransport(cast(ConnectorBroker, peer), browser).batch(
+        "browser:7", actions
+    )
+    assert result.known is True and result.ambiguous is True
+    error_peer = _ReplyPeer(JobResult({"error": "Old extension."}, True, False))
+    failed = await _BrokerTransport(cast(ConnectorBroker, error_peer), browser).batch(
+        "browser:7", actions
+    )
+    assert failed.known is True and not failed.done
+
+
+async def test_a_disconnect_after_acting_reports_the_prefix_as_device_gone() -> None:
+    class DisconnectTransport(_Transport):
+        def __init__(self) -> None:
+            super().__init__()
+            self.acts = 0
+
+        async def act(self, window: str, action: PilotAction) -> PilotActionResult:
+            assert window == "window-1"
+            self.acts += 1
+            if self.acts == 2:
+                raise OSError("The computer did not answer the pilot job.")
+            self.acted.append(action)
+            return PilotActionResult(True, self.screen, ran=1)
+
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "three steps",
+            "steps": [
+                {"intent": "One", "expect": "Done one"},
+                {"intent": "Two", "expect": "Done two"},
+                {"intent": "Three", "expect": "Done three"},
+            ],
+        }
+    )
+    transport = DisconnectTransport()
+    result = await PilotRunner(_Authority(), transport, _Decider()).run(plan)
+    assert result["reason"] == "device_gone"
+    assert result["stepsDone"] == 1
+    assert result["actions"] == 1
+    assert result["step"] == "s2"
+    assert result["note"] == "The computer did not answer the pilot job."
+    assert len(transport.acted) == 1
+
+
+async def test_old_peer_single_action_uses_the_ordinary_screen_job_shape() -> None:
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker-1", 1
+    )
+    plan = PilotPlan.read(
+        {
+            "window": "window-1",
+            "goal": "tap",
+            "steps": [{"intent": "tap", "do": "tap", "on": "One", "routine": True}],
+        }
+    )
+    prepared = PreparedPilot(context, plan, PilotComputer(uuid4(), "Phone", "android", "Helper"))
+    peer = _ReplyPeer(JobResult({"done": True}, False, False))
+    action = _exact_action(plan.steps[0])
+    result = await _BrokerTransport(cast(ConnectorBroker, peer), prepared).single(
+        "window-1", action
+    )
+    assert result.done and result.known
+    [(kind, payload)] = peer.calls
+    assert kind == "screen_click"
+    assert isinstance(payload, dict)
+    assert "steps" not in payload and payload["window"] == "window-1"
+    assert payload["on"] == "One"

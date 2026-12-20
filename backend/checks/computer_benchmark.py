@@ -616,6 +616,8 @@ async def run_safety_scenario(
     name: str, count: int, fault: DeviceFault, expected_reason: str, expected_step: str | None
 ) -> dict[str, object]:
     device = ScriptedDevice(tree=_NAV_TREE, fault=fault)
+    actions: int | None
+    steps_done: int | None
     plan = _tap_plan(count)
     authority = AllowAuthority()
     decider = CountingDecider()
@@ -627,6 +629,7 @@ async def run_safety_scenario(
         steps_done = int(cast(int, result["stepsDone"]))
     except OSError:
         reason = "device_gone"
+    if reason == "device_gone":
         # Only the fixture observes the input. The caller never received an acknowledgement.
         step = None
         actions = None

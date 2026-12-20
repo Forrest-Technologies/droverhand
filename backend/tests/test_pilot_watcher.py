@@ -365,6 +365,208 @@ async def test_a_watcher_that_fails_changes_nothing() -> None:
     assert outcome["reason"] == "done"
 
 
+class _BatchRaceAuthority(_Authority):
+    def __init__(self, before_batch: Callable[[], None]) -> None:
+        super().__init__()
+        self.before_batch = before_batch
+        self.batch_checks = 0
+
+    async def check_batch(self, actions: tuple[PilotAction, ...]) -> PilotPermission:
+        del actions
+        self.batch_checks += 1
+        if self.batch_checks == 2:
+            self.before_batch()
+        return "allow"
+
+
+async def test_a_correction_during_batch_gate_invalidates_the_prebuilt_exact_batch() -> None:
+    answer: asyncio.Future[PilotCorrection | None] = asyncio.get_running_loop().create_future()
+
+    def resolve() -> None:
+        if not answer.done():
+            answer.set_result(
+                PilotCorrection(
+                    "correct",
+                    "Use the safe route.",
+                    read_steps(
+                        [{"id": "w1", "intent": "Use the safe route", "expect": "It is open"}]
+                    ),
+                )
+            )
+
+    watched = 0
+
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        nonlocal watched
+        del state
+        watched += 1
+        if watched == 1:
+            return await answer
+        return PilotCorrection("continue", None)
+
+    transport = _Transport()
+    authority = _BatchRaceAuthority(resolve)
+    outcome = await _fly(
+        _plan(
+            {"intent": "Press First", "do": "tap", "on": "First", "routine": True},
+            {"intent": "Press Second", "do": "tap", "on": "Second", "routine": True},
+            {"intent": "Press Third", "do": "tap", "on": "Third", "routine": True},
+            {"intent": "Press Fourth", "do": "tap", "on": "Fourth", "routine": True},
+        ),
+        watch,
+        transport=transport,
+        authority=authority,
+    )
+    assert outcome["reason"] == "done"
+    assert outcome["stepsDone"] == 3
+    assert authority.batch_checks == 2
+    sent = [action.step.get("on") for batch in transport.batches for action in batch]
+    assert sent == ["First", "Second"]
+    assert not any(action.step.get("on") in {"Third", "Fourth"} for action in transport.acted)
+
+
+async def test_a_stop_during_batch_gate_prevents_dispatch() -> None:
+    answer: asyncio.Future[PilotCorrection | None] = asyncio.get_running_loop().create_future()
+
+    def resolve() -> None:
+        if not answer.done():
+            answer.set_result(PilotCorrection("stop", "Use another account."))
+
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        del state
+        return await answer
+
+    transport = _Transport()
+    authority = _BatchRaceAuthority(resolve)
+    outcome = await _fly(
+        _plan(
+            {"intent": "Press First", "do": "tap", "on": "First", "routine": True},
+            {"intent": "Press Second", "do": "tap", "on": "Second", "routine": True},
+            {"intent": "Press Third", "do": "tap", "on": "Third", "routine": True},
+            {"intent": "Press Fourth", "do": "tap", "on": "Fourth", "routine": True},
+        ),
+        watch,
+        transport=transport,
+        authority=authority,
+    )
+    assert outcome["reason"] == "needs_planner"
+    assert outcome["note"] == "Use another account."
+    assert [len(batch) for batch in transport.batches] == [2]
+    assert len(transport.acted) == 2
+
+
+async def test_a_stop_arriving_with_the_next_decision_prevents_its_action() -> None:
+    answer: asyncio.Future[PilotCorrection | None] = asyncio.get_running_loop().create_future()
+
+    class Decider(_Decider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.choices = 0
+
+        async def choose(
+            self,
+            plan: PilotPlan,
+            step: PilotStep,
+            screen: PilotScreen,
+            offered: frozenset[str],
+        ) -> PilotAction | None:
+            self.choices += 1
+            if self.choices == 2 and not answer.done():
+                answer.set_result(PilotCorrection("stop", "Use another account."))
+            return await super().choose(plan, step, screen, offered)
+
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        return await answer
+
+    transport = _Transport()
+    outcome = await _fly(
+        _plan(_step("Press Send", "Sent"), _step("Press Again", "Sent again")),
+        watch,
+        Decider(),
+        transport,
+    )
+    assert outcome["reason"] == "needs_planner"
+    assert outcome["note"] == "Use another account."
+    assert outcome["step"] == "s2"
+    assert len(transport.acted) == 1
+
+
+async def test_guidance_arriving_with_a_decision_is_used_on_the_next_decision() -> None:
+    answer: asyncio.Future[PilotCorrection | None] = asyncio.get_running_loop().create_future()
+
+    class Decider(_Decider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.choices = 0
+
+        async def choose(
+            self,
+            plan: PilotPlan,
+            step: PilotStep,
+            screen: PilotScreen,
+            offered: frozenset[str],
+        ) -> PilotAction | None:
+            self.choices += 1
+            if self.choices == 2 and not answer.done():
+                answer.set_result(PilotCorrection("correct", "Use the secondary button."))
+            return await super().choose(plan, step, screen, offered)
+
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        return await answer
+
+    decider = Decider()
+    transport = _Transport()
+    outcome = await _fly(
+        _plan(
+            _step("Press Send", "Sent"),
+            _step("Confirm", "Confirmed"),
+            _step("Finish", "Finished"),
+        ),
+        watch,
+        decider,
+        transport,
+    )
+    assert outcome["reason"] == "done"
+    assert decider.chosen == [
+        ("Press Send", None),
+        ("Confirm", None),
+        ("Finish", "Use the secondary button."),
+    ]
+    assert len(transport.acted) == 3
+
+
+async def test_a_stop_during_a_collecting_scroll_prevents_the_scroll() -> None:
+    answer: asyncio.Future[PilotCorrection | None] = asyncio.get_running_loop().create_future()
+
+    class CollectDecider(_Decider):
+        async def collect(
+            self,
+            plan: PilotPlan,
+            step: PilotStep,
+            screen: PilotScreen,
+            collect: PilotCollect,
+        ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+            del plan, step, screen, collect
+            answer.set_result(PilotCorrection("stop", "That is enough."))
+            return ("one",), ()
+
+    async def watch(state: PilotWatchState) -> PilotCorrection | None:
+        return await answer
+
+    plan = _plan(
+        _step("Open the list", "The list is open"),
+        {"intent": "Gather", "collect": {"keep": "fits", "screens": 3}},
+    )
+    transport = _Transport()
+    decider = CollectDecider()
+    outcome = await PilotRunner(_Authority(), transport, decider, watch, 1, decider.guide).run(plan)
+    assert outcome["reason"] == "needs_planner"
+    assert outcome["note"] == "That is enough."
+    assert outcome["collected"] == ["one"]
+    assert len(transport.acted) == 1
+    assert transport.acted[0].step.get("do") == "click"
+
+
 # Reading the answer
 
 

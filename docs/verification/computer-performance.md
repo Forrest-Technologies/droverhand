@@ -46,17 +46,17 @@ Run on 20 December 2026 with Python 3.13.17 on Windows, offline, against the act
 | navigation (six repeated presses) | ordinary | 6 | 12 (6 / 6 / 0) | 6 / 0 / 0 | 0 | 7530.0 |
 | navigation | queued | 6 | 1 (0 / 0 / 1) | 1 / 0 / 0 | 0 | 1365.0 |
 | collect-search (three screens) | ordinary | 2 | 5 (3 / 2 / 0) | 3 / 0 / 0 | 0 | 3725.0 |
-| collect-search | collect | 2 | 5 (3 / 2 / 0) | 1 / 3 / 0 | 0 | 1685.0 |
+| collect-search | collect | 2 | 3 (1 / 2 / 0) | 1 / 3 / 0 | 0 | 1655.0 |
 | visual-target (one visual-only target) | ordinary | 1 | 2 (1 / 1 / 0) | 1 / 0 / 0 | 1027 | 1295.501 |
-| visual-target | vision | 1 | 3 (2 / 1 / 0) | 1 / 2 / 0 | 2054 | 1591.003 |
+| visual-target | vision | 1 | 2 (1 / 1 / 0) | 1 / 2 / 0 | 1027 | 1535.501 |
 | sustained-hold (750 ms) | ordinary | 1 | 2 (1 / 1 / 0) | 1 / 0 / 0 | 0 | 1255.0 |
 | sustained-hold | queued | 1 | 1 (0 / 1 / 0) | 1 / 0 / 0 | 0 | 1240.0 |
 
 What these counts show honestly:
 
 - Queued exact batches reduce device jobs for ten form entries from 20 to 1 and for six navigation presses from 12 to 1, with zero decision calls and one planner turn to author the plan. A single-step exact hold still uses one single-action job (no batch job) in the current pilot, with one look and planner turn eliminated compared with the ordinary baseline.
-- Collection uses the same five device jobs as the ordinary three-screen pass, but replaces three planner turns with three decision calls plus one plan-authoring planner turn (four recorded model calls versus three). Its modeled time is lower only because the synthetic `decision_ms` assumption is lower than `planner_ms`; the fixture does not prove that on hardware.
-- The scripted vision target is slower and sends more model calls and bytes than the ordinary baseline: the adaptive sight step uses two picture looks (decision and completion read) and two decision calls against one planner turn. The harness reports this limitation rather than hiding it.
+- Collection reuses the screen returned by each scroll. It takes three jobs instead of five, with one planner call and three decision calls.
+- Vision reuses the returned state and transfers the same picture bytes as ordinary use. Two additional decision calls still make it slower under these synthetic assumptions.
 - These offline counts do not establish #1670's 50% latency reduction on hardware and make no live speed claim for #1813.
 
 ## Partial failure safety (offline scripted device)

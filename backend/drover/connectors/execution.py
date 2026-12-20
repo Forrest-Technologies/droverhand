@@ -74,6 +74,10 @@ class ConnectorExecution:
         self.answered = False
 
     async def execute(self, call: ConnectorCall) -> ToolOutcome:
+        if call.tool_name in {"local.browser", "local_browser"} and (
+            call.arguments.get("action") == "pilot" or "plan" in call.arguments
+        ):
+            return self._error("Fast browser plans run on the server.")
         kind = _KINDS.get(call.tool_name)
         if kind is None:
             return self._error("This is not a supported local computer call.")
@@ -112,6 +116,7 @@ class ConnectorExecution:
                           c.allow_routines,c.allow_shared,b.name bot_name
                      FROM tool_calls tc JOIN runs r ON r.id=tc.run_id
                      JOIN runs root ON root.id=r.root_run_id
+                     JOIN threads h ON h.id=root.thread_id
                      JOIN bots b ON b.id=r.bot_id
                      JOIN connectors c ON c.space_id=r.space_id
                        AND c.audience_user_id=r.principal_user_id
@@ -123,6 +128,9 @@ class ConnectorExecution:
                       AND r.lease_owner IS NOT NULL AND r.lease_expires_at>clock_timestamp()
                       AND EXISTS(SELECT 1 FROM effective_grants(r.bot_id) g
                                   WHERE g.tool_id=tc.tool_id AND g.effect IN ('ask','allow'))
+                      AND (tc.tool_name NOT IN ('local.browser','local_browser') OR (
+                        root.trigger='message' AND h.audience_user_id=root.principal_user_id
+                        AND r.principal_user_id=root.principal_user_id))
                       AND c.paired_at IS NOT NULL AND c.last_seen_at>now()-interval '60 seconds'
                       AND (NOT c.only_chosen_bots OR EXISTS(
                         SELECT 1 FROM connector_bots cb
@@ -160,7 +168,7 @@ class ConnectorExecution:
         if call.shared and not row["allow_shared"]:
             return False
         if call.tool_name == "local.browser":
-            return bool(row["platform"] == "browser")
+            return bool(row["platform"] == "browser" and not call.unattended and not call.shared)
         if row["platform"] == "browser":
             return False
         if call.tool_name in _SCREEN_TOOLS:
@@ -187,8 +195,10 @@ class ConnectorExecution:
                 "timeoutSeconds": ConnectorExecution._timeout(arguments),
             }
         if call.tool_name == "local.browser":
+            if arguments.get("action") == "pilot" or "plan" in arguments:
+                raise ValueError("A raw browser plan cannot be sent to a browser.")
             return {
-                **arguments,
+                **{key: value for key, value in arguments.items() if key != "plan"},
                 "bot": computer.bot_name,
                 "botId": str(call.bot_id),
                 "conversation": str(call.thread_id),

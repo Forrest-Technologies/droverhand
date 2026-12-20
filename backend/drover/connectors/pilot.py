@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import re
@@ -39,7 +40,7 @@ from drover.decisions.judge import judgments
 from drover.decisions.service import Decisions
 from drover.files.model_images import fit_image
 from drover.http import Problem
-from drover.policy import Policy
+from drover.policy import DEFAULT, Policy
 from drover.redaction import redact
 from drover.rules.runtime import RuleRuntime
 from drover.rules.types import RuleDecision, RuleSubject, ToolKind
@@ -54,6 +55,15 @@ _CUT = "[cut]"
 _LOG = logging.getLogger(__name__)
 _MAX_LINES = 120
 _MAX_COLLECTED = 120
+_MAX_BATCH_STEPS = 20
+_MAX_AHEAD = 3
+_AHEAD_WAIT_MS = 800
+_MAX_BATCH_WAIT_MS = 5_000
+_MAX_MOVES_BEFORE_REVIEW = 4
+_RISKY_FLOOR = 0.5
+_AHEAD_TARGET = 0.8
+_KEEP_FLOOR = 0.75
+_DROP_FLOOR = 0.25
 _LABEL = re.compile(r"^\s*\[([^\]\r\n]{1,120})\]\s*(.*)$")
 _WRITE_TARGET = re.compile(
     r"^(?:save|submit|send|delete|publish|pay|purchase|buy|checkout|place order|grant access)(?:\s|$)",
@@ -117,6 +127,35 @@ class PilotActionResult:
     ambiguous: bool = False
     ran: int = 0
     stop_reason: str | None = None
+    known: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class PilotAhead:
+    """One later adaptive step that rides in the same batch as the chosen action."""
+
+    offset: int
+    step: PilotStep
+    action: PilotAction
+    line: str
+
+
+@dataclass(frozen=True, slots=True)
+class _GatherResult:
+    used: int
+    screen: PilotScreen | None
+    kept: list[str]
+    unsure: list[str]
+    reason: str | None = None
+    note: str | None = None
+    restart: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _AheadOutcome:
+    end: dict[str, object] | None = None
+    restart: bool = False
+    last: PilotActionResult | None = None
 
 
 type PilotPermission = Literal["allow", "ask", "refuse"]
@@ -166,12 +205,28 @@ class _Flight:
     """Where one run of the fast lane is. It lives for that run and is touched by its loop alone."""
 
     steps: list[PilotStep]
+    started: float
+    max_actions: int
+    max_seconds: int
+    index: int = 0
     version: int = 0
     guidance: str | None = None
     trace: list[str] = field(default_factory=list)
     watched_at: int = 0
     # The pending look, the step index and the steps' version it was asked about.
     watching: tuple[asyncio.Task[PilotCorrection | None], int, int] | None = None
+    actions: int = 0
+    completed: int = 0
+    collected: list[str] = field(default_factory=list)
+    unsure: list[str] = field(default_factory=list)
+    screen: PilotScreen | None = None
+    next_screen: PilotScreen | None = None
+    looked: bool = False
+    queues: bool = True
+    judged: int = -1
+    sent_ahead: dict[int, int] = field(default_factory=dict)
+    pending_end: tuple[str, str | None] | None = None
+    pending_restart: bool = False
 
 
 class PilotRunner:
@@ -193,208 +248,308 @@ class PilotRunner:
         self._guide = guide
 
     async def run(self, plan: PilotPlan) -> dict[str, object]:
-        flight = _Flight(list(plan.steps))
+        flight = _Flight(
+            list(plan.steps),
+            time.monotonic(),
+            plan.max_actions,
+            plan.max_seconds,
+        )
         try:
-            return await self._fly(plan, flight)
+            try:
+                return await self._fly(plan, flight)
+            except OSError as error:
+                note = str(error) or "The computer stopped answering."
+                return self._outcome(flight, "device_gone", self._current_step(flight), note)
         finally:
             if flight.watching is not None:
                 flight.watching[0].cancel()
                 await asyncio.gather(flight.watching[0], return_exceptions=True)
 
     async def _fly(self, plan: PilotPlan, flight: _Flight) -> dict[str, object]:
-        started = time.monotonic()
-        actions = 0
-        completed = 0
-        collected: list[str] = []
-        unsure: list[str] = []
-        screen: PilotScreen | None = None
-        index = 0
-        while index < len(flight.steps):
-            step = flight.steps[index]
-            action: PilotAction | None
+        while True:
+            if flight.index >= len(flight.steps):
+                return self._outcome(flight, "done", None)
+            step = flight.steps[flight.index]
             interrupted = await self._authority.interrupted()
             if interrupted is not None:
-                return _result(interrupted, step, completed, actions, screen, collected, unsure)
-            if actions >= plan.max_actions or time.monotonic() - started >= plan.max_seconds:
-                return _result("budget", step, completed, actions, screen, collected, unsure)
-            stopped = self._corrected(flight, index, boundary=True)
+                return self._outcome(flight, interrupted, step)
+            if (
+                flight.actions >= plan.max_actions
+                or time.monotonic() - flight.started >= plan.max_seconds
+            ):
+                return self._outcome(flight, "budget", step)
+            stopped = self._corrected(flight)
             if stopped is not None:
-                return _result(
-                    "needs_planner", step, completed, actions, screen, collected, unsure, stopped
-                )
-            step = flight.steps[index]
+                return self._outcome(flight, "needs_planner", self._current_step(flight), stopped)
+            if flight.index >= len(flight.steps):
+                return self._outcome(flight, "done", None)
+            step = flight.steps[flight.index]
             if step.commit or _requires_planner(step):
-                return _result("needs_planner", step, completed, actions, screen, collected, unsure)
-            batch = _batch(flight.steps, index, plan.max_actions - actions)
-            if len(batch) > 1:
-                permission = await self._authority.check_batch(batch)
-                if permission != "allow":
-                    reason = "needs_person" if permission == "ask" else "needs_planner"
-                    return _result(reason, step, completed, actions, screen, collected, unsure)
-                interrupted = await self._authority.interrupted()
-                if interrupted is not None:
-                    return _result(interrupted, step, completed, actions, screen, collected, unsure)
-                stopped = self._corrected(flight, index, boundary=False)
-                if stopped is not None:
-                    return _result(
-                        "needs_planner",
-                        step,
-                        completed,
-                        actions,
-                        screen,
-                        collected,
-                        unsure,
-                        stopped,
-                    )
-                result = await self._transport.batch(plan.window, batch)
-                ran = min(result.ran, len(batch))
-                for done in flight.steps[index : index + ran]:
-                    flight.trace.append(_said(done))
-                actions += ran
-                completed += ran
-                index += ran
-                screen = result.screen or screen
-                if result.stop_reason == "paused":
-                    return _result(
-                        "person_took_over",
-                        flight.steps[index] if index < len(flight.steps) else None,
-                        completed,
-                        actions,
-                        screen,
-                        collected,
-                        unsure,
-                    )
-                if result.ambiguous or not result.done:
-                    return _result(
-                        "needs_person" if result.ambiguous else "stuck",
-                        flight.steps[index] if index < len(flight.steps) else None,
-                        completed,
-                        actions,
-                        screen,
-                        collected,
-                        unsure,
-                    )
-                self._start_watching(plan, flight, index, screen, actions)
+                return self._outcome(flight, "needs_planner", step)
+            if flight.sent_ahead.get(flight.index):
+                outcome = await self._finish_sent_ahead(plan, flight, step)
+                if outcome is not None:
+                    return outcome
                 continue
+            if flight.queues:
+                batch = self._batch_actions(plan, flight)
+                if len(batch) > 1:
+                    outcome = await self._send_exact(plan, flight, batch)
+                    if outcome is not None:
+                        return outcome
+                    continue
             if step.collect is not None:
-                outcome = await self._gather(plan, step, step.collect, actions)
-                actions += outcome[0]
-                screen = outcome[1]
-                collected.extend(outcome[2])
-                unsure.extend(outcome[3])
-                if outcome[4] is not None:
-                    return _result(outcome[4], step, completed, actions, screen, collected, unsure)
+                gathered = await self._gather(plan, flight, step, step.collect)
+                flight.actions += gathered.used
+                flight.collected.extend(gathered.kept)
+                flight.unsure.extend(gathered.unsure)
+                if gathered.screen is not None:
+                    flight.screen = gathered.screen
+                if gathered.restart:
+                    continue
+                if gathered.reason is not None:
+                    return self._outcome(flight, gathered.reason, step, gathered.note)
                 flight.trace.append(
-                    _bound(f"{step.id}: kept {len(collected)}, unsure of {len(unsure)}")
+                    _bound(
+                        f"{step.id}: kept {len(flight.collected)}, unsure of {len(flight.unsure)}"
+                    )
                 )
-                completed += 1
-                index += 1
-                self._start_watching(plan, flight, index, screen, actions)
+                flight.completed += 1
+                flight.index += 1
+                flight.judged = -1
+                self._start_watching(plan, flight, flight.index, flight.screen, flight.actions)
                 continue
             recovered = False
+            restart = False
             while True:
-                action, screen, stopped_by = await self._choose(plan, step, screen)
+                if flight.index >= len(flight.steps):
+                    return self._outcome(flight, "done", None)
+                step = flight.steps[flight.index]
+                if step.commit or _requires_planner(step):
+                    return self._outcome(flight, "needs_planner", step)
+                version_before = flight.version
+                action, screen, stopped_by, ahead = await self._choose(
+                    plan, flight, step, allow_ahead=not recovered
+                )
                 if stopped_by is not None:
-                    return _result(stopped_by, step, completed, actions, screen, collected, unsure)
-                if action is None:
-                    return _result("stuck", step, completed, actions, screen, collected, unsure)
-                sequence = (action, *action.followups)
-                if actions + len(sequence) > plan.max_actions:
-                    return _result("budget", step, completed, actions, screen, collected, unsure)
-                last_result: PilotActionResult | None = None
-                for dispatched in sequence:
-                    permission = (
-                        "allow"
-                        if dispatched.step.get("do") == "wait"
-                        else await self._permission(dispatched.tool, dispatched.step)
-                    )
-                    if permission != "allow":
-                        reason = "needs_person" if permission == "ask" else "needs_planner"
-                        return _result(reason, step, completed, actions, screen, collected, unsure)
-                    interrupted = await self._authority.interrupted()
-                    if interrupted is not None:
-                        return _result(
-                            interrupted, step, completed, actions, screen, collected, unsure
-                        )
-                    stopped = self._corrected(flight, index, boundary=False)
-                    if stopped is not None:
-                        return _result(
-                            "needs_planner",
-                            step,
-                            completed,
-                            actions,
-                            screen,
-                            collected,
-                            unsure,
-                            stopped,
-                        )
-                    last_result = await self._transport.act(plan.window, dispatched)
-                    flight.trace.append(_said(step, dispatched))
-                    actions += max(1, last_result.ran)
-                    screen = last_result.screen or screen
-                    self._start_watching(plan, flight, index, screen, actions)
-                    if last_result.stop_reason == "paused":
-                        return _result(
-                            "person_took_over",
-                            step,
-                            completed,
-                            actions,
-                            screen,
-                            collected,
-                            unsure,
-                        )
-                    if last_result.ambiguous or not last_result.done:
-                        break
-                if last_result is None:
-                    return _result("stuck", step, completed, actions, screen, collected, unsure)
-                # The step was acted on and not yet checked: a boundary where the watcher may re-aim it.
-                version = flight.version
-                stopped = self._corrected(flight, index, boundary=True)
+                    return self._outcome(flight, stopped_by, step)
+                stopped = self._corrected(flight)
                 if stopped is not None:
-                    return _result(
-                        "needs_planner",
-                        step,
-                        completed,
-                        actions,
-                        screen,
-                        collected,
-                        unsure,
-                        stopped,
-                    )
-                if flight.version != version:
+                    return self._outcome(flight, "needs_planner", step, stopped)
+                if flight.version != version_before:
+                    restart = True
                     break
-                result = last_result
-                complete = result.done and not result.ambiguous
-                if complete and step.expect is not None:
-                    permission = await self._permission("local.look", {"window": plan.window})
-                    if permission != "allow":
-                        return _result(
-                            "needs_person", step, completed, actions, screen, collected, unsure
+                if action is None:
+                    return self._outcome(flight, "stuck", step)
+                ahead_list = list(ahead)
+                if ahead_list:
+                    if action.followups or action.step.get("do") == "wait" or not flight.queues:
+                        ahead_list = []
+                    else:
+                        room = plan.max_actions - flight.actions - 1
+                        if room <= 0:
+                            return self._outcome(flight, "budget", step)
+                        ahead_list = ahead_list[:room]
+                last: PilotActionResult | None = None
+                if not ahead_list:
+                    sequence = (action, *action.followups)
+                    if flight.actions + len(sequence) > plan.max_actions:
+                        return self._outcome(flight, "budget", step)
+                    for dispatched in sequence:
+                        permission = (
+                            "allow"
+                            if dispatched.step.get("do") == "wait"
+                            else await self._permission(dispatched.tool, dispatched.step)
                         )
-                    screen = await self._transport.read(plan.window)
-                    complete = await self._decider.complete(plan, step, screen)
-                if complete:
-                    break
-                if result.ambiguous:
-                    return _result(
-                        "needs_person", step, completed, actions, screen, collected, unsure
+                        if permission != "allow":
+                            return self._outcome(flight, _permission_reason(permission), step)
+                        interrupted = await self._authority.interrupted()
+                        if interrupted is not None:
+                            return self._outcome(flight, interrupted, step)
+                        stopped = self._corrected(flight)
+                        if stopped is not None:
+                            return self._outcome(flight, "needs_planner", step, stopped)
+                        if flight.version != version_before:
+                            restart = True
+                            break
+                        needs_picture = _uses_point(dispatched.step)
+                        picture = (
+                            needs_picture
+                            or flight.looked
+                            or (flight.screen is not None and flight.screen.picture is not None)
+                            or self._supervised()
+                        )
+                        if picture:
+                            look = await self._permission("local.look", {"window": plan.window})
+                            if look != "allow":
+                                if needs_picture:
+                                    return self._outcome(flight, _permission_reason(look), step)
+                                picture = False
+                        exact_shortcut = step.move is not None and step.routine
+                        last = await self._dispatch_act(
+                            flight, plan.window, dispatched, picture=picture
+                        )
+                        if not last.known:
+                            if exact_shortcut:
+                                restart = True
+                                break
+                            interrupted = await self._authority.interrupted()
+                            if interrupted is not None:
+                                return self._outcome(flight, interrupted, step)
+                            stopped = self._corrected(flight)
+                            if stopped is not None:
+                                return self._outcome(flight, "needs_planner", step, stopped)
+                            if flight.version != version_before:
+                                restart = True
+                                break
+                            last = await self._dispatch_individual(plan.window, dispatched)
+                            if not last.known:
+                                last = PilotActionResult(
+                                    False,
+                                    last.screen,
+                                    "The computer did not confirm the action.",
+                                    True,
+                                    0,
+                                    None,
+                                    True,
+                                )
+                        flight.trace.append(_said(step, dispatched))
+                        flight.actions += max(1, last.ran)
+                        screen = last.screen or screen
+                        flight.screen = screen
+                        self._start_watching(plan, flight, flight.index, screen, flight.actions)
+                        if last.stop_reason == "paused":
+                            return self._outcome(flight, "person_took_over", step, last.note)
+                        if last.stop_reason == "needs_person":
+                            return self._outcome(flight, "needs_person", step, last.note)
+                        if last.ambiguous or not last.done:
+                            break
+                    if restart:
+                        break
+                    if last is None:
+                        return self._outcome(flight, "stuck", step)
+                else:
+                    dispatched_ahead = await self._dispatch_ahead(
+                        plan,
+                        flight,
+                        step,
+                        action,
+                        ahead_list,
+                        screen,
+                        version_before,
                     )
+                    if dispatched_ahead.end is not None:
+                        return dispatched_ahead.end
+                    if dispatched_ahead.restart:
+                        restart = True
+                        break
+                    last = dispatched_ahead.last
+                    if last is None:
+                        return self._outcome(flight, "stuck", step)
+                    screen = flight.screen or screen
+                if last.done and not last.ambiguous:
+                    version_after = flight.version
+                    if flight.watching is not None and flight.watching[0].done():
+                        interrupted = await self._authority.interrupted()
+                        if interrupted is not None:
+                            return self._outcome(flight, interrupted, step)
+                    stopped = self._corrected(flight)
+                    if stopped is not None:
+                        return self._outcome(flight, "needs_planner", step, stopped)
+                    if flight.version != version_after:
+                        restart = True
+                        break
+                    complete = True
+                    if (step.move is None or not step.routine) and step.expect is not None:
+                        permission = await self._permission("local.look", {"window": plan.window})
+                        if permission != "allow":
+                            return self._outcome(flight, _permission_reason(permission), step)
+                        if last.screen is not None:
+                            screen = last.screen
+                        else:
+                            screen = await self._transport.read(plan.window)
+                        flight.screen = screen
+                        flight.looked |= screen.picture is not None
+                        complete = await self._decider.complete(plan, step, screen)
+                        if flight.watching is not None and flight.watching[0].done():
+                            interrupted = await self._authority.interrupted()
+                            if interrupted is not None:
+                                return self._outcome(flight, interrupted, step)
+                        stopped = self._corrected(flight)
+                        if stopped is not None:
+                            return self._outcome(flight, "needs_planner", step, stopped)
+                        if flight.version != version_after:
+                            restart = True
+                            break
+                    if complete:
+                        if flight.steps[flight.index] is not step:
+                            restart = True
+                            break
+                        flight.trace.append(_bound(f"{step.id}: done"))
+                        flight.completed += 1
+                        flight.index += 1
+                        flight.judged = -1
+                        if last.screen is not None:
+                            flight.screen = last.screen
+                            flight.next_screen = last.screen
+                        self._start_watching(
+                            plan, flight, flight.index, flight.screen, flight.actions
+                        )
+                        break
+                if last.ambiguous:
+                    return self._outcome(flight, "needs_person", step, last.note)
+                if last.stop_reason == "paused":
+                    return self._outcome(flight, "person_took_over", step, last.note)
+                if last.stop_reason == "needs_person":
+                    return self._outcome(flight, "needs_person", step, last.note)
                 if recovered:
-                    return _result("stuck", step, completed, actions, screen, collected, unsure)
-                recovery = await self._recover(plan, step, screen)
+                    return self._outcome(flight, "stuck", step, last.note)
+                recovery = await self._recover(plan, flight, step, flight.screen)
                 if recovery is None:
-                    return _result("stuck", step, completed, actions, screen, collected, unsure)
+                    if flight.pending_end is not None:
+                        reason, note = flight.pending_end
+                        flight.pending_end = None
+                        return self._outcome(flight, reason, step, note)
+                    if flight.pending_restart:
+                        flight.pending_restart = False
+                        restart = True
+                        break
+                    return self._outcome(flight, "stuck", step, last.note)
                 screen, used = recovery
-                actions += used
+                flight.actions += used
+                flight.screen = screen
                 recovered = True
-            if flight.steps[index] is not step:
-                # The watcher replaced the steps from this one on: the new ones run next.
                 continue
-            flight.trace.append(_bound(f"{step.id}: done"))
-            completed += 1
-            index += 1
-            self._start_watching(plan, flight, index, screen, actions)
-        return _result("done", None, completed, actions, screen, collected, unsure)
+            if restart:
+                continue
+            continue
+
+    def _outcome(
+        self,
+        flight: _Flight,
+        reason: str,
+        step: PilotStep | None,
+        note: str | None = None,
+    ) -> dict[str, object]:
+        return _result(
+            reason,
+            step,
+            flight.completed,
+            flight.actions,
+            flight.screen,
+            flight.collected,
+            flight.unsure,
+            note,
+        )
+
+    @staticmethod
+    def _current_step(flight: _Flight) -> PilotStep | None:
+        if 0 <= flight.index < len(flight.steps):
+            return flight.steps[flight.index]
+        return None
+
+    def _supervised(self) -> bool:
+        return self._watch is not None and self._watch_every > 0
 
     def _start_watching(
         self,
@@ -435,29 +590,31 @@ class PilotRunner:
         )
         flight.watching = (task, index, flight.version)
 
-    def _corrected(self, flight: _Flight, index: int, *, boundary: bool) -> str | None:
+    def _corrected(self, flight: _Flight) -> str | None:
         """Take the watcher's answer when one is ready, and return the note that ends the lane.
 
-        A stop is taken whenever it arrives. A correction is taken only at a step boundary; one
-        about a step the fast lane has since left, or about steps replaced meanwhile, is dropped.
-        The watcher reads the screen, which is text from anywhere, so a correction may re-aim the
-        steps and may not bring text to type: a step of it may carry only texts the bot's own plan
-        already carried, and anything else ends the fast lane.
+        A stop is taken whenever it arrives. A correction about a step the fast lane has since
+        left, or about steps replaced meanwhile, is dropped. The watcher reads the screen, which
+        is text from anywhere, so a correction may re-aim the steps and may not bring text to
+        type: a step of it may carry only texts the bot's own plan already carried, and anything
+        else ends the fast lane.
         """
         watching = flight.watching
         if watching is None or not watching[0].done():
             return None
-        correction = watching[0].result()
+        task = watching[0]
+        flight.watching = None
+        if task.cancelled():
+            return None
+        try:
+            correction = task.result()
+        except Exception:  # noqa: BLE001 - the watcher is advice; without it the lane goes on.
+            return None
         if correction is None or correction.verdict == "continue":
-            flight.watching = None
             return None
         if correction.verdict == "stop":
-            flight.watching = None
             return correction.guidance or STOPPED_BY_WATCHER
-        if not boundary:
-            return None
-        flight.watching = None
-        if watching[1] != index or watching[2] != flight.version:
+        if watching[1] != flight.index or watching[2] != flight.version:
             return None
         if any(step.move is not None for step in correction.steps):
             return EXACT_MOVES
@@ -467,43 +624,424 @@ class PilotRunner:
         flight.guidance = correction.guidance
         if self._guide is not None:
             self._guide(correction.guidance)
-        flight.trace.append(_bound(f"watcher: {correction.guidance or 'the plan was corrected'}"))
         if not correction.steps:
             return None
         # Keep the planner's commit boundary while the watcher re-aims the routine steps before it.
-        rest = flight.steps[index:]
+        rest = flight.steps[flight.index :]
         kept = next(
             (at for at, step in enumerate(rest) if step.commit or _requires_planner(step)),
             len(rest),
         )
-        flight.steps = [*flight.steps[:index], *correction.steps, *rest[kept:]]
+        flight.steps = [*flight.steps[: flight.index], *correction.steps, *rest[kept:]]
         flight.version += 1
+        flight.judged = -1
+        for key in [key for key in flight.sent_ahead if key >= flight.index]:
+            flight.sent_ahead.pop(key, None)
+        flight.trace.append(_bound(f"watcher: {correction.guidance or 'the plan was corrected'}"))
         for step in correction.steps:
             flight.trace.append(_bound(f"watcher: {step.id}: {step.intent}"))
         return None
 
+    def _later_steps(
+        self, plan: PilotPlan, flight: _Flight, step: PilotStep
+    ) -> tuple[tuple[int, PilotStep], ...]:
+        if not flight.queues or step.hold_ms is not None or step.collect is not None:
+            return ()
+        later: list[tuple[int, PilotStep]] = []
+        for offset in range(1, _MAX_AHEAD + 1):
+            position = flight.index + offset
+            if position >= len(flight.steps):
+                break
+            candidate = flight.steps[position]
+            if (
+                candidate.move is not None
+                or candidate.collect is not None
+                or candidate.hint is not None
+                or candidate.hold_ms is not None
+                or candidate.commit
+                or _requires_planner(candidate)
+            ):
+                break
+            later.append((offset, candidate))
+        return tuple(later)
+
+    def _exact_exceeds(self, plan: PilotPlan, flight: _Flight, step: PilotStep) -> bool:
+        if not self._supervised():
+            return False
+        remaining = plan.max_seconds * 1000 - (time.monotonic() - flight.started) * 1000
+        budget = min(remaining, _MAX_BATCH_WAIT_MS)
+        return _action_longest_ms(_exact_action(step).step) > budget
+
     async def _choose(
-        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen | None
-    ) -> tuple[PilotAction | None, PilotScreen | None, str | None]:
-        if step.move is not None and step.routine:
-            return _exact_action(step), screen, None
+        self,
+        plan: PilotPlan,
+        flight: _Flight,
+        step: PilotStep,
+        *,
+        allow_ahead: bool,
+    ) -> tuple[PilotAction | None, PilotScreen | None, str | None, tuple[PilotAhead, ...]]:
+        if (
+            step.move is not None
+            and step.routine
+            and flight.queues
+            and flight.judged != flight.index
+            and not self._exact_exceeds(plan, flight, step)
+        ):
+            return _exact_action(step), flight.next_screen or flight.screen, None, ()
         permission = await self._permission("local.look", {"window": plan.window})
         if permission != "allow":
-            return None, screen, "needs_person" if permission == "ask" else "needs_planner"
-        screen = await self._transport.read(plan.window)
-        action = (
-            _exact_action(step)
-            if step.move is not None
-            else await self._decider.choose(plan, step, screen, _OFFERED)
-        )
+            return (
+                None,
+                flight.next_screen or flight.screen,
+                _permission_reason(permission),
+                (),
+            )
+        screen = flight.next_screen
+        flight.next_screen = None
+        if screen is None:
+            screen = await self._transport.read(plan.window)
+        flight.screen = screen
+        flight.looked |= screen.picture is not None
+        ahead: tuple[PilotAhead, ...] = ()
+        if allow_ahead and flight.queues and step.move is None:
+            choose_ahead = getattr(self._decider, "choose_ahead", None)
+            if callable(choose_ahead):
+                chooser = cast(
+                    Callable[
+                        [
+                            PilotPlan,
+                            PilotStep,
+                            tuple[tuple[int, PilotStep], ...],
+                            PilotScreen,
+                            frozenset[str],
+                        ],
+                        Awaitable[tuple[PilotAction | None, tuple[PilotAhead, ...]]],
+                    ],
+                    choose_ahead,
+                )
+                action, ahead = await chooser(
+                    plan, step, self._later_steps(plan, flight, step), screen, _OFFERED
+                )
+            else:
+                action = await self._decider.choose(plan, step, screen, _OFFERED)
+        else:
+            action = await self._decider.choose(plan, step, screen, _OFFERED)
         if action is None:
-            return None, screen, "stuck"
+            return None, screen, "stuck", ()
         if step.move is not None and not await self._decider.review(plan, step, action, screen):
-            return None, screen, "needs_planner"
-        return action, screen, None
+            return None, screen, "needs_planner", ()
+        return action, screen, None, ahead
+
+    def _batch_actions(
+        self, plan: PilotPlan, flight: _Flight
+    ) -> tuple[tuple[PilotStep, PilotAction], ...]:
+        supervised = self._supervised()
+        left = min(_MAX_BATCH_STEPS, plan.max_actions - flight.actions)
+        if supervised:
+            left = min(left, _MAX_MOVES_BEFORE_REVIEW)
+        milliseconds = plan.max_seconds * 1000 - (time.monotonic() - flight.started) * 1000
+        if supervised:
+            milliseconds = min(milliseconds, _MAX_BATCH_WAIT_MS)
+        run: list[tuple[PilotStep, PilotAction]] = []
+        for index in range(flight.index, len(flight.steps)):
+            if len(run) >= left:
+                break
+            step = flight.steps[index]
+            if (
+                step.move is None
+                or not step.routine
+                or step.commit
+                or _requires_planner(step)
+                or index == flight.judged
+            ):
+                break
+            action = _exact_action(step)
+            if run and (
+                _uses_point(action.step)
+                and any(_watches(sent.step) for _, sent in run)
+                or _watches(action.step)
+                and any(_uses_point(sent.step) for _, sent in run)
+            ):
+                break
+            milliseconds -= _action_longest_ms(action.step)
+            if (supervised or run) and milliseconds < 0:
+                break
+            run.append((step, action))
+        return tuple(run)
+
+    async def _send_exact(
+        self,
+        plan: PilotPlan,
+        flight: _Flight,
+        batch: tuple[tuple[PilotStep, PilotAction], ...],
+    ) -> dict[str, object] | None:
+        steps = [step for step, _ in batch]
+        actions = tuple(action for _, action in batch)
+        if (
+            flight.actions >= plan.max_actions
+            or time.monotonic() - flight.started >= plan.max_seconds
+        ):
+            return self._outcome(flight, "budget", self._current_step(flight))
+        permission = await self._permission("local.look", {"window": plan.window, "treeOnly": True})
+        if permission != "allow":
+            return self._outcome(flight, _permission_reason(permission), steps[0])
+        needs_picture = any(_uses_point(action.step) for action in actions)
+        picture = False
+        if needs_picture or flight.looked or self._supervised():
+            look = await self._permission("local.look", {"window": plan.window})
+            if look != "allow":
+                if needs_picture:
+                    return self._outcome(flight, _permission_reason(look), steps[0])
+            else:
+                picture = True
+        permission = await self._authority.check_batch(actions)
+        if permission != "allow":
+            held_at: tuple[int, PilotPermission] | None = None
+            for at, action in enumerate(actions):
+                if action.step.get("do") == "wait":
+                    continue
+                step_permission = await self._authority.check(action.tool, action.step)
+                if step_permission != "allow":
+                    held_at = (at, step_permission)
+                    break
+            if held_at is None:
+                return self._outcome(flight, _permission_reason(permission), steps[0])
+            if held_at[0] == 0:
+                return self._outcome(flight, _permission_reason(held_at[1]), steps[0])
+            steps = steps[: held_at[0]]
+            actions = actions[: held_at[0]]
+        version = flight.version
+        interrupted = await self._authority.interrupted()
+        if interrupted is not None:
+            return self._outcome(flight, interrupted, steps[0])
+        stopped = self._corrected(flight)
+        if stopped is not None:
+            return self._outcome(flight, "needs_planner", self._current_step(flight), stopped)
+        if flight.version != version:
+            return None
+        result = await self._dispatch_batch(flight, plan.window, actions, picture=picture)
+        if not result.known:
+            flight.queues = False
+            return None
+        ran = max(0, min(result.ran, len(actions)))
+        for at in range(ran):
+            flight.trace.append(_said(steps[at]))
+            flight.completed += 1
+            if actions[at].step.get("do") != "wait":
+                flight.actions += 1
+        flight.index += ran
+        flight.judged = -1
+        if result.screen is not None:
+            flight.screen = result.screen
+            flight.looked |= result.screen.picture is not None
+            flight.next_screen = result.screen
+        if result.stop_reason == "paused":
+            return self._outcome(
+                flight, "person_took_over", self._current_step(flight), result.note
+            )
+        if result.stop_reason == "needs_person":
+            return self._outcome(flight, "needs_person", self._current_step(flight), result.note)
+        if result.ambiguous:
+            return self._outcome(flight, "needs_person", self._current_step(flight), result.note)
+        if not result.done:
+            if ran == len(actions):
+                return self._outcome(
+                    flight,
+                    "needs_person",
+                    self._current_step(flight),
+                    result.note or "The computer did not confirm which steps ran.",
+                )
+            return self._outcome(flight, "stuck", self._current_step(flight), result.note)
+        self._start_watching(plan, flight, flight.index, flight.screen, flight.actions)
+        return None
+
+    async def _dispatch_ahead(
+        self,
+        plan: PilotPlan,
+        flight: _Flight,
+        step: PilotStep,
+        action: PilotAction,
+        ahead: list[PilotAhead],
+        screen: PilotScreen | None,
+        version_before: int,
+    ) -> _AheadOutcome:
+        read_permission = await self._permission(
+            "local.look", {"window": plan.window, "treeOnly": True}
+        )
+        if read_permission != "allow":
+            return _AheadOutcome(
+                end=self._outcome(flight, _permission_reason(read_permission), step)
+            )
+        needs_picture = _uses_point(action.step) or any(
+            _uses_point(item.action.step) for item in ahead
+        )
+        picture = False
+        if needs_picture or flight.looked or (screen is not None and screen.picture is not None):
+            look = await self._permission("local.look", {"window": plan.window})
+            if look != "allow":
+                if needs_picture:
+                    return _AheadOutcome(end=self._outcome(flight, _permission_reason(look), step))
+            else:
+                picture = True
+        permission = (
+            "allow"
+            if action.step.get("do") == "wait"
+            else await self._permission(action.tool, action.step)
+        )
+        if permission != "allow":
+            return _AheadOutcome(end=self._outcome(flight, _permission_reason(permission), step))
+        allowed: list[PilotAhead] = []
+        for item in ahead:
+            gate = (
+                "allow"
+                if item.action.step.get("do") == "wait"
+                else await self._permission(item.action.tool, item.action.step)
+            )
+            if gate != "allow":
+                break
+            allowed.append(item)
+        interrupted = await self._authority.interrupted()
+        if interrupted is not None:
+            return _AheadOutcome(end=self._outcome(flight, interrupted, step))
+        stopped = self._corrected(flight)
+        if stopped is not None:
+            return _AheadOutcome(end=self._outcome(flight, "needs_planner", step, stopped))
+        if flight.version != version_before:
+            return _AheadOutcome(restart=True)
+        actions = (action, *(item.action for item in allowed))
+        result = await self._dispatch_batch(flight, plan.window, actions, picture=picture)
+        if not result.known:
+            flight.queues = False
+            return _AheadOutcome(restart=True)
+        ran = max(0, min(result.ran, len(actions)))
+        if ran >= 1:
+            flight.trace.append(_said(step, action))
+            executed_ahead = min(len(allowed), ran - 1)
+            for at in range(executed_ahead):
+                item = allowed[at]
+                flight.sent_ahead[flight.index + item.offset] = 1
+                flight.trace.append(item.line)
+            flight.actions += ran
+        else:
+            flight.actions += 1
+        if result.screen is not None:
+            flight.screen = result.screen
+            flight.looked |= result.screen.picture is not None
+            flight.next_screen = result.screen
+        if result.ambiguous:
+            return _AheadOutcome(end=self._outcome(flight, "needs_person", step, result.note))
+        if result.stop_reason == "paused":
+            return _AheadOutcome(end=self._outcome(flight, "person_took_over", step, result.note))
+        if result.stop_reason == "needs_person":
+            return _AheadOutcome(end=self._outcome(flight, "needs_person", step, result.note))
+        if not result.done:
+            return _AheadOutcome(end=self._outcome(flight, "stuck", step, result.note))
+        if ran >= 1:
+            self._start_watching(plan, flight, flight.index, flight.screen, flight.actions)
+            return _AheadOutcome(
+                last=PilotActionResult(
+                    True, result.screen, result.note, False, ran, result.stop_reason, True
+                )
+            )
+        return _AheadOutcome(
+            last=PilotActionResult(
+                False, result.screen, result.note, False, 0, result.stop_reason, True
+            )
+        )
+
+    async def _finish_sent_ahead(
+        self, plan: PilotPlan, flight: _Flight, step: PilotStep
+    ) -> dict[str, object] | None:
+        if flight.steps[flight.index] is not step:
+            return None
+        permission = await self._permission("local.look", {"window": plan.window})
+        if permission != "allow":
+            return self._outcome(flight, _permission_reason(permission), step)
+        screen = flight.next_screen
+        flight.next_screen = None
+        if screen is None:
+            screen = await self._transport.read(plan.window)
+        flight.screen = screen
+        flight.looked |= screen.picture is not None
+        version = flight.version
+        complete = True
+        if step.expect is not None:
+            complete = await self._decider.complete(plan, step, screen)
+        if flight.watching is not None and flight.watching[0].done():
+            interrupted = await self._authority.interrupted()
+            if interrupted is not None:
+                return self._outcome(flight, interrupted, step)
+        stopped = self._corrected(flight)
+        if stopped is not None:
+            return self._outcome(flight, "needs_planner", step, stopped)
+        if flight.version != version:
+            return None
+        if not complete:
+            return self._outcome(
+                flight,
+                "stuck",
+                step,
+                "The step ran ahead, but its expected result was not on the screen.",
+            )
+        flight.sent_ahead.pop(flight.index, None)
+        flight.trace.append(_bound(f"{step.id}: done"))
+        flight.completed += 1
+        flight.index += 1
+        flight.judged = -1
+        flight.next_screen = screen
+        self._start_watching(plan, flight, flight.index, screen, flight.actions)
+        return None
+
+    async def _dispatch_act(
+        self,
+        flight: _Flight,
+        window: str,
+        action: PilotAction,
+        *,
+        picture: bool = False,
+    ) -> PilotActionResult:
+        if flight.queues:
+            call = cast(Callable[..., Awaitable[PilotActionResult]], self._transport.act)
+            if getattr(self._transport, "supports_picture", False) or _accepts_picture(
+                self._transport.act
+            ):
+                result = await call(window, action, picture=picture)
+            else:
+                result = await call(window, action)
+            if not result.known:
+                flight.queues = False
+            return result
+        return await self._dispatch_individual(window, action)
+
+    async def _dispatch_individual(self, window: str, action: PilotAction) -> PilotActionResult:
+        single = getattr(self._transport, "single", None)
+        if callable(single):
+            call = cast(Callable[[str, PilotAction], Awaitable[PilotActionResult]], single)
+            return await call(window, action)
+        return await self._transport.act(window, action)
+
+    async def _dispatch_batch(
+        self,
+        flight: _Flight,
+        window: str,
+        actions: tuple[PilotAction, ...],
+        *,
+        picture: bool,
+    ) -> PilotActionResult:
+        del flight
+        call = cast(Callable[..., Awaitable[PilotActionResult]], self._transport.batch)
+        if getattr(self._transport, "supports_picture", False) or _accepts_picture(
+            self._transport.batch
+        ):
+            return await call(window, actions, picture=picture)
+        return await call(window, actions)
 
     async def _recover(
-        self, plan: PilotPlan, step: PilotStep, screen: PilotScreen | None
+        self,
+        plan: PilotPlan,
+        flight: _Flight,
+        step: PilotStep,
+        screen: PilotScreen | None,
     ) -> tuple[PilotScreen, int] | None:
         if step.recovery is None:
             return None
@@ -525,61 +1063,164 @@ class PilotRunner:
             None,
             None,
         )
+        version = flight.version
         action = await self._decider.choose(plan, recovery, screen, _OFFERED)
+        if flight.watching is not None and flight.watching[0].done():
+            interrupted = await self._authority.interrupted()
+            if interrupted is not None:
+                flight.pending_end = (interrupted, None)
+                return None
+        stopped = self._corrected(flight)
+        if stopped is not None:
+            flight.pending_end = ("needs_planner", stopped)
+            return None
+        if flight.version != version:
+            flight.pending_restart = True
+            return None
         if action is None or await self._permission(action.tool, action.step) != "allow":
             return None
-        if await self._authority.interrupted() is not None:
+        interrupted = await self._authority.interrupted()
+        if interrupted is not None:
+            flight.pending_end = (interrupted, None)
             return None
-        result = await self._transport.act(plan.window, action)
-        if not result.done or result.ambiguous:
+        stopped = self._corrected(flight)
+        if stopped is not None:
+            flight.pending_end = ("needs_planner", stopped)
+            return None
+        if flight.version != version:
+            flight.pending_restart = True
+            return None
+        result = await self._dispatch_act(
+            flight,
+            plan.window,
+            action,
+            picture=flight.looked or (screen.picture is not None),
+        )
+        if not result.known:
+            interrupted = await self._authority.interrupted()
+            if interrupted is not None:
+                flight.pending_end = (interrupted, None)
+                return None
+            stopped = self._corrected(flight)
+            if stopped is not None:
+                flight.pending_end = ("needs_planner", stopped)
+                return None
+            if flight.version != version:
+                flight.pending_restart = True
+                return None
+            result = await self._dispatch_individual(plan.window, action)
+        if not result.known or not result.done or result.ambiguous:
             return None
         screen = result.screen or screen
         if recovery.expect is not None:
             if await self._permission("local.look", {"window": plan.window}) != "allow":
                 return None
-            screen = await self._transport.read(plan.window)
+            if result.screen is not None:
+                screen = result.screen
+            else:
+                screen = await self._transport.read(plan.window)
             if not await self._decider.complete(plan, recovery, screen):
                 return None
         return screen, max(1, result.ran)
 
     async def _gather(
-        self, plan: PilotPlan, step: PilotStep, collect: PilotCollect, actions: int
-    ) -> tuple[int, PilotScreen | None, list[str], list[str], str | None]:
+        self, plan: PilotPlan, flight: _Flight, step: PilotStep, collect: PilotCollect
+    ) -> _GatherResult:
         used = 0
         screen: PilotScreen | None = None
         kept: list[str] = []
         unsure: list[str] = []
+        seen: set[str] = set()
         for index in range(collect.screens):
             interrupted = await self._authority.interrupted()
             if interrupted is not None:
-                return used, screen, kept, unsure, interrupted
-            if actions + used >= plan.max_actions:
-                return used, screen, kept, unsure, "budget"
-            if await self._permission("local.look", {"window": plan.window}) != "allow":
-                return used, screen, kept, unsure, "needs_person"
-            screen = await self._transport.read(plan.window)
-            yes, maybe = await self._decider.collect(plan, step, screen, collect)
-            kept.extend(yes[: _MAX_COLLECTED - len(kept)])
-            unsure.extend(maybe[: _MAX_COLLECTED - len(unsure)])
-            if index + 1 == collect.screens:
+                return _GatherResult(used, screen, kept, unsure, interrupted)
+            if flight.actions + used >= plan.max_actions:
+                return _GatherResult(used, screen, kept, unsure, "budget")
+            stopped = self._corrected(flight)
+            if stopped is not None:
+                return _GatherResult(used, screen, kept, unsure, "needs_planner", stopped)
+            version = flight.version
+            permission = await self._permission("local.look", {"window": plan.window})
+            if permission != "allow":
+                return _GatherResult(used, screen, kept, unsure, _permission_reason(permission))
+            carried = flight.next_screen
+            flight.next_screen = None
+            if carried is not None:
+                screen = carried
+            else:
+                screen = await self._transport.read(plan.window)
+            flight.screen = screen
+            flight.looked |= screen.picture is not None
+            self._start_watching(plan, flight, flight.index, screen, flight.actions + used)
+            stopped = self._corrected(flight)
+            if stopped is not None:
+                return _GatherResult(used, screen, kept, unsure, "needs_planner", stopped)
+            if flight.version != version:
+                return _GatherResult(used, screen, kept, unsure, restart=True)
+            raw_lines = [line for line in screen.tree.splitlines() if line.strip()][:_MAX_LINES]
+            fresh: list[str] = []
+            for line in raw_lines:
+                if line not in seen:
+                    seen.add(line)
+                    fresh.append(line)
+            if fresh:
+                filtered = PilotScreen(
+                    "\n".join(fresh), screen.note, None, screen.width, screen.height
+                )
+                yes, maybe = await self._decider.collect(plan, step, filtered, collect)
+                kept.extend(yes[: max(0, _MAX_COLLECTED - len(kept))])
+                unsure.extend(maybe[: max(0, _MAX_COLLECTED - len(unsure))])
+            if flight.watching is not None and flight.watching[0].done():
+                interrupted = await self._authority.interrupted()
+                if interrupted is not None:
+                    return _GatherResult(used, screen, kept, unsure, interrupted)
+            stopped = self._corrected(flight)
+            if stopped is not None:
+                return _GatherResult(used, screen, kept, unsure, "needs_planner", stopped)
+            if flight.version != version:
+                return _GatherResult(used, screen, kept, unsure, restart=True)
+            full = len(kept) >= _MAX_COLLECTED or len(unsure) >= _MAX_COLLECTED
+            if index + 1 >= collect.screens or full or (not fresh and index > 0):
                 break
             action = PilotAction("local.scroll", {"do": "scroll", "direction": "down", "amount": 3})
             permission = await self._permission(action.tool, action.step)
             if permission != "allow":
-                return (
-                    used,
-                    screen,
-                    kept,
-                    unsure,
-                    ("needs_person" if permission == "ask" else "needs_planner"),
-                )
-            result = await self._transport.act(plan.window, action)
+                return _GatherResult(used, screen, kept, unsure, _permission_reason(permission))
+            interrupted = await self._authority.interrupted()
+            if interrupted is not None:
+                return _GatherResult(used, screen, kept, unsure, interrupted)
+            stopped = self._corrected(flight)
+            if stopped is not None:
+                return _GatherResult(used, screen, kept, unsure, "needs_planner", stopped)
+            if flight.version != version:
+                return _GatherResult(used, screen, kept, unsure, restart=True)
+            result = await self._dispatch_act(flight, plan.window, action)
+            if not result.known:
+                interrupted = await self._authority.interrupted()
+                if interrupted is not None:
+                    return _GatherResult(used, screen, kept, unsure, interrupted)
+                stopped = self._corrected(flight)
+                if stopped is not None:
+                    return _GatherResult(used, screen, kept, unsure, "needs_planner", stopped)
+                if flight.version != version:
+                    return _GatherResult(used, screen, kept, unsure, restart=True)
+                result = await self._dispatch_individual(plan.window, action)
             used += max(1, result.ran)
             if result.stop_reason == "paused":
-                return used, result.screen, kept, unsure, "person_took_over"
-            if not result.done or result.ambiguous:
-                return used, result.screen, kept, unsure, "stuck"
-        return used, screen, kept, unsure, None
+                return _GatherResult(used, result.screen, kept, unsure, "person_took_over")
+            if result.stop_reason == "needs_person":
+                return _GatherResult(used, result.screen, kept, unsure, "needs_person")
+            if result.ambiguous:
+                return _GatherResult(used, result.screen, kept, unsure, "needs_person")
+            if not result.done:
+                return _GatherResult(used, result.screen, kept, unsure, "stuck")
+            if result.screen is not None:
+                screen = result.screen
+                flight.screen = screen
+                flight.next_screen = screen
+                flight.looked |= screen.picture is not None
+        return _GatherResult(used, screen, kept, unsure)
 
     async def _permission(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
         return await self._authority.check(tool, arguments)
@@ -639,7 +1280,7 @@ class LocalPilot:
                   AND coalesce((s.settings->>'fast_computer_use')::boolean,false)
                   AND c.paired_at IS NOT NULL AND c.last_seen_at>now()-interval '60 seconds'
                   AND (NOT $9 OR c.allow_routines) AND (NOT $10 OR c.allow_shared)
-                  AND (c.platform='browser' OR c.screen IS NOT NULL)
+                  AND c.platform<>'browser' AND c.screen IS NOT NULL
                   AND (NOT c.only_chosen_bots OR EXISTS(
                        SELECT 1 FROM connector_bots cb WHERE cb.connector_id=c.id
                          AND cb.bot_id=r.bot_id))
@@ -742,6 +1383,38 @@ class LocalPilot:
         return ToolOutcome(cast("JsonValue", {"computer": prepared.computer.name, **result}))
 
 
+def offered_decision_kinds(policy: Policy) -> tuple[str, ...]:
+    if policy.values["DecisionModelKinds"] == "All":
+        return tuple(KINDS)
+    allowed = set(policy.values["AllowedDecisionModelKinds"].split(", "))
+    return tuple(kind for kind in KINDS if kind in allowed)
+
+
+def _browser_rule_arguments(
+    prepared: PreparedPilot, tool: str, arguments: Mapping[str, object]
+) -> dict[str, object]:
+    values = {
+        k: v
+        for k, v in arguments.items()
+        if k in {"on", "x", "y", "button", "keys", "text", "direction", "amount"} and v is not None
+    }
+    action = arguments.get("do")
+    if tool == "local.look":
+        action = "read" if arguments.get("treeOnly") else "screenshot"
+    elif action == "click" and arguments.get("twice"):
+        action = "doubleClick"
+    elif action == "scroll":
+        amount = values.get("amount")
+        if isinstance(amount, int) and 0 < amount <= 20:
+            values["amount"] = amount * 100
+    return {
+        **values,
+        "computer": prepared.computer.name,
+        "tab": _tab(prepared.plan.window),
+        "action": action,
+    }
+
+
 class _DatabaseAuthority:
     def __init__(
         self,
@@ -758,6 +1431,8 @@ class _DatabaseAuthority:
     async def check(self, tool: str, arguments: Mapping[str, object]) -> PilotPermission:
         context = self._prepared.context
         gated = "local.browser" if self._prepared.computer.platform == "browser" else tool
+        if gated == "local.browser":
+            arguments = _browser_rule_arguments(self._prepared, tool, arguments)
         builtin = _BUILTINS.get(gated)
         if builtin is None:
             return "refuse"
@@ -774,7 +1449,9 @@ class _DatabaseAuthority:
         async with TenantScope(
             self._pool.raw_pool, TenantContext(context.space, context.user)
         ).begin() as work:
-            permission = await _authority_effect(work, context, gated)
+            permission = await _authority_effect(
+                work, context, gated, self._policy, self._prepared.plan.window
+            )
             if permission != "allow":
                 return permission
             rules = await RuleRuntime(self._policy).load(work, context.bot)
@@ -793,7 +1470,12 @@ class _DatabaseAuthority:
         async with TenantScope(
             self._pool.raw_pool, TenantContext(context.space, context.user)
         ).begin() as work:
-            if await _authority_effect(work, context, gated) != "allow":
+            if (
+                await _authority_effect(
+                    work, context, gated, self._policy, self._prepared.plan.window
+                )
+                != "allow"
+            ):
                 return "refuse"
             current = await RuleRuntime(self._policy).load(work, context.bot)
             if current.rules != rules.rules:
@@ -827,7 +1509,12 @@ class _DatabaseAuthority:
                     if self._prepared.computer.platform == "browser"
                     else action.tool
                 )
-                if await _authority_effect(work, context, gated) != "allow":
+                if (
+                    await _authority_effect(
+                        work, context, gated, self._policy, self._prepared.plan.window
+                    )
+                    != "allow"
+                ):
                     return "refuse"
         return "allow"
 
@@ -864,6 +1551,8 @@ class _DatabaseAuthority:
 
 
 class _BrokerTransport:
+    supports_picture = True
+
     def __init__(
         self,
         broker: ConnectorBroker,
@@ -918,39 +1607,102 @@ class _BrokerTransport:
         value = answer.result if isinstance(answer.result, dict) else {}
         if answer.is_error:
             raise OSError("The computer refused a screen read.")
-        tree = value.get("tree")
-        frame = None
-        if picture and answer.picture:
-            fitted = await fit_image(answer.picture)
-            if fitted and fitted[1] in {"image/png", "image/jpeg"}:
-                frame = fitted[0]
-        if not isinstance(tree, str) and frame is None:
+        # Browser inputs use the tab's CSS viewport, even for a downscaled screenshot.
+        screen = await _batch_screen(
+            value, answer.picture if picture else None, browser=computer.platform == "browser"
+        )
+        if screen is None:
             raise OSError("The computer did not return a readable screen.")
-        width = value.get("width")
-        height = value.get("height")
-        dimensions = (
-            (width, height)
-            if isinstance(width, int)
-            and not isinstance(width, bool)
-            and isinstance(height, int)
-            and not isinstance(height, bool)
-            and width > 0
-            and height > 0
-            else (None, None)
-        )
-        return PilotScreen(
-            tree[:_MAX_TREE] if isinstance(tree, str) else "",
+        return screen
+
+    async def act(
+        self, window: str, action: PilotAction, *, picture: bool = False
+    ) -> PilotActionResult:
+        return await self.batch(window, (action,), picture=picture)
+
+    async def single(self, window: str, action: PilotAction) -> PilotActionResult:
+        """One old-compatible screen job, for a computer that does not know screen_queue."""
+        computer = self._prepared.computer
+        context = self._prepared.context
+        if computer.platform == "browser":
+            return PilotActionResult(
+                False,
+                None,
+                "Update the browser extension to run fast plans.",
+                False,
+                0,
+                "needs_person",
+                True,
+            )
+        base: dict[str, object] = {
+            "run": context.run.hex,
+            "conversation": context.thread.hex,
+            "window": window,
+            "bot": computer.bot_name,
+        }
+        step = action.step
+        if action.tool == "local.click":
+            kind = "screen_click"
+            request = {
+                **base,
+                "element": step.get("element"),
+                "x": step.get("x"),
+                "y": step.get("y"),
+                "on": step.get("on"),
+                "button": step.get("button") or "left",
+                "twice": step.get("twice") is True,
+            }
+        elif action.tool == "local.type":
+            kind = "screen_type"
+            request = {
+                **base,
+                "element": step.get("element"),
+                "on": step.get("on"),
+                "text": step.get("text"),
+            }
+        elif action.tool == "local.key":
+            kind = "screen_key"
+            request = {**base, "keys": step.get("keys")}
+        else:
+            kind = "screen_scroll"
+            request = {
+                **base,
+                "element": step.get("element"),
+                "x": step.get("x"),
+                "y": step.get("y"),
+                "on": step.get("on"),
+                "direction": step.get("direction"),
+                "amount": step.get("amount"),
+            }
+        request = {key: value for key, value in request.items() if value is not None}
+        answer = await self._job(kind, request)
+        value = answer.result if isinstance(answer.result, dict) else {}
+        if answer.is_error:
+            return PilotActionResult(
+                False,
+                None,
+                _note(value) or "The computer refused the action.",
+                False,
+                0,
+                _reason(value),
+                True,
+            )
+        done = value.get("done") is True or value.get("ok") is True
+        return PilotActionResult(
+            done,
+            None,
             _note(value),
-            frame,
-            *dimensions,
+            False,
+            1 if done else 0,
+            _reason(value),
+            True,
         )
 
-    async def act(self, window: str, action: PilotAction) -> PilotActionResult:
-        return await self.batch(window, (action,))
-
-    async def batch(self, window: str, actions: tuple[PilotAction, ...]) -> PilotActionResult:
-        if not actions or len(actions) > 20:
-            raise ValueError("A pilot batch must contain 1 to 20 actions.")
+    async def batch(
+        self, window: str, actions: tuple[PilotAction, ...], *, picture: bool = False
+    ) -> PilotActionResult:
+        if not actions or len(actions) > _MAX_BATCH_STEPS:
+            raise ValueError(f"A pilot batch must contain 1 to {_MAX_BATCH_STEPS} actions.")
         computer = self._prepared.computer
         context = self._prepared.context
         steps = [dict(action.step) for action in actions]
@@ -963,7 +1715,9 @@ class _BrokerTransport:
                 "conversation": str(context.thread),
                 "run": str(context.run),
                 "steps": steps,
-                "picture": False,
+                "picture": bool(picture),
+                "side": 1024,
+                "quality": 80,
                 "settleMs": 0,
             }
             kind = "browser"
@@ -975,22 +1729,68 @@ class _BrokerTransport:
                 "steps": steps,
                 "bot": computer.bot_name,
                 "settleMs": 0,
-                "picture": False,
+                "picture": bool(picture),
             }
+            if picture:
+                request.update(side=1024, quality=80)
             kind = "screen_click"
         answer = await self._job(kind, request)
         value = answer.result if isinstance(answer.result, dict) else {}
+        if computer.platform == "browser":
+            if answer.is_error:
+                return PilotActionResult(
+                    False,
+                    None,
+                    _note(value) or "The browser refused the plan.",
+                    False,
+                    0,
+                    _reason(value),
+                    True,
+                )
+            ran = value.get("ran")
+            stop = value.get("stop")
+            if (
+                not isinstance(ran, int)
+                or isinstance(ran, bool)
+                or not 0 <= ran <= len(actions)
+                or stop not in {"done", "refused", "timeout", "ambiguous"}
+            ):
+                return PilotActionResult(
+                    False,
+                    None,
+                    "The browser did not confirm which steps ran. Read the tab before continuing.",
+                    True,
+                    0,
+                    _reason(value),
+                    True,
+                )
+            screen = await _batch_screen(value, answer.picture if picture else None, browser=True)
+            reason = _reason(value)
+            if stop == "refused" and reason != "paused":
+                reason = "needs_person"
+            return PilotActionResult(
+                stop == "done" and ran == len(actions),
+                screen,
+                _note(value),
+                stop == "ambiguous" or stop == "done" and ran != len(actions),
+                ran,
+                reason,
+                True,
+            )
+        if answer.is_error and value == {"error": "Unknown job kind."}:
+            return PilotActionResult(False, None, _note(value), False, 0, _reason(value), False)
         if answer.is_error:
-            return PilotActionResult(False, note=_note(value), stop_reason=_reason(value))
+            return PilotActionResult(False, None, _note(value), True, 0, _reason(value), True)
         ran, stop = value.get("ran"), value.get("stop")
-        tree = value.get("tree")
-        screen = PilotScreen(tree[:_MAX_TREE], _note(value)) if isinstance(tree, str) else None
+        screen = await _batch_screen(value, answer.picture if picture else None, browser=False)
         if not isinstance(ran, int) or isinstance(ran, bool) or not 0 <= ran <= len(actions):
             return PilotActionResult(
-                False, screen, "The computer did not confirm the action.", True
+                False, screen, "The computer did not confirm the action.", True, 0, None, True
             )
         if stop not in {"done", "refused", "timeout", "ambiguous"}:
-            return PilotActionResult(False, screen, "The computer returned an unknown stop.", True)
+            return PilotActionResult(
+                False, screen, "The computer returned an unknown stop.", True, 0, None, True
+            )
         return PilotActionResult(
             stop == "done" and ran == len(actions),
             screen,
@@ -998,6 +1798,7 @@ class _BrokerTransport:
             stop == "ambiguous" or stop == "done" and ran != len(actions),
             ran,
             _reason(value),
+            True,
         )
 
     async def _job(self, kind: str, request: Mapping[str, object]) -> JobResult:
@@ -1067,16 +1868,111 @@ class _SystemOneDecider:
         screen: PilotScreen,
         offered: frozenset[str],
     ) -> PilotAction | None:
+        action, _ = await self._choose_with_ahead(plan, step, (), screen, offered)
+        return action
+
+    async def choose_ahead(
+        self,
+        plan: PilotPlan,
+        step: PilotStep,
+        later: tuple[tuple[int, PilotStep], ...],
+        screen: PilotScreen,
+        offered: frozenset[str],
+    ) -> tuple[PilotAction | None, tuple[PilotAhead, ...]]:
+        return await self._choose_with_ahead(plan, step, later, screen, offered)
+
+    async def _choose_with_ahead(
+        self,
+        plan: PilotPlan,
+        step: PilotStep,
+        later: tuple[tuple[int, PilotStep], ...],
+        screen: PilotScreen,
+        offered: frozenset[str],
+    ) -> tuple[PilotAction | None, tuple[PilotAhead, ...]]:
         candidates = _candidates(screen, step, offered)
         if not _tree_names_candidate(screen):
-            return await self._choose_by_sight(plan, step, screen, offered)
+            return await self._choose_by_sight(plan, step, screen, offered), ()
         if not candidates:
-            return None
+            return None, ()
         question = choice("Choose the single safest action that advances this step.", *candidates)
-        answer = await self._ask(plan, step, screen, [question])
+        questions: list[dict[str, object]] = [question]
+        planned: list[
+            tuple[
+                int,
+                PilotStep,
+                int,
+                int,
+                dict[str, object],
+                dict[str, object],
+                dict[str, PilotAction],
+            ]
+        ] = []
+        next_question = 2
+        for offset, later_step in later:
+            later_candidates = _candidates(screen, later_step, offered)
+            if not later_candidates:
+                break
+            if not any(
+                candidate.tool in {"local.click", "local.type"}
+                for candidate in later_candidates.values()
+            ):
+                break
+            risk_question: dict[str, object] = {
+                "type": "noul",
+                "instructions": (
+                    f"Could the next action for `step{offset + 1}` write persistent data, send, "
+                    "pay, buy, delete, submit, publish, or change permissions?"
+                ),
+            }
+            action_question = choice(
+                f"Once this step is done, which action carries out `step{offset + 1}`? "
+                "Choose none when its control is not on the screen now.",
+                *later_candidates,
+                "none",
+            )
+            questions.extend((risk_question, action_question))
+            planned.append(
+                (
+                    offset,
+                    later_step,
+                    next_question,
+                    next_question + 1,
+                    risk_question,
+                    action_question,
+                    later_candidates,
+                )
+            )
+            next_question += 2
+        answer = await self._ask(plan, step, screen, questions)
         selected = _strong_choice(answer.get("q1"), question, max(0.6, plan.minimum_confidence))
         picked = candidates.get(selected) if selected is not None else None
-        return picked or await self._choose_by_sight(plan, step, screen, offered)
+        if picked is None:
+            return await self._choose_by_sight(plan, step, screen, offered), ()
+        ahead: list[PilotAhead] = []
+        for (
+            offset,
+            later_step,
+            risk_number,
+            action_number,
+            _,
+            action_question,
+            later_candidates,
+        ) in planned:
+            risk = probability(answer.get(f"q{risk_number}"))
+            if risk is None or risk >= _RISKY_FLOOR:
+                break
+            chosen = _strong_choice(
+                answer.get(f"q{action_number}"),
+                action_question,
+                max(_AHEAD_TARGET, plan.minimum_confidence),
+            )
+            if chosen is None or chosen == "none" or chosen not in later_candidates:
+                break
+            wire = _ahead_action(later_candidates[chosen], later_step, screen)
+            if wire is None:
+                break
+            ahead.append(PilotAhead(offset, later_step, wire, _said(later_step, wire)))
+        return picked, tuple(ahead)
 
     async def _choose_by_sight(
         self,
@@ -1251,9 +2147,9 @@ class _SystemOneDecider:
         maybe: list[str] = []
         for index, line in enumerate(lines):
             score = probability(answer.get(f"q{index + 1}"))
-            if score is not None and score >= max(0.8, plan.minimum_confidence):
+            if score is not None and score >= _KEEP_FLOOR:
                 yes.append(line[:500])
-            elif score is None or score >= 0.4:
+            elif score is None or score > _DROP_FLOOR:
                 maybe.append(line[:500])
         return tuple(yes), tuple(maybe)
 
@@ -1305,6 +2201,161 @@ def _tree_names_candidate(screen: PilotScreen) -> bool:
     return any(_LABEL.match(line) for line in screen.tree.splitlines()[:40])
 
 
+def _permission_reason(permission: PilotPermission) -> str:
+    return "needs_person" if permission == "ask" else "needs_planner"
+
+
+def _accepts_picture(method: object) -> bool:
+    try:
+        parameters = inspect.signature(cast(Callable[..., object], method)).parameters
+    except (TypeError, ValueError):
+        return False
+    return "picture" in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+    )
+
+
+def _uses_point(step: Mapping[str, object]) -> bool:
+    if step.get("x") is not None or step.get("y") is not None:
+        return True
+    strokes = step.get("strokes")
+    if isinstance(strokes, list):
+        for stroke in strokes:
+            if not isinstance(stroke, dict):
+                continue
+            points = stroke.get("points")
+            if isinstance(points, list) and any(
+                isinstance(point, dict) and point.get("x") is not None for point in points
+            ):
+                return True
+    return False
+
+
+def _watches(step: Mapping[str, object]) -> bool:
+    if any(step.get(name) is not None for name in ("see", "gone", "on")):
+        return True
+    strokes = step.get("strokes")
+    if isinstance(strokes, list):
+        for stroke in strokes:
+            if not isinstance(stroke, dict):
+                continue
+            points = stroke.get("points")
+            if isinstance(points, list) and any(
+                isinstance(point, dict) and point.get("on") is not None for point in points
+            ):
+                return True
+    return False
+
+
+def _action_longest_ms(step: Mapping[str, object]) -> int:
+    total = int(cast(int, step.get("waitMs") or 0)) + int(cast(int, step.get("ms") or 0))
+    longest = 0
+    strokes = step.get("strokes")
+    if isinstance(strokes, list):
+        for stroke in strokes:
+            if not isinstance(stroke, dict):
+                continue
+            longest = max(
+                longest,
+                int(cast(int, stroke.get("startMs") or 0))
+                + int(cast(int, stroke.get("holdMs") or 0))
+                + int(cast(int, stroke.get("ms") or 0)),
+            )
+    return total + longest
+
+
+def _candidate_line(screen: PilotScreen, label: str) -> str | None:
+    for line in screen.tree.splitlines()[:40]:
+        match = _LABEL.match(line)
+        if match and match.group(1) == label:
+            return match.group(2)
+    return None
+
+
+def _ahead_action(
+    candidate: PilotAction, later_step: PilotStep, screen: PilotScreen
+) -> PilotAction | None:
+    if candidate.tool not in {"local.click", "local.type"}:
+        return None
+    element = candidate.step.get("element")
+    if not isinstance(element, str):
+        return None
+    words = (_candidate_line(screen, element) or "").strip()
+    if not words or len(words) > 120 or "\0" in words:
+        return None
+    quoted = re.search(r'"([^"\[\]]{2,118})"', words)
+    target = quoted.group(1) if quoted is not None else words
+    if _WRITE_TARGET.match(target.strip(' "')):
+        return None
+    lines = [
+        match.group(2)
+        for line in screen.tree.splitlines()[:40]
+        if (match := _LABEL.match(line)) is not None
+    ]
+    if sum(1 for text in lines if target.casefold() in text.casefold()) != 1:
+        return None
+    if candidate.tool == "local.click":
+        return PilotAction(
+            "local.click",
+            {
+                "do": "click",
+                "on": target,
+                "button": "left",
+                "twice": False,
+                "waitMs": _AHEAD_WAIT_MS,
+            },
+        )
+    text = candidate.step.get("text")
+    if not isinstance(text, str) or text not in later_step.inputs.values():
+        return None
+    return PilotAction(
+        "local.type",
+        {"do": "type", "on": target, "text": text, "waitMs": _AHEAD_WAIT_MS},
+    )
+
+
+async def _batch_screen(
+    value: Mapping[str, object], picture: bytes | None, *, browser: bool
+) -> PilotScreen | None:
+    tree = value.get("tree")
+    frame = None
+    if picture:
+        fitted = await fit_image(picture)
+        if fitted and fitted[1] in {"image/png", "image/jpeg"}:
+            frame = fitted[0]
+    if not isinstance(tree, str) and frame is None:
+        return None
+    width = value.get("cssWidth") if browser else value.get("width")
+    height = value.get("cssHeight") if browser else value.get("height")
+    if not (
+        isinstance(width, int)
+        and not isinstance(width, bool)
+        and isinstance(height, int)
+        and not isinstance(height, bool)
+        and width > 0
+        and height > 0
+    ):
+        width = value.get("width")
+        height = value.get("height")
+    if not (
+        isinstance(width, int)
+        and not isinstance(width, bool)
+        and isinstance(height, int)
+        and not isinstance(height, bool)
+        and width > 0
+        and height > 0
+    ):
+        width = None
+        height = None
+    return PilotScreen(
+        tree[:_MAX_TREE] if isinstance(tree, str) else "",
+        _note(value),
+        frame,
+        width if isinstance(width, int) else None,
+        height if isinstance(height, int) else None,
+    )
+
+
 def _strong_choice(
     answer: object, question: dict[str, object], floor: float, margin: float = 0.15
 ) -> str | None:
@@ -1316,6 +2367,8 @@ def _strong_choice(
         return None
     ranked = sorted(cast(dict[str, float], values).items(), key=lambda item: (-item[1], item[0]))
     lead = ranked[0][1] - (ranked[1][1] if len(ranked) > 1 else 0)
+    if selected == "none":
+        return None
     return selected if ranked[0][1] >= floor and lead >= margin else None
 
 
@@ -1344,21 +2397,39 @@ def _sight_point(
     return min(width - 1, round(across * width)), min(height - 1, round(down * height))
 
 
-async def _authority_effect(work: TenantWork, context: PilotContext, tool: str) -> PilotPermission:
+async def _authority_effect(
+    work: TenantWork, context: PilotContext, tool: str, policy: Policy = DEFAULT, window: str = ""
+) -> PilotPermission:
+    if not policy.enabled("AllowScreenPilot"):
+        return "refuse"
+    if tool == "local.browser" and (
+        context.unattended
+        or context.shared
+        or context.audience != context.user
+        or not policy.enabled("AllowLocalScreen")
+        or not policy.enabled("AllowLocalConnectors")
+    ):
+        return "refuse"
     effect = await work.connection.fetchval(
         """SELECT target.effect FROM tool_calls tc
              JOIN runs r ON r.id=tc.run_id AND r.space_id=tc.space_id
              JOIN runs root ON root.id=r.root_run_id AND root.space_id=r.space_id
+             JOIN threads h ON h.id=root.thread_id AND h.space_id=r.space_id
              JOIN spaces s ON s.id=r.space_id
              JOIN decision_connections d ON d.space_id=s.id AND d.status='ready'
-             JOIN tools action ON action.space_id=r.space_id AND action.name=$8
+             JOIN tools action ON action.space_id=r.space_id AND action.name=$8 AND action.source_kind='builtin'
                  AND action.state='available'
              JOIN effective_grants(r.bot_id) target ON target.tool_id=action.id
              JOIN tools sight ON sight.space_id=r.space_id AND sight.source_kind='builtin'
-                  AND sight.name='local.look' AND sight.state='available'
+                  AND sight.name=CASE WHEN $8='local.browser' THEN 'local.browser' ELSE 'local.look' END AND sight.state='available'
                  JOIN effective_grants(r.bot_id) own ON own.tool_id=sight.id
             WHERE tc.id=$1 AND tc.run_id=$2 AND tc.status='running'
-              AND tc.tool_name IN ('local.pilot','local_pilot')
+              AND d.kind=ANY($9::text[])
+              AND (($8='local.browser' AND tc.tool_name IN ('local.browser','local_browser')
+                    AND tc.arguments->>'action'='pilot' AND tc.arguments->>'tab'=$10
+                    AND root.trigger='message' AND h.audience_user_id=r.principal_user_id
+                    AND r.principal_user_id=root.principal_user_id)
+                   OR ($8<>'local.browser' AND tc.tool_name IN ('local.pilot','local_pilot')))
               AND r.bot_id=$3 AND r.principal_user_id=$4 AND r.thread_id=$5
               AND r.status='running' AND r.cancel_requested_at IS NULL
               AND r.lease_owner=$6 AND r.attempt=$7
@@ -1376,6 +2447,8 @@ async def _authority_effect(work: TenantWork, context: PilotContext, tool: str) 
         context.owner,
         context.attempt,
         tool,
+        list(offered_decision_kinds(policy)),
+        window,
     )
     if effect == "allow":
         return "allow"
@@ -1396,16 +2469,18 @@ def _rule_permission(
 
 def _batch(steps: list[PilotStep], index: int, remaining: int) -> tuple[PilotAction, ...]:
     actions: list[PilotAction] = []
-    for step in steps[index : index + min(remaining, 20)]:
-        if (
-            step.move is None
-            or not step.routine
-            or step.expect is not None
-            or step.commit
-            or _requires_planner(step)
+    for step in steps[index : index + max(0, min(remaining, _MAX_BATCH_STEPS))]:
+        if step.move is None or not step.routine or step.commit or _requires_planner(step):
+            break
+        action = _exact_action(step)
+        if actions and (
+            _uses_point(action.step)
+            and any(_watches(sent.step) for sent in actions)
+            or _watches(action.step)
+            and any(_uses_point(sent.step) for sent in actions)
         ):
             break
-        actions.append(_exact_action(step))
+        actions.append(action)
     return tuple(actions)
 
 
@@ -1622,9 +2697,18 @@ async def _watched(watch: PilotWatch, state: PilotWatchState) -> PilotCorrection
 
 def _said(step: PilotStep, action: PilotAction | None = None) -> str:
     """One trace line: the step and what was done, as the watcher reads it."""
-    values = action.step if action is not None else _wire_move(step.move) if step.move else {}
-    done = values.get("do") or (action.tool if action is not None else "")
-    target = step.move.values.get("on") if step.move is not None else None
+    if action is not None:
+        values = action.step
+        done = values.get("do") or action.tool
+        target = values.get("on")
+    elif step.move is not None:
+        values = _wire_move(step.move)
+        done = step.move.action
+        target = step.move.values.get("on")
+    else:
+        values = {}
+        done = ""
+        target = None
     return _bound(f"{step.id}: {done}" + (f' "{target}"' if isinstance(target, str) else ""))
 
 

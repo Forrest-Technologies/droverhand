@@ -77,3 +77,22 @@ async def test_queue_delivery_and_prefix(platform: str, reply: dict[str, object]
     assert result.done == (reply["stop"] == "done")
     assert result.ambiguous == (reply["stop"] == "ambiguous")
     assert result.screen is not None and result.screen.tree == reply["tree"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [("browser", (1920, 1080)), ("android", (1024, 576))],
+)
+async def test_initial_read_uses_peer_input_coordinates(
+    platform: str, expected: tuple[int, int]
+) -> None:
+    context = PilotContext(
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "worker", 1
+    )
+    plan = PilotPlan.read(_WIRE["plan"])
+    peer = _Peer(
+        {"tree": "Filters", "width": 1024, "height": 576, "cssWidth": 1920, "cssHeight": 1080}
+    )
+    prepared = PreparedPilot(context, plan, PilotComputer(uuid4(), "Device", platform, "Helper"))
+    screen = await _BrokerTransport(cast(ConnectorBroker, peer), prepared).read(plan.window)
+    assert (screen.width, screen.height) == expected

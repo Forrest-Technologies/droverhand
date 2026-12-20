@@ -22,6 +22,7 @@ from drover.connectors.pictures import receive_picture
 from drover.connectors.previews import MAX_PICTURE_BYTES, ScreenPreviews
 from drover.data import DatabasePool, TenantContext, TenantScope
 from drover.data.wakes import JOB_CHANNEL
+from drover.decisions.client import KINDS
 from drover.http import Problem
 from drover.ids import uuid7
 from drover.policy import DEFAULT, Policy
@@ -56,6 +57,41 @@ _KINDS = frozenset(
     }
 )
 _SCREEN_KINDS = frozenset(kind for kind in _KINDS if kind.startswith("screen_"))
+_BROWSER_PILOT_STEPS = frozenset({"click", "type", "key", "scroll", "wait"})
+
+
+def _browser_pilot(request: object) -> bool:
+    value = _json_object(request)
+    return value.get("action") == "pilot"
+
+
+def browser_request_valid(request: object) -> bool:
+    """A browser job carries executable actions only, never a raw plan or touch steps."""
+    value = _json_object(request)
+    action = value.get("action")
+    if not isinstance(action, str) or not action or len(action) > 64:
+        return False
+    if "plan" in value:
+        return False
+    if action == "pilot":
+        if any(name in value for name in ("goal", "guidance", "inputs", "computer", "window")):
+            return False
+        tab = value.get("tab")
+        steps = value.get("steps")
+        if isinstance(tab, bool) or not isinstance(tab, int) or tab < 1:
+            return False
+        if not isinstance(steps, list) or len(steps) > 20:
+            return False
+        for step in steps:
+            if not isinstance(step, dict):
+                return False
+            do = step.get("do")
+            if not isinstance(do, str) or do not in _BROWSER_PILOT_STEPS:
+                return False
+            if "strokes" in step or (do != "wait" and "ms" in step):
+                return False
+        return True
+    return "steps" not in value
 
 
 def connector_job_allowed(connector: asyncpg.Record, job: asyncpg.Record) -> bool:
@@ -71,7 +107,12 @@ def connector_job_allowed(connector: asyncpg.Record, job: asyncpg.Record) -> boo
     kind = str(job["kind"])
     request = _json_object(job["request"])
     if kind == "browser":
-        return connector["platform"] == "browser" and isinstance(request.get("action"), str)
+        return bool(
+            connector["platform"] == "browser"
+            and not job["unattended"]
+            and not job["shared"]
+            and browser_request_valid(request)
+        )
     if connector["platform"] == "browser":
         return False
     if kind in _SCREEN_KINDS:
@@ -213,10 +254,17 @@ class ConnectorBroker:
             if connector is None or connector["paired_at"] is None:
                 raise Problem(404, "That computer is no longer paired.")
             browser_request = isinstance(request, dict) and isinstance(request.get("action"), str)
-            if (connector["platform"] == "browser") != browser_request:
+            if (connector["platform"] == "browser") != browser_request or (
+                kind == "browser"
+            ) != browser_request:
                 raise Problem(400, "This connector cannot accept that kind of job.")
             if browser_request and (unattended or shared):
                 raise Problem(403, "A paired browser cannot run unattended or shared work.")
+            if browser_request:
+                if not browser_request_valid(request):
+                    raise Problem(400, "This browser request is invalid.")
+                if _browser_pilot(request) and not self._policy.enabled("AllowScreenPilot"):
+                    raise Problem(403, "Fast computer use is disabled on this server.")
             last_seen = connector["last_seen_at"]
             if last_seen is None or datetime.now(UTC) - last_seen > timedelta(seconds=60):
                 raise Problem(409, "That computer is not connected.")
@@ -309,6 +357,7 @@ class ConnectorBroker:
                     job["tool_call_id"],
                     identity.connector_id,
                     connector["only_chosen_bots"],
+                    browser_request=job["request"] if job["kind"] == "browser" else None,
                 )
             ):
                 await work.connection.execute("DELETE FROM connector_jobs WHERE id=$1", job_id)
@@ -538,6 +587,9 @@ class ConnectorBroker:
                         candidate["tool_call_id"],
                         identity.connector_id,
                         connector["only_chosen_bots"],
+                        browser_request=candidate["request"]
+                        if candidate["kind"] == "browser"
+                        else None,
                     )
                 ):
                     await work.connection.execute(
@@ -557,24 +609,52 @@ class ConnectorBroker:
             await work.commit()
         return self._assignment(job) if job is not None else None
 
+    def _decision_kinds(self) -> list[str]:
+        if self._policy.values["DecisionModelKinds"] == "All":
+            return list(KINDS)
+        allowed = set(self._policy.values["AllowedDecisionModelKinds"].split(", "))
+        return [kind for kind in KINDS if kind in allowed]
+
     async def _authorized(
         self,
         connection: asyncpg.pool.PoolConnectionProxy[asyncpg.Record],
         tool_call_id: UUID,
         connector_id: UUID,
         only_chosen_bots: bool,
+        *,
+        browser_request: object = None,
     ) -> bool:
         authority = await connection.fetchrow(
-            """SELECT c.status call_status,c.tool_name,c.run_id,c.arguments,r.status run_status,r.cancel_requested_at,
+            """SELECT c.status call_status,c.tool_name,c.run_id,c.arguments,
+                      (c.tool_name IN ('local.browser','local_browser')
+                        AND c.arguments->>'action'='pilot') browser_pilot_call,
+                      r.status run_status,r.cancel_requested_at,r.principal_user_id run_principal,
                       root.status root_status,root.cancel_requested_at root_cancel_requested_at,
+                      root.trigger root_trigger,root.principal_user_id root_principal,
+                      h.audience_user_id thread_audience,b.status bot_status,
                       r.lease_owner,r.lease_expires_at,
                       EXISTS(SELECT 1 FROM effective_grants(r.bot_id) g
                                JOIN tools t ON t.id=g.tool_id AND t.space_id=r.space_id
-                              WHERE CASE WHEN c.tool_name IN ('local.pilot','local_pilot') THEN
-                                  $4::boolean AND t.name='local.look' AND t.source_kind='builtin' AND t.state='available'
-                                  AND g.effect='allow' AND EXISTS(
+                              WHERE CASE
+                                WHEN $5::boolean OR (
+                                  c.tool_name IN ('local.browser','local_browser')
+                                  AND c.arguments->>'action'='pilot') THEN
+                                  c.tool_name IN ('local.browser','local_browser')
+                                  AND c.arguments->>'action'='pilot'
+                                  AND t.name='local.browser' AND t.source_kind='builtin'
+                                  AND t.state='available' AND g.tool_id=c.tool_id
+                                  AND g.effect='allow'
+                                  AND $4::boolean AND EXISTS(
                                     SELECT 1 FROM spaces s JOIN decision_connections d ON d.space_id=s.id
                                     WHERE s.id=r.space_id AND d.status='ready'
+                                      AND d.kind=ANY($6::text[])
+                                      AND s.settings->>'fast_computer_use'='true')
+                                WHEN c.tool_name IN ('local.pilot','local_pilot') THEN
+                                  $4::boolean AND t.name='local.look' AND t.source_kind='builtin'
+                                  AND t.state='available' AND g.effect='allow' AND EXISTS(
+                                    SELECT 1 FROM spaces s JOIN decision_connections d ON d.space_id=s.id
+                                    WHERE s.id=r.space_id AND d.status='ready'
+                                      AND d.kind=ANY($6::text[])
                                       AND s.settings->>'fast_computer_use'='true')
                                 ELSE g.tool_id=c.tool_id AND g.effect IN ('ask','allow') END) tool_allowed,
                       CASE WHEN NOT $3 THEN true ELSE EXISTS(
@@ -582,12 +662,24 @@ class ConnectorBroker:
                          WHERE cb.connector_id=$2 AND cb.bot_id=r.bot_id) END bot_allowed
                  FROM tool_calls c JOIN runs r ON r.id=c.run_id
                  JOIN runs root ON root.id=r.root_run_id
+                 JOIN threads h ON h.id=root.thread_id
+                 JOIN bots b ON b.id=r.bot_id
                 WHERE c.id=$1 FOR UPDATE OF c,r,root""",
             tool_call_id,
             connector_id,
             only_chosen_bots,
             self._policy.enabled("AllowScreenPilot"),
+            _browser_pilot(browser_request),
+            self._decision_kinds(),
         )
+        browser_pilot = _browser_pilot(browser_request)
+        if authority and (browser_pilot or authority["browser_pilot_call"]):
+            if not browser_pilot or not authority["browser_pilot_call"]:
+                return False
+            if _json_object(browser_request).get("tab") != _json_object(authority["arguments"]).get(
+                "tab"
+            ):
+                return False
         if authority and consent.scope_of(authority["tool_name"]):
             target = await consent.resolve_connection(
                 connection,
@@ -609,6 +701,15 @@ class ConnectorBroker:
             and authority["lease_expires_at"] > datetime.now(UTC)
             and authority["tool_allowed"]
             and authority["bot_allowed"]
+            and (
+                not (browser_pilot or authority["browser_pilot_call"])
+                or (
+                    authority["root_trigger"] == "message"
+                    and authority["run_principal"] == authority["root_principal"]
+                    and authority["thread_audience"] == authority["root_principal"]
+                    and authority["bot_status"] == "active"
+                )
+            )
         )
 
     async def _require_active(

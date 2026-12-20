@@ -136,8 +136,8 @@ async def test_offline_suite_uses_real_pilot_and_reports_counts() -> None:
     collect_pilot = _offline_flow(report, "collect-search", "collect")
     assert collect_ordinary["deviceJobs"] == 5
     assert collect_ordinary["plannerCalls"] == 3
-    assert collect_pilot["deviceJobs"] == 5
-    assert collect_pilot["lookJobs"] == 3
+    assert collect_pilot["deviceJobs"] == 3
+    assert collect_pilot["lookJobs"] == 1
     assert collect_pilot["actionJobs"] == 2
     assert collect_pilot["plannerCalls"] == 1
     assert collect_pilot["decisionCalls"] == 3
@@ -148,11 +148,11 @@ async def test_offline_suite_uses_real_pilot_and_reports_counts() -> None:
     assert visual_ordinary["lookJobs"] == 1
     assert visual_ordinary["actionJobs"] == 1
     assert cast(int, visual_ordinary["bytes"]) > 0
-    assert visual_pilot["lookJobs"] == 2
+    assert visual_pilot["lookJobs"] == 1
     assert visual_pilot["actionJobs"] == 1
     assert visual_pilot["plannerCalls"] == 1
     assert visual_pilot["decisionCalls"] == 2
-    assert visual_pilot["bytes"] == 2 * cast(int, visual_ordinary["bytes"])
+    assert visual_pilot["bytes"] == cast(int, visual_ordinary["bytes"])
     assert visual_pilot["success"] is True
 
     hold_ordinary = _offline_flow(report, "sustained-hold", "ordinary")
