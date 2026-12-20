@@ -32,6 +32,7 @@ import { handleToolConnections } from './toolConnectionHandlers.ts'
 import { handleCatalogRefresh } from './catalogRefreshHandlers.ts'
 import { handleModelConnections } from './modelConnectionHandlers.ts'
 import { handleDecisionModel } from './decisionModelHandlers.ts'
+import { handleBotDefaults } from './botDefaultsHandlers.ts'
 import { handleCrewUsage } from './crewUsageHandlers.ts'
 import { handleExchanges } from './exchangeHandlers.ts'
 import { handleReplyStyle } from './accountStyleHandlers.ts'
@@ -224,6 +225,15 @@ export function createDroverClient(options: DroverClientOptions) {
             const generation = session.generation
             try {
                 return await handleDecisionModel(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async botDefaults(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleBotDefaults(scopedHttp(), action, args)
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
