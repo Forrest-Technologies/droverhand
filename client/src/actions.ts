@@ -13,6 +13,7 @@ import { projectActions } from './projectHandlers.ts'
 import { toolConnectionActions } from './toolConnectionHandlers.ts'
 import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
 import { modelConnectionActions, modelConnectionWrites } from './modelConnectionHandlers.ts'
+import { decisionModelActions, decisionModelWrites } from './decisionModelHandlers.ts'
 import { crewUsageActions } from './crewUsageHandlers.ts'
 import { exchangeActions } from './exchangeHandlers.ts'
 import { replyStyleActions } from './accountStyleHandlers.ts'
@@ -47,6 +48,7 @@ export const implementedActions = [
     ...toolConnectionActions,
     ...catalogRefreshActions,
     ...modelConnectionActions,
+    ...decisionModelActions,
     ...crewUsageActions,
     ...exchangeActions,
     ...runDetailActions,
@@ -152,7 +154,7 @@ async function dispatch(
         if (typeof subscription === 'number') client.cancel(subscription)
         return undefined
     }
-    if (modelConnectionWrites.some((name) => name === action)) {
+    if ([...modelConnectionWrites, ...decisionModelWrites].some((name) => name === action)) {
         // A form left open in another space must not switch the workspace back or send its key.
         const current = client.chosenSpace()
         if (current && current !== args.space) throw new Error('This request belongs to another space.')
@@ -173,6 +175,7 @@ async function dispatch(
     if (toolConnectionActions.some((name) => name === action)) return client.toolConnections(action, args)
     if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)
     if (modelConnectionActions.some((name) => name === action)) return client.modelConnections(action, args)
+    if (decisionModelActions.some((name) => name === action)) return client.decisionModel(action, args)
     if (crewUsageActions.some((name) => name === action)) return client.crewUsage(action, args)
     if (exchangeActions.some((name) => name === action)) return client.exchanges(action, args)
     if (spaceInstructionActions.some((name) => name === action)) return client.spaceInstructions(action, args)
