@@ -5,6 +5,7 @@ import { filterCatalog, supported, type ConnectedTool, type ModelInfo, type Tool
 import { Button, Icon, Input, Problem, Row, T, s } from './ui'
 import { useTheme } from './theme'
 import { useOptions } from './EditorChoices'
+import DecisionModelSettings from './DecisionModelSettings'
 import ModelConnectionEditor from './ModelConnectionEditor'
 import { removalProblem, testConnection, type TestResult } from './modelConnectionForm'
 
@@ -92,6 +93,7 @@ type Props = {
 export default function Connections({ request, space, manage, onReady }: Props) {
     const c = useTheme()
     const [tools, chooseTools] = useState(false)
+    const [decision, showDecision] = useState(false)
     const [source, select] = useState<Source>()
     const [entry, show] = useState<Entry>()
     const [editing, edit] = useState(false)
@@ -175,6 +177,10 @@ export default function Connections({ request, space, manage, onReady }: Props) 
             pending.current = false
             work('')
         }
+    }
+
+    if (decision && !onReady) {
+        return <DecisionModelSettings request={request} manage={manage} space={space} back={() => showDecision(false)} />
     }
 
     if (editing && canEdit) {
@@ -274,6 +280,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                 press={() => chooseTools(value)}
                             />
                         ))}
+                        <Button title="Decision model" press={() => showDecision(true)} />
                     </View>
                 )}
                 {busy ? (
