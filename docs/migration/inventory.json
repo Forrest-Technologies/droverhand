@@ -1480,13 +1480,15 @@
       "operations": ["GetBotInitiative", "SetBotInitiative", "PauseBotInitiative", "GetBotPlan", "AddBotPlanEntry", "RemoveBotPlanEntry", "ChangeBotPlanEntry"],
       "legacyRoutes": ["/bots/{BotId}/initiative"],
       "legacySources": ["src/Drover.Native/Pages/Bots/BotInitiativePage.cs"],
-      "tests": ["backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py"],
+      "actions": ["botInitiative", "setBotInitiative", "pauseBotInitiative", "botPlan", "addBotPlanEntry", "changeBotPlanEntry", "removeBotPlanEntry"],
+      "sources": ["client/src/botInitiative.ts", "client/src/botInitiativeHandlers.ts"],
+      "tests": ["backend/tests/test_initiative_gate.py", "backend/tests/test_initiative_outreach.py", "client/tests/bot-initiative.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1254, "role": "related"},
         {"number": 1259, "role": "related"}
       ],
-      "gap": "React can allow initiative in memory settings. It cannot show, pause or steer it.",
+      "gap": "Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen and live verification with a populated plan are missing.",
       "package": "space-automation"
     },
     {

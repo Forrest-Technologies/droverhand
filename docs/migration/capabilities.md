@@ -685,12 +685,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Initiative settings and the bot's plan.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: React can allow initiative in memory settings. It cannot show, pause or steer it.
+- Gap: Memory settings can allow initiative. Shared actions cover settings, pause and plan entries. The screen and live verification with a populated plan are missing.
 - Work package: [space-automation](work-packages.md#space-automation)
-- Tests: [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py)
+- Tests: [backend/tests/test_initiative_gate.py](../../backend/tests/test_initiative_gate.py), [backend/tests/test_initiative_outreach.py](../../backend/tests/test_initiative_outreach.py), [client/tests/bot-initiative.test.mjs](../../client/tests/bot-initiative.test.mjs)
+- Current source: [client/src/botInitiative.ts](../../client/src/botInitiative.ts), [client/src/botInitiativeHandlers.ts](../../client/src/botInitiativeHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Bots/BotInitiativePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Bots/BotInitiativePage.cs)
 - Old routes: `/bots/{BotId}/initiative`
 - Server operations: `GetBotInitiative`, `SetBotInitiative`, `PauseBotInitiative`, `GetBotPlan`, `AddBotPlanEntry`, `RemoveBotPlanEntry`, `ChangeBotPlanEntry`
+- Client actions: `botInitiative`, `setBotInitiative`, `pauseBotInitiative`, `botPlan`, `addBotPlanEntry`, `changeBotPlanEntry`, `removeBotPlanEntry`
 - Bot settings: `secondary.bot_initiative_and_plan`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1254](https://github.com/Forrest-Technologies/droverhand/issues/1254), [#1259](https://github.com/Forrest-Technologies/droverhand/issues/1259)
 
