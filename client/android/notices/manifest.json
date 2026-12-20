@@ -121,7 +121,7 @@
     {
       "file": "texts/okio-LICENSE.txt",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-      "source": "https://github.com/square/okio/blob/parent-2.9.0/LICENSE.txt",
+      "source": "https://github.com/square/okio/blob/parent-3.4.0/LICENSE.txt",
       "bytes": 11358
     },
     {

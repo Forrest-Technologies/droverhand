@@ -30,7 +30,7 @@
       "id": "firebase-play-services-sdk-license",
       "kind": "approval",
       "component": "com.google.android.gms play-services-base, -basement, -cloud-messaging, -stats, -tasks, and com.google.firebase firebase-iid-interop, firebase-measurement-connector (dependencies of firebase-messaging 26.0.3, #1856)",
-      "reason": "Their POMs declare the Android Software Development Kit License, which is not on licenses/allowed.json. firebase-messaging itself is Apache-2.0. Maintainer review, and a regenerated release inventory, are needed before distribution. No notice text is vendored for them yet."
+      "reason": "Their POMs declare the Android Software Development Kit License, which is not on licenses/allowed.json. firebase-messaging itself is Apache-2.0. Maintainer review is needed before distribution. No notice text is vendored for them yet."
     },
     {
       "id": "native-supporting-documentation",
