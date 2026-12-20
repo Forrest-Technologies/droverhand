@@ -162,7 +162,7 @@ class SigningCase(unittest.TestCase):
         if "def verify_framework_slices(" not in self.release_helpers:
             (self.tools / "apple_release.py").write_text(self.release_helpers + SLICE_CHECK)
         self.pin_slices()
-        self.close_reviews()
+        shutil.copy(REPO / "client/apple/README.md", self.apple)
 
         self.state = {
             "identities": self.listing(),
@@ -188,6 +188,7 @@ class SigningCase(unittest.TestCase):
             path.write_text(f"#!/bin/sh\n{command}\n")
             path.chmod(0o755)
         self.sdk = self.write_sdk()
+        self.close_reviews()
         kept = {key: value for key, value in os.environ.items() if not key.startswith(("DROVER_", "APPLE_", "MACOS_"))}
         self.env = {
             **kept,
@@ -224,15 +225,15 @@ class SigningCase(unittest.TestCase):
         (self.apple / "audit" / "pins.json").write_text(json.dumps({"shippedSlices": slices}))
 
     def close_reviews(self):
-        """Record a tree whose reviews are closed. The repository's own reviews stay open."""
-        path = self.apple / "notices" / "pending-reviews.json"
-        pending = json.loads(path.read_text())
-        pending["items"] = []
-        path.write_text(json.dumps(pending))
-        (path.parent / "components.json").write_text(json.dumps({"grantsApproval": False, "components": []}))
+        """Pin the synthetic frameworks, leaving the actual notice checks in place."""
+        output = subprocess.check_output(
+            [sys.executable, "-B", self.tools / "apple_preview.py", "scopes"], text=True
+        )
+        previews = {line.split()[0]: line.split()[2] for line in output.splitlines() if " scope " in line}
+        (self.apple / "notices/preview-approvals.json").write_text(json.dumps({"previews": previews}))
 
     def reopen_reviews(self) -> str:
-        """Restore the repository's reviews and return the first open one."""
+        """Restore the real policy, which must refuse the synthetic framework hashes."""
         shutil.rmtree(self.apple / "notices")
         shutil.copytree(REPO / "client" / "apple" / "notices", self.apple / "notices")
         return json.loads((self.apple / "notices" / "pending-reviews.json").read_text())["items"][0]["id"]

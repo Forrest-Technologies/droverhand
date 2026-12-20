@@ -1,10 +1,12 @@
 # Apple Hermes ZIP/miniz and SocketRocket notice inspection
 
+**Current selection.** iOS ships the stock ios-arm64 slice with Boost.Context. Catalyst uses the stock Catalyst slice. The comparison with the custom build below records the original investigation. [Current pins](pins.json) and the [preview policy](../../../docs/architecture/05-dependencies.md#apple-previews) govern packaging.
+
 Evidence date: 2026-12-19. Command: `client/apple/audit/run.sh`. This record grants no license approval, no notice-packaging change, and no release clearance.
 
 ## Conclusions
 
-ZIP/miniz **code and data do not ship** in the local iOS `hermesvm` slice used by the unsigned `ai.droverhand.client` staging app. The same absence holds for the matching local simulator slice and for the stock Hermes 260318099.0.5 ios-arm64 slice. Those linked binaries have no ZIP/miniz runtime strings, no miniz compact CRC-32 table, no ZIP/miniz symbols, and no `zip.c` debug-map object. Lucent `dtoa.c` remains in each debug map as a live control object.
+ZIP/miniz **code and data do not ship** in the local iOS `hermesvm` slice previously used by the unsigned `ai.droverhand.client` staging app. The same absence holds for the matching local simulator slice and for the stock Hermes 260318099.0.5 ios-arm64 slice. Those linked binaries have no ZIP/miniz runtime strings, no miniz compact CRC-32 table, no ZIP/miniz symbols, and no `zip.c` debug-map object. Lucent `dtoa.c` remains in each debug map as a live control object.
 
 ZIP/miniz **objects are compiled** for that local iOS rebuild. The matching `libhermesvm_a.a` still contains `zip.c.o` with live miniz symbols and a DWARF compile unit for `external/zip/src/zip.c`. The iPhoneOS link line force-loads that archive and passes `-dead_strip`. After that link, the ZIP object does not remain in the slice that ships.
 
@@ -17,7 +19,7 @@ This inspection does not retire `hermes-zip-unproven` or `socketrocket-notice`, 
 | Artifact | Role |
 | --- | --- |
 | Read-only SDK `artifacts/native-live/sdk` | Pinned React Native 0.88.2 and Hermes 260318099.0.5 Apple frameworks |
-| `sdk/local/hermesvm.xcframework` ios-arm64 | Local Boost.Context-disabled iOS slice that the Apple host copies |
+| `sdk/local/hermesvm.xcframework` ios-arm64 | Local Boost.Context-disabled iOS slice that the Apple host formerly copied |
 | Same xcframework ios-arm64-simulator | Local simulator slice from the same rebuild |
 | Stock `hermesvm.xcframework` ios-arm64 | Comparison slice from `hermes.tar.gz` |
 | `sdk/hermes/destroot/bin/hermesc` | Positive control: host compiler that still links ZIP |
@@ -55,7 +57,7 @@ On that slice, and on the simulator, stock, and staged copies:
 - `nm` shows no `zip_`, `mz_`, `tdefl`, `tinfl`, or `miniz` symbols.
 - The debug map names `libhermesvm_a.a(dtoa.c.o)` and does not name `zip.c.o`.
 
-The local slice also has no `hoost_make_fcontext`. The stock ios-arm64 slice still exports that Boost.Context symbol. That split matches the host README: iOS uses `sdk/local/hermesvm.xcframework`.
+The local slice also has no `hoost_make_fcontext`. The stock ios-arm64 slice still exports that Boost.Context symbol. The current iOS app uses the stock slice and includes the Boost license.
 
 `hermesc` is the positive control. It still contains every ZIP control string, the CRC table, miniz symbols, and a `zip.c` debug-map object. The scanner therefore detects ZIP when the code is present.
 

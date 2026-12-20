@@ -45,7 +45,7 @@ for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root
 done
 shopt -u nullglob
 
-hermes_fw="$sdk/local/hermesvm.xcframework"
+hermes_fw="$sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework"
 includes=(
   -isystem "$sdk/core/ReactNativeHeaders.xcframework/$abi/Headers"
   -isystem "$sdk/core/React.xcframework/$abi/React.framework/Headers"

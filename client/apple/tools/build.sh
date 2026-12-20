@@ -7,7 +7,7 @@ source "$apple_root/tools/sdk.sh"
 
 rid=${1:-}
 case $rid in
-  iossimulator-arm64) sdkname=iphonesimulator; abi=ios-arm64_x86_64-simulator; hermes_abi=ios-arm64-simulator; target=arm64-apple-ios17.0-simulator; platform=iPhoneSimulator;;
+  iossimulator-arm64) sdkname=iphonesimulator; abi=ios-arm64_x86_64-simulator; hermes_abi=ios-arm64_x86_64-simulator; target=arm64-apple-ios17.0-simulator; platform=iPhoneSimulator;;
   ios-arm64) sdkname=iphoneos; abi=ios-arm64; hermes_abi=ios-arm64; target=arm64-apple-ios17.0; platform=iPhoneOS;;
   maccatalyst-arm64) sdkname=macosx; abi=ios-arm64_x86_64-maccatalyst; hermes_abi=ios-arm64_x86_64-maccatalyst; target=arm64-apple-ios17.0-macabi; platform=MacOSX;;
   *) echo "Choose iossimulator-arm64, ios-arm64, or maccatalyst-arm64" >&2; exit 1;;
@@ -33,10 +33,7 @@ for extra in "$apple_root"/Networking/*.mm "$apple_root"/Media/*.mm "$apple_root
 done
 shopt -u nullglob
 
-hermes_fw="$sdk/local/hermesvm.xcframework"
-if [[ $rid == maccatalyst-arm64 ]]; then
-  hermes_fw="$sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework"
-fi
+hermes_fw="$sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework"
 
 includes=(
   -isystem "$sdk/core/ReactNativeHeaders.xcframework/$abi/Headers"

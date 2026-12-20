@@ -6,18 +6,16 @@ import base64
 import hashlib
 import io
 import json
-import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import unittest
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from signing_fixtures import FINGERPRINT, MACHO, REPO, SigningCase
+from signing_fixtures import FINGERPRINT, REPO, SigningCase
 
 
 WORKFLOWS = REPO / ".github" / "workflows"
@@ -42,7 +40,6 @@ class PreviewCase(SigningCase):
     def setUp(self):
         super().setUp()
         shutil.copy(REPO / "client" / "package.json", self.repo / "client")
-        shutil.copy(REPO / "client" / "apple" / "hermes-ios.sha256", self.apple)
         self.fakes = self.root / "bin"
 
 
@@ -59,14 +56,6 @@ class PlanTest(PreviewCase):
     def settings(self, environment, policies):
         (self.root / "environment.json").write_text(json.dumps(environment))
         (self.root / "policies.json").write_text(json.dumps(policies))
-
-    def review_mac(self):
-        pins = dict(reversed(line.split()) for line in (self.apple / "frameworks.sha256").read_text().splitlines())
-        (self.apple / "notices" / "catalyst-slice-review.json").write_text(json.dumps({
-            "slice": "ios-arm64_x86_64-maccatalyst",
-            "frameworks": pins,
-            "review": "https://github.com/Forrest-Technologies/droverhand/issues/1",
-        }))
 
     def plan(self, event="push", ref="refs/heads/develop", run="1", **env):
         output = self.root / "output"
@@ -86,40 +75,17 @@ class PlanTest(PreviewCase):
         self.assertEqual((outputs["builds"], outputs["release_ios"], outputs["release_mac"]), ("[]", "false", "false"))
         self.assertIn(review, (self.root / "summary").read_text())
 
-    def test_complete_ios_approvals_release_ios_and_leave_the_mac_closed(self):
-        self.reopen_reviews()
-        shutil.copy(REPO / "client/apple/README.md", self.apple)
-        printed = self.run_tool(sys.executable, self.tools / "apple_preview.py", "scopes")
-        self.assert_passes(printed)
-        digests = dict(re.findall(r"^ios (\S+) scope (\w{64})$", printed.stdout, re.MULTILINE))
-        today = datetime.now(timezone.utc).date()
-        link = "https://github.com/Forrest-Technologies/droverhand/pull/1#pullrequestreview-"
-        path = self.apple / "notices" / "preview-approvals.json"
-        record = json.loads(path.read_text())
-        for name, entry in record["decisions"]["ios"].items():
-            evidence = {"date": str(today), "scope": digests[name]}
-            entry["approvals"] = [
-                {"maintainer": login, "link": f"{link}{index}", **evidence}
-                for index, login in enumerate(("VelocityLabs", "steven-forresttechnologies"), 1)
-            ]
-            if "counsel" in entry:
-                entry["counsel"] = {
-                    "link": f"{link}3", "exposure": "resolved", "distributingEntities": ["Sample entity"], **evidence
-                }
-                entry["replacement"] = {"owner": "sample", "reviewBy": str(today + timedelta(days=30))}
-        path.write_text(json.dumps(record))
-        self.review_mac()
+    def test_changed_mac_slice_leaves_only_ios_open(self):
+        path = self.apple / "audit/pins.json"
+        pins = json.loads(path.read_text())
+        pins["shippedSlices"]["ios-arm64_x86_64-maccatalyst"]["hermesvm"] = "0" * 64
+        path.write_text(json.dumps(pins))
         result, outputs = self.plan()
         self.assert_passes(result)
         self.assertEqual((outputs["builds"], outputs["release_ios"], outputs["release_mac"]), ('["ios"]', "true", "false"))
         self.assertIn("mac distribution is closed. 4 license gates remain", result.stdout)
 
-    def test_an_ios_review_does_not_release_the_mac(self):
-        result, outputs = self.plan()
-        self.assert_passes(result)
-        self.assertEqual((outputs["builds"], outputs["release_ios"], outputs["release_mac"]), ('["ios"]', "true", "false"))
-        self.assertIn("catalyst-slice-review.json must link", result.stdout)
-        self.review_mac()
+    def test_matching_previews_build_both_on_develop(self):
         result, outputs = self.plan()
         self.assert_passes(result)
         self.assertEqual((outputs["builds"], outputs["release_mac"]), ('["ios", "mac"]', "true"))
@@ -135,7 +101,6 @@ class PlanTest(PreviewCase):
         self.assert_refused(self.plan(run="0")[0], "positive integer")
 
     def test_a_manual_run_never_releases(self):
-        self.review_mac()
         for ref in ("refs/heads/develop", "refs/heads/feat/sample"):
             result, outputs = self.plan(event="workflow_dispatch", ref=ref)
             self.assert_passes(result)
@@ -190,37 +155,28 @@ class ProvisionTest(PreviewCase):
                 archive.addfile(tarfile.TarInfo(entry), io.BytesIO())
             pins.append(f"{hashlib.sha256((self.served / name).read_bytes()).hexdigest()}  {name}\n")
         (self.apple / "frameworks.sha256").write_text("".join(pins))
-        framework = self.sdk / "local/hermesvm.xcframework/ios-arm64/hermesvm.framework"
-        framework.mkdir(parents=True)
-        (framework / "hermesvm").write_bytes(MACHO)
-        (framework / "Info.plist").write_text("sample")
-        self.name = (self.apple / "hermes-ios.sha256").read_text().split()[1]
 
     def tool(self, *arguments):
         return self.run_tool(sys.executable, self.tools / "provision_sdk.py", *arguments)
 
-    def test_pack_then_fetch_restores_the_pinned_tree(self):
-        refused = self.tool("pack-hermes", self.sdk, self.served)
-        self.assert_refused(refused, "not the value in hermes-ios.sha256")
-        digest = re.search(r"archive is (\w{64})", refused.stderr)[1]
-        (self.apple / "hermes-ios.sha256").write_text(f"{digest}  {self.name}\n")
-        (self.sdk / "local/hermesvm.xcframework/ios-arm64/hermesvm.framework/Info.plist").touch()
-        self.assert_passes(self.tool("pack-hermes", self.sdk, self.served))
+    def test_fetch_needs_only_three_upstream_archives(self):
         target = self.root / "fetched"
         self.assert_passes(self.tool("fetch", target))
         for path in ("core/React", "dependencies/packages", "hermes/LICENSE"):
             self.assertTrue((target / path).exists(), path)
-        restored = target / "local/hermesvm.xcframework/ios-arm64/hermesvm.framework/hermesvm"
-        self.assertEqual(restored.read_bytes(), MACHO)
+        self.assertFalse((target / "local").exists())
 
     def test_changed_inputs_are_not_unpacked(self):
         (self.served / "dependencies.tar.gz").write_text("changed")
         target = self.root / "fetched"
         self.assert_refused(self.tool("fetch", target), "dependencies.tar.gz does not match its committed SHA-256")
         self.assertFalse((target / "dependencies").exists())
-        binary = self.sdk / "local/hermesvm.xcframework/ios-arm64/hermesvm.framework/hermesvm"
-        binary.write_bytes(MACHO + b"changed")
-        self.assert_refused(self.tool("pack-hermes", self.sdk, self.served), "not the audited iOS rebuild")
+
+    def test_changed_stock_hermes_is_not_unpacked(self):
+        (self.served / "hermes.tar.gz").write_text("changed")
+        target = self.root / "fetched"
+        self.assert_refused(self.tool("fetch", target), "hermes.tar.gz does not match its committed SHA-256")
+        self.assertFalse((target / "hermes").exists())
 
 
 class SignTest(PreviewCase):
@@ -296,8 +252,8 @@ class SignTest(PreviewCase):
 
     def test_a_closed_gate_or_another_machine_stops_before_any_secret_is_used(self):
         self.assert_refused(self.sign("ios", "0.1.0", "107", "out", RUNNER_ENVIRONMENT="self-hosted"), "GitHub-hosted")
-        self.assert_refused(self.sign("mac", "0.1.0", "out"), "catalyst-slice-review.json must link")
         review = self.reopen_reviews()
+        self.assert_refused(self.sign("mac", "0.1.0", "out"), review)
         self.assert_refused(self.sign("ios", "0.1.0", "107", "out"), review)
         self.assertEqual(self.calls("security"), [])
 

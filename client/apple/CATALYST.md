@@ -4,7 +4,7 @@ This file records how a maintainer packages, signs and notarizes the shared clie
 
 You can run this path from your own Mac. The [apple-preview workflow](../../docs/ios-release.md) runs the same scripts for each `develop` preview. `tools/build.sh maccatalyst-arm64` still produces `DroverHand Dev.app` with `ai.droverhand.client.dev`. The candidate uses `ai.droverhand.client`, the same bundle ID as the iOS release. It starts signed out, as [MAC-UPGRADE.md](MAC-UPGRADE.md) explains.
 
-**Distribution is closed today.** The signer and the notarization script refuse while any gate below is open, and they have no override.
+Signing and notarization require the gates below.
 
 ## Release from a maintainer's Mac
 
@@ -37,22 +37,11 @@ Add a `notarytool` Keychain profile as a sixth argument to also upload the disk 
 
 | Gate | Rule |
 | --- | --- |
-| License reviews | Every item in [notices/pending-reviews.json](notices/pending-reviews.json) has [complete, unexpired Mac evidence](notices/README.md#record-an-approval). |
-| Mac slice review | `notices/catalyst-slice-review.json` links the maintainer review of the Catalyst slices. The Mac approvals do not replace it. |
+| License reviews | [preview-approvals.json](notices/preview-approvals.json) must match this platform’s [reviewed inputs](notices/README.md#record-an-approval). |
 | Audited frameworks | The embedded frameworks match the recorded Catalyst slices. The check comes with the notice work for [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). Signing stays closed in a tree without it. |
 | Build tools | Apple silicon, Xcode 27.3, Node.js 26, and the three pinned SDK archives with the SHA-256 values in `frameworks.sha256`. |
 | Profile | A Developer ID profile for the explicit App ID. One team, one prefix, not expired, no debugging, and it covers the app's Keychain group. |
 | Identity | A valid Developer ID Application identity in the given keychain, from the profile's team, whose certificate is in the profile. |
-
-`notices/catalyst-slice-review.json` does not exist yet. A maintainer adds it after the review. A change to `frameworks.sha256` closes the gate again.
-
-```json
-{
-  "slice": "ios-arm64_x86_64-maccatalyst",
-  "frameworks": { "<archive name>": "<SHA-256 from frameworks.sha256, for all three archives>" },
-  "review": "https://github.com/Forrest-Technologies/droverhand/issues/<number>"
-}
-```
 
 ### Signing
 
@@ -105,7 +94,7 @@ DroverHand.app/Contents/Resources/THIRD-PARTY-NOTICES.txt
 DroverHand.app/Contents/Resources/DroverHand.icns
 ```
 
-Framework slices must be `ios-arm64_x86_64-maccatalyst`. The packager copies Hermes from `hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework`, not from the iOS `local/hermesvm.xcframework` rebuild. Each embedded binary must report Mac Catalyst and include `arm64`. An iOS slice, a missing `arm64` slice, or a .NET assembly fails closed.
+Framework slices must be `ios-arm64_x86_64-maccatalyst`. The packager copies Hermes from `hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework`. Each embedded binary must report Mac Catalyst and include `arm64`. An iOS slice, a missing `arm64` slice, or a .NET assembly fails closed.
 
 The unsigned app carries no team identifier, no provisioning profile, and no Keychain entitlements. Missing entitlements keep host storage in `sessionOnly`, as on the current Catalyst development build. A signed build must carry the resolved entitlements before a refresh token can persist.
 
@@ -127,7 +116,7 @@ export DROVER_APPLE_SDK=/path/to/pinned/apple-sdk
 
 ## Remaining gates
 
-1. Maintainer review of every item in [notices/pending-reviews.json](notices/pending-reviews.json) under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836). The Catalyst slices now have [their own check](audit/RESULTS.md#mac-catalyst-slices). Brian reported on 2026-12-19 that both maintainers agreed, including public distribution of the pinned notarized DMG as a GitHub prerelease. [Linked approvals remain pending](../../docs/architecture/mobile-preview-license-decisions.md#apple-preview-reviews).
+1. Check the [Apple preview policy](../../docs/architecture/05-dependencies.md#apple-previews) against the package and intended channel.
 2. The gates in the table above, including a Developer ID profile and certificate that nobody has used with this path yet.
 3. A first real run. Signing with a real certificate, notarization, stapling and Gatekeeper have not been exercised.
 4. Installing and starting the notarized app on a clean Mac, then signing in, quitting and reopening to check that the sign-in is kept.

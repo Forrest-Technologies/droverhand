@@ -102,7 +102,7 @@ class PackagingRulesTest(unittest.TestCase):
         self.assertNotIn("codesign --force", PACKAGE)
         self.assertNotIn("IOS_CERTIFICATE", PACKAGE)
         self.assertNotIn("embedded.mobileprovision", PACKAGE)
-        self.assertIn("sdk/local/hermesvm.xcframework", PACKAGE)
+        self.assertIn("sdk/hermes/destroot/Library/Frameworks/universal/hermesvm.xcframework", PACKAGE)
         self.assertNotIn("ditto \"$sdk\"", PACKAGE)
 
     def test_pending_reviews_grant_no_approval(self):

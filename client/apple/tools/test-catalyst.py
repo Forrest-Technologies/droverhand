@@ -218,7 +218,7 @@ class CatalystPackagingRulesTest(unittest.TestCase):
 
     def test_catalyst_docs_record_the_release_path(self):
         docs = (APPLE / "CATALYST.md").read_text()
-        for name in ("release-catalyst.sh", "sign-catalyst.sh", "notarize-catalyst.sh", "catalyst-slice-review.json"):
+        for name in ("release-catalyst.sh", "sign-catalyst.sh", "notarize-catalyst.sh", "preview-approvals.json"):
             self.assertIn(name, docs)
         self.assertIn(MAC_IDENTITY, docs)
         self.assertIn("allow-jit", docs)

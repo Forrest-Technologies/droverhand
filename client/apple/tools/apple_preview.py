@@ -3,7 +3,7 @@
 
 plan       reports every open gate, then writes the version and the open platforms for later jobs
 toolchain  fails when this Mac lacks the pinned Xcode, Node.js or Apple SDK
-scopes     prints the exact scope that each maintainer review must approve, with its SHA-256
+scopes     prints the exact scope that the policy covers, with its SHA-256
 slices     checks a packaged app's frameworks against the audited slices
 
 A closed license gate skips the release. A broken environment setting or push configuration fails the run.
@@ -24,7 +24,7 @@ import apple_signing
 import catalyst_signing
 import preview_approvals
 from apple_push_config import load_push_config
-from apple_release import CLIENT_ROOT, NOTICES, RELEASE_IDENTITY, fail, pending_reviews, read_json
+from apple_release import CLIENT_ROOT, NOTICES, RELEASE_IDENTITY, fail, read_json
 from catalyst_release import CATALYST_SLICE, MAC_IDENTITY, parse_macos_version
 
 
@@ -118,10 +118,9 @@ def plan() -> None:
 
 def scopes() -> None:
     for platform in preview_approvals.PLATFORMS:
-        for review in pending_reviews()["items"]:
-            value = preview_approvals.scope(platform, review, NOTICES)
-            print(f"{platform} {review['id']} scope {preview_approvals.scope_digest(value)}")
-            print(json.dumps(value, indent=2))
+        value = preview_approvals.scope(platform, NOTICES)
+        print(f"{platform} scope {preview_approvals.scope_digest(value)}")
+        print(json.dumps(value, indent=2))
 
 
 def main(argv: list[str] | None = None) -> int:

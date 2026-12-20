@@ -24,31 +24,10 @@ They write a deterministic `THIRD-PARTY-NOTICES.txt` into the staging app.
 
 Both preflights check the exact unsigned app. It must carry every notice text word for word and the current review list. Its three embedded frameworks must match the hashes in [the audit pins](../audit/pins.json), recorded apart for iOS and Mac Catalyst. Signing rewrites those files, so run preflight before signing.
 
-[pending-reviews.json](pending-reviews.json) lists what needs a decision. [preview-approvals.json](preview-approvals.json) holds the evidence, for iOS and the Mac apart. A review stays open on a platform until its evidence there is complete. Keep the item in the list after approval: its terms are still outside the allowlist, and changed inputs require a new review. Unsigned local staging builds succeed either way.
+[pending-reviews.json](pending-reviews.json) inventories terms that need the [Apple preview policy](../../../docs/architecture/05-dependencies.md#apple-previews). Removing a required entry fails the inventory check.
 
 ## Record an approval
 
-`tools/preview_approvals.py` checks the form of the record offline. It cannot open a link, so the reviewer of the change must open each one and confirm who wrote it and which scope it quotes. Nothing in `reports` counts as an approval.
+Review changes in one PR. Run `python3 client/apple/tools/apple_preview.py scopes` from the repository root. Compare the printed inputs with the policy and audit, including the exact iOS and Catalyst binaries. Update the affected digests in [preview-approvals.json](preview-approvals.json) in that PR. An independent maintainer reviews the change before merge. The two digests detect changes automatically. Nobody needs to post them in a comment.
 
-1. Run `python3 client/apple/tools/apple_preview.py scopes`. It prints each scope with its SHA-256.
-2. Each maintainer approves that SHA-256 in their own GitHub review or comment.
-3. Add both approvals in a reviewed pull request. SocketRocket also needs `counsel` and `replacement`.
-
-```json
-{
-  "approvals": [
-    { "maintainer": "<GitHub login>", "date": "<YYYY-MM-DD>", "link": "<link to their review or comment>", "scope": "<SHA-256>" }
-  ],
-  "counsel": {
-    "date": "<YYYY-MM-DD>", "link": "<link to the recorded disposition>", "scope": "<SHA-256>",
-    "exposure": "resolved", "distributingEntities": ["<legal name>"]
-  },
-  "replacement": { "owner": "<GitHub login>", "reviewBy": "<YYYY-MM-DD>" }
-}
-```
-
-Do not publish privileged advice. SocketRocket approvals expire six months after the second one. The other reviews remain valid for unchanged inputs. To renew, replace both with new ones.
-
-Run `python3 client/apple/tools/test-notices.py` and `python3 client/audit/test_native_notices.py` for the offline checks. They need no Apple SDK.
-
-The iOS Hermes slice in `sdk/local/hermesvm.xcframework` is the Boost.Context-disabled rebuild. React Native still carries Boost headers, so the Boost license ships in both packages.
+Run `python3 client/apple/tools/test-notices.py` and `python3 client/audit/test_native_notices.py` for the offline checks. Both packages carry the Boost license. The upstream iOS binary includes Boost.Context. Catalyst uses its own slice from the same archive.
