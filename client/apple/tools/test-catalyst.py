@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ from catalyst_release import (
     parse_macos_version,
     parse_vtool_platform,
     planned_entitlements,
+    restore_framework_links,
     write_entitlements,
     write_info_plist,
 )
@@ -46,6 +48,43 @@ SIGNING_ENV = (
     "APPLE_NOTARY_KEY_ID",
     "APPLE_NOTARY_ISSUER_ID",
 )
+
+
+class CatalystFrameworkTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.framework = Path(scratch.name) / "React.framework"
+        self.version = self.framework / "Versions/A"
+        (self.version / "Resources").mkdir(parents=True)
+        (self.version / "Resources/Info.plist").write_bytes(b"info")
+        (self.version / "React").write_bytes(b"binary")
+        shutil.copytree(self.version, self.framework / "Versions/Current")
+        shutil.copytree(self.version, self.framework, dirs_exist_ok=True)
+
+    def test_restore_expanded_links_and_keep_resources_in_the_signed_version(self):
+        (self.framework / "PrivacyInfo.xcprivacy").write_bytes(b"privacy")
+        (self.framework / "Strings.bundle").mkdir()
+        for name in ("Headers", "Modules"):
+            (self.framework / name).mkdir()
+        restore_framework_links(self.framework)
+        restore_framework_links(self.framework)
+        for path in ("React", "Resources", "Versions/Current", "Headers", "Modules"):
+            self.assertTrue((self.framework / path).is_symlink())
+            self.assertTrue((self.framework / path).exists())
+        self.assertEqual((self.framework / "React").resolve(), (self.version / "React").resolve())
+        self.assertEqual((self.version / "Resources/PrivacyInfo.xcprivacy").read_bytes(), b"privacy")
+        self.assertTrue((self.version / "Resources/Strings.bundle").is_dir())
+
+    def test_refuse_changed_binary(self):
+        (self.framework / "React").write_bytes(b"change")
+        with self.assertRaisesRegex(SystemExit, "Unexpected framework copy"):
+            restore_framework_links(self.framework)
+
+    def test_refuse_extra_code_in_current(self):
+        (self.framework / "Versions/Current/extra").write_bytes(b"extra")
+        with self.assertRaisesRegex(SystemExit, "Unexpected framework copy"):
+            restore_framework_links(self.framework)
 
 
 class CatalystPackagingRulesTest(unittest.TestCase):

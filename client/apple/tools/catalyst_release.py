@@ -1,9 +1,11 @@
 """Shared helpers for the unsigned Mac Catalyst release candidate."""
 from __future__ import annotations
 
+import filecmp
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -146,6 +148,57 @@ def require_catalyst_slices(sdk: Path) -> dict[str, Path]:
     if catalyst_hermes.resolve() == ios_hermes.resolve():
         fail("Catalyst packaging must not copy the iOS Hermes slice")
     return found
+
+
+def _same_contents(left: Path, right: Path) -> bool:
+    if left.is_symlink() or right.is_symlink():
+        return False
+    if left.is_file() and right.is_file():
+        return filecmp.cmp(left, right, shallow=False)
+    if not left.is_dir() or not right.is_dir():
+        return False
+    names = {item.name for item in left.iterdir()}
+    return names == {item.name for item in right.iterdir()} and all(
+        _same_contents(left / name, right / name) for name in names
+    )
+
+
+def restore_framework_links(framework: Path) -> None:
+    """The pinned React archives expand the Catalyst framework links into copies."""
+    versions = framework / "Versions"
+    version = versions / "A"
+    if versions.is_symlink() or version.is_symlink() or not version.is_dir():
+        fail(f"Unexpected framework version in {framework.name}")
+    for path, target in (
+        (versions / "Current", "A"),
+        (framework / framework.stem, f"Versions/Current/{framework.stem}"),
+        (framework / "Resources", "Versions/Current/Resources"),
+    ):
+        if path.is_symlink() and os.readlink(path) == target:
+            continue
+        if not _same_contents(path, path.parent / target):
+            fail(f"Unexpected framework copy at {path}")
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+        path.symlink_to(target)
+
+    # macOS signs the version directory. Keep the shipped bundles and privacy manifest inside it.
+    for item in list(framework.iterdir()):
+        if item.name in {"Headers", "Modules"}:
+            target = f"Versions/Current/{item.name}"
+            if item.is_symlink() and os.readlink(item) == target:
+                continue
+            if item.is_symlink() or not item.is_dir() or (version / item.name).exists():
+                fail(f"Unexpected framework directory at {item}")
+            item.rename(version / item.name)
+            item.symlink_to(target)
+        elif item.suffix in {".bundle", ".xcprivacy"}:
+            destination = version / "Resources" / item.name
+            if item.is_symlink() or destination.exists() or destination.is_symlink():
+                fail(f"Unexpected framework resource at {item}")
+            item.rename(destination)
 
 
 def framework_binary(framework: Path) -> Path:

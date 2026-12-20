@@ -4,6 +4,11 @@ This file records how a maintainer packages, signs and notarizes the shared clie
 
 You can run this path from your own Mac. The [apple-preview workflow](../../docs/ios-release.md) runs the same scripts for each `develop` preview. `tools/build.sh maccatalyst-arm64` still produces `DroverHand Dev.app` with `ai.droverhand.client.dev`. The candidate uses `ai.droverhand.client`, the same bundle ID as the iOS release. It starts signed out, as [MAC-UPGRADE.md](MAC-UPGRADE.md) explains.
 
+The pinned React and ReactNativeDependencies archives contain expanded copies of the Mac framework links.
+Packaging checks the copies against version A before restoring the links in the staged app. It moves Headers and Modules into version A,
+links them from the framework root, places the bundles and privacy manifest under the signed version’s Resources directory and checks the executable
+inventory before creating the unsigned DMG. The SDK and Hermes framework are unchanged.
+
 Signing and notarization require the gates below.
 
 ## Release from a maintainer's Mac

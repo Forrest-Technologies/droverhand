@@ -102,6 +102,14 @@ printf 'APPL????' > "$app/Contents/PkgInfo"
 ditto "$apple_root/build/main.jsbundle" "$app/Contents/Resources/main.jsbundle"
 ditto "$sdk/core/React.xcframework/$abi/React.framework" "$app/Contents/Frameworks/React.framework"
 ditto "$sdk/dependencies/packages/react-native/third-party/ReactNativeDependencies.xcframework/$abi/ReactNativeDependencies.framework" "$app/Contents/Frameworks/ReactNativeDependencies.framework"
+PYTHONPATH="$apple_root/tools" python3 -B - "$app/Contents/Frameworks" <<'PYTHON'
+import sys
+from pathlib import Path
+from catalyst_release import restore_framework_links
+
+for name in ("React.framework", "ReactNativeDependencies.framework"):
+    restore_framework_links(Path(sys.argv[1]) / name)
+PYTHON
 ditto "$hermes_fw/$hermes_abi/hermesvm.framework" "$app/Contents/Frameworks/hermesvm.framework"
 ditto "$apple_root/PrivacyInfo.xcprivacy" "$app/Contents/Resources/PrivacyInfo.xcprivacy"
 install -m 0644 "$repo_root/assets/brandkit/03-platforms/macos/DroverHand.icns" "$app/Contents/Resources/DroverHand.icns"
@@ -126,6 +134,9 @@ python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Pat
 
 python3 "$apple_root/tools/verify-catalyst.py" "$app" --version "$version" --require-unsigned \
   --entitlements "$output_dir/Catalyst.entitlements"
+
+# Run the signing inventory before requesting approval, while the candidate is still unsigned.
+PYTHONPATH="$apple_root/tools" python3 -B -c 'import sys; from pathlib import Path; from catalyst_signing import inspect_code; inspect_code(Path(sys.argv[1]))' "$app"
 
 dmg_name=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from catalyst_release import dmg_name; print(dmg_name(sys.argv[2], "unsigned", sys.argv[3]))' \
   "$apple_root/tools" "$version" "$architecture")
