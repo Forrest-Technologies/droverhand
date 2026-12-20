@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
+import { ActivityIndicator, FlatList, Modal, SafeAreaView, ScrollView, View } from 'react-native'
 import { failure, type Request, type Thread, type Bot } from './client'
 import { Button, Face, Problem, T, s } from './ui'
 import {
@@ -18,6 +18,7 @@ import {
     type Totals,
 } from './runActivity'
 import { isSandboxHandover } from './screenAccess'
+import { Confirmation } from './AutomationControls'
 import ScreenRequest from './ScreenRequest'
 import SecretRequest from './SecretRequest'
 import type { WaitingCallView as Call } from './runDetail'
@@ -360,11 +361,13 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
         [busy, work] = useState(false),
         [rev, refresh] = useState(0)
     const [newRun, setNewRun] = useState<string>()
+    const [confirmation, ask] = useState<'stop' | 'retry'>()
     const [stopRequested, markStopped] = useState(false)
     function reload() {
         refresh((v) => v + 1)
     }
     useEffect(() => {
+        ask(undefined)
         markStopped(false)
         setNewRun(undefined)
     }, [id])
@@ -418,16 +421,6 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
             work(false)
         }
     }
-    function confirm() {
-        Alert.alert(
-            'Retry this run?',
-            'This sends the original message to the bot again and may incur usage charges.',
-            [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Retry', onPress: () => open(true) },
-            ],
-        )
-    }
     async function stop() {
         if (!summary || busy) return
         work(true)
@@ -442,16 +435,6 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
             work(false)
         }
     }
-    function confirmStop() {
-        Alert.alert(
-            'Stop this run?',
-            'The bot stops after its current step. Work already done is kept in the activity below.',
-            [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Stop run', style: 'destructive', onPress: () => void stop() },
-            ],
-        )
-    }
     return (
         <View style={s.fill}>
             <View style={[s.bar, { borderColor: c.line }]}>
@@ -461,6 +444,25 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                 </View>
                 <Button title="Refresh run" icon="↻" press={reload} disabled={busy} />
             </View>
+            {confirmation && (
+                <Confirmation
+                    title={confirmation === 'stop' ? 'Stop this run?' : 'Retry this run?'}
+                    summary={
+                        confirmation === 'stop'
+                            ? 'The bot stops after its current step. Work already done stays in the run activity.'
+                            : 'This sends the original message to the bot again and may incur usage charges.'
+                    }
+                    action={confirmation === 'stop' ? 'Confirm stop' : 'Confirm retry'}
+                    danger={confirmation === 'stop'}
+                    busy={busy}
+                    cancel={() => ask(undefined)}
+                    confirm={() => {
+                        ask(undefined)
+                        if (confirmation === 'stop') void stop()
+                        else void open(true)
+                    }}
+                />
+            )}
             {!!error && <Problem text={error} retry={summary ? undefined : reload} />}
             {((!error && !summary) || busy) && <ActivityIndicator color={c.live} />}
             {summary && (
@@ -501,7 +503,7 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                                     <Button
                                         title="Stop run"
                                         disabled={busy}
-                                        press={confirmStop}
+                                        press={() => ask('stop')}
                                         style={{ backgroundColor: c.panel }}
                                     >
                                         <T kind="name" color={c.error}>
@@ -510,7 +512,7 @@ export function RunDetail({ id, request, close, show, retried }: Details) {
                                     </Button>
                                 )}
                                 {summary.status === 'failed' && !newRun && (
-                                    <Button title="Retry run" disabled={busy} press={confirm} />
+                                    <Button title="Retry run" disabled={busy} press={() => ask('retry')} />
                                 )}
                             </View>
                             {!!newRun && <T>The retry started. Open the chat to follow it.</T>}
