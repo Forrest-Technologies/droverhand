@@ -892,15 +892,15 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Add, test, re-key and remove model connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: running server.
 
-- Gap: Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.
+- Gap: Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.
 - Work package: [models-admin](work-packages.md#models-admin)
 - Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
 - Tests: [client/tests/model-connections.test.mjs](../../client/tests/model-connections.test.mjs), [client/tests/model-connection-form.test.mjs](../../client/tests/model-connection-form.test.mjs), [client/tests/catalog-refresh.test.mjs](../../client/tests/catalog-refresh.test.mjs), [backend/tests/test_signins_postgres.py](../../backend/tests/test_signins_postgres.py), [backend/tests/test_admin_routes_postgres.py](../../backend/tests/test_admin_routes_postgres.py)
-- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ModelConnectionEditor.tsx](../../client/src/ModelConnectionEditor.tsx)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ModelConnectionEditor.tsx](../../client/src/ModelConnectionEditor.tsx), [client/src/ModelSignIn.tsx](../../client/src/ModelSignIn.tsx)
 - Old source: [src/Drover.Native/Pages/Models/ModelConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelConnectionsPage.cs), [src/Drover.Native/Pages/Models/ModelSignInPanel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelSignInPanel.cs), [src/Drover.Native/Pages/Models/ModelCatalogList.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Models/ModelCatalogList.cs), [src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs), [src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs), [src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs)
 - Old routes: `/models`, `/setup/model`
 - Server operations: `ListModelProviderKinds`, `ListModelConnections`, `CreateModelConnection`, `StartModelSignIn`, `CancelModelSignIn`, `ReadModelSignIn`, `FinishModelSignIn`, `DeleteModelConnection`, `ReplaceModelKey`, `ListModels`, `RefreshModels`, `TestModelConnection`, `SignOutOfModelConnection`
-- Client actions: `fetchCatalog`, `modelProviderKinds`, `createModelConnection`, `testModelConnection`, `rekeyModelConnection`, `removeModelConnection`
+- Client actions: `fetchCatalog`, `modelProviderKinds`, `modelProviderOptions`, `startModelSignIn`, `readModelSignIn`, `finishModelSignIn`, `cancelModelSignIn`, `signOutModel`, `createModelConnection`, `testModelConnection`, `rekeyModelConnection`, `removeModelConnection`
 - Related issues: [#850](https://github.com/Forrest-Technologies/droverhand/issues/850), [#52](https://github.com/Forrest-Technologies/droverhand/issues/52), [#526](https://github.com/Forrest-Technologies/droverhand/issues/526), [#1817](https://github.com/Forrest-Technologies/droverhand/issues/1817)
 
 ### models.catalog-settings
@@ -934,16 +934,17 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### tools.connections
 
-**Add, sign in to, refresh and remove tool connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: offline tests.
+**Add, sign in to, refresh and remove tool connections.** .NET: implemented. develop: partial. Wave 4: partial. Tested: sample in an app.
 
-- Gap: React lists saved connections and their tools. It cannot add or change one, or finish a tool sign-in.
+- Gap: Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [client/tests/tool-connections.test.mjs](../../client/tests/tool-connections.test.mjs), [backend/tests/test_mcp_postgres.py](../../backend/tests/test_mcp_postgres.py)
-- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx)
+- Evidence, 2026-12-20: Offline Chromium fixtures exercised tool discovery, editing, header replacement, changed definitions, removal and personal sign-in with keyboard and pointer at 360 and 1280 px in both themes. No live accounts or native callbacks. [client/browser/toolServers.mjs](../../client/browser/toolServers.mjs)
+- Tests: [client/browser/toolServers.mjs](../../client/browser/toolServers.mjs), [client/tests/tool-connections.test.mjs](../../client/tests/tool-connections.test.mjs), [backend/tests/test_mcp_postgres.py](../../backend/tests/test_mcp_postgres.py)
+- Current source: [client/src/Connections.tsx](../../client/src/Connections.tsx), [client/src/ToolServers.tsx](../../client/src/ToolServers.tsx), [client/src/ToolConnectionEditor.tsx](../../client/src/ToolConnectionEditor.tsx), [client/src/toolConnections.ts](../../client/src/toolConnections.ts), [client/src/toolConnectionHandlers.ts](../../client/src/toolConnectionHandlers.ts), [client/src/toolReturn.ts](../../client/src/toolReturn.ts), [client/src/toolReturn.ios.ts](../../client/src/toolReturn.ios.ts), [client/src/toolReturn.web.ts](../../client/src/toolReturn.web.ts), [client/apple/Networking/DroverToolSignIn.mm](../../client/apple/Networking/DroverToolSignIn.mm)
 - Old source: [src/Drover.Native/Pages/Tools/ToolConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Tools/ToolConnectionsPage.cs)
 - Old routes: `/tools`
 - Server operations: `ListToolConnections`, `CreateToolConnection`, `RemoveToolConnection`, `UpdateToolConnection`, `ReplaceToolHeader`, `RefreshToolConnection`, `RemoveToolSignIn`, `BeginToolSignIn`, `ListConnectionTools`, `FinishToolSignIn`
-- Client actions: `toolConnections`, `connectionTools`
+- Client actions: `toolConnections`, `connectionTools`, `createToolConnection`, `updateToolConnection`, `replaceToolHeader`, `refreshToolConnection`, `removeToolConnection`, `beginToolSignIn`, `finishToolSignIn`, `removeToolSignIn`, `reviewConnectionTool`
 - Related issues: [#617](https://github.com/Forrest-Technologies/droverhand/issues/617), [#1831](https://github.com/Forrest-Technologies/droverhand/issues/1831)
 
 ### tools.phone

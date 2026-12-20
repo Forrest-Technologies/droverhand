@@ -140,7 +140,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections) | Implemented | Partial | Partial | Offline tests | From source, web | None | [tools-admin](work-packages.md#tools-admin) |
+| [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections) | Implemented | Partial | Partial | Sample in an app | From source, web | None | [tools-admin](work-packages.md#tools-admin) |
 | [Phone provider and cellular voice settings](capabilities.md#toolsphone) | Implemented | Missing | Missing | Offline tests, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
 | [Import, connect and remove extensions](capabilities.md#toolsextensions) | Implemented | Missing | Missing | Running server, server only | No | None | [tools-admin](work-packages.md#tools-admin) |
 

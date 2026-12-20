@@ -104,6 +104,7 @@ export type Connection = {
     defaultModel?: string
     lastCheckedAt?: string
     hasKey: boolean
+    signInStatus?: string
 }
 export type Activity = {
     status: string

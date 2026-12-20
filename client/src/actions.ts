@@ -14,7 +14,7 @@ import { botTransferActions } from './botTransferHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
 import { projectActions } from './projectHandlers.ts'
 import { projectRemovalActions } from './projectRemovalHandlers.ts'
-import { toolConnectionActions } from './toolConnectionHandlers.ts'
+import { toolConnectionActions, toolConnectionWrites } from './toolConnectionHandlers.ts'
 import { gitConnectionActions, gitConnectionSpaceBound } from './gitConnectionHandlers.ts'
 import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
 import { catalogSettingsActions } from './catalogSettingsHandlers.ts'
@@ -193,6 +193,7 @@ async function dispatch(
         return undefined
     }
     const spaceBound = [
+        ...toolConnectionWrites,
         ...modelConnectionWrites,
         ...decisionModelWrites,
         ...gitConnectionSpaceBound,

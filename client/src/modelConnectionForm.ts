@@ -3,7 +3,7 @@ import type { Connection, Request } from './client.ts'
 export type ProviderKind = {
     kind: string
     displayName: string
-    keyRule: 'required' | 'optional'
+    keyRule: 'required' | 'optional' | 'none'
     addressRule: 'required' | 'fixed'
     keyHint: string | null
     addressHint: string | null
@@ -58,7 +58,7 @@ export function connectionWrite(fields: Draft) {
             name,
             kind: provider.kind,
             ...(provider.addressRule === 'required' && { baseUrl }),
-            ...(apiKey && { apiKey }),
+            ...(provider.keyRule !== 'none' && apiKey && { apiKey }),
             ...(defaultModel && { defaultModel }),
         },
     }

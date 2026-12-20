@@ -1,22 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import type { Connection, Request } from './client'
-import { Choices, useOptions } from './EditorChoices'
-import { connectionWrite, keyProviders, type ProviderKind } from './modelConnectionForm'
-import { Button, Input, Problem, T, s } from './ui'
+import { useOptions } from './EditorChoices'
+import { connectionWrite } from './modelConnectionForm'
+import { Button, Input, Problem, Row, T, s } from './ui'
+import ModelSignIn from './ModelSignIn'
+import { presetAddress, providerMethod, type ProviderOption } from './providerOptions'
 
 type Props = {
     request: Request
     connection?: Connection
+    personalOnly?: boolean
     cancel: () => void
     saved: (connection: Connection) => void
 }
 
-export default function ModelConnectionEditor({ request, connection, cancel, saved }: Props) {
-    const providers = useOptions<ProviderKind[]>(request, 'modelProviderKinds', connection ? null : {})
-    const kinds = keyProviders(providers.data ?? [])
-    const [kind, choose] = useState('')
-    const provider = kinds.find((item) => item.kind === kind) ?? kinds[0]
+export default function ModelConnectionEditor({ request, connection, cancel, saved, personalOnly }: Props) {
+    const providers = useOptions<ProviderOption[]>(request, 'modelProviderOptions', connection ? null : {})
+    const kinds = (providers.data ?? []).filter((item) => !personalOnly || item.signIn)
+    const [selected, choose] = useState<ProviderOption>()
+    const [query, search] = useState('')
+    const provider = selected ?? (kinds.length === 1 ? kinds[0] : undefined)
+    const [blank, fill] = useState('')
     const [name, rename] = useState('')
     const [address, setAddress] = useState('')
     const [model, setModel] = useState('')
@@ -31,6 +36,49 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
         }
     }, [])
 
+    function changeProvider() {
+        choose(undefined)
+        rename('')
+        setAddress('')
+        fill('')
+        setKey('')
+        setModel('')
+        report('')
+    }
+
+    if (!connection && !provider) {
+        const term = query.trim().toLowerCase()
+        const matches = kinds.filter((item) =>
+            [item.displayName, providerMethod(item), item.preset].some((value) => value?.toLowerCase().includes(term)))
+        return (
+            <ScrollView key="picker" keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
+                <View style={s.row}>
+                    <View style={s.fill}><T kind="title">Choose a provider</T></View>
+                    <Button title="Cancel" press={cancel} />
+                </View>
+                {providers.notice ?? (kinds.length ? (
+                    <>
+                        <Input label="Search providers" autoCorrect={false} autoCapitalize="none" value={query} onChangeText={search} />
+                        {!matches.length && <T>No matching providers.</T>}
+                        {matches.map((item) => (
+                            <Row key={item.preset ?? item.kind} title={item.signIn ? `Sign in to ${item.displayName}` : item.displayName} detail={item.signIn ? 'Personal account' : providerMethod(item)}
+                                press={() => {
+                                    choose(item)
+                                    rename(item.preset ? item.displayName : '')
+                                    setAddress(item.address ?? '')
+                                }} />
+                        ))}
+                    </>
+                ) : <T>No providers are available. Ask the server operator to enable one.</T>)}
+            </ScrollView>
+        )
+    }
+    if (provider?.signIn) {
+        return <ModelSignIn request={request} kind={provider.kind} name={provider.displayName}
+            saved={saved} cancel={kinds.length > 1 ? changeProvider : cancel} />
+    }
+
+    const resolved = provider?.preset && !provider.local ? presetAddress(provider, blank) : address
     const keyLabel = connection
         ? 'New API key'
         : provider?.keyRule === 'optional' ? 'API key (optional)' : 'API key'
@@ -39,11 +87,15 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
 
     async function save() {
         if (pending.current || (!connection && !provider)) return
+        if (provider?.blank && !resolved) {
+            report('Check the ' + provider.blank.toLowerCase() + '.')
+            return
+        }
         setKey('')
         report('')
-        const fields = connectionWrite(
-            connection ? { connection, apiKey } : { provider, name, baseUrl: address, defaultModel: model, apiKey },
-        )
+        const fields = connection ? connectionWrite({ connection, apiKey })
+            : provider && connectionWrite({ provider, name, baseUrl: resolved, defaultModel: model, apiKey })
+        if (!fields) return
         if (!fields.args) {
             report(apiKey ? fields.problem + ' Re-enter your API key.' : fields.problem)
             return
@@ -71,24 +123,12 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
             <T kind="title">{title}</T>
             {connection ? (
                 <T>{connection.name}</T>
-            ) : providers.loading ? (
-                <T>Loading providers…</T>
-            ) : providers.notice ?? (provider ? (
+            ) : provider && (
                 <>
-                    <Choices
-                        title="Provider"
-                        items={kinds.map((item) => ({ value: item.kind, label: item.displayName }))}
-                        value={provider.kind}
-                        disabled={saving}
-                        choose={(next) => {
-                            if (next === provider.kind) return
-                            choose(next)
-                            setAddress('')
-                            setKey('')
-                            setModel('')
-                            report('')
-                        }}
-                    />
+                    <View style={s.row}>
+                        <View style={s.fill}><T kind="name">{provider.displayName}</T></View>
+                        {kinds.length > 1 && <Button title="Change provider" disabled={saving} press={changeProvider} />}
+                    </View>
                     <View style={s.group}>
                         <T>Connection name</T>
                         <Input
@@ -99,7 +139,16 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
                             editable={!saving}
                         />
                     </View>
-                    {provider.addressRule === 'required' && (
+                    {provider.blank && (
+                        <View style={s.group}>
+                            <T>{provider.blank}</T>
+                            <Input label={provider.blank} value={blank} onChangeText={(value) => { fill(value); setKey('') }} editable={!saving}
+                                autoCapitalize="none" autoCorrect={false} />
+                        </View>
+                    )}
+                    {provider.preset && !provider.local && !!resolved && <T kind="mono" select>{resolved}</T>}
+                    {provider.local && <T kind="sub">The address must be reachable from the DroverHand server.</T>}
+                    {provider.addressRule === 'required' && (!provider.preset || provider.local) && (
                         <View style={s.group}>
                             <T>Server address</T>
                             <Input
@@ -109,19 +158,17 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
                                 autoCorrect={false}
                                 keyboardType="url"
                                 value={address}
-                                onChangeText={setAddress}
+                                onChangeText={(value) => { setAddress(value); setKey('') }}
                                 editable={!saving}
                             />
                             {!!provider.addressHint && <T kind="sub">{provider.addressHint}</T>}
                         </View>
                     )}
                 </>
-            ) : (
-                <T>No providers are available. Ask the server operator to enable one.</T>
-            ))}
+            )}
             {(connection || provider) && (
                 <>
-                    <View style={s.group}>
+                    {provider?.keyRule !== 'none' && <View style={s.group}>
                         <T>{keyLabel}</T>
                         <Input
                             label={keyLabel}
@@ -133,10 +180,10 @@ export default function ModelConnectionEditor({ request, connection, cancel, sav
                             autoCorrect={false}
                             value={apiKey}
                             onChangeText={setKey}
-                            editable={!saving}
+                            editable={!saving && (!provider?.blank || !!resolved)}
                         />
                         {!!provider?.keyHint && <T kind="sub">{provider.keyHint}</T>}
-                    </View>
+                    </View>}
                     {!connection && (
                         <View style={s.group}>
                             <T>Default model ID (optional)</T>

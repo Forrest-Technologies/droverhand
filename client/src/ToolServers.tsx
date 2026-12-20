@@ -1,0 +1,432 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { FlatList, Platform, ScrollView, View } from 'react-native'
+import { failure, type Request } from './client'
+import { useBackAction } from './bridge'
+import { useOptions } from './EditorChoices'
+import { ApiError } from './http'
+import { useTheme } from './theme'
+import { Button, Icon, Input, Problem, Row, T, s } from './ui'
+import ToolConnectionEditor, { protocols } from './ToolConnectionEditor'
+import type { CatalogTool, Discovery, SignInStart, ToolServer } from './toolConnections'
+import { listenForToolReturn, openToolSignIn } from './toolReturn'
+
+type Props = {
+    request: Request
+    space: string
+    manage: boolean
+    tabs: React.ReactNode
+}
+
+function status(server: ToolServer) {
+    if (server.status === 'disabled') return 'Disabled'
+    if (server.signIn === 'needs_sign_in') return 'Sign-in needed'
+    if (server.signIn === 'needs_reconnect') return 'Sign in again'
+    if (server.status === 'failed') return 'Discovery failed'
+    return server.status === 'ready' ? 'Connected' : 'Not checked yet'
+}
+
+function toolStatus(tool: CatalogTool) {
+    if (tool.state === 'missing') return 'No longer listed'
+    if (tool.needsReview) return 'Needs review'
+    return tool.state === 'available' ? 'Available' : tool.state.replaceAll('_', ' ')
+}
+
+type Confirm = 'remove' | 'signOut' | 'review'
+const prompts = {
+    remove: 'Remove this connection from the space? This deletes its tools, grants and saved credentials for everyone.',
+    signOut: 'Remove your sign-in? Bots will lose access to this account until you sign in again.',
+    review: 'Accept this definition for every bot in this space? Existing grants will apply to the changed tool.',
+}
+
+export default function ToolServers({ request, space, manage, tabs }: Props) {
+    const c = useTheme()
+    const list = useOptions<ToolServer[]>(request, 'toolConnections', { view: 'editor' })
+    const [server, select] = useState<ToolServer>()
+    const [editing, edit] = useState<'add' | 'edit' | 'header'>()
+    const [discovered, setTools] = useState<CatalogTool[]>()
+    const catalog = useOptions<CatalogTool[]>(request, 'connectionTools',
+        server && !discovered ? { connection: server.id, view: 'editor' } : null)
+    const [tool, inspect] = useState<CatalogTool>()
+    const [query, search] = useState('')
+    const [problem, report] = useState('')
+    const [message, notify] = useState('')
+    const [confirm, ask] = useState<Confirm>()
+    const [redirect, setRedirect] = useState<Extract<SignInStart, { step: 'redirect' }>>()
+    const [opened, setOpened] = useState(false)
+    const [busy, work] = useState('')
+    const pending = useRef(false)
+    const attempt = useRef(0)
+    const mounted = useRef(true)
+    useEffect(() => {
+        mounted.current = true
+        return () => { mounted.current = false }
+    }, [])
+
+    function clear() {
+        attempt.current++
+        ask(undefined)
+        report('')
+        notify('')
+        setRedirect(undefined)
+        setOpened(false)
+    }
+    function back() {
+        if (pending.current) return
+        const stay = confirm || redirect
+        clear()
+        if (stay) return
+        if (tool) inspect(undefined)
+        else backToList()
+    }
+    useBackAction(!!server && !editing, back)
+
+    function showDiscovery(result: Discovery) {
+        select(result.connection)
+        setTools(result.tools)
+        search('')
+        if (result.failed && result.connection.status !== 'failed' && !result.connection.signIn?.startsWith('needs_')) {
+            report('Couldn’t discover tools. Check the address and authentication, then try again.')
+        } else if (!result.failed && result.tools.length) {
+            notify('Tools updated. Manage bot access in Crew.')
+        }
+    }
+
+    async function run(label: string, action: () => Promise<void>) {
+        if (pending.current) return
+        pending.current = true
+        work(label)
+        clear()
+        try {
+            await action()
+        } catch (e) {
+            if (e instanceof ApiError && e.status === 409 && tool) {
+                inspect(undefined)
+                setTools(undefined)
+                catalog.refresh()
+            }
+            report(failure(e))
+        } finally {
+            pending.current = false
+            work('')
+        }
+    }
+
+    const connection = server?.id
+    async function reloadSignIn(expectSignedIn: boolean) {
+        if (!mounted.current) return
+        const rows = await request<ToolServer[]>('toolConnections', { view: 'editor' })
+        const latest = rows.find((row) => row.id === connection)
+        if (!latest) {
+            backToList()
+            report('This connection is no longer available.')
+            return
+        }
+        select(latest)
+        setTools(undefined)
+        catalog.refresh()
+        search('')
+        if (expectSignedIn && latest.signIn !== 'signed_in') report('Sign-in didn’t finish. Start again.')
+        if (!expectSignedIn && latest.signIn !== 'needs_sign_in') report('Couldn’t verify sign-out. Reload the connection.')
+    }
+    function backToList() {
+        select(undefined)
+        catalog.refresh()
+        setTools(undefined)
+        search('')
+        list.refresh()
+    }
+    function finish(ticket?: string) {
+        void run('Checking sign-in…', async () => {
+            if (ticket) await request('finishToolSignIn', { connection, ticket })
+            await reloadSignIn(true)
+        })
+    }
+    useEffect(() => {
+        if (!opened || !connection) return
+        return listenForToolReturn(connection, finish)
+    }, [opened, connection, request])
+
+    if (editing && manage) {
+        return (
+            <ToolConnectionEditor
+                request={request}
+                server={server}
+                replace={editing === 'header'}
+                cancel={() => {
+                    edit(undefined)
+                    if (!server) list.refresh()
+                }}
+                saved={(saved, result) => {
+                    edit(undefined)
+                    if (result) showDiscovery(result)
+                    else {
+                        select(saved)
+                        notify(editing === 'header'
+                            ? 'Header replaced. Refresh tools to check the new credential.'
+                            : 'Connection settings saved.')
+                    }
+                }}
+            />
+        )
+    }
+
+    const all = discovered ?? catalog.data ?? []
+    const term = query.trim().toLowerCase()
+    const matches = term ? all.filter((item) =>
+        [item.name, item.title, item.description].some((part) => part?.toLowerCase().includes(term))) : all
+    const shared = server?.signInScope === 'space'
+    const canSign = server?.authKind === 'oauth' && (manage || !shared)
+    const needsSignIn = server?.authKind === 'oauth' && server.signIn !== 'signed_in'
+    const disabled = server?.status === 'disabled'
+    const state = server && status(server)
+    const header = (
+        <View style={[s.bar, { borderColor: c.line }]}>
+            {server && !confirm && !redirect && <Button title={tool ? 'Back to tools' : 'All connections'} icon="‹" disabled={!!busy} press={back} />}
+            <View style={s.fill}>
+                <T kind={server ? 'name' : 'title'} one>{server?.name ?? 'Connections'}</T>
+                <T kind="sub" one>{space}</T>
+            </View>
+            {server && manage && !tool && !busy && !confirm && !redirect && (
+                <Button title="Edit connection" press={() => { clear(); edit('edit') }}>
+                    <T color={c.live}>Edit</T>
+                </Button>
+            )}
+            {!server && <Button title="Reload saved connections" icon="↻" disabled={list.loading}
+                press={() => { clear(); list.refresh() }} />}
+        </View>
+    )
+    const feedback = (
+        <View accessibilityLiveRegion="polite">
+            {!!problem && <Problem text={problem} />}
+            {!!message && <T color={c.live}>{message}</T>}
+        </View>
+    )
+    if (!server) {
+        return (
+            <View style={s.fill}>
+                {header}
+                <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
+                    {tabs}
+                    {list.loading ? <View style={s.inset}><T>Loading tool connections…</T></View> : list.notice ?? (
+                        <FlatList data={list.data} keyExtractor={(row) => row.id} contentContainerStyle={s.inset}
+                            ListHeaderComponent={
+                                <View style={s.group}>
+                                    {(!!problem || !!message) && feedback}
+                                    {!list.data?.length && (
+                                        <>
+                                            <T kind="name">No tool servers connected</T>
+                                            <T>{manage ? 'Connect an MCP server to discover its tools. Choose which bots can use them in Crew.'
+                                                : 'Ask a space owner or admin to add a tool server.'}</T>
+                                        </>
+                                    )}
+                                    {manage && <Button title="Add tool server" primary press={() => { clear(); edit('add') }} />}
+                                </View>
+                            }
+                            renderItem={({ item }) => (
+                                <Button title={item.name} style={[s.item, { backgroundColor: c.panel }]}
+                                    press={() => { clear(); select(item) }}>
+                                    <Icon name="Connections" color={c.sub} />
+                                    <View style={s.fill}>
+                                        <T kind="name" one>{item.name}</T>
+                                        <T kind="mono" one color={c.sub}>{item.url}</T>
+                                        <T kind="sub" color={item.status === 'failed' ? c.error : c.live}>{status(item)}</T>
+                                    </View>
+                                    <Icon name="Next" color={c.sub} />
+                                </Button>
+                            )} />
+                    )}
+                </View>
+            </View>
+        )
+    }
+
+    function confirmed(action: Confirm) {
+        if (action === 'signOut' && canSign) {
+            void run('Removing sign-in…', async () => {
+                await request('removeToolSignIn', { connection })
+                await reloadSignIn(false)
+            })
+        } else if (action === 'remove' && manage) {
+            void run('Removing connection…', async () => {
+                await request('removeToolConnection', { connection })
+                backToList()
+                notify('Connection removed.')
+            })
+        } else if (action === 'review' && manage && tool?.change) {
+            const definitionHash = tool.change.definitionHash
+            void run('Accepting change…', async () => {
+                await request('reviewConnectionTool', { connection, tool: tool.id, definitionHash })
+                setTools(undefined)
+                catalog.refresh()
+                inspect(undefined)
+                notify('Definition accepted for all bots.')
+            })
+        }
+    }
+
+    if (busy || confirm || redirect) {
+        const action = confirm === 'review' ? 'Confirm for all bots' : 'Confirm removal'
+        return (
+            <View style={s.fill}>
+                {header}
+                <ScrollView contentContainerStyle={s.page}>
+                    {busy ? <View accessibilityLiveRegion="polite"><T>{busy}</T></View> : confirm ? (
+                        <>
+                            <T kind="mono" select>{tool?.name || server.url}</T>
+                            <T>{confirm === 'signOut' && shared
+                                ? 'Remove the shared sign-in? All bots in this space will lose access to this account.'
+                                : prompts[confirm]}</T>
+                            <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                <Button title="Cancel" press={clear} />
+                                <Button title={action} primary={confirm === 'review'} press={() => confirmed(confirm)}>
+                                    {confirm !== 'review' ? <T color={c.error}>{action}</T> : undefined}
+                                </Button>
+                            </View>
+                        </>
+                    ) : redirect && (
+                        <>
+                            <T kind="name">{shared ? 'Sign in for everyone' : 'Sign in with your account'}</T>
+                            <T>Continue only if you recognize this sign-in service.</T>
+                            <T kind="mono" select>{redirect.host}</T>
+                            {opened && <T>Finish in your browser, then return here to check the connection.</T>}
+                            {!!problem && feedback}
+                            <Button title={opened ? 'Reopen sign-in' : 'Continue in browser'} primary={!opened}
+                                press={() => {
+                                    const current = ++attempt.current
+                                    setOpened(true)
+                                    report('')
+                                    openToolSignIn(redirect.url).then((ticket) => {
+                                        if (ticket && mounted.current && current === attempt.current) finish(ticket)
+                                    }).catch(() => {
+                                        if (current !== attempt.current) return
+                                        setOpened(false)
+                                        report('Sign-in didn’t finish. Check your browser and try again.')
+                                    })
+                                }} />
+                            {opened && <Button title="Check sign-in" primary press={() => finish()} />}
+                            <Button title="Cancel" press={clear} />
+                        </>
+                    )}
+                </ScrollView>
+            </View>
+        )
+    }
+
+    if (tool) {
+        return (
+            <View style={s.fill}>
+                {header}
+                <ScrollView contentContainerStyle={s.page}>
+                    <T kind="mono" select>{tool.name}</T>
+                    <T color={tool.needsReview ? c.error : c.live}>{toolStatus(tool)}</T>
+                    <T kind="sub">Sensitivity: {tool.sensitivity}</T>
+                    {!!problem && feedback}
+                    {tool.change ? (
+                        <>
+                            {[
+                                { heading: 'Last accepted', ...tool.change.reviewed },
+                                { heading: 'Current definition', ...tool, inputSchema: tool.change.inputSchema },
+                            ].map((snapshot) => (
+                                <View key={snapshot.heading} style={[s.panel, { backgroundColor: c.panel }]}>
+                                    <T kind="name">{snapshot.heading}</T>
+                                    {!!snapshot.title && <T>{snapshot.title}</T>}
+                                    <T select>{snapshot.description || 'No description provided.'}</T>
+                                    <T kind="mono" select>{snapshot.inputSchema}</T>
+                                </View>
+                            ))}
+                            {manage && tool.state === 'available'
+                                ? <Button title="Accept change" primary press={() => ask('review')} />
+                                : <T>Only a space admin can accept changes to a listed tool.</T>}
+                        </>
+                    ) : (
+                        <>
+                            {!!tool.title && <T kind="name">{tool.title}</T>}
+                            <T kind="name">Description from the connection</T>
+                            <T select>{tool.description || 'No description provided.'}</T>
+                            {tool.needsReview && <Button title="Reload definition" press={() => {
+                                inspect(undefined)
+                                setTools(undefined)
+                                catalog.refresh()
+                            }} />}
+                        </>
+                    )}
+                </ScrollView>
+            </View>
+        )
+    }
+
+    return (
+        <View style={s.fill}>
+            {header}
+            <FlatList data={matches} keyExtractor={(item) => item.id} keyboardShouldPersistTaps="handled"
+                contentContainerStyle={s.page}
+                ListHeaderComponent={
+                    <View style={s.group}>
+                        <View style={[s.panel, { backgroundColor: c.panel }]}>
+                            <T kind="name" color={server.status === 'failed' ? c.error : c.live}>{state}</T>
+                            <T kind="mono" one select>{server.url}</T>
+                            <T kind="sub">{server.authKind === 'header' ? 'Shared header' : !server.signIn
+                                ? 'No authentication' : server.signIn === 'signed_in'
+                                ? shared ? 'Signed in for everyone' : 'Signed in with your account'
+                                : shared ? 'Shared sign-in' : 'Personal sign-in'}</T>
+                            <T kind="sub">{protocols.find((p) => p.value === server.protocolMode)?.label} protocol, {server.trust}</T>
+                            {!!server.lastListedAt && <T kind="sub">Last discovery {new Date(server.lastListedAt).toLocaleString()}</T>}
+                            {needsSignIn && !disabled && <T>{!canSign ? 'Ask a space admin to sign in for everyone.'
+                                : shared ? 'Bots will use this account for everyone in the space.'
+                                : 'Sign in to use these tools with your own account.'}</T>}
+                            {!needsSignIn && server.status === 'failed' && !problem && (
+                                <T>{!manage ? 'Ask a space admin to refresh tools.'
+                                    : server.authKind === 'header' ? 'Check the server address and replace the header if it expired.'
+                                    : 'Check the server address and access, then try again.'}</T>
+                            )}
+                            {disabled && <T>Ask the server operator to enable this connection.</T>}
+                            {canSign && needsSignIn && !disabled && (
+                                <Button title={shared ? 'Sign in for everyone' : 'Sign in'} primary press={() =>
+                                    run('Starting sign-in…', async () => {
+                                        const result = await request<SignInStart>('beginToolSignIn', {
+                                            connection, native: Platform.OS !== 'web',
+                                        })
+                                        if (result.step === 'connected') await reloadSignIn(true)
+                                        else setRedirect(result)
+                                    })} />
+                            )}
+                            {manage && !needsSignIn && !disabled && (
+                                <Button title={server.lastListedAt ? 'Refresh tools' : 'Discover tools'} primary
+                                    press={() => run('Discovering tools…', async () =>
+                                        showDiscovery(await request<Discovery>('refreshToolConnection', { connection })))} />
+                            )}
+                            {(manage || (canSign && server.signIn !== 'needs_sign_in')) && (
+                                <View style={[s.row, { flexWrap: 'wrap' }]}>
+                                    {manage && server.authKind === 'header' && (
+                                        <Button title="Replace header" press={() => { clear(); edit('header') }} />
+                                    )}
+                                    {canSign && server.signIn !== 'needs_sign_in' && (
+                                        <Button title="Remove sign-in" press={() => ask('signOut')}>
+                                            <T color={c.error}>Sign out</T>
+                                        </Button>
+                                    )}
+                                    {manage && <Button title="Remove connection" press={() => ask('remove')}>
+                                        <T color={c.error}>Remove server</T>
+                                    </Button>}
+                                </View>
+                            )}
+                        </View>
+                        {(!!problem || !!message) && feedback}
+                        {!!all.length && <T kind="name">Saved tools</T>}
+                        {all.length > 1 && <Input label="Search tools" value={query} onChangeText={search} clearButtonMode="while-editing" />}
+                    </View>
+                }
+                renderItem={({ item }) => (
+                    <Row title={item.title || item.name} detail={item.description} tag={toolStatus(item)}
+                        press={() => { clear(); inspect(item) }} />
+                )}
+                ListEmptyComponent={catalog.loading ? <T>Loading saved tools…</T> : catalog.notice ?? (
+                    term ? <Button title="No matches. Clear search" press={() => search('')} />
+                        : needsSignIn || disabled || problem || server.status === 'failed' ? undefined
+                        : <T>{server.lastListedAt ? 'The server returned no tools. Check which tools this account can access.'
+                            : manage ? 'Discover tools to see what this server offers.' : 'Ask a space admin to discover tools.'}</T>
+                )}
+            />
+        </View>
+    )
+}

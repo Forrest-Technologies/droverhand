@@ -228,6 +228,12 @@
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
     },
+    "react-tool-servers": {
+      "level": "sample",
+      "shows": "Offline Chromium fixtures exercised tool discovery, editing, header replacement, changed definitions, removal and personal sign-in with keyboard and pointer at 360 and 1280 px in both themes. No live accounts or native callbacks.",
+      "source": "client/browser/toolServers.mjs",
+      "date": "2026-12-20"
+    },
     "react-first-run": {
       "level": "sample",
       "shows": "Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px.",
@@ -1768,10 +1774,10 @@
       "tested": "server",
       "evidence": ["python-client-smoke"],
       "operations": ["ListModelProviderKinds", "ListModelConnections", "CreateModelConnection", "StartModelSignIn", "CancelModelSignIn", "ReadModelSignIn", "FinishModelSignIn", "DeleteModelConnection", "ReplaceModelKey", "ListModels", "RefreshModels", "TestModelConnection", "SignOutOfModelConnection"],
-      "actions": ["fetchCatalog", "modelProviderKinds", "createModelConnection", "testModelConnection", "rekeyModelConnection", "removeModelConnection"],
+      "actions": ["fetchCatalog", "modelProviderKinds", "modelProviderOptions", "startModelSignIn", "readModelSignIn", "finishModelSignIn", "cancelModelSignIn", "signOutModel", "createModelConnection", "testModelConnection", "rekeyModelConnection", "removeModelConnection"],
       "legacyRoutes": ["/models", "/setup/model"],
       "legacySources": ["src/Drover.Native/Pages/Models/ModelConnectionsPage.cs", "src/Drover.Native/Pages/Models/ModelSignInPanel.cs", "src/Drover.Native/Pages/Models/ModelCatalogList.cs", "src/Drover.Native/Pages/Setup/ConnectModelPage.xaml.cs", "src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs", "src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs"],
-      "sources": ["client/src/Connections.tsx", "client/src/ModelConnectionEditor.tsx"],
+      "sources": ["client/src/Connections.tsx", "client/src/ModelConnectionEditor.tsx", "client/src/ModelSignIn.tsx"],
       "tests": ["client/tests/model-connections.test.mjs", "client/tests/model-connection-form.test.mjs", "client/tests/catalog-refresh.test.mjs", "backend/tests/test_signins_postgres.py", "backend/tests/test_admin_routes_postgres.py"],
       "issues": [
         {"number": 850, "role": "related"},
@@ -1779,7 +1785,7 @@
         {"number": 526, "role": "related"},
         {"number": 1817, "role": "related"}
       ],
-      "gap": "Wave 5 adds connection management for key-based providers. Provider sign-in and compatible endpoint presets remain missing.",
+      "gap": "Wave 28 adds searchable presets and personal sign-in. Verify provider approvals and returns with real accounts on web and devices. Only device-code attempts support server cancellation.",
       "package": "models-admin"
     },
     {
@@ -1822,18 +1828,19 @@
       "title": "Add, sign in to, refresh and remove tool connections",
       "scope": "shared",
       "states": {"dotnet": "implemented", "develop": "partial", "wave4": "partial"},
-      "tested": "offline",
+      "tested": "sample",
+      "evidence": ["react-tool-servers"],
       "operations": ["ListToolConnections", "CreateToolConnection", "RemoveToolConnection", "UpdateToolConnection", "ReplaceToolHeader", "RefreshToolConnection", "RemoveToolSignIn", "BeginToolSignIn", "ListConnectionTools", "FinishToolSignIn"],
-      "actions": ["toolConnections", "connectionTools"],
+      "actions": ["toolConnections", "connectionTools", "createToolConnection", "updateToolConnection", "replaceToolHeader", "refreshToolConnection", "removeToolConnection", "beginToolSignIn", "finishToolSignIn", "removeToolSignIn", "reviewConnectionTool"],
       "legacyRoutes": ["/tools"],
       "legacySources": ["src/Drover.Native/Pages/Tools/ToolConnectionsPage.cs"],
-      "sources": ["client/src/Connections.tsx"],
-      "tests": ["client/tests/tool-connections.test.mjs", "backend/tests/test_mcp_postgres.py"],
+      "sources": ["client/src/Connections.tsx", "client/src/ToolServers.tsx", "client/src/ToolConnectionEditor.tsx", "client/src/toolConnections.ts", "client/src/toolConnectionHandlers.ts", "client/src/toolReturn.ts", "client/src/toolReturn.ios.ts", "client/src/toolReturn.web.ts", "client/apple/Networking/DroverToolSignIn.mm"],
+      "tests": ["client/browser/toolServers.mjs", "client/tests/tool-connections.test.mjs", "backend/tests/test_mcp_postgres.py"],
       "issues": [
         {"number": 617, "role": "related"},
         {"number": 1831, "role": "related"}
       ],
-      "gap": "React lists saved connections and their tools. It cannot add or change one, or finish a tool sign-in.",
+      "gap": "Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.",
       "package": "tools-admin"
     },
     {
