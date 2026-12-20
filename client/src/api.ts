@@ -46,6 +46,7 @@ import { handleTurnActions } from './turnActionHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
 import { handleSpaceRules } from './spaceRulesHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
+import { handleVoiceSettings } from './voiceSettingsHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
 import { createBotPictureOptionsHandlers } from './botPictureOptionsHandlers.ts'
 import {
@@ -284,6 +285,15 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async voiceOptions(action: string) {
             return handleVoiceOptions(scopedHttp(), action)
+        },
+        async voiceSettings(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleVoiceSettings(scopedHttp(), filesGateway, action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
         },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)
