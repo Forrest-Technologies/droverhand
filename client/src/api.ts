@@ -49,6 +49,7 @@ import { handleSpaceRules } from './spaceRulesHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import { handleVoiceSettings } from './voiceSettingsHandlers.ts'
 import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
+import { createExtensionHandlers } from './extensionHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
 import { createBotPictureOptionsHandlers } from './botPictureOptionsHandlers.ts'
 import {
@@ -131,6 +132,7 @@ export function createDroverClient(options: DroverClientOptions) {
     })
     const projectFiles = createProjectFileHandlers(filesGateway, options.files)
     const botTransfer = createBotTransferHandlers(filesGateway, scopedHttp, options.files)
+    const extensions = createExtensionHandlers(filesGateway, scopedHttp, options.files)
     const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
     const inboxListeners = new Map<AbortSignal, (signal: Signal) => void>()
     const subscriptions = new Map<number, AbortController>()
@@ -314,6 +316,9 @@ export function createDroverClient(options: DroverClientOptions) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error
             }
+        },
+        async extensions(action: string, args: Record<string, unknown> = {}) {
+            return extensions.handle(action, args)
         },
         async runDetail(action: string, args: Record<string, unknown>) {
             return handleRunDetail(scopedHttp(), action, args)
