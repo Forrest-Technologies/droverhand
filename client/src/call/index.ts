@@ -1,4 +1,30 @@
 export { browserCallSocket } from './socket.ts'
+export type { BrowserWebSocketConstructor, BrowserWebSocketLike } from './socket.ts'
+export {
+    browserAudioAvailable,
+    classifyMediaError,
+    createBrowserAvatar,
+    createBrowserCallPorts,
+    createBrowserMicrophone,
+    createBrowserSpeaker,
+    createPcmResampler,
+    pcm16ToFloat32,
+} from './browserAudio.ts'
+export type {
+    BrowserAudioBuffer,
+    BrowserAudioBufferSourceNode,
+    BrowserAudioContext,
+    BrowserAudioHost,
+    BrowserAudioNode,
+    BrowserAudioProcessEvent,
+    BrowserAvatarPort,
+    BrowserCallPorts,
+    BrowserGainNode,
+    BrowserMediaStream,
+    BrowserMediaTrack,
+    BrowserMicrophoneConstraints,
+    BrowserScriptProcessorNode,
+} from './browserAudio.ts'
 export { callCapabilitiesPath, callPath, callQuery, limits } from './frames.ts'
 export { callCapabilitiesTimeoutMs, readCallVideoAvailable, videoAvailableFromBody } from './capabilities.ts'
 export type { CallCapabilitiesOutcome } from './capabilities.ts'
