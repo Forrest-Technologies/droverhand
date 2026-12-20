@@ -1116,3 +1116,55 @@ test('generic 403, 404, and 409 refusals map cleanly for member and admin extens
             /changed while removing/.test(error.message),
     )
 })
+
+test('leaving extension review forgets the package and late responses cannot replace another review', async () => {
+    const raw = JSON.stringify(samplePackageObject())
+    const started = Promise.withResolvers()
+    const late = Promise.withResolvers()
+    let previews = 0
+    const { request, calls } = await signedIn({
+        [`POST ${extensionsBase}/preview`]: async () => {
+            if (++previews === 2) {
+                started.resolve()
+                await late.promise
+            }
+            return Response.json(wirePreview())
+        },
+        [`POST ${extensionsBase}`]: () => Response.json(wireSummary()),
+    })
+    const first = new AbortController()
+    const preview = await request('previewExtension', { ...scope, package: raw, signal: first.signal })
+    first.abort()
+    await assert.rejects(
+        request('importExtension', { ...scope, reviewId: preview.reviewId, confirmed: true }),
+        /Preview the extension file again/,
+    )
+    const second = new AbortController()
+    const pending = request('previewExtension', { ...scope, package: raw, signal: second.signal })
+    await started.promise
+    second.abort()
+    const next = await request('previewExtension', { ...scope, package: raw })
+    late.resolve()
+    assert.equal(await pending, null)
+    await request('importExtension', { ...scope, reviewId: next.reviewId, confirmed: true })
+    assert.equal(calls.filter(call => call.route === `POST ${extensionsBase}`).length, 1)
+})
+
+test('a file picked after leaving the extension form is released without a preview request', async () => {
+    const controller = new AbortController()
+    let released = false
+    const { request, calls } = await signedIn({}, {
+        files: {
+            async pick() {
+                controller.abort()
+                return {
+                    ...bytesHandle({ localId: 'sample', name: 'sample.json', bytes: encodeUtf8('{}') }),
+                    release() { released = true },
+                }
+            },
+        },
+    })
+    assert.equal(await request('previewExtension', { ...scope, source: 'file', signal: controller.signal }), null)
+    assert.equal(released, true)
+    assert.equal(calls.length, 0)
+})
