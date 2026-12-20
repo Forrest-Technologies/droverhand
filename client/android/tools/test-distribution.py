@@ -96,6 +96,7 @@ class PackageCheckTest(unittest.TestCase):
             "texts/bolts-1.4.0-PATENTS.txt": (release.NOTICES / "texts/bolts-1.4.0-PATENTS.txt").read_text().rstrip(),
             "META-INF/LICENSE.txt": "Sample artifact license.",
             "IJG acknowledgment": release.IJG_ACKNOWLEDGMENT,
+            "Public Suffix List source link": release.PUBLIC_SUFFIX_SOURCE_NOTICE,
             "pending reviews": "okhttp-public-suffix-mpl",
         }
         for name, text in removed.items():
