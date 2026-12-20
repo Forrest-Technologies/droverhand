@@ -271,7 +271,7 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
 - [Read a reply aloud](capabilities.md#chatread-aloud): missing. The client can request audio. Reply playback and controls are still missing.
-- [Dictate a message](capabilities.md#chatdictation): missing. The client can send recordings for transcription. The composer needs capture controls. #1823 tracks on-device dictation separately.
+- [Dictate a message](capabilities.md#chatdictation): missing. Browser capture and shared transcription exist separately. The composer still needs controls, cancellation on account or space changes, and native capture. #1823 tracks on-device dictation separately.
 
 Check before closing:
 

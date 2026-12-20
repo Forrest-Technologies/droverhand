@@ -317,10 +317,10 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: The client can send recordings for transcription. The composer needs capture controls. #1823 tracks on-device dictation separately.
+- Gap: Browser capture and shared transcription exist separately. The composer still needs controls, cancellation on account or space changes, and native capture. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
-- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts)
+- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [client/tests/browser-recorder.test.mjs](../../client/tests/browser-recorder.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts), [client/src/browserRecorder.ts](../../client/src/browserRecorder.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs)
 - Server operations: `TranscribeRecording`
 - Client actions: `transcribeRecording`
