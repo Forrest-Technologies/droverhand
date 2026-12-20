@@ -42,6 +42,7 @@ import { handleConversationModel } from './conversationModelHandlers.ts'
 import { handleThread } from './threadHandlers.ts'
 import { handleTurnActions } from './turnActionHandlers.ts'
 import { handleSpaceInstructions } from './spaceInstructionsHandlers.ts'
+import { handleSpaceRules } from './spaceRulesHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
 import {
@@ -198,6 +199,15 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botRules(action: string, args: Record<string, unknown>) {
             return handleBotRules(scopedHttp(), action, args)
+        },
+        async spaceRules(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleSpaceRules(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
         },
         async botRoutines(action: string, args: Record<string, unknown>) {
             return handleBotRoutines(scopedHttp(), action, args)
