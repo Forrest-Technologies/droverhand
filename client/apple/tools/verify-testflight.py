@@ -43,6 +43,8 @@ def inspect_app(app: Path, *, version: str, build: str, require_unsigned: bool, 
         fail(f"Expected marketing version {version}, found {info.get('CFBundleShortVersionString')}")
     if str(info.get("CFBundleVersion")) != build:
         fail(f"Expected build {build}, found {info.get('CFBundleVersion')}")
+    if info.get("UIRequiredDeviceCapabilities") != ["arm64"]:
+        fail("UIRequiredDeviceCapabilities must declare arm64 for TestFlight")
     if info.get("MinimumOSVersion") != "17.0":
         fail("Production staging app must keep MinimumOSVersion 17.0")
     if info.get("ITSAppUsesNonExemptEncryption") is not False:
