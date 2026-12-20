@@ -34,6 +34,7 @@ import { voiceSettingsActions } from './voiceSettingsHandlers.ts'
 import { speechActions } from './speechHandlers.ts'
 import { phoneConnectionActions } from './phoneConnectionHandlers.ts'
 import { extensionActions } from './extensionHandlers.ts'
+import { chatCardActions } from './chatCardHandlers.ts'
 import { pictureActions } from './pictureHandlers.ts'
 import { botPictureOptionsActions } from './botPictureOptionsHandlers.ts'
 import { conversationActions } from './conversationHandlers.ts'
@@ -81,6 +82,7 @@ export const implementedActions = [
     ...speechActions,
     ...phoneConnectionActions,
     ...extensionActions,
+    ...chatCardActions,
     ...pictureActions,
     ...botPictureOptionsActions,
     ...conversationActions,
@@ -193,6 +195,7 @@ async function dispatch(
         ...phoneConnectionActions,
         ...extensionActions,
         ...catalogSettingsActions,
+        ...chatCardActions,
     ]
     if (spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
@@ -231,6 +234,7 @@ async function dispatch(
     if (speechActions.some((name) => name === action)) return client.speech(action, args)
     if (phoneConnectionActions.some((name) => name === action)) return client.phoneConnections(action, args)
     if (extensionActions.some((name) => name === action)) return client.extensions(action, args)
+    if (chatCardActions.some((name) => name === action)) return client.chatCards(action, args)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
     if (waitingResponseActions.some((name) => name === action)) return client.waitingResponse(action, args)
     if (screenAccessActions.some((name) => name === action)) return client.screenAccess(action, args)
