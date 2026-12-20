@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse, Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from drover.accounts.credentials import Tickets
 from drover.accounts.preferences import preference_routes
@@ -76,6 +77,24 @@ from drover.web import ClientFiles
 from drover.worker.commands import command_routes
 
 
+class SchemaGate:
+    """Keep probes available while the operator brings the database up to date."""
+
+    def __init__(self, app: ASGIApp, *, available: asyncio.Event) -> None:
+        self.app = app
+        self.available = available
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if not self.available.is_set():
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1013})
+                return
+            if scope["type"] == "http" and scope["path"] not in {"/health/live", "/health/ready"}:
+                await Response(status_code=503)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def create_app(
     pool: DatabasePool,
     tickets: Tickets,
@@ -84,6 +103,7 @@ def create_app(
     policy: Policy = DEFAULT,
     vault: Vault | None = None,
     setup_code: str | None = None,
+    schema_ready: bool = True,
     push: Channel | None = None,
     sandbox_provider: SandboxProvider | None = None,
     proxies: TrustedProxies | None = None,
@@ -142,6 +162,8 @@ def create_app(
     grants = PreviewGrants()
     app.add_middleware(
         Boundary,
+        rate_limit_pool=pool,
+        max_native_refreshes=policy.limit("MaxNativeRefreshesPerMinute"),
         max_voice_bytes=policy.limit("MaxVoiceRecordingBytes"),
         max_file_bytes=files.max_file_bytes,
         max_call_bytes=policy.limit("MaxCallBodyBytes")
@@ -151,6 +173,10 @@ def create_app(
         proxies=proxies,
         limits=limits,
     )
+    available = asyncio.Event()
+    if schema_ready:
+        available.set()
+    app.add_middleware(SchemaGate, available=available)
     app.add_exception_handler(Problem, problem_reply)
     auth = Authentication(Accounts(pool), tickets)
 
@@ -206,9 +232,11 @@ def create_app(
                     connection, MIGRATION_IDS[-1], python=PYTHON_MIGRATIONS
                 )
                 if state.verdict is MigrationVerdict.UP_TO_DATE:
+                    available.set()
                     return PlainTextResponse("Healthy")
         except (asyncpg.PostgresError, OSError, TimeoutError):
             pass
+        available.clear()
         return PlainTextResponse("Unhealthy", status_code=503)
 
     app.include_router(account_routes(auth, setup_code, policy))

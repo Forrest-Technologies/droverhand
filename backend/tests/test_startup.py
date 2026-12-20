@@ -103,8 +103,10 @@ async def test_with_only_the_owner_password_a_database_behind_is_migrated_and_th
 
             real = asyncpg.connect
 
-            async def as_owner(dsn: str, **options: Any) -> asyncpg.Connection:
+            async def as_owner(dsn: str | None = None, **options: Any) -> asyncpg.Connection:
                 # The shared test server's role passwords are not this test's to know or change.
+                if dsn is None:
+                    return await real(**options)
                 if not dsn.startswith("postgresql://drover_owner:generated-owner@db.internal:"):
                     return await real(dsn, **options)
                 asked.append(dsn)

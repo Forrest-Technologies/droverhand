@@ -660,6 +660,12 @@
       "setting": "3",
       "isEnforced": true,
       "enforcedBy": "The test notification endpoint's rate limit, kept for each signed-in person"
+    },
+    {
+      "rule": "MaxNativeRefreshesPerMinute",
+      "setting": "120",
+      "isEnforced": true,
+      "enforcedBy": "POST /api/native/refresh per client address"
     }
   ]
 }

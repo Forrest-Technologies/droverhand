@@ -105,6 +105,7 @@ platform's secret settings. DroverHand reads each password either as a value or 
 | Application (`drover_app`) | `Database__AppPassword` | `Database__AppPasswordFile` |
 
 Give each password one way only: setting both forms stops the program, as do a missing file and an empty value.
+Password files and `DROVER_SETUP_CODEFile` must be regular files owned by root or the service user, with no group or other permissions, at most 4096 bytes, and no final symlink.
 Surrounding spaces and line breaks are removed from both forms. No log line, status row, health answer or error
 message carries a password.
 
@@ -166,19 +167,18 @@ and has every migration this build carries.
 
 ### When the initialization was skipped
 
-On the stricter path, a new build deployed before `--initialize-database` has run starts, but it is not ready:
-`/health/ready` answers 503, so a readiness-aware platform can keep traffic on the old build. The log shows, once at
-start, an error beginning "The database's migrations are behind this build. Run the --initialize-database step", with
-the migration the database is at and the one this build carries, and the platform's health checker logs the same
-sentence on each probe. The server does not stop, so the platform does not restart it in a loop. Run the
-initialization (section 3); the app turns ready within one probe, with no restart. The status page's Migrations row
-says the same. A database that is *newer* than the build (an older build started after a rollback) is not ready
-either: the message says the migrations are newer than this build knows and to deploy the build that carries them.
-Running the initialization cannot undo a migration. The log level of EF Core's database commands is `Warning` by
-default, so the run queue's poll no longer fills the log; set
-`Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Information` to see every command again.
+When startup detects a migration mismatch, the API keeps its health probes available.
+It returns 503 for application requests and rejects new WebSocket connections until
+a successful `GET /health/ready`. Keep probing each replica. The worker and the
+password-reset command exit with an error while the schema is incompatible.
 
-On first start with no accounts, the server logs a one-time setup code. Open the public address and enter it.
+Run initialization (section 3) for a database behind the build. If the database is
+ahead, deploy the matching build or a newer one. Initialization cannot undo migrations.
+A failed readiness probe closes application traffic again until the next successful
+probe. Drain old replicas before applying migrations. A running replica learns of a
+schema change at its next probe, and existing streams are not interrupted.
+
+On first start with no accounts, use the setup code announced by the server or supplied through the deployment settings.
 
 ## 5. The proxy
 

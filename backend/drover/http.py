@@ -1,6 +1,7 @@
 """HTTP invariants shared by the backend routes."""
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass
 from functools import partial
@@ -12,8 +13,15 @@ from starlette.datastructures import Headers, MutableHeaders, QueryParams
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from drover.data import DatabasePool
 from drover.proxies import TrustedProxies
-from drover.throttle import RateLimits
+from drover.throttle import (
+    FixedWindows,
+    Limit,
+    RateLimits,
+    RateLimitUnavailable,
+    SharedWindows,
+)
 
 _CSP = (
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
@@ -38,9 +46,9 @@ _ACCOUNT_PATHS = frozenset(
         "/api/connector/refresh",
     }
 )
-# Attempts that check a credential share one allowance for each address. The push test has a
-# limit of its own for each person, kept by its route once the person is known.
+# Native refresh has a separate address allowance. The push test is limited by person.
 _SIGN_IN_PATHS = _ACCOUNT_PATHS - {
+    "/api/native/refresh",
     "/api/push/device/test",
     "/api/push/expo",
     "/api/account/appearance",
@@ -51,6 +59,9 @@ _SIGN_IN_PATHS = _ACCOUNT_PATHS - {
 _SIGNED_IN_ATTEMPTS = frozenset({"/api/account/password", "/api/native/session"})
 _SIGN_IN_RETURN = "/api/model-sign-in/return/"
 _ASK_EVERY_TIME = "no-cache, no-store"
+_BODY_TIMEOUT_SECONDS = 15.0
+_UPLOAD_TIMEOUT_SECONDS = 30.0
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -95,6 +106,8 @@ class Boundary:
         preview_origin: str | None = None,
         proxies: TrustedProxies | None = None,
         limits: RateLimits | None = None,
+        rate_limit_pool: DatabasePool | None = None,
+        max_native_refreshes: int = 120,
     ) -> None:
         self._max_voice_bytes = max_voice_bytes
         self._max_file_bytes = max_file_bytes
@@ -107,8 +120,33 @@ class Boundary:
         # With no proxy named the forwarded headers are never looked at.
         self._proxies = proxies or None
         limits = limits or RateLimits()
-        self._sign_ins = limits.sign_in.windows()
+        self._sign_ins = (
+            SharedWindows(rate_limit_pool, "sign-in", limits.sign_in)
+            if rate_limit_pool is not None
+            else limits.sign_in.windows()
+        )
+        native_refresh = Limit(max_native_refreshes)
+        self._native_refreshes = (
+            SharedWindows(rate_limit_pool, "native-refresh", native_refresh)
+            if rate_limit_pool is not None
+            else native_refresh.windows()
+        )
         self._calls = limits.routine_call.windows()
+
+    @staticmethod
+    async def _permit(
+        windows: FixedWindows | SharedWindows, address: str, *, fail_closed: bool = False
+    ) -> bool:
+        if isinstance(windows, FixedWindows):
+            return windows.permit(address)
+        try:
+            return await windows.permit(address)
+        except RateLimitUnavailable:
+            if fail_closed:
+                _LOG.warning("Shared rate limit store is unavailable. Refusing credential setup.")
+                return False
+            _LOG.warning("Shared rate limit store is unavailable. Using the local limit.")
+            return windows.fallback(address)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # The client address and the scheme are settled here, once, for everything behind this
@@ -182,7 +220,11 @@ class Boundary:
             scope = dict(scope, path=path[:-1])
         peer = scope.get("client")
         address = peer[0] if peer else "unknown"
-        if (
+        if scope["method"] == "POST" and scope["path"] == "/api/native/refresh":
+            if not await self._permit(self._native_refreshes, address):
+                await Response(status_code=429)(scope, receive, respond)
+                return
+        elif (
             scope["path"] in _SIGN_IN_PATHS
             if scope["method"] == "POST"
             else scope["method"] == "GET"
@@ -191,9 +233,13 @@ class Boundary:
         ):
             if scope["path"] in _SIGNED_IN_ATTEMPTS:
                 scope.setdefault("state", {})["sign_in_attempt"] = partial(
-                    self._sign_ins.permit, address
+                    self._permit, self._sign_ins, address
                 )
-            elif not self._sign_ins.permit(address):
+            elif not await self._permit(
+                self._sign_ins,
+                address,
+                fail_closed=scope["path"] in {"/api/setup", "/api/connector/pair"},
+            ):
                 await Response(status_code=429)(scope, receive, respond)
                 return
         if scope["method"] == "POST" and re.fullmatch(
@@ -209,11 +255,12 @@ class Boundary:
                     await Response(status_code=413)(scope, receive, respond)
                     return
             total = 0
+            upload_deadline = asyncio.get_running_loop().time() + _UPLOAD_TIMEOUT_SECONDS
 
             async def upload() -> Message:
                 nonlocal total
                 try:
-                    async with asyncio.timeout(30):
+                    async with asyncio.timeout_at(upload_deadline):
                         chunk = await receive()
                 except TimeoutError as exc:
                     raise Problem(408) from exc
@@ -273,22 +320,24 @@ class Boundary:
             limit = 65536
         if scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}:
             body = bytearray()
-            while True:
-                try:
-                    async with asyncio.timeout(15):
+            try:
+                async with asyncio.timeout(_BODY_TIMEOUT_SECONDS):
+                    while True:
                         message = await receive()
-                except TimeoutError:
-                    await Response(status_code=404 if public_call else 408)(scope, receive, respond)
-                    return
-                if message["type"] == "http.disconnect":
-                    return
-                part = message.get("body", b"")
-                if len(body) + len(part) > limit:
-                    await Response(status_code=404 if public_call else 413)(scope, receive, respond)
-                    return
-                body.extend(part)
-                if not message.get("more_body"):
-                    break
+                        if message["type"] == "http.disconnect":
+                            return
+                        part = message.get("body", b"")
+                        if len(body) + len(part) > limit:
+                            await Response(status_code=404 if public_call else 413)(
+                                scope, receive, respond
+                            )
+                            return
+                        body.extend(part)
+                        if not message.get("more_body"):
+                            break
+            except TimeoutError:
+                await Response(status_code=404 if public_call else 408)(scope, receive, respond)
+                return
             delivered = False
 
             async def bounded() -> Message:

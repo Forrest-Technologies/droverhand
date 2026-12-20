@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import logging
 import secrets
 import time
 from uuid import UUID, uuid4
@@ -16,6 +17,11 @@ from drover.http import Problem
 
 SESSIONS_ENDED_CHANNEL = "drover_sessions_ended"
 """Carries a user id after sessions of that person end, so open streams check at once."""
+
+_LOG = logging.getLogger(__name__)
+_RESET_ATTEMPTS = 5
+_RESET_ITERATIONS = 100_000
+_RESET_DECOY_SALT = bytes(16)
 
 
 async def _announce_ended(work: TenantWork, user: UUID) -> None:
@@ -199,7 +205,9 @@ class Accounts:
     @staticmethod
     async def _open(work: TenantWork, identity: Identity) -> None:
         await work.connection.execute(
-            "DELETE FROM user_sessions WHERE last_seen_at < now() - interval '14 days'"
+            """DELETE FROM user_sessions
+               WHERE last_seen_at < now() - interval '14 days'
+                  OR created_at < now() - interval '14 days'"""
         )
         await work.connection.execute(
             """INSERT INTO user_sessions(id, user_id, created_at, last_seen_at)
@@ -213,14 +221,22 @@ class Accounts:
         return valid
 
     async def check_session(
-        self, identity: Identity, *, space: UUID | None = None, renew: bool = False
+        self,
+        identity: Identity,
+        *,
+        space: UUID | None = None,
+        renew: bool = False,
+        confirm_refresh: bool = False,
     ) -> tuple[bool, str | None]:
         # Only the caller's user scope is active. The requested space is still untrusted.
         async with self._begin(identity.user_id) as work:
             row = await work.connection.fetchrow(
-                """SELECT u.security_stamp, m.role FROM users u JOIN user_sessions s ON s.user_id=u.id
+                """SELECT u.security_stamp, m.role, s.refresh_generation, s.refresh_confirmed
+                   FROM users u JOIN user_sessions s ON s.user_id=u.id
                    LEFT JOIN memberships m ON m.user_id=u.id AND m.space_id=$3
-                   WHERE s.id=$1 AND u.id=$2 AND s.last_seen_at > now() - interval '14 days'""",
+                   WHERE s.id=$1 AND u.id=$2
+                     AND s.last_seen_at > now() - interval '14 days'
+                     AND s.created_at > now() - interval '14 days'""",
                 identity.session_id,
                 identity.user_id,
                 space,
@@ -231,6 +247,21 @@ class Accounts:
                 or not hmac.compare_digest(identity.stamp.encode(), row["security_stamp"].encode())
             ):
                 return False, None
+            changed = False
+            if (
+                confirm_refresh
+                and not row["refresh_confirmed"]
+                and row["refresh_generation"] == identity.refresh_generation
+            ):
+                changed = bool(
+                    await work.connection.fetchval(
+                        """UPDATE user_sessions SET refresh_confirmed=true
+                           WHERE id=$1 AND refresh_generation=$2 AND NOT refresh_confirmed
+                           RETURNING true""",
+                        identity.session_id,
+                        identity.refresh_generation,
+                    )
+                )
             if renew:
                 touched = await work.connection.fetchval(
                     "UPDATE user_sessions SET last_seen_at=now() WHERE id=$1 RETURNING true",
@@ -238,8 +269,83 @@ class Accounts:
                 )
                 if not touched:
                     return False, None
+                changed = True
+            if changed:
                 await work.commit()
             return True, row["role"]
+
+    async def start_native_session(self, identity: Identity) -> Identity | None:
+        async with self._begin(identity.user_id) as work:
+            row = await self._locked_session(work, identity)
+            if row is None:
+                return None
+            generation = int(row["refresh_generation"]) + 1
+            await work.connection.execute(
+                """UPDATE user_sessions
+                   SET refresh_generation=$2,refresh_confirmed=false,last_seen_at=now()
+                   WHERE id=$1""",
+                identity.session_id,
+                generation,
+            )
+            await work.commit()
+            return Identity(identity.user_id, identity.session_id, identity.stamp, generation)
+
+    async def rotate_refresh(self, identity: Identity) -> Identity | None:
+        async with self._begin(identity.user_id) as work:
+            row = await self._locked_session(work, identity)
+            if row is None:
+                return None
+            current = int(row["refresh_generation"])
+            confirmed = bool(row["refresh_confirmed"])
+            if identity.refresh_generation == current:
+                generation = current + 1
+                await work.connection.execute(
+                    """UPDATE user_sessions
+                       SET refresh_generation=$2,refresh_confirmed=false,last_seen_at=now()
+                       WHERE id=$1""",
+                    identity.session_id,
+                    generation,
+                )
+                await work.commit()
+                return Identity(identity.user_id, identity.session_id, identity.stamp, generation)
+            if identity.refresh_generation == current - 1 and not confirmed:
+                await work.connection.execute(
+                    "UPDATE user_sessions SET last_seen_at=now() WHERE id=$1",
+                    identity.session_id,
+                )
+                await work.commit()
+                return Identity(identity.user_id, identity.session_id, identity.stamp, current)
+            await work.connection.execute(
+                "DELETE FROM user_sessions WHERE id=$1", identity.session_id
+            )
+            await _announce_ended(work, identity.user_id)
+            await work.commit()
+            _LOG.warning(
+                "Reused refresh token revoked session %s for user %s",
+                identity.session_id,
+                identity.user_id,
+            )
+            return None
+
+    @staticmethod
+    async def _locked_session(work: TenantWork, identity: Identity) -> asyncpg.Record | None:
+        row = await work.connection.fetchrow(
+            """SELECT s.refresh_generation,s.refresh_confirmed,u.security_stamp
+               FROM user_sessions s JOIN users u ON u.id=s.user_id
+               WHERE s.id=$1 AND s.user_id=$2
+                 AND s.last_seen_at > now() - interval '14 days'
+                 AND s.created_at > now() - interval '14 days'
+               FOR UPDATE OF s""",
+            identity.session_id,
+            identity.user_id,
+        )
+        if (
+            row is None
+            or not row["security_stamp"]
+            or not hmac.compare_digest(identity.stamp.encode(), row["security_stamp"].encode())
+        ):
+            return None
+        return row
 
     async def end(self, identity: Identity) -> None:
         async with self._begin(identity.user_id) as work:
@@ -336,14 +442,16 @@ class Accounts:
         if not user:
             return None
         code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
-        digest = hashlib.sha256(code.encode()).hexdigest().upper()
+        salt = secrets.token_bytes(16)
+        digest = await asyncio.to_thread(_reset_digest, code, salt)
         async with self._begin(user) as work:
             await work.connection.execute(
                 """INSERT INTO user_tokens(user_id,login_provider,name,value)
                    VALUES($1,'Drover','PasswordReset',
-                   floor(extract(epoch FROM now()))::bigint + 900 || ':' || $2::text)
+                   floor(extract(epoch FROM now()))::bigint + 900 || ':0:' || $2::text || ':' || $3::text)
                    ON CONFLICT (user_id,login_provider,name) DO UPDATE SET value=excluded.value""",
                 user,
+                salt.hex().upper(),
                 digest,
             )
             await work.commit()
@@ -354,25 +462,47 @@ class Accounts:
         if len(replacement.encode("utf-16-le")) < 24:
             raise Problem(400, "Passwords must be at least 12 characters.")
         hashed = await asyncio.to_thread(hash_password, replacement)
-        guess = hashlib.sha256(code.replace("-", "").strip().upper().encode()).hexdigest().upper()
+        normalized = code.replace("-", "").strip().upper()
         async with self._begin(user) as work:
             stored = await work.connection.fetchval(
-                """DELETE FROM user_tokens WHERE user_id=$1 AND login_provider='Drover'
-                   AND name='PasswordReset' RETURNING value""",
+                """SELECT value FROM user_tokens WHERE user_id=$1 AND login_provider='Drover'
+                   AND name='PasswordReset' FOR UPDATE""",
                 user,
             )
-            expires, _, digest = (stored or "").partition(":")
-            matches = hmac.compare_digest(guess.encode(), digest.encode())
-            if not matches or not (
-                expires.isascii()
-                and expires.isdecimal()
-                and len(expires) <= 12
-                and int(expires) > time.time()
-            ):
+            expires, attempts, salt, digest = _reset_record(stored)
+            guess = await asyncio.to_thread(_reset_digest, normalized, salt)
+            valid = (
+                attempts < _RESET_ATTEMPTS
+                and expires > time.time()
+                and hmac.compare_digest(guess.encode(), digest.encode())
+            )
+            if not valid:
+                if stored and attempts < _RESET_ATTEMPTS:
+                    if attempts + 1 >= _RESET_ATTEMPTS:
+                        await work.connection.execute(
+                            """DELETE FROM user_tokens WHERE user_id=$1
+                               AND login_provider='Drover' AND name='PasswordReset' AND value=$2""",
+                            user,
+                            stored,
+                        )
+                    else:
+                        await work.connection.execute(
+                            """UPDATE user_tokens SET value=$3 WHERE user_id=$1
+                               AND login_provider='Drover' AND name='PasswordReset' AND value=$2""",
+                            user,
+                            stored,
+                            f"{expires}:{attempts + 1}:{salt.hex().upper()}:{digest}",
+                        )
+                    await work.commit()
                 raise Problem(
                     400,
                     "The reset code is not right, has been used, or has run out. Ask the operator for a new one.",
                 )
+            await work.connection.execute(
+                """DELETE FROM user_tokens WHERE user_id=$1 AND login_provider='Drover'
+                   AND name='PasswordReset'""",
+                user,
+            )
             await work.connection.execute(
                 """UPDATE users SET password_hash=$1,security_stamp=$2,concurrency_stamp=$3,
                    access_failed_count=0,lockout_end=NULL,known_browser_access_failed_count=0,
@@ -385,3 +515,27 @@ class Accounts:
             await work.connection.execute("DELETE FROM user_sessions")
             await _announce_ended(work, user)
             await work.commit()
+
+
+def _reset_digest(code: str, salt: bytes) -> str:
+    return hashlib.pbkdf2_hmac("sha256", code.encode(), salt, _RESET_ITERATIONS, 32).hex().upper()
+
+
+def _reset_record(stored: str | None) -> tuple[int, int, bytes, str]:
+    try:
+        expires_text, attempts_text, salt_text, digest = (stored or "").split(":")
+        if (
+            not expires_text.isascii()
+            or not expires_text.isdecimal()
+            or len(expires_text) > 12
+            or not attempts_text.isascii()
+            or not attempts_text.isdecimal()
+            or len(attempts_text) > 2
+            or len(salt_text) != 32
+            or len(digest) != 64
+        ):
+            raise ValueError
+        salt = bytes.fromhex(salt_text)
+        return int(expires_text), int(attempts_text), salt, digest
+    except ValueError:
+        return 0, _RESET_ATTEMPTS, _RESET_DECOY_SALT, "0" * 64

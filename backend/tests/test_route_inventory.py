@@ -128,8 +128,7 @@ def _client(app: FastAPI) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://localhost")
 
 
-def _plain_app() -> tuple[FastAPI, Tickets]:
-    db = create_autospec(DatabasePool, instance=True, spec_set=True)
+def _plain_app(db: DatabasePool) -> tuple[FastAPI, Tickets]:
     tickets = Tickets([Fernet.generate_key()])
     app = create_app(
         db,
@@ -140,10 +139,12 @@ def _plain_app() -> tuple[FastAPI, Tickets]:
     return app, tickets
 
 
-async def test_unmapped_requests_are_answered_as_the_previous_server_answered_them() -> None:
+async def test_unmapped_requests_are_answered_as_the_previous_server_answered_them(
+    app_pool: DatabasePool,
+) -> None:
     """Program.cs:126 maps a fallback under /api, behind the antiforgery filter, for every method;
     NativeClientFiles.cs:46 maps one for every other address. Neither matches a file name."""
-    app, _ = _plain_app()
+    app, _ = _plain_app(app_pool)
 
     def bare(response: httpx.Response, status: int = 404) -> None:
         assert response.status_code == status, (response.request.method, response.request.url)
@@ -208,10 +209,10 @@ async def test_unmapped_requests_are_answered_as_the_previous_server_answered_th
         assert response.headers["allow"] == "POST"
 
 
-async def test_a_stranger_is_refused_before_the_body_is_judged() -> None:
+async def test_a_stranger_is_refused_before_the_body_is_judged(app_pool: DatabasePool) -> None:
     """UseAuthorization (Program.cs:109) runs before a body is bound, so a request with no
     credential is answered 401 whatever it carries. Only an open operation gets to the body."""
-    app, _ = _plain_app()
+    app, _ = _plain_app(app_pool)
     reference = json.loads(
         (Path(__file__).parents[1] / "reference" / "contracts.json").read_bytes()
     )
@@ -244,11 +245,14 @@ async def test_a_stranger_is_refused_before_the_body_is_judged() -> None:
     assert not wrong, wrong
 
 
-async def test_a_stranger_spends_none_of_the_sign_in_allowance_on_signed_in_operations() -> None:
+async def test_a_stranger_spends_none_of_the_sign_in_allowance_on_signed_in_operations(
+    app_pool: DatabasePool,
+) -> None:
     """AccountEndpoints.cs:30-32 and NativeSessionEndpoints.cs:9-11 require authorization, and
     UseRateLimiter (Program.cs:111) runs after it: a refused stranger is never counted."""
-    db = create_autospec(DatabasePool, instance=True, spec_set=True)
-    app = create_app(db, Tickets([Fernet.generate_key()]), limits=RateLimits(sign_in=Limit(3)))
+    app = create_app(
+        app_pool, Tickets([Fernet.generate_key()]), limits=RateLimits(sign_in=Limit(3))
+    )
     change = {"currentPassword": "a" * 12, "newPassword": "b" * 12}
     async with _client(app) as client:
         for _ in range(8):

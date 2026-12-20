@@ -82,7 +82,9 @@ class Authentication:
             identity = self.tickets.read("access", authorization[7:])
             if not identity:
                 raise Problem(401)
-            valid, role = await self.accounts.check_session(identity, space=space)
+            valid, role = await self.accounts.check_session(
+                identity, space=space, confirm_refresh=True
+            )
             if not valid:
                 raise Problem(401)
             return identity, role
@@ -187,14 +189,14 @@ class Authentication:
         }
 
 
-def _counted(request: Request) -> bool:
+async def _counted(request: Request) -> bool:
     """Spends one of the address's sign-in attempts, now that the person is known to be signed in.
 
     The previous server limited these operations after authorization: someone with no session is
     answered 401 and is never counted, so they cannot use up the allowance of an address they share.
     """
     attempt = getattr(request.state, "sign_in_attempt", None)
-    return attempt is None or bool(attempt())
+    return attempt is None or bool(await attempt())
 
 
 def account_routes(
@@ -284,23 +286,27 @@ def account_routes(
     @router.post("/native/session", response_model=None)
     async def native(request: Request) -> dict[str, object] | Response:
         identity = await auth.require_browser(request)
-        if not _counted(request):
+        if not await _counted(request):
             return Response(status_code=429)
-        return auth.native(identity)
+        issued = await auth.accounts.start_native_session(identity)
+        if issued is None:
+            raise Problem(401)
+        return auth.native(issued)
 
     @router.post("/native/refresh")
     async def refresh(body: Refresh) -> dict[str, object]:
         identity = auth.tickets.read("refresh", body.refreshToken.get_secret_value())
-        if not identity or not await auth.accounts.current(identity, renew=True):
+        issued = await auth.accounts.rotate_refresh(identity) if identity else None
+        if issued is None:
             raise Problem(401)
-        return auth.native(identity)
+        return auth.native(issued)
 
     @router.post("/account/password", status_code=204, response_model=None)
     async def change_password(
         request: Request, response: Response, body: PasswordChange
     ) -> Response | None:
         identity = await auth.require(request)
-        if not _counted(request):
+        if not await _counted(request):
             return Response(status_code=429)
         renewed = await auth.accounts.change_password(
             identity, body.currentPassword.get_secret_value(), body.newPassword.get_secret_value()

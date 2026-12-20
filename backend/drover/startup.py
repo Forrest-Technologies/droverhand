@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 
+from drover.keys import private_bytes
 from drover.policy import Policy, held_migration_settings
 from drover.schema import StartupMigration
 from drover.vault_protection import KeyProtection
@@ -41,7 +42,7 @@ class SetupCode:
             return cls("".join(secrets.choice(_ALPHABET) for _ in range(12)), True)
         if given and path:
             raise SettingError(f"Supply only one of {_SETTING} and {_SETTING}File")
-        text = Path(path).read_text(encoding="utf-8") if path else given or ""
+        text = private_bytes(Path(path)).decode("utf-8") if path else given or ""
         code = text.strip().replace("-", "").upper()
         if len(code) < 12 or not code.isascii() or not code.isalnum():
             raise SettingError(f"{_SETTING} must be at least 12 letters and digits")

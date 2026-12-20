@@ -98,8 +98,11 @@ services:
         }
         # Only db and the root initialization command receive these credentials.
         create /secrets/postgres_password 999:999 0400
+        cp /secrets/postgres_password /secrets/admin_password
+        chown 0:0 /secrets/admin_password
+        chmod 0400 /secrets/admin_password
         create /secrets/owner_password 0:0 0400
-        create /secrets/app_password 1654:1654 0400
+        create /secrets/app_password 0:0 0400
         cp /secrets/app_password /app-secrets/app_password
         chown 1654:1654 /app-secrets/app_password
         chmod 0400 /app-secrets/app_password
@@ -169,7 +172,7 @@ services:
     entrypoint: ["sh", "/upgrade/backup.sh"]
     environment:
       Database__Host: db
-      Database__PasswordFile: /run/secrets/postgres_password
+      Database__PasswordFile: /run/secrets/admin_password
     volumes:
       - drover-secrets:/run/secrets:ro
       - drover-keys:/dotnet-keys:ro
@@ -199,7 +202,7 @@ services:
     entrypoint: ["python", "-m", "drover.upgrade"]
     environment:
       Database__Host: db
-      Database__PasswordFile: /run/secrets/postgres_password
+      Database__PasswordFile: /run/secrets/admin_password
       DROVER_VAULT_KEYS_FILE: /var/lib/drover/keys/vault
       DROVER_UPGRADE_BACKUP: /backup
     volumes:
@@ -229,7 +232,7 @@ services:
     command: ["--initialize-database"]
     environment:
       Database__Host: db
-      Database__PasswordFile: /run/secrets/postgres_password
+      Database__PasswordFile: /run/secrets/admin_password
       Database__OwnerPasswordFile: /run/secrets/owner_password
       Database__AppPasswordFile: /run/secrets/app_password
     volumes:
