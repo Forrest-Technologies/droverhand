@@ -33,6 +33,7 @@ import { Button, Face, Icon, Pictures, Characters, Input, Problem, Row, T, s } f
 import Crew from './Crew'
 import { charactersFor } from './poses'
 import Preferences from './Preferences'
+import SpaceRoutines from './SpaceRoutines'
 import Usage from './Usage'
 import { ChatDisplay, useChatDisplay } from './ChatDisplay'
 import Connections from './Connections'
@@ -406,7 +407,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
     const [short, setShort] = useState(false)
     const [name, setName] = useState(''),
         [creating, setCreating] = useState(false)
-    const [configuring, configure] = useState<Bot>()
+    const [configuring, configure] = useState<{ bot: Bot; routine?: string }>()
     const [revision, setRevision] = useState(0)
     const [picker, setPicker] = useState<Bot>()
     const serial = React.useRef(0)
@@ -723,7 +724,7 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
                 canManage
                     ? () => {
                           load('Crew')
-                          configure(picker)
+                          configure({ bot: picker })
                       }
                     : undefined
             }
@@ -786,6 +787,16 @@ function Workspace({ firstRun, person, space, setSpace, logout, address, styles 
                 </T>
             )}
             <Usage request={request} manage={canManage} bots={bots} show={show} />
+            <SpaceRoutines
+                request={request}
+                manage={canManage}
+                space={space.name}
+                bots={bots}
+                open={(bot, routine) => {
+                    load('Crew')
+                    if (bot) configure({ bot, routine })
+                }}
+            />
             <Preferences
                 request={request}
                 manage={canManage}
