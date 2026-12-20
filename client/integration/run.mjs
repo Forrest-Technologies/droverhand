@@ -1,5 +1,5 @@
-// Disposable shared-client smoke for #1854. Starts its own PostgreSQL, sample model,
-// and Drover.Server, then exercises createApiTransport. Cleans up only those resources.
+// Disposable shared-client smoke for #1854. Starts its own PostgreSQL, sample model, and the
+// Python server and worker, then exercises createApiTransport. Cleans up only those resources.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -11,6 +11,7 @@ import { createApiTransport } from '../src/actions.ts'
 import { memoryStore } from '../src/session.ts'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
 import { sampleFiles } from './sample-files.mjs'
+import { databaseSettings, python, servingSettings, writeKeys } from './python-server.mjs'
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const sampleEmail = 'sample.1854@example.test'
@@ -31,18 +32,28 @@ const sampleRoutine = 'Sample 1854 review overnight notes'
 const sampleRoutineEdited = 'Sample 1854 review overnight notes in Berlin'
 const sampleCron = '0 8 * * 1-5'
 const sampleCronEdited = '30 9 * * 1-5'
-const postgresImage = 'postgres:17-alpine'
+// The image compose.yaml runs, pinned to the same digest.
+const postgresImage =
+    'pgvector/pgvector:0.8.2-pg17-bookworm@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966'
 
 const owned = {
     work: null,
     container: null,
-    server: null,
+    starting: null,
+    processes: [],
     model: null,
 }
 
 const evidence = []
 const matrix = []
 let subscription = 0
+let cleaning = null
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+        void cleanup().finally(() => process.exit(1))
+    })
+}
 
 try {
     await main()
@@ -58,34 +69,36 @@ try {
 }
 
 async function main() {
+    await fs.access(python(repository)).catch(() => {
+        throw new Error('No Python environment. Run uv sync --locked in backend/, or set DROVER_SMOKE_PYTHON.')
+    })
     owned.work = await fs.mkdtemp(path.join(os.tmpdir(), 'drover-1854-'))
     const keys = path.join(owned.work, 'keys')
     const files = path.join(owned.work, 'files')
-    await fs.mkdir(keys)
     await fs.mkdir(files)
+    await writeKeys(keys)
 
     const pgPort = await freePort()
     const serverPort = await freePort()
-    const pgPassword = secret()
-    const ownerPassword = secret()
-    const appPassword = secret()
     const samplePassword = `Sample-1854-${secret()}`
+    const passwords = { superuser: secret(), owner: secret(), app: secret() }
 
-    await startPostgres(pgPort, pgPassword)
+    await startPostgres(pgPort, passwords.superuser)
     owned.model = await startSampleModel()
     const origin = `http://127.0.0.1:${serverPort}`
     const serverLog = path.join(owned.work, 'server.log')
-    owned.server = startServer({
-        origin,
-        pgPort,
-        pgPassword,
-        ownerPassword,
-        appPassword,
-        keys,
-        files,
-        logFile: serverLog,
-    })
-    await waitForReady(origin, owned.server)
+    const initialized = startProcess(
+        ['--initialize-database'],
+        databaseSettings({ port: pgPort, passwords }),
+        path.join(owned.work, 'initialize.log'),
+    )
+    await waitExit(initialized, 120_000)
+    check(initialized.exitCode === 0, 'database initialized', 0, initialized.exitCode)
+    // The server and the worker sign in as drover_app and never hold the other two passwords.
+    const serving = servingSettings({ pgPort, appPassword: passwords.app, serverPort, keys, files })
+    const server = startProcess([], serving, serverLog)
+    await waitForReady(origin, server)
+    const worker = startProcess(['--worker'], serving, path.join(owned.work, 'worker.log'))
     const setupCode = await waitForSetupCode(serverLog)
     const connection = await seedSampleSpace(origin, setupCode, samplePassword, owned.model.baseUrl)
 
@@ -182,6 +195,7 @@ async function main() {
     }
     check(inboxAfter !== 'inbox still ran', 'inbox after sign-out refused', 'an error', inboxAfter)
     evidence.push('sign-out cleared the session')
+    check(server.exitCode === null && worker.exitCode === null, 'server and worker stayed up', true)
 }
 
 async function seedSampleSpace(origin, setupCode, password, modelBaseUrl) {
@@ -595,55 +609,53 @@ function storeCookies(jar, response) {
 }
 
 async function startPostgres(port, password) {
-    const container = await run('docker', [
-        'run',
-        '-d',
-        '--name',
-        `drover-1854-pg-${process.pid}`,
-        '--tmpfs',
-        '/var/lib/postgresql/data:rw,size=256m',
-        '-e',
-        `POSTGRES_PASSWORD=${password}`,
-        '-p',
-        `127.0.0.1:${port}:5432`,
-        postgresImage,
-    ])
-    owned.container = container.stdout.trim()
+    // Named before it starts, so a container that Docker made and could not start is removed too.
+    owned.container = `drover-1854-pg-${randomBytes(6).toString('hex')}`
+    owned.starting = run(
+        'docker',
+        [
+            'run',
+            '-d',
+            '--name',
+            owned.container,
+            '--tmpfs',
+            '/var/lib/postgresql/data:rw,size=512m',
+            '-e',
+            'POSTGRES_PASSWORD',
+            '-p',
+            `127.0.0.1:${port}:5432`,
+            postgresImage,
+        ],
+        { env: { ...process.env, POSTGRES_PASSWORD: password } },
+    )
+    await owned.starting
     const deadline = Date.now() + 60_000
     while (Date.now() < deadline) {
-        const ready = await run('docker', ['exec', owned.container, 'pg_isready', '-U', 'postgres'], { allowFail: true })
+        // Over TCP: the image's own first-run setup answers on the socket before the real start.
+        const ready = await run(
+            'docker',
+            ['exec', owned.container, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres'],
+            { allowFail: true },
+        )
         if (ready.code === 0) return
         await sleep(500)
     }
     throw new Error('The disposable PostgreSQL container did not become ready.')
 }
 
-function startServer({ origin, pgPort, pgPassword, ownerPassword, appPassword, keys, files, logFile }) {
-    const child = spawn(
-        'dotnet',
-        ['run', '--project', path.join(repository, 'src/Drover.Server/Drover.Server.csproj'), '--no-build', '--no-launch-profile'],
-        {
-            cwd: repository,
-            env: {
-                ...process.env,
-                ASPNETCORE_ENVIRONMENT: 'Development',
-                ASPNETCORE_URLS: origin,
-                Database__Host: '127.0.0.1',
-                Database__Port: String(pgPort),
-                Database__Database: 'postgres',
-                Database__Password: pgPassword,
-                Database__OwnerPassword: ownerPassword,
-                Database__AppPassword: appPassword,
-                Database__TimeoutSeconds: '15',
-                DataProtection__KeyPath: keys,
-                Files__Path: files,
-            },
-            stdio: ['ignore', 'pipe', 'pipe'],
-        },
-    )
+function startProcess(args, env, logFile) {
+    if (cleaning) throw new Error('The smoke is stopping.')
+    const child = spawn(python(repository), ['-m', 'drover', ...args], {
+        cwd: path.join(repository, 'backend'),
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    owned.processes.push(child)
+    child.on('error', () => {
+        child.failedToStart = true
+    })
     const write = (chunk) => {
-        const text = chunk.toString()
-        fs.appendFile(logFile, text).catch(() => {})
+        fs.appendFile(logFile, chunk).catch(() => {})
     }
     child.stdout.on('data', write)
     child.stderr.on('data', write)
@@ -653,8 +665,8 @@ function startServer({ origin, pgPort, pgPassword, ownerPassword, appPassword, k
 async function waitForReady(origin, child) {
     const deadline = Date.now() + 180_000
     while (Date.now() < deadline) {
-        if (child.exitCode !== null) {
-            throw new Error(`Drover.Server exited before it was ready.`)
+        if (stopped(child)) {
+            throw new Error('The Drover server exited before it was ready.')
         }
         try {
             const response = await fetch(`${origin}/health/ready`)
@@ -664,7 +676,7 @@ async function waitForReady(origin, child) {
         }
         await sleep(500)
     }
-    throw new Error(`Drover.Server did not become ready.`)
+    throw new Error('The Drover server did not become ready.')
 }
 
 async function waitForSetupCode(logFile) {
@@ -678,15 +690,27 @@ async function waitForSetupCode(logFile) {
     throw new Error(`The server log did not print a setup code.`)
 }
 
-async function cleanup() {
-    if (owned.server && owned.server.exitCode === null) {
-        owned.server.kill('SIGTERM')
-        await waitExit(owned.server, 10_000)
-        if (owned.server.exitCode === null) owned.server.kill('SIGKILL')
-    }
+function cleanup() {
+    cleaning ??= removeOwned()
+    return cleaning
+}
+
+async function removeOwned() {
+    await Promise.all(
+        owned.processes.map(async (child) => {
+            if (stopped(child)) return
+            child.kill('SIGTERM')
+            await waitExit(child, 10_000)
+            if (stopped(child)) return
+            child.kill('SIGKILL')
+            await waitExit(child, 5_000)
+        }),
+    )
     if (owned.model) await owned.model.close().catch(() => {})
     if (owned.container) {
-        await run('docker', ['rm', '-f', owned.container], { allowFail: true })
+        // Docker may still be making it when a signal arrives.
+        await owned.starting?.catch(() => {})
+        await run('docker', ['rm', '-f', '-v', owned.container], { allowFail: true })
     }
     if (owned.work) await fs.rm(owned.work, { recursive: true, force: true }).catch(() => {})
 }
@@ -897,9 +921,9 @@ function freePort() {
     })
 }
 
-function run(command, args, { allowFail = false } = {}) {
+function run(command, args, { allowFail = false, env = process.env } = {}) {
     return new Promise((resolve, reject) => {
-        const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+        const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
         let stdout = ''
         let stderr = ''
         child.stdout.on('data', (chunk) => {
@@ -919,14 +943,20 @@ function run(command, args, { allowFail = false } = {}) {
     })
 }
 
+function stopped(child) {
+    return child.exitCode !== null || child.signalCode !== null || child.failedToStart === true
+}
+
 function waitExit(child, ms) {
-    if (child.exitCode !== null) return Promise.resolve()
+    if (stopped(child)) return Promise.resolve()
     return new Promise((resolve) => {
         const timer = setTimeout(resolve, ms)
-        child.once('exit', () => {
+        const finish = () => {
             clearTimeout(timer)
             resolve()
-        })
+        }
+        child.once('exit', finish)
+        child.once('error', finish)
     })
 }
 
