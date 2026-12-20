@@ -1569,14 +1569,16 @@
       "operations": ["ListConnectors", "CreateConnectorPairing", "RemoveConnector", "SetConnectorBots"],
       "legacyRoutes": ["/computers"],
       "legacySources": ["src/Drover.Native/Pages/Computers/ComputersPage.cs", "src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs", "src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs"],
-      "tests": ["backend/tests/test_connectors_postgres.py"],
+      "actions": ["connectors", "createConnectorPairing", "removeConnector", "setConnectorBots"],
+      "sources": ["client/src/connectorHandlers.ts", "client/src/connectors.ts"],
+      "tests": ["client/tests/connectors.test.mjs", "backend/tests/test_connectors_postgres.py"],
       "issues": [
         {"number": 1538, "role": "related"},
         {"number": 1600, "role": "related"},
         {"number": 1601, "role": "related"},
         {"number": 1633, "role": "related"}
       ],
-      "gap": "React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client.",
+      "gap": "The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and live pairing verification.",
       "package": "computers-page"
     },
     {

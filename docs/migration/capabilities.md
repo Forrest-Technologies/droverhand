@@ -750,12 +750,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Paired computers: pair, choose bots and remove.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: React cannot make a pairing code. The new Android Companion can pair only with a code from the API or an older client. #1538 closed for the old client.
+- Gap: The shared client can request pairing codes, list and remove computers and change bot access. React still needs a Computers screen and live pairing verification.
 - Work package: [computers-page](work-packages.md#computers-page)
-- Tests: [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Tests: [client/tests/connectors.test.mjs](../../client/tests/connectors.test.mjs), [backend/tests/test_connectors_postgres.py](../../backend/tests/test_connectors_postgres.py)
+- Current source: [client/src/connectorHandlers.ts](../../client/src/connectorHandlers.ts), [client/src/connectors.ts](../../client/src/connectors.ts)
 - Old source: [src/Drover.Native/Pages/Computers/ComputersPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ComputersPage.cs), [src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ComputerBotsSheet.cs), [src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Computers/ScreenAppPrompt.cs)
 - Old routes: `/computers`
 - Server operations: `ListConnectors`, `CreateConnectorPairing`, `RemoveConnector`, `SetConnectorBots`
+- Client actions: `connectors`, `createConnectorPairing`, `removeConnector`, `setConnectorBots`
 - Bot settings: `secondary.connector_bot_access`
 - Related issues: [#1538](https://github.com/Forrest-Technologies/droverhand/issues/1538), [#1600](https://github.com/Forrest-Technologies/droverhand/issues/1600), [#1601](https://github.com/Forrest-Technologies/droverhand/issues/1601), [#1633](https://github.com/Forrest-Technologies/droverhand/issues/1633)
 
