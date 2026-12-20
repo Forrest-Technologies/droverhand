@@ -90,5 +90,5 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Open a screen from an address](../capabilities.md#navdeep-links) | Missing | Missing | Missing | Missing | None |
 | [Tabs, side panels, back and wide layouts](../capabilities.md#navshell) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Developer gallery of controls](../capabilities.md#devgallery) | Retired | Retired | Retired | Retired | None |
-| [Call a bot and interrupt it](../capabilities.md#callslive-audio) | Missing | Missing | Implemented | Implemented | Sample in an app |
+| [Call a bot and interrupt it](../capabilities.md#callslive-audio) | Partial | Missing | Implemented | Implemented | Sample in an app |
 | [See a live avatar during a call](../capabilities.md#callslive-avatar) | Missing | Missing | Implemented | Implemented | Sample in an app |

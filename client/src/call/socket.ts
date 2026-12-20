@@ -37,7 +37,8 @@ export function browserCallSocket(
         let closed = false
         let notifiedClose = false
         let inFlight: Promise<void> | null = null
-        const pending: Array<string | Uint8Array | 'close'> = []
+        const closeEvent = Symbol('close')
+        const pending: Array<string | Uint8Array | typeof closeEvent> = []
         const listener: {
             message: (data: string | Uint8Array) => void | Promise<void>
             close: () => void
@@ -65,12 +66,12 @@ export function browserCallSocket(
             }
         }
 
-        const deliver = (item: string | Uint8Array | 'close') => {
+        const deliver = (item: string | Uint8Array | typeof closeEvent) => {
             if (!subscribed || inFlight) {
                 pending.push(item)
                 return
             }
-            if (item === 'close') {
+            if (item === closeEvent) {
                 notifyClose()
                 return
             }
@@ -88,7 +89,7 @@ export function browserCallSocket(
             } catch {
                 // Closing an already closed socket is a no-op.
             }
-            deliver('close')
+            deliver(closeEvent)
         }
 
         ws.onopen = () => {
@@ -131,7 +132,7 @@ export function browserCallSocket(
             }
             if (closed) return
             closed = true
-            deliver('close')
+            deliver(closeEvent)
         }
         ws.onmessage = (event) => {
             if (closed) return

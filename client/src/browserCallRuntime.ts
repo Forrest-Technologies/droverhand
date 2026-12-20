@@ -151,6 +151,7 @@ export function createBrowserCallRuntime(session: Session, host: BrowserCallHost
             if (scope.mode !== 'browser' || scope.origin !== pageOrigin) {
                 throw new Error('The browser stays on this server.')
             }
+            attachPageHide()
             const capabilities = await readCallVideoAvailable(scope, fetchImpl, {
                 signal: abort.signal,
                 timeoutMs: host.capabilitiesTimeoutMs,
@@ -182,7 +183,6 @@ export function createBrowserCallRuntime(session: Session, host: BrowserCallHost
                 )
             }
             active = { thread, generation, call: created }
-            attachPageHide()
             await created.start()
             if (started !== epoch || session.generation !== generation || active?.call !== created) {
                 created.close()
@@ -204,6 +204,7 @@ export function createBrowserCallRuntime(session: Session, host: BrowserCallHost
             }
             throw error
         } finally {
+            if (!active) detachPageHide()
             scope?.release()
             if (openingAbort === abort) openingAbort = null
             opening = null

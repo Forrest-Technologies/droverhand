@@ -78,7 +78,7 @@ class RegisterTest(unittest.TestCase):
 
     def test_a_platform_can_differ_from_the_shared_feature(self):
         states = {p: {i["id"]: s for i, s, _ in register.platform_rows(self.inventory, p)} for p in ("web", "ios")}
-        self.assertEqual(states["web"]["calls.live-audio"], "missing")
+        self.assertEqual(states["web"]["calls.live-audio"], "partial")
         self.assertEqual(states["ios"]["calls.live-audio"], "implemented")
         self.assertNotIn("push.web", states["ios"])
 

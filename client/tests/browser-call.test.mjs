@@ -700,7 +700,8 @@ test('ordered browser socket delivery holds frames arriving while getUserMedia i
 
 test('safe cleanup covers cancel during capabilities, cancel during getUserMedia, space switch, logout, and pagehide', async () => {
     // 1. Cancel during capabilities GET prevents probe, socket, and audio.
-    {
+    for (const trigger of ['end', 'pagehide']) {
+        const pageEvents = fakePageEvents()
         const held = Promise.withResolvers()
         const server = await serveBrowserCall({ capabilities: { videoAvailable: true, hold: () => held.promise } })
         const fakeAudio = fakeAudioHost()
@@ -710,13 +711,16 @@ test('safe cleanup covers cancel during capabilities, cancel during getUserMedia
                 audio: fakeAudio.audio,
                 webSocket: sockets.WebSocket,
                 clock: fakeClock(),
+                pageEvents,
             })
             const pending = request('startCall', { ...scope, video: false })
             await waitFor(() => server.seen.some((item) => item.path.endsWith('/call/capabilities')))
             await assert.rejects(() => request('startCall', { ...scope, video: false }), /already starting/)
-            await request('endCall', scope)
+            if (trigger === 'pagehide') pageEvents.firePageHide()
+            else await request('endCall', scope)
             held.resolve()
             await assert.rejects(pending, /cancelled|session changed/)
+            assert.equal(pageEvents.listeners.size, 0)
             assert.equal(server.seen.some((item) => item.path.endsWith('/call')), false)
             assert.equal(sockets.instances.length, 0)
             assert.equal(fakeAudio.state.getUserMediaCalls, 0)
