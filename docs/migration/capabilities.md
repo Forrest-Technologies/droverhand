@@ -980,11 +980,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### account.extension-themes
 
-**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
+**Themes added by an extension.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
 
 - Gap: The client can list extension theme files for the active space. React still needs file validation, Appearance choices, local persistence and fallback when a theme leaves the space.
 - Work package: [settings-status](work-packages.md#settings-status)
-- Tests: [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
+- Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/space-themes.test.mjs](../../client/tests/space-themes.test.mjs), [backend/tests/test_extensions.py](../../backend/tests/test_extensions.py)
 - Current source: [client/src/actions.ts](../../client/src/actions.ts), [client/src/api.ts](../../client/src/api.ts), [client/src/view.ts](../../client/src/view.ts)
 - Server operations: `ListSpaceThemes`
 - Client actions: `spaceThemes`
@@ -1565,6 +1566,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 - Evidence, 2026-12-20: The shared client tested favorites on separate connections, partial pricing and capability changes, stale edits, vision and voice flags, refresh and clearing overrides against Python and PostgreSQL with a loopback model. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: Verified self-hosted policy and owner health reads through device and browser transports against a disposable Python server. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Evidence, 2026-12-20: Verified preview, confirmed import, duplicate refusal and removal of an inert rule package against Python and PostgreSQL. No extension connection was opened. [client/integration/run.mjs](../../client/integration/run.mjs)
+- Evidence, 2026-12-20: An owner using the device transport saw the theme, its source and its JSON contents only while the extension was installed. Account appearance stayed unchanged. [client/integration/run.mjs](../../client/integration/run.mjs)
 - Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs), [client/tests/android-live-stack.test.mjs](../../client/tests/android-live-stack.test.mjs)
 - Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)

@@ -149,7 +149,7 @@ Audited 2026-12-19. [What the words mean](README.md#words). Each title opens the
 | Capability | .NET | develop | Wave 4 | Tested | Released | Tracking issue | Work package |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Theme, light or dark, and saved appearance](capabilities.md#accountappearance) | Implemented | Implemented | Implemented | Sample in an app | From source, web | None | None |
-| [Themes added by an extension](capabilities.md#accountextension-themes) | Implemented | Missing | Missing | Offline tests, server only | No | None | [settings-status](work-packages.md#settings-status) |
+| [Themes added by an extension](capabilities.md#accountextension-themes) | Implemented | Missing | Missing | Running server, server only | No | None | [settings-status](work-packages.md#settings-status) |
 
 ## Status and usage
 
