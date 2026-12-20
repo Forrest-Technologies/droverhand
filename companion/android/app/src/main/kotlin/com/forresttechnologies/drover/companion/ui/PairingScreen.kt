@@ -1,8 +1,10 @@
 package com.forresttechnologies.drover.companion.ui
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,20 +15,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,19 +39,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.forresttechnologies.drover.companion.CompanionUiState
 import com.forresttechnologies.drover.companion.R
 import com.forresttechnologies.drover.companion.core.PairingText
+import com.forresttechnologies.drover.companion.ui.theme.CompanionTheme
 import com.forresttechnologies.drover.companion.ui.theme.LocalCompanionColors
+import com.forresttechnologies.drover.companion.ui.theme.MachineText
 
 @Composable
 fun PairingScreen(
@@ -62,194 +63,271 @@ fun PairingScreen(
     onDismissError: () -> Unit,
 ) {
     val colors = LocalCompanionColors.current
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
 
     var address by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
 
-    Scaffold(
-        containerColor = colors.base,
-    ) { innerPadding ->
-        Column(
+    Scaffold(containerColor = colors.base) { innerPadding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .imePadding(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 480.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.card,
-                    border = BorderStroke(1.dp, colors.line),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.droverhand_foreground),
-                        contentDescription = "DroverHand Companion icon",
-                        modifier = Modifier
-                            .size(52.dp)
-                            .padding(6.dp),
+                        contentDescription = null,
+                        modifier = Modifier.size(56.dp),
                     )
-                }
-                Column {
-                    Text(
-                        text = "Pair this phone",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = "DroverHand Companion",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
-                    )
-                }
-            }
-
-            Text(
-                text = "Open Add a computer in DroverHand, copy the pairing command or code, and paste it here. Nothing runs until you confirm.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
-            )
-
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = colors.panel,
-                border = BorderStroke(1.dp, colors.line),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = {
-                            onDismissError()
-                            val pasted = clipboard.getText()?.text
-                            val parsed = PairingText.parse(pasted)
-                            if (!parsed.address.isNullOrBlank()) address = parsed.address!!
-                            if (!parsed.code.isNullOrBlank()) code = parsed.code!!
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentPaste,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                    Column {
+                        Text(
+                            text = "Pair this phone",
+                            style = MaterialTheme.typography.displaySmall,
+                            color = colors.textPrimary,
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Paste from clipboard")
+                        Text(
+                            text = "DroverHand Companion",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                        )
                     }
+                }
 
-                    OutlinedTextField(
-                        value = address,
-                        onValueChange = {
-                            address = it
-                            if (state.errorMessage != null) onDismissError()
-                        },
-                        label = { Text("Server address") },
-                        placeholder = { Text("https://drover.example") },
-                        singleLine = true,
-                        textStyle = TextStyle(fontFamily = FontFamily.Monospace),
-                        keyboardOptions = KeyboardOptions(
+                Text(
+                    text = "Open Add a computer in DroverHand, then paste the command or the address and one-time code here. Nothing runs until you confirm.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textSecondary,
+                )
+
+                CompanionCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        SecondaryAction(
+                            text = "Paste from clipboard",
+                            onClick = {
+                                onDismissError()
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                val pasted = clipboard?.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                                val parsed = PairingText.parse(pasted)
+                                if (!parsed.address.isNullOrBlank()) address = parsed.address!!
+                                if (!parsed.code.isNullOrBlank()) code = parsed.code!!
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        PairingField(
+                            value = address,
+                            onValueChange = {
+                                address = it
+                                if (state.errorMessage != null) onDismissError()
+                            },
+                            label = "Server address",
+                            placeholder = "https://drover.example",
                             keyboardType = KeyboardType.Uri,
                             imeAction = ImeAction.Next,
-                        ),
-                        keyboardActions = KeyboardActions(
                             onNext = { focusManager.moveFocus(FocusDirection.Down) },
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        )
 
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = {
-                            code = it.uppercase()
-                            if (state.errorMessage != null) onDismissError()
-                        },
-                        label = { Text("One-time pairing code") },
-                        placeholder = { Text("ABCD-EFGH-JKLM") },
-                        singleLine = true,
-                        textStyle = TextStyle(fontFamily = FontFamily.Monospace),
-                        keyboardOptions = KeyboardOptions(
+                        PairingField(
+                            value = code,
+                            onValueChange = {
+                                code = it.uppercase()
+                                if (state.errorMessage != null) onDismissError()
+                            },
+                            label = "One-time code",
+                            placeholder = "ABCD-EFGH-JKLM",
                             capitalization = KeyboardCapitalization.Characters,
                             imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(
                             onDone = {
                                 focusManager.clearFocus()
                                 if (!state.busy) onPair(address, code)
                             },
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        )
 
-                    if (!state.errorMessage.isNullOrBlank()) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = colors.card,
-                            border = BorderStroke(1.dp, colors.danger),
-                        ) {
-                            Text(
-                                text = state.errorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.danger,
-                                modifier = Modifier.padding(12.dp),
-                            )
+                        if (!state.errorMessage.isNullOrBlank()) {
+                            PairingError(state.errorMessage!!)
                         }
-                    }
 
-                    Button(
-                        onClick = { onPair(address, code) },
-                        enabled = !state.busy && address.isNotBlank() && code.isNotBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        if (state.busy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.onEmber,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Pairing...")
-                        } else {
-                            Text("Pair phone")
+                        Button(
+                            onClick = { onPair(address, code) },
+                            enabled = !state.busy && address.isNotBlank() && code.isNotBlank(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.ember,
+                                contentColor = colors.onEmber,
+                            ),
+                        ) {
+                            if (state.busy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.onEmber,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Pairing…", style = MaterialTheme.typography.labelLarge)
+                            } else {
+                                Text("Pair this phone", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
+
+                Text(
+                    text = "The code is valid for ten minutes and works once. The companion keeps its own token, encrypted with Android Keystore.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textTertiary,
+                )
             }
         }
     }
 
     val pending = state.pendingConfirmation
     if (pending != null) {
-        val cred = pending.credential
+        val credential = pending.credential
+        val colors = LocalCompanionColors.current
         AlertDialog(
             onDismissRequest = onDeclinePair,
-            title = { Text("Confirm pairing") },
+            containerColor = colors.panel,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = { Text("Pair this phone?") },
             text = {
                 Text(
-                    "Pair this phone with ${cred.accountName}'s account in ${cred.spaceName} on ${cred.origin}?",
+                    "Pair this phone with ${credential.accountName}'s account in ${credential.spaceName} on ${credential.origin}?",
                 )
             },
             confirmButton = {
-                Button(onClick = onConfirmPair) {
-                    Text("Pair")
+                Button(
+                    onClick = onConfirmPair,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.ember,
+                        contentColor = colors.onEmber,
+                    ),
+                ) {
+                    Text("Pair this phone")
                 }
             },
             dismissButton = {
                 TextButton(onClick = onDeclinePair) {
-                    Text("Don't pair")
+                    Text("Not now")
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun PairingField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
+    imeAction: ImeAction,
+    onNext: () -> Unit = {},
+    onDone: () -> Unit = {},
+) {
+    val colors = LocalCompanionColors.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+        placeholder = { Text(placeholder, style = MachineText) },
+        singleLine = true,
+        textStyle = MachineText,
+        shape = MaterialTheme.shapes.small,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            capitalization = capitalization,
+            imeAction = imeAction,
+        ),
+        keyboardActions = KeyboardActions(
+            onNext = { onNext() },
+            onDone = { onDone() },
+        ),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = colors.textSecondary,
+            unfocusedBorderColor = colors.line,
+            focusedLabelColor = colors.textSecondary,
+            unfocusedLabelColor = colors.textTertiary,
+            cursorColor = colors.textPrimary,
+            focusedTextColor = colors.textPrimary,
+            unfocusedTextColor = colors.textPrimary,
+            focusedContainerColor = colors.base,
+            unfocusedContainerColor = colors.base,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun PairingError(message: String) {
+    val colors = LocalCompanionColors.current
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.danger),
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.danger,
+            modifier = Modifier.padding(12.dp),
+        )
+    }
+}
+
+@Preview(name = "Pairing, dark", widthDp = 360, heightDp = 800)
+@Composable
+private fun PairingDarkPreview() {
+    CompanionTheme(darkTheme = true) {
+        PairingScreen(
+            state = CompanionUiState(),
+            onPair = { _, _ -> },
+            onConfirmPair = {},
+            onDeclinePair = {},
+            onDismissError = {},
+        )
+    }
+}
+
+@Preview(name = "Pairing, light", widthDp = 360, heightDp = 800)
+@Composable
+private fun PairingLightPreview() {
+    CompanionTheme(darkTheme = false) {
+        PairingScreen(
+            state = CompanionUiState(),
+            onPair = { _, _ -> },
+            onConfirmPair = {},
+            onDeclinePair = {},
+            onDismissError = {},
         )
     }
 }

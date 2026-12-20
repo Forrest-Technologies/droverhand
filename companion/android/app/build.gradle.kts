@@ -1,6 +1,7 @@
 import org.gradle.api.GradleException
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import java.io.File
+import java.util.Properties
 import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
@@ -21,6 +22,66 @@ val companionVersionName = providers.gradleProperty("drover.versionName").orElse
     if (value.isEmpty()) throw GradleException("drover.versionName must not be blank.")
     value
 }
+
+data class UploadSigning(
+    val storeFile: File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+    val storeType: String,
+)
+
+fun firstNonBlank(vararg values: String?): String? =
+    values.firstOrNull { !it.isNullOrBlank() }?.trim()
+
+fun loadKeystoreProperties(): Map<String, String> {
+    val file = rootProject.file("keystore.properties")
+    if (!file.isFile) return emptyMap()
+    val loaded = Properties()
+    file.inputStream().use { loaded.load(it) }
+    return loaded.entries.associate { it.key.toString() to it.value.toString() }
+}
+
+/**
+ * Release signing is opt-in and never guessed. The release workflow maps the
+ * protected environment's key to the same DROVER_UPLOAD_* names the client uses,
+ * so the companion is signed with the DroverHand release key (ADR 0045).
+ * Without all four values the release APK is built unsigned.
+ */
+fun resolveUploadSigning(): UploadSigning? {
+    val fileProperties = loadKeystoreProperties()
+    fun setting(propertyName: String, envName: String): String? = firstNonBlank(
+        providers.gradleProperty(propertyName).orNull,
+        providers.environmentVariable(envName).orNull,
+        fileProperties[propertyName],
+    )
+
+    val storeFilePath = setting("drover.upload.storeFile", "DROVER_UPLOAD_STORE_FILE")
+    val storePassword = setting("drover.upload.storePassword", "DROVER_UPLOAD_STORE_PASSWORD")
+    val keyAlias = setting("drover.upload.keyAlias", "DROVER_UPLOAD_KEY_ALIAS")
+    val keyPassword = setting("drover.upload.keyPassword", "DROVER_UPLOAD_KEY_PASSWORD")
+    val storeType = setting("drover.upload.storeType", "DROVER_UPLOAD_STORE_TYPE") ?: "PKCS12"
+    val supplied = listOf(storeFilePath, storePassword, keyAlias, keyPassword)
+    if (supplied.all { it == null }) return null
+    if (supplied.any { it == null }) {
+        throw GradleException(
+            "Release signing is incomplete. Set drover.upload.storeFile, drover.upload.storePassword, " +
+                "drover.upload.keyAlias, and drover.upload.keyPassword together, or omit all of them " +
+                "for an unsigned release APK.",
+        )
+    }
+    val storeFile = rootProject.file(storeFilePath!!)
+    if (!storeFile.isFile) throw GradleException("The release keystore was not found at the configured path.")
+    return UploadSigning(
+        storeFile = storeFile,
+        storePassword = storePassword!!,
+        keyAlias = keyAlias!!,
+        keyPassword = keyPassword!!,
+        storeType = storeType,
+    )
+}
+
+val uploadSigning = resolveUploadSigning()
 
 android {
     namespace = "com.forresttechnologies.drover.companion"
@@ -44,6 +105,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    signingConfigs {
+        if (uploadSigning != null) {
+            create("upload") {
+                storeFile = uploadSigning.storeFile
+                storePassword = uploadSigning.storePassword
+                keyAlias = uploadSigning.keyAlias
+                keyPassword = uploadSigning.keyPassword
+                storeType = uploadSigning.storeType
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -52,6 +125,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (uploadSigning != null) {
+                signingConfig = signingConfigs.getByName("upload")
+            }
         }
     }
 
@@ -90,7 +166,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.shizuku.api)

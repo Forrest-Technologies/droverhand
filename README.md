@@ -132,6 +132,19 @@ opened on a cold start still reaches the share screen. If one shared item cannot
 screen says how many were left out. A share is cleared when a session or a server changes.
 Notifications go through a push distributor you choose. The [Android guide](docs/android-preview.md) has the setup.
 
+#### Android companion
+
+The companion is a second, small Android app. It adds a phone's screen, notifications, one chosen folder, and (on
+Android 16+) calls through the phone's own SIM to a bot you already talk to. It is built from Kotlin and Jetpack
+Compose in [companion/android](companion/android/README.md) and never ships inside the main app, so DroverHand itself
+declares no accessibility service.
+
+Every merge to `develop` builds and signs it with the DroverHand Android release key. The signed APK and its SHA-256
+are the `signed-companion-apk` artifact of the
+[Android Companion workflow](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion.yml).
+Open the newest green run and download `droverhand-companion.apk`. The companion installs beside DroverHand, not over
+it, and is never submitted to Google Play.
+
 Every merge to `develop` also attaches unsigned desktop builds to that preview release: Windows x64 and arm64 exe, a macOS arm64 DMG, and a Linux x64 AppImage, each with a SHA-256 file. They are not signed or notarized, so macOS blocks a normal install and Windows SmartScreen warns. A macOS x64 DMG is not built. See [desktop installers](docs/desktop-installers.md).
 
 The [Chromium extension](docs/chromium.md) is available as a sideloadable ZIP with a SHA-256 file. Pair a browser directly with your server, choose which bots can use it and pause access from the toolbar. The guide covers desktop Chromium and Quetta on Android.

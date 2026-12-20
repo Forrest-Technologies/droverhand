@@ -1,6 +1,7 @@
 package com.forresttechnologies.drover.companion
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -21,6 +22,7 @@ import com.forresttechnologies.drover.companion.core.FolderTreeJobs
 import com.forresttechnologies.drover.companion.core.FolderTreePath
 import com.forresttechnologies.drover.companion.core.OfferedFolder
 import com.forresttechnologies.drover.companion.core.PhoneSettings
+import com.forresttechnologies.drover.companion.cellular.CellularCalls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +54,8 @@ data class CompanionUiState(
     val notificationsPermissionGranted: Boolean = false,
     val notificationAccessEnabled: Boolean = false,
     val shizukuStatus: CellularBridge.ShizukuStatus = CellularBridge.ShizukuStatus.NOT_INSTALLED,
+    val cellularConfigured: Boolean = false,
+    val cellularEnabled: Boolean = false,
     val updateAvailable: CompanionUpdates.UpdateAvailable? = null,
     val busy: Boolean = false,
     val errorMessage: String? = null,
@@ -123,8 +127,25 @@ object CompanionRuntime {
                 notificationsPermissionGranted = notifGranted,
                 notificationAccessEnabled = listenerOn,
                 shizukuStatus = shizuku,
+                cellularConfigured = CellularCalls.isConfigured(appContext),
+                cellularEnabled = CellularCalls.isEnabled(appContext),
             )
         }
+    }
+
+    /** Starts the one-time SIM setup. Android asks for the remaining approvals in its own dialogs. */
+    fun setUpCellular(activity: Activity) {
+        if (Build.VERSION.SDK_INT < 36) {
+            _state.update { it.copy(errorMessage = "SIM calling needs Android 16 or newer.") }
+            return
+        }
+        CellularCalls.enable(activity)
+        refreshSystemStatus()
+    }
+
+    fun pauseCellular() {
+        CellularCalls.disable(appContext)
+        refreshSystemStatus()
     }
 
     fun onScreenServiceConnected(service: ScreenService) {

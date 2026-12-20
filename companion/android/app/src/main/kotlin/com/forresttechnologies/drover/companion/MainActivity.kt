@@ -57,6 +57,24 @@ class MainActivity : ComponentActivity() {
                         onOpenNotificationAccessSettings = {
                             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         },
+                        onOpenAppInfo = {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", packageName, null),
+                                ),
+                            )
+                        },
+                        onOpenShizukuGuide = {
+                            startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://shizuku.rikka.app/guide/setup/"),
+                                ),
+                            )
+                        },
+                        onSetUpCellular = { CompanionRuntime.setUpCellular(this) },
+                        onPauseCellular = { CompanionRuntime.pauseCellular() },
                         onRequestPostNotifications = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
