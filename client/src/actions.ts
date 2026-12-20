@@ -12,6 +12,7 @@ import { botLifecycleActions } from './botLifecycleHandlers.ts'
 import { botTransferActions } from './botTransferHandlers.ts'
 import { memoryActions } from './memoryHandlers.ts'
 import { projectActions } from './projectHandlers.ts'
+import { projectRemovalActions } from './projectRemovalHandlers.ts'
 import { toolConnectionActions } from './toolConnectionHandlers.ts'
 import { gitConnectionActions, gitConnectionSpaceBound } from './gitConnectionHandlers.ts'
 import { catalogRefreshActions } from './catalogRefreshHandlers.ts'
@@ -59,6 +60,7 @@ export const implementedActions = [
     ...botRoutineActions,
     ...memoryActions,
     ...projectActions,
+    ...projectRemovalActions,
     ...toolConnectionActions,
     ...gitConnectionActions,
     ...catalogRefreshActions,
@@ -193,6 +195,7 @@ async function dispatch(
         ...phoneConnectionActions,
         ...extensionActions,
         ...catalogSettingsActions,
+        ...projectRemovalActions,
     ]
     if (spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
@@ -215,6 +218,7 @@ async function dispatch(
     if (botRoutineActions.some((name) => name === action)) return client.botRoutines(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
     if (projectActions.some((name) => name === action)) return client.projects(action, args)
+    if (projectRemovalActions.some((name) => name === action)) return client.projectRemoval(action, args)
     if (toolConnectionActions.some((name) => name === action)) return client.toolConnections(action, args)
     if (gitConnectionActions.some((name) => name === action)) return client.gitConnections(action, args)
     if (catalogRefreshActions.some((name) => name === action)) return client.catalogRefresh(action, args)

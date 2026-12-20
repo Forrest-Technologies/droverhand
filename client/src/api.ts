@@ -26,6 +26,7 @@ import {
     createProjectFileHandlers,
     handleProjects,
 } from './projectHandlers.ts'
+import { createProjectRemovalHandlers } from './projectRemovalHandlers.ts'
 import { handleConversation } from './conversationHandlers.ts'
 import { exportConversation } from './conversationExport.ts'
 import { createChatTyping, handleTyping } from './chatTyping.ts'
@@ -133,6 +134,7 @@ export function createDroverClient(options: DroverClientOptions) {
         clearBot: (botId) => pictures.clearStagedBot(botId),
     })
     const projectFiles = createProjectFileHandlers(filesGateway, options.files)
+    const projectRemoval = createProjectRemovalHandlers(filesGateway, options.files)
     const botTransfer = createBotTransferHandlers(filesGateway, scopedHttp, options.files)
     const extensions = createExtensionHandlers(filesGateway, scopedHttp, options.files)
     const calls: CallRuntime = options.call?.create(session) ?? unavailableCallRuntime()
@@ -365,6 +367,9 @@ export function createDroverClient(options: DroverClientOptions) {
         async projects(action: string, args: Record<string, unknown> = {}) {
             if (action === 'uploadProjectFile') return projectFiles.upload(args)
             return handleProjects(scopedHttp(), action, args)
+        },
+        async projectRemoval(action: string, args: Record<string, unknown> = {}) {
+            return projectRemoval.handle(action, args)
         },
         async conversation(action: string, args: Record<string, unknown>) {
             return handleConversation(scopedHttp(), action, args)
