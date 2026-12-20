@@ -17,6 +17,7 @@ import { ApiError } from '../src/http.ts'
 import { ProjectProblem } from '../src/projects.ts'
 import { memoryStore } from '../src/session.ts'
 import { SystemStatusProblem } from '../src/systemStatus.ts'
+import { exerciseBotNotify } from './bot-notify.mjs'
 import { createBrowserSession } from './browser-session.mjs'
 import { exerciseConnectors } from './connectors.mjs'
 import { sampleAltModelId, sampleFailPrompt, sampleModelId, sampleReply, startSampleModel } from './model.mjs'
@@ -332,6 +333,21 @@ async function main() {
     await request('logout')
     check(last.exitCode === null && worker.exitCode === null, 'connector phase server and worker stayed up', true)
     evidence.push('listed, limited and removed a simulated computer; refused superseded, expired and used codes')
+
+    // Two more sign-ins need four attempts, more than the connector phase left in this window.
+    await stopProcess(last)
+    const notifying = startProcess([], serving, serverLog)
+    await waitForReady(origin, notifying)
+    await exerciseBotNotify({
+        origin,
+        account: { email: sampleEmail, password: samplePassword },
+        bot: bot.id,
+        sibling: copy.id,
+        check,
+        refuse,
+    })
+    check(notifying.exitCode === null && worker.exitCode === null, 'notification phase server and worker stayed up', true)
+    evidence.push('muted and unmuted one bot across two sessions; the sibling kept its own choice and a missing bot answered 404')
 }
 
 async function exerciseFirstAccount({ origin, setupCode, password, store, request, browser, browserRequest }) {

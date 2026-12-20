@@ -70,6 +70,12 @@ Through `createApiTransport` in device mode and `createBrowserEntryTransport` in
     - unconfirmed bot choices and removals are refused by the client and change nothing; confirmed choices (the sample bot, the same list with the limit off, no bot) are read back; an unknown bot id answers `400` and changes nothing
     - after the confirmed removal the list is empty, the computer's refresh token goes from `200` to `401`, and repeating the removal or choosing bots for it answers `404`
     - the server and worker output holds no pairing code or computer token. Neither is printed or written by the harness
+30. Notification choices (`bot-notify.mjs`): `botNotify` and `setBotNotify` from two device sessions of the first account, each with its own sign-in, after another API restart for the sign-in attempt limit:
+    - the sample bot and the imported copy (its sibling) both notify by default
+    - a mute saved in one session is read by the other, and the sibling stays on
+    - the second session unmutes the sample bot while the sibling is muted, and the first session reads both, so neither choice changes the other
+    - reading or changing an unknown bot id answers `404` and changes neither bot
+    - no `/api/push` route is requested. These actions store a preference; the harness registers no device and sends no notification
 
 No direct HTTP seeding of space content remains. Setup, first-account creation, model connection management, catalog refresh, catalog settings and favorites, status reads, inert extension import/removal, space theme discovery, bot editing, rules, routines, and chat all run through the real shared transport. The direct HTTP calls are the `/health/ready` readiness probe, a session read to identify the fixture owner, two negative antiforgery probes verifying that missing or stale `X-XSRF-TOKEN` headers are rejected with 400, and in the second-space phase `POST /api/register` with its antiforgery request (the shared client has no registration action), the closed-registration check, the non-member refusals with their own-space controls (the shared client stops those requests itself), and in the computers phase `POST /api/connector/pair` and `POST /api/connector/refresh`, which only a computer calls. That phase also makes the one direct database write described in step 29. Each mapped action is checked against the shape the shared transport returns from the live server. The schedule stays off. The smoke does not draft a sentence, run a routine, connect an extension, pair a real computer, or call a live provider.
 
@@ -90,7 +96,8 @@ Two sibling opt-in harnesses share the same Python server bootstrap (`client/int
 
 - Launching an Apple simulator, Android emulator, or physical device, or exercising Android's native `StreamingHttpClient` / OkHttp TLS trust store on device (`duo-host.mjs` and `android-live.mjs` are host-side harnesses only)
 - A real browser engine inside `client/integration/run.mjs` (its browser-mode check runs `createBrowserEntryTransport` in Node over a cookie-jar fetch wrapper that enforces `HttpOnly` and hides `Set-Cookie`; for the real Chromium check against the disposable Python API serving the static React build, run `node client/browser/live.mjs`, documented in [../browser/README.md](../browser/README.md))
-- Native device hosts, push, and live calls
+- Native device hosts, push registration or delivery (including whether a muted bot stays silent), and live calls
+- Another account's or space's notification choice for the same bot
 - Member or admin permissions inside one space: no v1 route invites or adds a member, so the second account is only ever the owner of its own space and a non-member of the first
 - Tenant isolation beyond the space, extension and theme routes above (`backend/tests/` covers row-level security), or one account that belongs to two spaces
 - Chat attachments, cancellation, and bot lifecycle actions such as pause or move
