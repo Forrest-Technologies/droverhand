@@ -665,9 +665,9 @@ async function createVoiceSampleServer(password) {
                 capabilitiesRoute,
                 state,
             })
-        } catch (error) {
+        } catch {
             if (!response.headersSent) response.writeHead(500, { 'Content-Type': 'text/plain' })
-            response.end(error instanceof Error ? error.message : 'error')
+            response.end('The sample server could not handle the request.')
         }
     })
 
