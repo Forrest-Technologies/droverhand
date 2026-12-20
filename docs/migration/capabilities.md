@@ -1516,11 +1516,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Client smoke against a disposable server.** .NET: not applicable. develop: partial. Wave 4: partial. Tested: running server.
 
-- Gap: The shared smoke now uses Python. The Duo and Android harnesses still expect the retired .NET server.
+- Gap: Chromium project uploads fail on HTTP/1.1 with streaming request bodies. The Duo and Android harnesses still expect the retired .NET server.
 - Work package: [quality](work-packages.md#quality)
 - Evidence, 2026-12-19: The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar. [client/integration/README.md](../../client/integration/README.md)
-- Tests: [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs)
-- Current source: [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
+- Evidence, 2026-12-19: Chromium passed 47 checks twice against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out. [client/browser/README.md](../../client/browser/README.md)
+- Tests: [client/tests/browserLiveSmoke.test.mjs](../../client/tests/browserLiveSmoke.test.mjs), [client/tests/integration-opt-in.test.mjs](../../client/tests/integration-opt-in.test.mjs), [client/tests/duo-live-stack.test.mjs](../../client/tests/duo-live-stack.test.mjs)
+- Current source: [client/browser/live.mjs](../../client/browser/live.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/integration/README.md](../../client/integration/README.md), [client/integration/duo-host.mjs](../../client/integration/duo-host.mjs), [client/integration/android-live.mjs](../../client/integration/android-live.mjs)
 - Tracking issues: [#1854](https://github.com/Forrest-Technologies/droverhand/issues/1854)
 
 ### quality.docs

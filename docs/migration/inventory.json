@@ -234,6 +234,12 @@
       "source": "README.md",
       "date": "2026-12-19"
     },
+    "python-browser-smoke": {
+      "level": "server",
+      "shows": "Chromium passed 47 checks twice against the disposable Python stack, including cookie sign-in, streamed reply, reload, Markdown download, project creation and sign-out.",
+      "source": "client/browser/README.md",
+      "date": "2026-12-19"
+    },
     "python-client-smoke": {
       "level": "server",
       "shows": "The shared client passed 293 checks against disposable Python API, worker and PostgreSQL processes with a loopback model. The smoke simulates a browser cookie jar.",
@@ -2610,13 +2616,13 @@
       "scope": "process",
       "states": {"dotnet": "not_applicable", "develop": "partial", "wave4": "partial"},
       "tested": "server",
-      "sources": ["client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
-      "tests": ["client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs"],
-      "evidence": ["python-client-smoke"],
+      "sources": ["client/browser/live.mjs", "client/integration/run.mjs", "client/integration/README.md", "client/integration/duo-host.mjs", "client/integration/android-live.mjs"],
+      "tests": ["client/tests/browserLiveSmoke.test.mjs", "client/tests/integration-opt-in.test.mjs", "client/tests/duo-live-stack.test.mjs"],
+      "evidence": ["python-client-smoke", "python-browser-smoke"],
       "issues": [
         {"number": 1854, "role": "tracks"}
       ],
-      "gap": "The shared smoke now uses Python. The Duo and Android harnesses still expect the retired .NET server.",
+      "gap": "Chromium project uploads fail on HTTP/1.1 with streaming request bodies. The Duo and Android harnesses still expect the retired .NET server.",
       "package": "quality"
     },
     {
