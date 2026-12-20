@@ -6,7 +6,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 
 | Capability | Web | Android | iOS | Mac Catalyst | Tested |
 | --- | --- | --- | --- | --- | --- |
-| [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Create the first account on a new server](../capabilities.md#accessfirst-run-setup) | Missing | Missing | Missing | Missing | Running server |
 | [Sign in, restore a session and sign out](../capabilities.md#accesssign-in) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Create an account where registration is open](../capabilities.md#accessregistration) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Change a password or use a reset code](../capabilities.md#accesspassword) | Missing | Missing | Missing | Missing | Offline tests, server only |
@@ -45,10 +45,10 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Read-only details of a bot](../capabilities.md#botsread-only-details) | Preserved | Preserved | Preserved | Preserved | Sample in an app |
 | [Create, pause, move, duplicate and remove a bot](../capabilities.md#botslifecycle) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Import a bot from a file and export one](../capabilities.md#botsimport-export) | Missing | Missing | Missing | Missing | Running server |
 | [Model, limits on output, reasoning, search and fallbacks](../capabilities.md#botsmodel) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Bot picture and emoji](../capabilities.md#botslook) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | Missing | Missing | Missing | Sample in an app, server only |
+| [Generate a bot picture](../capabilities.md#botspicture-generation) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Generated sprite animation](../capabilities.md#botssprite-animation) | Retired | Retired | Retired | Retired | Offline tests |
 | [Choose a live avatar for a bot](../capabilities.md#botslive-avatar) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Choose how a bot sounds](../capabilities.md#botsvoice) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
@@ -61,9 +61,9 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Sandbox policy, network, timeout, desktop and tools](../capabilities.md#botssandbox-settings) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Sandbox size](../capabilities.md#botssandbox-size) | Preserved | Preserved | Preserved | Preserved | Offline tests |
 | [Team, run and judged-check limits, and requests from bots](../capabilities.md#botslimits) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
-| [Meet the first bot](../capabilities.md#botsonboarding) | Missing | Missing | Missing | Missing | Sample in an app, server only |
+| [Meet the first bot](../capabilities.md#botsonboarding) | Missing | Missing | Missing | Missing | Sample in an app |
 | [Initiative settings and the bot's plan](../capabilities.md#botsinitiative) | Missing | Missing | Missing | Missing | Running server, server only |
-| [Choose when a bot notifies you](../capabilities.md#botsnotify) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Choose when a bot notifies you](../capabilities.md#botsnotify) | Missing | Missing | Missing | Missing | Running server |
 | [Sandbox state and Git links on a bot](../capabilities.md#sandboxstatus) | Missing | Missing | Missing | Missing | None |
 | [Sandbox console, screen and controls](../capabilities.md#sandboxconsole) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Secrets a sandbox may use](../capabilities.md#sandboxsecrets) | Missing | Missing | Missing | Missing | Offline tests, server only |

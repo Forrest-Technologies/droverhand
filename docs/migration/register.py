@@ -422,10 +422,14 @@ def package_link(name, prefix=""):
     return f"[{name}]({prefix}work-packages.md#{slug(name)})" if name else "None"
 
 
-def tested(item, state):
+def tested(item, state, inventory):
     """The level on record. A missing feature can still have a tested server side."""
     words = TESTED[item["tested"]]
-    return words + ", server only" if state == "missing" and item["tested"] != "none" else words
+    if state != "missing" or item["tested"] == "none":
+        return words
+    if any(inventory["evidence"][key]["level"] == "sample" for key in item.get("evidence", [])):
+        return words
+    return words + ", server only"
 
 
 def released(item, inventory):
@@ -462,7 +466,7 @@ def render_matrix(inventory):
             [
                 detail(item),
                 *[STATES[item["states"][key]] for key in ("dotnet", "develop", "wave4")],
-                tested(item, item["states"]["wave4"]),
+                tested(item, item["states"]["wave4"], inventory),
                 released(item, inventory),
                 issue_links(with_role(item, "tracks")),
                 package_link(item.get("package")),
@@ -485,7 +489,7 @@ def render_capabilities(inventory):
             states = item["states"]
             text += f"\n### {item['id']}\n\n**{item['title']}.** "
             text += f".NET: {STATES[states['dotnet']].lower()}. develop: {STATES[states['develop']].lower()}. "
-            text += f"Wave 4: {STATES[states['wave4']].lower()}. Tested: {tested(item, states['wave4']).lower()}.\n\n"
+            text += f"Wave 4: {STATES[states['wave4']].lower()}. Tested: {tested(item, states['wave4'], inventory).lower()}.\n\n"
             lines = []
             if item.get("gap"):
                 lines.append("Gap: " + item["gap"])
@@ -546,7 +550,7 @@ def render_platform(inventory, key):
         host = key in SHARED_HOSTS
         values = []
         for item, state, override in others:
-            row = [detail(item, "../"), STATES[state], tested(item, state)]
+            row = [detail(item, "../"), STATES[state], tested(item, state, inventory)]
             if host:
                 row += [TESTED[override["tested"]] if "tested" in override else (
                     TESTED[item["tested"]] if item["scope"] == "host" else "")]  # fmt: skip
@@ -700,7 +704,7 @@ def render_shared(inventory):
     names = [inventory["platforms"][key]["title"] for key in SHARED_HOSTS]
     rows = [
         [detail(i, "../"), *[STATES[i.get("hosts", {}).get(k, {}).get("state", i["states"]["wave4"])] for k in SHARED_HOSTS],
-         tested(i, i["states"]["wave4"])]
+         tested(i, i["states"]["wave4"], inventory)]
         for i in items
     ]  # fmt: skip
     return text + table(["Capability", *names, "Tested"], rows)

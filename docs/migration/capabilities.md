@@ -8,7 +8,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### access.first-run-setup
 
-**Create the first account on a new server.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Create the first account on a new server.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
 - Gap: Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.
 - Work package: [first-run](work-packages.md#first-run)
@@ -487,7 +487,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.import-export
 
-**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Import a bot from a file and export one.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
 - Gap: Verify native file selection and saving with the Wave 31 Crew controls.
 - Work package: [bot-extras](work-packages.md#bot-extras)
@@ -527,7 +527,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.picture-generation
 
-**Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app, server only.
+**Generate a bot picture.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
 - Gap: Verify Wave 31 portrait generation with a live provider and native devices. Cancelling a request may still incur provider charges.
 - Work package: [bot-extras](work-packages.md#bot-extras)
@@ -674,7 +674,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.onboarding
 
-**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app, server only.
+**Meet the first bot.** .NET: implemented. develop: missing. Wave 4: missing. Tested: sample in an app.
 
 - Gap: Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.
 - Work package: [first-run](work-packages.md#first-run)
@@ -703,7 +703,7 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### bots.notify
 
-**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Choose when a bot notifies you.** .NET: implemented. develop: missing. Wave 4: missing. Tested: running server.
 
 - Gap: Wave 31 adds a personal toggle on Crew cards. Verify notification delivery on devices after muting and unmuting.
 - Work package: [push](work-packages.md#push)
