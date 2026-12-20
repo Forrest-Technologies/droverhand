@@ -49,6 +49,7 @@ import { handleSpaceRules } from './spaceRulesHandlers.ts'
 import { handleVoiceOptions } from './voiceOptionsHandlers.ts'
 import { handleVoiceSettings } from './voiceSettingsHandlers.ts'
 import { handleSpeech } from './speechHandlers.ts'
+import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
 import { createBotPictureOptionsHandlers } from './botPictureOptionsHandlers.ts'
 import {
@@ -310,6 +311,15 @@ export function createDroverClient(options: DroverClientOptions) {
             const generation = session.generation
             try {
                 return await handleSpeech(filesGateway, action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async phoneConnections(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handlePhoneConnections(scopedHttp(), action, args)
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error

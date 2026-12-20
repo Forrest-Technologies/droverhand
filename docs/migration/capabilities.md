@@ -300,22 +300,26 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Read a reply aloud.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot's voice can be chosen, but React never plays a reply.
+- Gap: The client can request audio. Reply playback and controls are still missing.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs)
 - Server operations: `SpeakText`
+- Client actions: `speakText`
 - Related issues: [#413](https://github.com/Forrest-Technologies/droverhand/issues/413)
 
 ### chat.dictation
 
 **Dictate a message.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.
+- Gap: The client can send recordings for transcription. The composer needs capture controls. #1823 tracks on-device dictation separately.
 - Work package: [spoken-messages](work-packages.md#spoken-messages)
-- Tests: [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Tests: [client/tests/speech.test.mjs](../../client/tests/speech.test.mjs), [backend/tests/test_media.py](../../backend/tests/test_media.py)
+- Current source: [client/src/speech.ts](../../client/src/speech.ts), [client/src/speechHandlers.ts](../../client/src/speechHandlers.ts)
 - Old source: [src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs)
 - Server operations: `TranscribeRecording`
+- Client actions: `transcribeRecording`
 - Related issues: [#1823](https://github.com/Forrest-Technologies/droverhand/issues/1823), [#413](https://github.com/Forrest-Technologies/droverhand/issues/413)
 
 ## Files and sharing
@@ -924,12 +928,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Phone provider and cellular voice settings.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen.
+- Gap: The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
 - Work package: [tools-admin](work-packages.md#tools-admin)
-- Tests: [backend/tests/test_phone_http.py](../../backend/tests/test_phone_http.py), [backend/tests/test_phone_authority_postgres.py](../../backend/tests/test_phone_authority_postgres.py)
+- Tests: [client/tests/phone-connections.test.mjs](../../client/tests/phone-connections.test.mjs), [backend/tests/test_phone_http.py](../../backend/tests/test_phone_http.py), [backend/tests/test_phone_authority_postgres.py](../../backend/tests/test_phone_authority_postgres.py)
+- Current source: [client/src/phoneConnections.ts](../../client/src/phoneConnections.ts), [client/src/phoneConnectionHandlers.ts](../../client/src/phoneConnectionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs)
 - Old routes: `/tools/phone`
 - Server operations: `GetPhoneConnections`, `ConnectPhoneConnection`, `DisconnectPhoneConnection`, `ReplacePhoneConnectionKey`, `TestPhoneConnection`, `SaveCellularVoice`
+- Client actions: `phoneConnections`, `connectPhoneConnection`, `disconnectPhoneConnection`, `replacePhoneConnectionKey`, `testPhoneConnection`, `saveCellularVoice`
 - Related issues: [#1267](https://github.com/Forrest-Technologies/droverhand/issues/1267), [#1748](https://github.com/Forrest-Technologies/droverhand/issues/1748)
 
 ### tools.extensions

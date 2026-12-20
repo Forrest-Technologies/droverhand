@@ -100,7 +100,7 @@ Tracking: None. Related: [#513](https://github.com/Forrest-Technologies/droverha
 **Tool, phone and extension connections.** An admin adds, signs in to, reviews and removes tool connections, phone providers and extensions.
 
 - [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. React lists saved connections and their tools. It cannot add or change one, or finish a tool sign-in.
-- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. No React screen.
+- [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
 - [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. No React screen.
 
 Check before closing:
@@ -270,8 +270,8 @@ Tracking: None. Related: [#608](https://github.com/Forrest-Technologies/droverha
 
 **Read aloud and dictation.** A person speaks a message and hears a reply outside a call.
 
-- [Read a reply aloud](capabilities.md#chatread-aloud): missing. A bot's voice can be chosen, but React never plays a reply.
-- [Dictate a message](capabilities.md#chatdictation): missing. No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.
+- [Read a reply aloud](capabilities.md#chatread-aloud): missing. The client can request audio. Reply playback and controls are still missing.
+- [Dictate a message](capabilities.md#chatdictation): missing. The client can send recordings for transcription. The composer needs capture controls. #1823 tracks on-device dictation separately.
 
 Check before closing:
 

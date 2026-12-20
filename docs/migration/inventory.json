@@ -943,11 +943,13 @@
       "tested": "offline",
       "operations": ["SpeakText"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/ReadAloudViewModel.cs"],
-      "tests": ["backend/tests/test_media.py"],
+      "actions": ["speakText"],
+      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts"],
+      "tests": ["client/tests/speech.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 413, "role": "related"}
       ],
-      "gap": "A bot's voice can be chosen, but React never plays a reply.",
+      "gap": "The client can request audio. Reply playback and controls are still missing.",
       "package": "spoken-messages"
     },
     {
@@ -958,12 +960,14 @@
       "tested": "offline",
       "operations": ["TranscribeRecording"],
       "legacySources": ["src/Drover.Presentation/ViewModels/Chat/VoiceComposerViewModel.cs"],
-      "tests": ["backend/tests/test_media.py"],
+      "actions": ["transcribeRecording"],
+      "sources": ["client/src/speech.ts", "client/src/speechHandlers.ts"],
+      "tests": ["client/tests/speech.test.mjs", "backend/tests/test_media.py"],
       "issues": [
         {"number": 1823, "role": "related"},
         {"number": 413, "role": "related"}
       ],
-      "gap": "No recording control in the composer. #1823 covers on-device dictation, not the server transcription the old client used.",
+      "gap": "The client can send recordings for transcription. The composer needs capture controls. #1823 tracks on-device dictation separately.",
       "package": "spoken-messages"
     },
     {
@@ -1760,12 +1764,14 @@
       "operations": ["GetPhoneConnections", "ConnectPhoneConnection", "DisconnectPhoneConnection", "ReplacePhoneConnectionKey", "TestPhoneConnection", "SaveCellularVoice"],
       "legacyRoutes": ["/tools/phone"],
       "legacySources": ["src/Drover.Native/Pages/Tools/PhoneConnectionsPage.cs"],
-      "tests": ["backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
+      "actions": ["phoneConnections", "connectPhoneConnection", "disconnectPhoneConnection", "replacePhoneConnectionKey", "testPhoneConnection", "saveCellularVoice"],
+      "sources": ["client/src/phoneConnections.ts", "client/src/phoneConnectionHandlers.ts"],
+      "tests": ["client/tests/phone-connections.test.mjs", "backend/tests/test_phone_http.py", "backend/tests/test_phone_authority_postgres.py"],
       "issues": [
         {"number": 1267, "role": "related"},
         {"number": 1748, "role": "related"}
       ],
-      "gap": "No React screen.",
+      "gap": "The shared client supports phone connections and cellular voice settings. React still needs a settings screen.",
       "package": "tools-admin"
     },
     {
