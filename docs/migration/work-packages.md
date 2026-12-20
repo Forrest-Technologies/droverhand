@@ -236,7 +236,7 @@ Tracking: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845
 **File previews, saving and project cleanup.** A person previews common files, saves what a bot sent, and removes or downloads project files.
 
 - [Preview a file and save it to the device](capabilities.md#filespreview-save): partial. Images up to 4 MB and text can be previewed. There is no PDF or HTML preview, and no button saves a file a bot sent. Conversation export can save.
-- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
+- [Remove a project or a project file, and download one](capabilities.md#projectsremoval): missing. Verify Wave 36 file saving and cancellation on native devices and exercise the project controls against a live server.
 
 Check before closing:
 

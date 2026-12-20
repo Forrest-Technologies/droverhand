@@ -199,7 +199,10 @@ async function checkCards(page, origin, width, colorScheme) {
     assert.equal(await scope.isChecked(), false)
     const allBots = colorScheme === 'dark'
     if (allBots) await scope.click()
-    await act(allBots ? 'Add for all bots' : 'Add for this bot')
+    const add = allBots ? 'Add for all bots' : 'Add for this bot'
+    // Reopening the card expands the history and scrolls it to the latest reply.
+    if (width === 360) await enabled(add).tap({ trial: true })
+    await act(add)
     await fit(allBots ? 'Rule added for all bots in this space.' : 'Rule added for this bot.')
     assert.deepEqual(answers, [{ answer: 'no', allBots: false }, { answer: 'yes', allBots }])
     delete main.activeRunId

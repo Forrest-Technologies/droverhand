@@ -40,7 +40,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Paste or drop a file into the composer](../capabilities.md#filespaste-drop) | Missing | Missing | Missing | Missing | None |
 | [Projects: create, edit, choose bots and open a conversation](../capabilities.md#projectscore) | Implemented | Implemented | Implemented | Implemented | Offline tests |
 | [Project files: list and upload](../capabilities.md#projectsfiles) | Implemented | Implemented | Implemented | Implemented | Running server |
-| [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | Missing | Missing | Missing | Missing | Running server, server only |
+| [Remove a project or a project file, and download one](../capabilities.md#projectsremoval) | Missing | Missing | Missing | Missing | Running server |
 | [See the crew and its tree](../capabilities.md#botslist) | Implemented | Implemented | Implemented | Implemented | Running server |
 | [Name, handle, description and instructions](../capabilities.md#botsidentity) | Implemented | Implemented | Implemented | Implemented | Sample in an app |
 | [Read-only details of a bot](../capabilities.md#botsread-only-details) | Preserved | Preserved | Preserved | Preserved | Sample in an app |

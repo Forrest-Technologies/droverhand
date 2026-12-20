@@ -228,6 +228,12 @@
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
     },
+    "react-project-removal": {
+      "level": "sample",
+      "shows": "Chromium at 360 and 1280 px in light and dark checks exact downloaded bytes, cancellation, member restrictions, owner and admin confirmation, stale responses and retained chats when the project list fails to refresh.",
+      "source": "client/browser/projectRemoval.mjs",
+      "date": "2026-12-20"
+    },
     "react-initiative-routines": {
       "level": "sample",
       "shows": "Chromium fixtures exercise initiative settings, plan edits, pause and resume, space routine paging and member turn-off at 360 and 1280 px in light and dark.",
@@ -1212,13 +1218,13 @@
       "scope": "shared",
       "states": {"dotnet": "partial", "develop": "missing", "wave4": "missing"},
       "tested": "server",
-      "evidence": ["python-project-roundtrip"],
+      "evidence": ["react-project-removal", "python-project-roundtrip"],
       "operations": ["RemoveProject", "RemoveProjectFile", "DownloadProjectFile"],
       "legacySources": ["src/Drover.Native/Pages/Projects/ProjectPage.cs"],
       "actions": ["downloadProjectFile", "removeProjectFile", "removeProject"],
-      "sources": ["client/src/projectRemoval.ts", "client/src/projectRemovalHandlers.ts"],
-      "tests": ["client/integration/run.mjs", "client/tests/project-removal.test.mjs", "backend/tests/test_files_postgres.py"],
-      "gap": "The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.",
+      "sources": ["client/src/ProjectView.tsx", "client/src/FilePreview.tsx", "client/src/App.tsx", "client/src/project.ts", "client/src/projectRemoval.ts", "client/src/projectRemovalHandlers.ts"],
+      "tests": ["client/browser/projectRemoval.mjs", "client/tests/project-view.test.mjs", "client/integration/run.mjs", "client/tests/project-removal.test.mjs", "backend/tests/test_files_postgres.py"],
+      "gap": "Verify Wave 36 file saving and cancellation on native devices and exercise the project controls against a live server.",
       "package": "files-projects"
     },
     {

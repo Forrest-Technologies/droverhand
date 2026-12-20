@@ -425,13 +425,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### projects.removal
 
-**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: running server, server only.
+**Remove a project or a project file, and download one.** .NET: partial. develop: missing. Wave 4: missing. Tested: running server.
 
-- Gap: The shared client supports downloads and confirmed removals. Project screens still need these controls and confirmation prompts. The old client could remove but not download.
+- Gap: Verify Wave 36 file saving and cancellation on native devices and exercise the project controls against a live server.
 - Work package: [files-projects](work-packages.md#files-projects)
+- Evidence, 2026-12-20: Chromium at 360 and 1280 px in light and dark checks exact downloaded bytes, cancellation, member restrictions, owner and admin confirmation, stale responses and retained chats when the project list fails to refresh. [client/browser/projectRemoval.mjs](../../client/browser/projectRemoval.mjs)
 - Evidence, 2026-12-20: The shared client uploaded and downloaded 17 identical binary bytes through an in-memory file host against Python and PostgreSQL. Unconfirmed removals were refused. Confirmed project removal kept the detached conversation and its messages. [client/integration/run.mjs](../../client/integration/run.mjs)
-- Tests: [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/project-removal.test.mjs](../../client/tests/project-removal.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
-- Current source: [client/src/projectRemoval.ts](../../client/src/projectRemoval.ts), [client/src/projectRemovalHandlers.ts](../../client/src/projectRemovalHandlers.ts)
+- Tests: [client/browser/projectRemoval.mjs](../../client/browser/projectRemoval.mjs), [client/tests/project-view.test.mjs](../../client/tests/project-view.test.mjs), [client/integration/run.mjs](../../client/integration/run.mjs), [client/tests/project-removal.test.mjs](../../client/tests/project-removal.test.mjs), [backend/tests/test_files_postgres.py](../../backend/tests/test_files_postgres.py)
+- Current source: [client/src/ProjectView.tsx](../../client/src/ProjectView.tsx), [client/src/FilePreview.tsx](../../client/src/FilePreview.tsx), [client/src/App.tsx](../../client/src/App.tsx), [client/src/project.ts](../../client/src/project.ts), [client/src/projectRemoval.ts](../../client/src/projectRemoval.ts), [client/src/projectRemovalHandlers.ts](../../client/src/projectRemovalHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Projects/ProjectPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Projects/ProjectPage.cs)
 - Server operations: `RemoveProject`, `RemoveProjectFile`, `DownloadProjectFile`
 - Client actions: `downloadProjectFile`, `removeProjectFile`, `removeProject`

@@ -664,7 +664,15 @@ establish visual parity.
 No screen class derives from `PendingScreen` any more; the class stays for a screen registered before its page is
 written. The last two to move were the bot editor and the share screen.
 
-Projects have a native list and a native project screen (`ProjectListPage`, `ProjectPage`) with view models in
+In the shared React client, members can download a project file from Files or its preview through
+the host save operation. Cancellation stops a pending transfer but cannot dismiss an already open
+system save dialog. Only owners and admins see removal controls. Confirmation names the file or
+project. Removing a project deletes its files and sandbox secrets and keeps its conversations.
+After the server confirms removal, the client detaches cached chats and removes the project from
+navigation before refreshing the list. The [Chromium sample](../../client/browser/projectRemoval.mjs)
+checks these controls with simulated responses.
+
+The earlier native client had a project list and a project screen (`ProjectListPage`, `ProjectPage`) with view models in
 `Drover.Presentation` and screenshots from the browser check, which runs locally only for now (#1464). An owner or admin creates a project
 from a dialog. The folder opens to Chats with separate Files and Brief tabs. Edit project opens a sheet to change the name,
 description, instructions and allowed bots. With one active choice New chat goes straight to it. More than one opens a

@@ -18,6 +18,7 @@ import { checkModelManagement } from './modelManagement.mjs'
 import { checkInitiativeRoutines } from './initiativeRoutines.mjs'
 import { checkServiceConnections } from './serviceConnections.mjs'
 import { checkSpaceRules } from './spaceRules.mjs'
+import { checkProjectRemoval } from './projectRemoval.mjs'
 import { checkConversationCards } from './conversationCards.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
@@ -142,6 +143,7 @@ async function main() {
     await checkSpaceRules(context, origin, checkLayouts)
     await checkInitiativeRoutines(owned.browser, origin, await context.storageState())
     await checkServiceConnections(context, origin, checkLayouts)
+    await checkProjectRemoval(owned.browser, origin, await context.storageState())
     await checkConversationCards(owned.browser, origin, await context.storageState())
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
