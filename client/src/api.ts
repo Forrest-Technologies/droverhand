@@ -53,6 +53,8 @@ import { handleSpeech } from './speechHandlers.ts'
 import { handlePhoneConnections } from './phoneConnectionHandlers.ts'
 import { createExtensionHandlers } from './extensionHandlers.ts'
 import { handleChatCards } from './chatCardHandlers.ts'
+import { validateStatusTargetArgs } from './systemStatus.ts'
+import { handleSystemStatus, type StatusHttp } from './systemStatusHandlers.ts'
 import { createPictureHandlers } from './pictureHandlers.ts'
 import { createBotPictureOptionsHandlers } from './botPictureOptionsHandlers.ts'
 import {
@@ -347,6 +349,83 @@ export function createDroverClient(options: DroverClientOptions) {
                 return await handleChatCards(scopedHttp(), action, args)
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async systemStatus(action: string, args: Record<string, unknown> = {}) {
+            if (action !== 'policyStatus' && action !== 'spaceStatus') {
+                throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+            }
+            const initialOrigin = session.origin
+            const person = session.person
+            if (!person || !initialOrigin) throw new Error('Sign in before continuing.')
+            validateStatusTargetArgs(args, initialOrigin)
+            if (action === 'policyStatus') {
+                const account = args.account
+                if (typeof account !== 'string' || !account.trim()) {
+                    throw new Error('Choose an account first.')
+                }
+                if (account !== person.email && account !== person.userId) {
+                    throw new Error('This request belongs to another account.')
+                }
+                if (args.space !== undefined) {
+                    if (typeof args.space !== 'string' || !args.space.trim()) {
+                        throw new Error('Choose an account and a space first.')
+                    }
+                    if (session.spaceId && session.spaceId !== args.space) {
+                        throw new Error('This request belongs to another space.')
+                    }
+                    if (!person.spaces.some((item) => item.id === args.space)) {
+                        throw new Error('This request belongs to another space.')
+                    }
+                    if (!session.spaceId) session.useSpace(account, args.space)
+                }
+            } else {
+                const account = args.account
+                const space = args.space
+                if (
+                    typeof account !== 'string' ||
+                    !account.trim() ||
+                    typeof space !== 'string' ||
+                    !space.trim()
+                ) {
+                    throw new Error('Choose an account and a space first.')
+                }
+                if (session.spaceId && session.spaceId !== space) {
+                    throw new Error('This request belongs to another space.')
+                }
+                session.useSpace(account, space)
+            }
+            const generation = session.generation
+            const userId = person.userId
+            const activeSpace = session.spaceId
+            const check = () => {
+                if (session.origin !== initialOrigin) {
+                    throw new Error('The server changed before the request was sent.')
+                }
+                if (
+                    session.generation !== generation ||
+                    session.person?.userId !== userId ||
+                    session.spaceId !== activeSpace
+                ) {
+                    throw new Error('The session changed. Try again.')
+                }
+            }
+            const http: StatusHttp = {
+                spaceId: activeSpace,
+                async request(method: string, path: string, body?: unknown) {
+                    check()
+                    const result = await session.request(method, path, body)
+                    check()
+                    return result
+                },
+            }
+            try {
+                const result = await handleSystemStatus(http, action)
+                check()
+                return result
+            } catch (error) {
+                check()
                 throw error
             }
         },

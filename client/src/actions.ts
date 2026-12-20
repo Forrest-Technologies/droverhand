@@ -35,6 +35,7 @@ import { speechActions } from './speechHandlers.ts'
 import { phoneConnectionActions } from './phoneConnectionHandlers.ts'
 import { extensionActions } from './extensionHandlers.ts'
 import { chatCardActions } from './chatCardHandlers.ts'
+import { systemStatusActions, systemStatusSpaceBound } from './systemStatusHandlers.ts'
 import { pictureActions } from './pictureHandlers.ts'
 import { botPictureOptionsActions } from './botPictureOptionsHandlers.ts'
 import { conversationActions } from './conversationHandlers.ts'
@@ -83,6 +84,7 @@ export const implementedActions = [
     ...phoneConnectionActions,
     ...extensionActions,
     ...chatCardActions,
+    ...systemStatusActions,
     ...pictureActions,
     ...botPictureOptionsActions,
     ...conversationActions,
@@ -170,6 +172,7 @@ async function dispatch(
         return client.restore()
     }
     if (action === 'logout') return client.signOut()
+    if (action === 'policyStatus') return client.systemStatus(action, args)
     if (isPushAction(action)) return dispatchPush(client, action, args)
     if (isCallAction(action)) {
         scope(client, args)
@@ -196,6 +199,7 @@ async function dispatch(
         ...extensionActions,
         ...catalogSettingsActions,
         ...chatCardActions,
+        ...systemStatusSpaceBound,
     ]
     if (spaceBound.some((name) => name === action)) {
         // A form or screen view left open in another space must not switch the workspace back,
@@ -203,6 +207,7 @@ async function dispatch(
         const current = client.chosenSpace()
         if (current && current !== args.space) throw new Error('This request belongs to another space.')
     }
+    if (action === 'spaceStatus') return client.systemStatus(action, args)
     scope(client, args)
     if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
