@@ -839,12 +839,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Voice service, keys and avatar accounts for a space.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React.
+- Gap: Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.
 - Work package: [models-admin](work-packages.md#models-admin)
-- Tests: [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py)
+- Tests: [backend/tests/test_voice_postgres.py](../../backend/tests/test_voice_postgres.py), [client/tests/voice-settings.test.mjs](../../client/tests/voice-settings.test.mjs)
+- Current source: [client/src/voiceSettings.ts](../../client/src/voiceSettings.ts), [client/src/voiceSettingsHandlers.ts](../../client/src/voiceSettingsHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Voice/VoicePage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/VoicePage.cs), [src/Drover.Native/Pages/Voice/AvatarConnectionView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/AvatarConnectionView.cs), [src/Drover.Native/Pages/Voice/VoiceRowView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Voice/VoiceRowView.cs)
 - Old routes: `/voice`
 - Server operations: `SaveVoiceSettings`, `SampleLiveVoice`, `GetSimliSettings`, `DeleteSimliKey`, `SaveSimliKey`, `GetTalkingAvatarSettings`, `DeleteTalkingAvatarKey`, `SaveTalkingAvatarKey`
+- Client actions: `saveVoiceSettings`, `sampleLiveVoice`, `simliSettings`, `saveSimliKey`, `deleteSimliKey`, `talkingAvatarSettings`, `saveTalkingAvatarKey`, `deleteTalkingAvatarKey`
 - Bot settings: `secondary.space_voice_and_avatars`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1830](https://github.com/Forrest-Technologies/droverhand/issues/1830)
 

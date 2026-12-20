@@ -598,6 +598,7 @@ test('avatar keys are never persisted, logged, returned, or reflected in errors,
 
     // Error messages, refusal fields, or transport errors echoing the key are scrubbed.
     const reflectedCases = [
+        ['saveSimliKey', `PUT ${base}/simli/key`, simliKey, () => problem(400, `Rejected suffix ${simliKey.slice(-5)}`), 400],
         ['saveSimliKey', `PUT ${base}/simli/key`, simliKey, () => problem(400, `Rejected key ${simliKey}`), 400],
         [
             'saveSimliKey',

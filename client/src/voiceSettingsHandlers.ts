@@ -107,15 +107,14 @@ async function saveAvatarKey(
 ): Promise<AvatarServiceSettings> {
     const apiKey = avatarKeyOf(args.apiKey, provider)
     const previous = previousAvatarSettingsOf(args.previous, provider)
-    const secrets = secretCandidates(apiKey, args.apiKey)
     if (previous) {
-        const current = readAvatarSettings(await call(http, action, 'GET', baseRest, undefined, secrets), provider)
+        const current = readAvatarSettings(await call(http, action, 'GET', baseRest), provider)
         if (current.available !== previous.available || current.connected !== previous.connected) {
             throw new StaleAvatarSettings(provider, current)
         }
     }
     return readAvatarSettings(
-        await call(http, action, 'PUT', `${baseRest}/key`, { apiKey }, secrets),
+        await call(http, action, 'PUT', `${baseRest}/key`, { apiKey }),
         provider,
     )
 }
@@ -290,7 +289,6 @@ async function call(
     method: string,
     rest: string,
     body?: unknown,
-    secrets: string[] = [],
 ): Promise<unknown> {
     if (!http.spaceId) throw new Error('Choose a space first.')
     const path = `/api/spaces/${encodeURIComponent(http.spaceId)}${rest}`
@@ -301,15 +299,26 @@ async function call(
         }
         return result.value
     } catch (error) {
-        throw safely(error, action, secrets)
+        throw safely(error, action)
     }
 }
 
-function safely(error: unknown, action: VoiceSettingsAction, secrets: string[]): unknown {
-    if (!(error instanceof Error)) return error
+function safely(error: unknown, action: VoiceSettingsAction): unknown {
     const status = error instanceof ApiError ? error.status : 0
-    // A server, proxy or transport that repeats the request body must never reflect an API key.
-    if (containsSecret(error, secrets)) {
+    // Never pass through provider text or metadata on key writes, even for a partial echo.
+    if (action === 'saveSimliKey' || action === 'saveTalkingAvatarKey') {
+        if (status === 403) return new ApiError(status, forbiddenMessage(action))
+        if (status === 404) return new ApiError(status, 'That space is no longer available.')
+        if (status === 503) return new ApiError(status, 'The server cannot store keys right now.')
+        if (error instanceof ApiError) {
+            const known = [
+                'Live avatars are disabled on this server.',
+                'Talking Avatar rejected the API key.',
+                'Simli rejected the API key.',
+                'The request ran out of time.',
+            ]
+            if (known.includes(error.message)) return new ApiError(status, error.message)
+        }
         return new ApiError(status, 'The server refused the request.')
     }
     if (error instanceof TypeError) {
@@ -317,9 +326,6 @@ function safely(error: unknown, action: VoiceSettingsAction, secrets: string[]):
     }
     if (status === 403) return new ApiError(403, forbiddenMessage(action))
     if (status === 404) return new ApiError(404, 'That space is no longer available.')
-    if (status === 503 && secrets.length > 0) {
-        return new ApiError(503, 'The server cannot store keys right now.')
-    }
     return error
 }
 
@@ -332,29 +338,6 @@ function forbiddenMessage(action: VoiceSettingsAction): string {
         return `Only owners and admins of this space can manage ${providerLabel('talkingAvatar')} settings.`
     }
     return 'You cannot change voice settings in this space.'
-}
-
-function secretCandidates(trimmed: string, raw: unknown): string[] {
-    const values = [trimmed]
-    if (typeof raw === 'string' && raw && raw !== trimmed) values.push(raw)
-    return values
-}
-
-function containsSecret(error: Error, secrets: string[]): boolean {
-    if (!secrets.length) return false
-    const fragments: string[] = [error.message]
-    if (error instanceof ApiError) {
-        if (error.refusal) fragments.push(error.refusal)
-        if (error.conflict !== undefined) {
-            try {
-                fragments.push(JSON.stringify(error.conflict))
-            } catch {
-                // Unserializable conflict cannot be inspected; fall back to refusing safely.
-                return true
-            }
-        }
-    }
-    return secrets.some((secret) => fragments.some((text) => text.includes(secret)))
 }
 
 function openScope(gateway: AttachmentGateway): AttachmentScope {

@@ -20,7 +20,7 @@ The same entries also track the evidence for each layer.
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 60 |
-| All required TypeScript actions registered | 63 |
+| All required TypeScript actions registered | 64 |
 | Reachable on a live `createApiTransport` host | 55 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
@@ -100,7 +100,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.space_approvals` | editable | yes | yes | yes | Settings Approvals. `approvals` and `setApprovals`. |
 | `secondary.space_instructions` | editable | yes | yes | yes | Settings can load and save shared instructions and reply style. |
 | `secondary.space_rules` | missing | no | no | no | Server space-rule routes remain. |
-| `secondary.space_voice_and_avatars` | missing | partial | partial | no | Space voice options are read-only. Voice and avatar configuration writes are missing. |
+| `secondary.space_voice_and_avatars` | missing | partial | yes | no | Space voice options remain read-only on screen. The transport supports voice settings, samples and avatar keys. |
 | `secondary.space_routines` | missing | no | yes | no | No space or mine routine lists. |
 | `secondary.chat_rule_suggestion` | missing | no | no | no | Chat has no rule-suggestion card. |
 | `secondary.chat_bot_notify` | missing | no | no | no | Chat has no per-bot notify toggle. |
@@ -186,7 +186,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     "missing": 16,
     "serverPresent": 74,
     "screenPresent": 60,
-    "tsComplete": 63,
+    "tsComplete": 64,
     "liveReachable": 55
   },
   "entries": [
@@ -252,7 +252,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.space_approvals","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["approvals","setApprovals"]},
     {"id":"secondary.space_instructions","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["instructions","setInstructions","replyStyle","setReplyStyle"]},
     {"id":"secondary.space_rules","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"secondary.space_voice_and_avatars","status":"missing","screen":"partial","ts":"partial","server":"yes","live":"no","actions":["voiceOptions"]},
+    {"id":"secondary.space_voice_and_avatars","status":"missing","screen":"partial","ts":"yes","server":"yes","live":"no","actions":["voiceOptions","saveVoiceSettings","sampleLiveVoice","simliSettings","saveSimliKey","deleteSimliKey","talkingAvatarSettings","saveTalkingAvatarKey","deleteTalkingAvatarKey"]},
     {"id":"secondary.space_routines","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["spaceRoutines","myRoutines","turnOffMyRoutine"]},
     {"id":"secondary.chat_rule_suggestion","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.chat_bot_notify","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},

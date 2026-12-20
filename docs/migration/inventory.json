@@ -1651,12 +1651,14 @@
       "operations": ["SaveVoiceSettings", "SampleLiveVoice", "GetSimliSettings", "DeleteSimliKey", "SaveSimliKey", "GetTalkingAvatarSettings", "DeleteTalkingAvatarKey", "SaveTalkingAvatarKey"],
       "legacyRoutes": ["/voice"],
       "legacySources": ["src/Drover.Native/Pages/Voice/VoicePage.cs", "src/Drover.Native/Pages/Voice/AvatarConnectionView.cs", "src/Drover.Native/Pages/Voice/VoiceRowView.cs"],
-      "tests": ["backend/tests/test_voice_postgres.py"],
+      "actions": ["saveVoiceSettings", "sampleLiveVoice", "simliSettings", "saveSimliKey", "deleteSimliKey", "talkingAvatarSettings", "saveTalkingAvatarKey", "deleteTalkingAvatarKey"],
+      "sources": ["client/src/voiceSettings.ts", "client/src/voiceSettingsHandlers.ts"],
+      "tests": ["backend/tests/test_voice_postgres.py", "client/tests/voice-settings.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1830, "role": "related"}
       ],
-      "gap": "A bot can pick from saved voices and faces. Nobody can add or replace a voice service or avatar key in React.",
+      "gap": "Transport supports voice settings, samples and avatar keys. Settings still needs editing controls and sample playback.",
       "package": "models-admin"
     },
     {
