@@ -10,7 +10,7 @@ The Android build produces a separate companion APK. The protected release workf
 
 ## Decision
 
-Use the existing Android release signing key for both APKs. Keep the companion's package ID, `com.forresttechnologies.drover.companion`, and publish it only on GitHub. The protected job verifies alignment and the expected certificate for each APK. Upload the signed companion APK and its SHA-256 as a protected workflow artifact. A maintainer may also publish a protected `android-v*` release when an in-app update is wanted; no Android release becomes GitHub's latest release.
+Use the existing Android release signing key for both APKs. Keep the companion's package ID, `com.forresttechnologies.drover.companion`, and publish it only on GitHub. The protected job verifies alignment and the expected certificate for each APK. Upload the signed companion APK and its SHA-256 as a protected workflow artifact. No GitHub release is created automatically, and no Android release becomes GitHub's latest release.
 
 ## Consequences
 

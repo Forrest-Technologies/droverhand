@@ -39,7 +39,7 @@ Every merge to `develop` runs [Android Companion release](https://github.com/For
 5. in the protected `android-preview` environment, aligns and signs it with the DroverHand Android release key (ADR 0045), verifies the certificate, and writes `droverhand-companion.apk.sha256`;
 6. uploads `signed-companion-apk` with `droverhand-companion.apk` and its checksum.
 
-Download the signed APK from the newest green run on `develop`, artifact `signed-companion-apk`. Workflow artifacts expire after 30 days. The README links here. The companion is never submitted to an app store. The workflow does not create a GitHub release; a maintainer can publish a protected `android-v*` release separately if an in-app update should be offered.
+Download the signed APK from the newest green run on `develop`, artifact `signed-companion-apk`. Workflow artifacts expire after 30 days. The README links here. The companion is never submitted to an app store. The workflow does not create a GitHub release.
 
 The version code is `3000 + GITHUB_RUN_NUMBER`, above the last .NET companion (`2535`), so the signed APK can install over it. The version name is `0.1.<run>`.
 
