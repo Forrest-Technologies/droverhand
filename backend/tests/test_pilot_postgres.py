@@ -309,6 +309,24 @@ async def test_browser_only_authority_is_bound_to_the_selected_tab_and_live_gran
     outcome = pending.result()
     assert not outcome.is_error and isinstance(outcome.result, dict)
     assert outcome.result["reason"] == "done" and outcome.result["actions"] == 1
+    lost = await broker.queue(
+        seed.space,
+        seed.owner,
+        paired.identity.connector_id,
+        seed.call,
+        "browser",
+        {"action": "pilot", "tab": 7, "steps": [{"do": "click", "on": "One"}]},
+        bot_id=seed.bot,
+    )
+    claimed = await broker.claim(paired.identity, wait_seconds=0.2)
+    assert claimed is not None and claimed.id == lost
+    await database.execute(
+        "UPDATE connector_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", lost
+    )
+    assert await broker.claim(paired.identity, wait_seconds=0.05) is None
+    assert not await database.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM connector_jobs WHERE id=$1)", lost
+    )
     await broker.queue(
         seed.space,
         seed.owner,

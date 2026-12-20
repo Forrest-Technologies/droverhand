@@ -579,8 +579,20 @@ class ConnectorBroker:
                 )
                 if candidate is None:
                     break
+                # An expired claim does not establish that input was never delivered.
+                # A second peer must not repeat a click, typing or a partial queue.
+                expired_input = candidate["status"] == "claimed" and candidate["kind"] in {
+                    "browser",
+                    "screen_click",
+                    "screen_type",
+                    "screen_key",
+                    "screen_scroll",
+                    "screen_open",
+                    "screen_clipboard_write",
+                }
                 if (
-                    not self._allowed(candidate["kind"])
+                    expired_input
+                    or not self._allowed(candidate["kind"])
                     or not connector_job_allowed(connector, candidate)
                     or not await self._authorized(
                         work.connection,
@@ -594,6 +606,9 @@ class ConnectorBroker:
                 ):
                     await work.connection.execute(
                         "DELETE FROM connector_jobs WHERE id=$1", candidate["id"]
+                    )
+                    await work.connection.execute(
+                        "SELECT pg_notify($1,$2)", JOB_CHANNEL, candidate["id"].hex
                     )
                     self._clear_output(candidate["id"])
                     continue
