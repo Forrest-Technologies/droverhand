@@ -31,6 +31,7 @@ function setup(options = {}) {
     const streams = []
     const recorders = []
     const listeners = new Set()
+    const resets = new Set()
 
     class FakeRecorder {
         static isTypeSupported(type) {
@@ -68,7 +69,13 @@ function setup(options = {}) {
         }
     }
 
-    const recorder = createBrowserRecorder({
+    const session = {
+        onReset(listener) {
+            resets.add(listener)
+            return () => resets.delete(listener)
+        },
+    }
+    const recorder = createBrowserRecorder(session, {
         mediaRecorder: FakeRecorder,
         getUserMedia: (constraints) => {
             asked.push(constraints)
@@ -84,7 +91,9 @@ function setup(options = {}) {
         ...limits,
     })
     const hidePage = () => [...listeners].forEach((listener) => listener())
-    return { recorder, asked, streams, recorders, listeners, hidePage }
+    // Iterates the live set, as the session does.
+    const reset = () => resets.forEach((listener) => listener())
+    return { recorder, asked, streams, recorders, listeners, resets, hidePage, reset }
 }
 
 function deferred() {
@@ -100,10 +109,11 @@ function deferred() {
 const released = (stream) => stream.track.stopped > 0
 
 test('nothing opens until start, and stop returns the audio ready to transcribe', async () => {
-    const { recorder, asked, streams, recorders, listeners } = setup()
+    const { recorder, asked, streams, recorders, listeners, resets } = setup()
     assert.equal(recorder.available(), true)
     assert.equal(asked.length, 0)
     assert.equal(listeners.size, 0)
+    assert.equal(resets.size, 0)
 
     const session = await recorder.start()
     assert.equal(asked.length, 1)
@@ -121,6 +131,7 @@ test('nothing opens until start, and stop returns the audio ready to transcribe'
     assert.equal(recorders[0].stops, 1)
     assert.ok(released(streams[0]))
     assert.equal(listeners.size, 0)
+    assert.equal(resets.size, 0)
     assert.equal(transcribeRecordingOf({ ...recording }).contentType, 'audio/webm')
 
     await recorder.start()
@@ -146,17 +157,18 @@ test('a browser that cannot record says so without asking for the microphone', a
     await assert.rejects(recorder.start(), /cannot record audio/)
     assert.equal(asked.length, 0)
 
-    const bare = createBrowserRecorder()
+    const bare = createBrowserRecorder({ onReset: () => () => {} })
     assert.equal(bare.available(), false)
     await assert.rejects(bare.start(), /cannot record audio/)
 })
 
 test('a type the server does not take, or a recorder that will not start, releases the microphone', async () => {
     for (const options of [{ mimeType: 'video/x-matroska' }, { startThrows: true }]) {
-        const { recorder, streams, listeners } = setup(options)
+        const { recorder, streams, listeners, resets } = setup(options)
         await assert.rejects(recorder.start(), { message: 'This browser could not start recording.' })
         assert.ok(released(streams[0]))
         assert.equal(listeners.size, 0)
+        assert.equal(resets.size, 0)
     }
 })
 
@@ -167,11 +179,12 @@ test('microphone refusals are clear and leave the recorder ready to try again', 
         ['AbortError', 'The microphone could not be opened.'],
     ]) {
         const error = Object.assign(new Error('vendor detail'), { name })
-        const { recorder, asked, listeners } = setup({ getUserMedia: () => Promise.reject(error) })
+        const { recorder, asked, listeners, resets } = setup({ getUserMedia: () => Promise.reject(error) })
         await assert.rejects(recorder.start(), { message })
         await assert.rejects(recorder.start(), { message })
         assert.equal(asked.length, 2)
         assert.equal(listeners.size, 0)
+        assert.equal(resets.size, 0)
     }
     const thrown = setup({ getUserMedia: () => { throw new Error('vendor detail') } })
     await assert.rejects(thrown.recorder.start(), { message: 'The microphone could not be opened.' })
@@ -193,9 +206,10 @@ test('a second start is refused without disturbing the first', async () => {
     assert.equal(asked.length, 1)
 })
 
-test('cancel, dispose and pagehide while permission is pending release the late microphone', async () => {
+test('cancel, reset, dispose and pagehide while permission is pending release the late microphone', async () => {
     for (const end of [
         (harness) => harness.recorder.cancel(),
+        (harness) => harness.reset(),
         (harness) => harness.recorder.dispose(),
         (harness) => harness.hidePage(),
     ]) {
@@ -210,6 +224,7 @@ test('cancel, dispose and pagehide while permission is pending release the late 
         assert.ok(released(stream))
         assert.equal(harness.recorders.length, 0)
         assert.equal(harness.listeners.size, 0)
+        assert.equal(harness.resets.size, 0)
     }
 })
 
@@ -231,9 +246,10 @@ test('a cancelled attempt that answers late does not disturb the next one', asyn
     assert.deepEqual((await session.stop()).audio, Uint8Array.from([9]))
 })
 
-test('cancel, dispose and pagehide discard a running recording', async () => {
+test('cancel, reset, dispose and pagehide discard a running recording', async () => {
     for (const end of [
         (harness) => harness.recorder.cancel(),
+        (harness) => harness.reset(),
         (harness) => harness.recorder.dispose(),
         (harness) => harness.hidePage(),
     ]) {
@@ -246,6 +262,7 @@ test('cancel, dispose and pagehide discard a running recording', async () => {
         assert.ok(released(harness.streams[0]))
         assert.equal(harness.recorders[0].state, 'inactive')
         assert.equal(harness.listeners.size, 0)
+        assert.equal(harness.resets.size, 0)
     }
 })
 
@@ -265,13 +282,66 @@ test('cancel while the audio is being read still discards it', async () => {
     assert.deepEqual((await next.stop()).audio, Uint8Array.from([9]))
 })
 
+test('a reset while the audio is being read discards it, however the read settles', async () => {
+    for (const settle of [
+        (reading) => reading.resolve(Uint8Array.from([1]).buffer),
+        (reading) => reading.reject(new Error('vendor detail')),
+    ]) {
+        const reading = deferred()
+        const { recorder, recorders, listeners, resets, reset } = setup()
+        const session = await recorder.start()
+        recorders[0].last = fakeChunk([1], () => reading.promise)
+        const stopping = session.stop()
+        await tick()
+        reset()
+        assert.equal(listeners.size, 0)
+        assert.equal(resets.size, 0)
+        settle(reading)
+        await assert.rejects(stopping, { name: 'AbortError' })
+        await assert.rejects(session.done, { name: 'AbortError' })
+    }
+})
+
+test('each reset ends only the attempt then under way, and the recorder records again', async () => {
+    const pending = deferred()
+    let call = 0
+    const late = fakeStream()
+    const fresh = []
+    const { recorder, resets, reset } = setup({
+        getUserMedia: () => {
+            if (call++ === 0) return pending.promise
+            fresh.push(fakeStream())
+            return Promise.resolve(fresh.at(-1))
+        },
+    })
+    reset()
+
+    const first = recorder.start()
+    reset()
+    await assert.rejects(first, { name: 'AbortError' })
+    const second = await recorder.start()
+    pending.resolve(late)
+    await tick()
+    assert.ok(released(late))
+    assert.equal(fresh[0].track.stopped, 0, 'the late microphone does not disturb the next recording')
+
+    reset()
+    await assert.rejects(second.done, { name: 'AbortError' })
+    const third = await recorder.start()
+    assert.equal(resets.size, 1)
+    assert.deepEqual((await third.stop()).audio, Uint8Array.from([9]))
+    assert.equal(resets.size, 0)
+})
+
 test('a disposed recorder never opens the microphone again', async () => {
-    const { recorder, asked } = setup()
+    const { recorder, asked, listeners, resets } = setup()
     recorder.dispose()
     recorder.dispose()
     assert.equal(recorder.available(), false)
     await assert.rejects(recorder.start(), /closed/)
     assert.equal(asked.length, 0)
+    assert.equal(listeners.size, 0)
+    assert.equal(resets.size, 0)
 })
 
 test('audio past the size bound is discarded, during recording or in the last piece', async () => {

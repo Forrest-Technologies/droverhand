@@ -980,10 +980,10 @@ makes the speech, and holds the call with the speech model. The client carries s
 server and shows where things stand.
 
 The React browser recorder (`client/src/browserRecorder.ts`) requests the microphone only on explicit start.
-It keeps clips in memory, discards them on cancellation or page exit, and stops after five minutes by default
-(ten minutes maximum). Browser timers can run late in background tabs. The composer must cancel capture on
-account or space changes, discard stale clips, and pass the server's recording byte limit to both capture and
-transcription. The recorder itself makes no network requests.
+It keeps clips in memory, discards unfinished ones on cancellation, session reset (including account or space
+changes) or page exit, and stops after five minutes by default (ten minutes maximum). Browser timers can run late
+in background tabs. The composer must discard a finished clip it still holds after a reset, and pass the server's
+recording byte limit to both capture and transcription. The recorder itself makes no network requests.
 
 The browser playback adapter (`client/src/browserSpeechPlayback.ts`) opens Web Audio from a user gesture,
 then loads one reply or voice sample into memory. It treats raw PCM as 24 kHz mono signed 16-bit audio

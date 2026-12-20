@@ -1,9 +1,9 @@
 // Browser MediaRecorder capture for chat.dictation (TranscribeRecording).
 //
 // Nothing opens until start() is called. Audio stays in memory: nothing here persists, logs, or
-// sends it. The caller decides whether to transcribe a finished recording, and must cancel() when
-// the session or space changes so words are never sent to a space other than the one they were
-// spoken in.
+// sends it. A session reset discards an unfinished recording. The caller decides whether to
+// transcribe a finished one, and must drop a clip it already holds when the session resets, so
+// words are never sent to a space other than the one they were spoken in.
 
 import type { PageLifecycleTarget } from './browserCallRuntime.ts'
 import {
@@ -14,6 +14,7 @@ import {
     type BrowserMediaStream,
 } from './call/browserAudio.ts'
 import { ApiError } from './http.ts'
+import type { Session } from './session.ts'
 import {
     recordingAudioTypes,
     SpeechProblem,
@@ -77,7 +78,7 @@ export type BrowserRecording = {
 export type BrowserRecordingSession = {
     /**
      * Settles once: with the audio after stop() or at the time bound, or with the reason there is
-     * none (an AbortError when it was cancelled or the page was hidden).
+     * none (an AbortError when it was cancelled, the session reset, or the page was hidden).
      */
     readonly done: Promise<BrowserRecording>
     stop(): Promise<BrowserRecording>
@@ -94,7 +95,14 @@ export type BrowserRecorder = {
     dispose(): void
 }
 
-export function createBrowserRecorder(host: BrowserRecorderHost = {}): BrowserRecorder {
+/**
+ * A session reset (sign-out, or another account or space) discards the recording, as does pagehide.
+ * The recorder can be used again afterwards.
+ */
+export function createBrowserRecorder(
+    session: Pick<Session, 'onReset'>,
+    host: BrowserRecorderHost = {},
+): BrowserRecorder {
     const getUserMedia = host.getUserMedia ?? defaultGetUserMedia()
     const Recorder =
         host.mediaRecorder ?? (globalThis as { MediaRecorder?: BrowserMediaRecorderPort }).MediaRecorder
@@ -172,6 +180,7 @@ export function createBrowserRecorder(host: BrowserRecorderHost = {}): BrowserRe
             release()
             chunks = []
             discard = null
+            unsubscribe()
             pageEvents?.removeEventListener('pagehide', onPageHide)
         }
 
@@ -256,6 +265,7 @@ export function createBrowserRecorder(host: BrowserRecorderHost = {}): BrowserRe
         }
 
         discard = abandon
+        const unsubscribe = session.onReset(abandon)
         pageEvents?.addEventListener('pagehide', onPageHide)
 
         const refused = (error: unknown) => fail(microphoneProblem(error))
@@ -268,7 +278,7 @@ export function createBrowserRecorder(host: BrowserRecorderHost = {}): BrowserRe
                     autoGainControl: true,
                 },
             }).then((opened) => {
-                // Permission granted after a cancel: let the microphone go at once.
+                // Permission granted after a cancel or reset: let the microphone go at once.
                 if (settled) stopTracks(opened)
                 else record(opened)
             }, refused)

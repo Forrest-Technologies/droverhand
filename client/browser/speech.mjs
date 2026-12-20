@@ -119,7 +119,7 @@ function harness(createBrowserRecorder, createBrowserSpeechPlayback) {
     }
     // Default hosts throughout: the page's own getUserMedia, MediaRecorder, Web Audio and pagehide.
     const playback = createBrowserSpeechPlayback(session)
-    const recorder = createBrowserRecorder()
+    const recorder = createBrowserRecorder(session)
 
     // Each clip is fetched like a reply would be, so stopping can abort a real request.
     async function clip(kind, signal) {
@@ -175,6 +175,19 @@ function harness(createBrowserRecorder, createBrowserSpeechPlayback) {
             recorder.cancel()
             return done
         },
+        async resetRecording() {
+            const done = outcome(h.live.done)
+            h.reset()
+            return done
+        },
+        async resetWhileStarting() {
+            const started = outcome(recorder.start())
+            h.reset()
+            return started
+        },
+        stopRecording() {
+            h.stopped = outcome(h.live.stop().then(() => 'audio'))
+        },
         async cancelWhileStarting() {
             const started = outcome(recorder.start())
             recorder.cancel()
@@ -195,7 +208,8 @@ function harness(createBrowserRecorder, createBrowserSpeechPlayback) {
     document.body.dataset.ready = 'true'
 }
 
-// Runs before the page's own scripts. Wraps the platform to observe it without changing it.
+// Runs before the page's own scripts. Wraps the platform to observe it. It changes nothing unless
+// a scenario asks it to hold recorded audio back from being read.
 function observePlatform() {
     const seen = { contexts: [], sources: [], tracks: [], asked: 0, violations: [] }
     window.seen = seen
@@ -234,6 +248,24 @@ function observePlatform() {
     AudioBufferSourceNode.prototype.stop = function (...args) {
         for (const entry of seen.sources) if (entry.node === this) entry.stopped = true
         return stop.apply(this, args)
+    }
+    let gate = null
+    seen.heldReads = 0
+    seen.holdReads = () => {
+        let open
+        gate = new Promise((resolve) => (open = resolve))
+        seen.releaseReads = () => {
+            gate = null
+            open()
+        }
+    }
+    const read = Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer = async function () {
+        if (gate) {
+            seen.heldReads += 1
+            await gate
+        }
+        return read.call(this)
     }
     const media = navigator.mediaDevices
     const getUserMedia = media.getUserMedia.bind(media)
@@ -427,6 +459,52 @@ export async function runBrowserSpeechProof(owned = { work: null, browser: null 
         assert.deepEqual(await held(page), nothingHeld)
     })
     summary.push('session reset: audible and loading runs stopped, contexts closed, listeners removed')
+
+    await scenario(async (page) => {
+        const record = async () => {
+            await gestures.pointer(page, 'record')
+            assert.deepEqual(await page.evaluate(() => window.harness.started), { value: 'recording' })
+        }
+
+        // While permission is pending: the track Chromium hands over afterwards is ended.
+        const early = await page.evaluate(() => window.harness.resetWhileStarting())
+        assert.equal(early.error, 'AbortError')
+        await page.waitForFunction(() => window.seen.tracks.length === 1)
+        assert.deepEqual(await held(page), nothingHeld)
+
+        // While recording.
+        await record()
+        assert.equal((await page.evaluate(() => window.harness.resetRecording())).error, 'AbortError')
+        assert.deepEqual(await held(page), nothingHeld)
+
+        // While the finished clip is being read.
+        await record()
+        await page.waitForTimeout(300)
+        await page.evaluate(() => {
+            window.seen.holdReads()
+            window.harness.stopRecording()
+        })
+        await page.waitForFunction(() => window.seen.heldReads > 0)
+        await page.evaluate(() => window.harness.reset())
+        assert.equal((await page.evaluate(() => window.harness.stopped)).error, 'AbortError')
+        const late = await page.evaluate(() => {
+            window.seen.releaseReads()
+            return window.harness.live.stop().then(() => 'audio', (error) => error.name)
+        })
+        assert.equal(late, 'AbortError')
+        assert.deepEqual(await held(page), nothingHeld)
+
+        // The same recorder still records.
+        await record()
+        await page.waitForTimeout(1200)
+        const clip = await page.evaluate(() => window.harness.finishRecording())
+        assert.ok(clip.duration > 0.5 && clip.peak > 0.05, JSON.stringify(clip))
+        assert.deepEqual(await held(page), nothingHeld)
+        assert.equal(await page.evaluate(() => window.seen.asked), 4)
+    })
+    summary.push(
+        'session reset: recording discarded while starting, running and being read, tracks ended, listeners removed, then recorded again',
+    )
 
     await scenario(async (page) => {
         await gestures.pointer(page, 'record')

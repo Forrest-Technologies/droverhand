@@ -99,8 +99,9 @@ What it checks:
 3. A recording started by Enter or pointer decodes to a non-silent clip. Cancelling while recording or while starting ends every track, and a disposed recorder refuses to start.
 4. A later playback stops an earlier one, whether it is audible, loading, or from another playback instance.
 5. A session reset stops playback. `pagehide` stops playback and discards a recording, on a real navigation and on a dispatched event.
+6. A session reset discards a recording while it is starting, running, or being read, ends its track and removes its listener, and the same recorder then records again. The reading case holds Chromium's own recorded data back until after the reset.
 
-A reset does not stop a recording: the recorder leaves `cancel()` to its caller, and no screen calls it yet.
+The reset in this harness is a stand-in for the session's notification. A clip handed over before a reset belongs to the caller, and no screen holds one yet.
 
 ## Gaps this work does not cover
 
