@@ -67,7 +67,7 @@ public final class CellularCalls extends InCallService {
     private static final String SUBSCRIPTION = "subscription-id";
     private static final String SESSION = "session";
 
-    private static Setup setup;
+    private static volatile Setup setup;
 
     private static void component(Context context, Class<?> type, boolean enabled) {
         int state = enabled ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
@@ -405,7 +405,7 @@ public final class CellularCalls extends InCallService {
     }
 
     /** True while the setup dialog, permission prompts, SIM choice or Shizuku check is still running. */
-    public static boolean isSetupRunning() {
+    public static boolean setupRunning() {
         return setup != null;
     }
 

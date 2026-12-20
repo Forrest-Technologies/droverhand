@@ -31,11 +31,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -96,6 +99,7 @@ object CompanionRuntime {
     private var statusGeneration = 0L
     private var statusJob: Job? = null
     private var cellularSetupJob: Job? = null
+    private val stateMutex = Mutex()
     private val pairingDecision = AtomicBoolean(false)
 
     private val _state = MutableStateFlow(CompanionUiState())
@@ -176,9 +180,9 @@ object CompanionRuntime {
         }
         CellularCalls.enable(activity)
         cellularSetupJob = scope.launch {
-            repeat(60) {
+            while (isActive) {
                 delay(1_000)
-                if (!CellularCalls.isSetupRunning()) {
+                if (!CellularCalls.setupRunning()) {
                     val configured = CellularCalls.isConfigured(appContext)
                     val enabled = CellularCalls.isEnabled(appContext)
                     _state.update {
@@ -192,11 +196,12 @@ object CompanionRuntime {
                     return@launch
                 }
             }
-            _state.update { it.copy(cellularSetupInProgress = false) }
         }
     }
 
     fun pauseCellular() {
+        cellularSetupJob?.cancel()
+        cellularSetupJob = null
         val paused = _state.value.settings.copy(simPaused = true)
         preferences.save(paused)
         _state.update { it.copy(settings = paused, simPaused = true) }
@@ -218,9 +223,12 @@ object CompanionRuntime {
         val generation = connectorGeneration
         if (credential != null) {
             scope.launch {
-                if (generation != connectorGeneration) return@launch
-                runCatching {
-                    ConnectorApi(credential.origin, tokenStore).sendState(stateRequest(null))
+                stateMutex.withLock {
+                    if (generation == connectorGeneration) {
+                        runCatching {
+                            ConnectorApi(credential.origin, tokenStore).sendState(stateRequest(null))
+                        }
+                    }
                 }
             }
         }
@@ -465,6 +473,11 @@ object CompanionRuntime {
         val loop = ConnectorLoop(
             api = api,
             stateProvider = { stateRequest(currentScreen()) },
+            statePublisher = { state ->
+                stateMutex.withLock {
+                    if (generation == connectorGeneration) api.sendState(state)
+                }
+            },
             executor = { job ->
                 val svc = ScreenService.current()
                 val generationStillCurrent = { generation == connectorGeneration }
