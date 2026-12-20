@@ -1,3 +1,4 @@
+import Initiative from './Initiative'
 import React, { useEffect, useState } from 'react'
 import { ActivityIndicator, FlatList, View } from 'react-native'
 import { failure, label, type Request, type Thread, type Bot } from './client'
@@ -131,6 +132,7 @@ export default function SideChats({
                         </T>
                     </Button>
                 ))}
+                <Initiative bot={bot} request={request} />
             </View>
             {tab !== 'Chats' ? (
                 <BotRecords
