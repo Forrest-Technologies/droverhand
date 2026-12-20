@@ -151,6 +151,13 @@ class TestFlightSigningTest(SigningCase):
         (self.app / "Frameworks/React.framework/React").write_bytes(MACHO + b"changed")
         self.assert_not_signed("differs from the audited ios-arm64 slice")
 
+    def test_missing_arm64_capability_is_refused_before_signing(self):
+        path = self.app / "Info.plist"
+        info = plistlib.loads(path.read_bytes())
+        self.assertEqual(info.pop("UIRequiredDeviceCapabilities"), ["arm64"])
+        path.write_bytes(plistlib.dumps(info))
+        self.assert_not_signed("UIRequiredDeviceCapabilities must declare arm64")
+
     def test_unsuitable_profiles_are_refused_before_signing(self):
         cases = {
             "another app": (dict(entitlements={"application-identifier": f"{PREFIX}.com.forresttechnologies.drover.client"}), "explicit App ID"),

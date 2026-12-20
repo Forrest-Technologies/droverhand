@@ -171,6 +171,7 @@ class CatalystPackagingRulesTest(unittest.TestCase):
         self.assertEqual(info["CFBundleExecutable"], "DroverHand")
         self.assertEqual(info["CFBundleShortVersionString"], "0.1.0")
         self.assertEqual(info["CFBundleVersion"], parsed["bundleVersion"])
+        self.assertNotIn("UIRequiredDeviceCapabilities", info)
         self.assertEqual(info["CFBundleSupportedPlatforms"], ["MacOSX"])
         self.assertIs(info["LSRequiresIPhoneOS"], False)
         self.assertEqual(info["LSMinimumSystemVersion"], "14.0")

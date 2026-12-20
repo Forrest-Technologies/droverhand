@@ -101,6 +101,7 @@ def write_info_plist(path: Path, version: str) -> dict[str, str]:
     source["CFBundleExecutable"] = EXECUTABLE
     source["CFBundleShortVersionString"] = parsed["shortVersion"]
     source["CFBundleVersion"] = parsed["bundleVersion"]
+    source.pop("UIRequiredDeviceCapabilities", None)
     source["CFBundleSupportedPlatforms"] = ["MacOSX"]
     source["LSRequiresIPhoneOS"] = False
     source["LSMinimumSystemVersion"] = MINIMUM_SYSTEM_VERSION
