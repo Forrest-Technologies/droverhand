@@ -991,6 +991,9 @@ file whose header counts towards the byte limit. At that rate the default 25 MiB
 live call and dictation share one audio engine. A recording is refused while a call holds it. Starting a
 call discards the recording and waits for any pending permission request or microphone setup to settle
 before using the engine. A system interruption reported by the native module also discards the recording.
+On Android a failed microphone read releases the capture and is reported the same way, as an interruption that
+cannot resume, so the unfinished recording is discarded. The event does not end a live call, which keeps
+playing but sends no more microphone audio; nothing on screen says so yet.
 No screen uses this recorder yet. The composer must cancel capture when the app leaves the foreground.
 
 The browser playback adapter (`client/src/browserSpeechPlayback.ts`) opens Web Audio from a user gesture,

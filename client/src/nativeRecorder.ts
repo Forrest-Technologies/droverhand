@@ -2,7 +2,8 @@
 // microphone ports a live call uses. The samples stay in memory and come back as one WAV file.
 //
 // Nothing opens or prompts until start() is called. Nothing here persists, logs, or sends audio.
-// A session reset discards an unfinished recording, as does a live call or a system interruption.
+// A session reset discards an unfinished recording, as does a live call or a system interruption,
+// which on Android includes a failed microphone read.
 // The caller cancels when the app leaves the foreground, and must drop a clip it already holds
 // when the session resets, so words are never sent to a space other than the one they were
 // spoken in.

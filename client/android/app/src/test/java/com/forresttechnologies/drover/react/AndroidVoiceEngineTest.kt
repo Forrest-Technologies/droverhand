@@ -159,6 +159,120 @@ class AndroidVoiceEngineTest {
         assertEquals(playback.releases.get(), 1)
     }
 
+    @Test
+    fun failedReadsReleaseTheCaptureAndReportOneInterruption() {
+        val failures: List<() -> Int> = listOf(
+            { ERROR_DEAD_OBJECT },
+            { throw IllegalStateException("synthetic read failure") },
+        )
+        for (failure in failures) {
+            val capture = FakeCaptureDevice(sampleRate = AndroidVoiceEngine.SAMPLE_RATE, cancelsEcho = false)
+            val heard = CountDownLatch(1)
+            val interrupted = CountDownLatch(1)
+            val callbacks = RecordingCallbacks(
+                onCaptureHook = { heard.countDown() },
+                onInterruptionHook = { interrupted.countDown() },
+            )
+            val engine = AndroidVoiceEngine(microphoneHardware { capture }, callbacks)
+
+            assertEquals(engine.openMicrophone(), AndroidVoiceEngine.AVAILABILITY_OK)
+            capture.feed(pcm16Samples(1, 2))
+            assertTrue(heard.await(2, TimeUnit.SECONDS))
+            capture.failure = failure
+
+            assertTrue(interrupted.await(2, TimeUnit.SECONDS), "a failed read must be reported")
+            assertEquals(callbacks.interruptions.toList(), listOf(true to false))
+            assertFalse(engine.snapshot().microphoneOpen)
+            assertEquals(capture.releases.get(), 1)
+
+            val reads = capture.reads.get()
+            Thread.sleep(100)
+            assertEquals(capture.reads.get(), reads, "the failed capture must not be read again")
+
+            engine.closeMicrophone()
+            assertEquals(capture.releases.get(), 1)
+            assertEquals(callbacks.interruptions.size, 1)
+        }
+    }
+
+    @Test
+    fun aDeliberateStopIsNotReportedAsAFailure() {
+        for (throwsOnStop in listOf(false, true)) {
+            val capture = StalledCaptureDevice(releasedByStop = true, throws = throwsOnStop)
+            val callbacks = RecordingCallbacks()
+            val engine = AndroidVoiceEngine(microphoneHardware { capture }, callbacks)
+
+            assertEquals(engine.openMicrophone(), AndroidVoiceEngine.AVAILABILITY_OK)
+            assertTrue(capture.reading.await(2, TimeUnit.SECONDS))
+            engine.closeMicrophone()
+            capture.awaitReader()
+
+            assertTrue(callbacks.interruptions.isEmpty())
+            assertFalse(engine.snapshot().microphoneOpen)
+        }
+    }
+
+    @Test
+    fun aLateFailureFromAClosedCaptureLeavesTheNextOneRecording() {
+        val stale = StalledCaptureDevice(releasedByStop = false, throws = false)
+        val next = FakeCaptureDevice(sampleRate = AndroidVoiceEngine.SAMPLE_RATE, cancelsEcho = false)
+        val opens = LinkedBlockingQueue<VoiceCaptureDevice>(listOf(stale, next))
+        val heard = CountDownLatch(1)
+        val callbacks = RecordingCallbacks(onCaptureHook = { heard.countDown() })
+        val engine = AndroidVoiceEngine(microphoneHardware { opens.remove() }, callbacks)
+
+        assertEquals(engine.openMicrophone(), AndroidVoiceEngine.AVAILABILITY_OK)
+        assertTrue(stale.reading.await(2, TimeUnit.SECONDS))
+        engine.closeMicrophone()
+        assertEquals(engine.openMicrophone(), AndroidVoiceEngine.AVAILABILITY_OK)
+        stale.finish()
+        stale.awaitReader()
+
+        assertTrue(callbacks.interruptions.isEmpty())
+        assertTrue(engine.snapshot().microphoneOpen)
+        assertEquals(next.releases.get(), 0)
+        next.feed(pcm16Samples(3, 4))
+        assertTrue(heard.await(2, TimeUnit.SECONDS))
+        engine.closeMicrophone()
+    }
+
+    @Test
+    fun aFailedReadDuringACallLeavesPlaybackRunning() {
+        val capture = FakeCaptureDevice(sampleRate = AndroidVoiceEngine.SAMPLE_RATE, cancelsEcho = true)
+        val playback = FakePlaybackDevice()
+        val hardware = FakeVoiceHardware(
+            hasHardware = true,
+            hasPermission = true,
+            aecAvailable = true,
+            captureFactory = { capture },
+            playbackFactory = { playback },
+        )
+        val interrupted = CountDownLatch(1)
+        val engine = AndroidVoiceEngine(
+            hardware,
+            RecordingCallbacks(onInterruptionHook = { interrupted.countDown() }),
+        )
+
+        engine.openSpeaker()
+        assertEquals(engine.openMicrophone(), AndroidVoiceEngine.AVAILABILITY_OK)
+        capture.failure = { ERROR_DEAD_OBJECT }
+        assertTrue(interrupted.await(2, TimeUnit.SECONDS))
+
+        assertTrue(engine.snapshot().speakerOpen)
+        assertEquals(playback.releases.get(), 0)
+        playback.writeLatch = CountDownLatch(1)
+        engine.enqueue(ByteArray(480) { 0x01 })
+        assertTrue(playback.writeLatch!!.await(2, TimeUnit.SECONDS))
+        engine.closeAll()
+    }
+
+    private fun microphoneHardware(captureFactory: () -> VoiceCaptureDevice) = FakeVoiceHardware(
+        hasHardware = true,
+        hasPermission = true,
+        aecAvailable = false,
+        captureFactory = captureFactory,
+    )
+
     private fun pcm16Samples(vararg samples: Int): ByteArray {
         val out = ByteArray(samples.size * 2)
         for (i in samples.indices) {
@@ -176,6 +290,7 @@ class AndroidVoiceEngineTest {
 
     private class RecordingCallbacks(
         private val onCaptureHook: (() -> Unit)? = null,
+        private val onInterruptionHook: (() -> Unit)? = null,
     ) : VoiceCallbacks {
         val captured = CopyOnWriteArrayList<ByteArray>()
         val played = CopyOnWriteArrayList<Long>()
@@ -192,6 +307,7 @@ class AndroidVoiceEngineTest {
 
         override fun onInterruption(began: Boolean, canResume: Boolean) {
             interruptions.add(began to canResume)
+            onInterruptionHook?.invoke()
         }
     }
 
@@ -202,6 +318,11 @@ class AndroidVoiceEngineTest {
         private val chunks = LinkedBlockingQueue<ByteArray>()
         private val stopped = AtomicBoolean(false)
         val releases = AtomicInteger(0)
+        val reads = AtomicInteger(0)
+
+        /** Once set, every read answers with it, as a broken AudioRecord does. */
+        @Volatile
+        var failure: (() -> Int)? = null
 
         fun feed(bytes: ByteArray) {
             chunks.offer(bytes)
@@ -210,7 +331,9 @@ class AndroidVoiceEngineTest {
         override fun start() {}
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            reads.incrementAndGet()
             if (stopped.get()) return -1
+            failure?.let { return it() }
             val chunk = try {
                 chunks.poll(50, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
@@ -224,6 +347,50 @@ class AndroidVoiceEngineTest {
         override fun stopAndRelease() {
             stopped.set(true)
             releases.incrementAndGet()
+        }
+    }
+
+    /** A read that blocks, ignoring interrupts, until the test or the release ends it with an error. */
+    private class StalledCaptureDevice(
+        private val releasedByStop: Boolean,
+        private val throws: Boolean,
+    ) : VoiceCaptureDevice {
+        override val sampleRate: Int = AndroidVoiceEngine.SAMPLE_RATE
+        override val cancelsEcho: Boolean = false
+        val reading = CountDownLatch(1)
+        private val finished = CountDownLatch(1)
+
+        @Volatile
+        private var reader: Thread? = null
+
+        fun finish() {
+            finished.countDown()
+        }
+
+        fun awaitReader() {
+            val thread = checkNotNull(reader)
+            thread.join(2_000)
+            assertFalse(thread.isAlive, "the capture reader must exit")
+        }
+
+        override fun start() {}
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            reader = Thread.currentThread()
+            reading.countDown()
+            while (finished.count > 0) {
+                try {
+                    finished.await()
+                } catch (_: InterruptedException) {
+                    // A native read does not wake for an interrupt.
+                }
+            }
+            check(!throws) { "synthetic read after stop" }
+            return ERROR_DEAD_OBJECT
+        }
+
+        override fun stopAndRelease() {
+            if (releasedByStop) finish()
         }
     }
 
@@ -284,5 +451,10 @@ class AndroidVoiceEngineTest {
             playbackOpens.incrementAndGet()
             return playbackFactory(onInterruption)
         }
+    }
+
+    private companion object {
+        /** AudioRecord.ERROR_DEAD_OBJECT. */
+        const val ERROR_DEAD_OBJECT = -6
     }
 }

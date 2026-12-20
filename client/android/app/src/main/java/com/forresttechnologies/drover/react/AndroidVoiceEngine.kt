@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicLong
  * Pure-JVM voice capture and playback engine for Android live calls (#1848).
  * Owns PCM16 mono 24 kHz capture framing, 48 kHz -> 24 kHz fallback downsampling,
  * bounded capture and playback queues, flush/interruption accounting, and idempotent cleanup.
+ * A failed microphone read releases the capture and is reported as an interruption that cannot
+ * resume, so a listener never takes what it heard so far for the whole of it.
  * Never writes audio to disk or logs, and makes no live-avatar claims.
  */
 data class AndroidVoiceSnapshot(
@@ -72,6 +74,8 @@ class AndroidVoiceEngine(
     @Volatile
     private var speakerOpen = false
 
+    /** The capture that owns the microphone. Written under [micLock]. */
+    @Volatile
     private var captureDevice: VoiceCaptureDevice? = null
     private var captureReadThread: Thread? = null
     private var captureDispatchThread: Thread? = null
@@ -244,24 +248,39 @@ class AndroidVoiceEngine(
     }
 
     fun closeMicrophone() {
-        val readThread: Thread?
-        val dispatchThread: Thread?
-        synchronized(micLock) {
+        val threads = synchronized(micLock) {
             if (!microphoneOpen && captureDevice == null) return
-            microphoneOpen = false
-            captureQueue.clear()
-            val device = captureDevice
-            captureDevice = null
-            readThread = captureReadThread
-            dispatchThread = captureDispatchThread
-            captureReadThread = null
-            captureDispatchThread = null
-            readThread?.interrupt()
-            dispatchThread?.interrupt()
-            if (device != null) safeRelease(device)
+            releaseCaptureLocked()
         }
-        joinQuietly(readThread)
-        joinQuietly(dispatchThread)
+        threads.forEach(::joinQuietly)
+    }
+
+    /** Returns the interrupted capture threads, to be joined outside [micLock]. */
+    private fun releaseCaptureLocked(): List<Thread> {
+        microphoneOpen = false
+        captureQueue.clear()
+        val device = captureDevice
+        captureDevice = null
+        val threads = listOfNotNull(captureReadThread, captureDispatchThread)
+        captureReadThread = null
+        captureDispatchThread = null
+        threads.forEach { it.interrupt() }
+        if (device != null) safeRelease(device)
+        return threads
+    }
+
+    private fun failCapture(device: VoiceCaptureDevice) {
+        synchronized(micLock) {
+            // A deliberate close ends the read too, and a late one must not touch a newer capture.
+            if (captureDevice !== device) return
+            releaseCaptureLocked()
+            // Reported under the lock, so it is sent before a later close or open can finish.
+            try {
+                callbacks.onInterruption(true, false)
+            } catch (_: Exception) {
+                // JS side may be tearing down.
+            }
+        }
     }
 
     fun closeAll() {
@@ -273,16 +292,19 @@ class AndroidVoiceEngine(
         val downsample = device.sampleRate == FALLBACK_CAPTURE_RATE
         val readSize = if (downsample) CHUNK_BYTES * 2 else CHUNK_BYTES
         val buffer = ByteArray(readSize)
-        while (microphoneOpen && !Thread.currentThread().isInterrupted) {
+        while (captureDevice === device && !Thread.currentThread().isInterrupted) {
             val read = try {
                 device.read(buffer, 0, buffer.size)
             } catch (_: Exception) {
-                break
+                -1
             }
-            if (read <= 0) {
-                if (!microphoneOpen) break
-                continue
+            // AudioRecord reports a failed read as a negative error code.
+            if (read < 0) {
+                failCapture(device)
+                return
             }
+            if (captureDevice !== device) return
+            if (read == 0) continue
             val pcm = if (downsample) {
                 downsample48kTo24kPcm16(buffer, read)
             } else {

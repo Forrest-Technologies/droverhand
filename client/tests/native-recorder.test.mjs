@@ -307,6 +307,61 @@ both('an interruption discards the recording rather than returning part of it', 
     assert.ok(media.closed())
 })
 
+// The Android engine reports a failed microphone read as { began: true, canResume: false }.
+
+test('android: a failed microphone read never comes back as a shorter clip', async () => {
+    const media = setup('android')
+    const recording = await media.recorder.start()
+    media.hear([1, 0])
+    media.interrupt(true)
+    await assert.rejects(recording.done, /recording was interrupted/)
+    await assert.rejects(recording.stop(), /recording was interrupted/)
+    assert.ok(media.closed())
+    assert.equal(media.resets.size, 0)
+})
+
+test('android: a read that fails as the microphone opens ends the start', async () => {
+    const media = setup('android')
+    media.gates.open = deferred()
+    const starting = media.recorder.start()
+    await tick()
+    media.interrupt(true)
+    await assert.rejects(starting, /recording was interrupted/)
+    media.gates.open.resolve()
+    await tick()
+    assert.ok(media.closed())
+})
+
+test('android: a late failure changes neither a stopped clip nor the next recording', async () => {
+    const media = setup('android')
+    const first = await media.recorder.start()
+    media.hear([1, 0])
+    const clip = await first.stop()
+    media.interrupt(true)
+    assert.equal(await first.done, clip)
+
+    media.gates.request = deferred()
+    const starting = media.recorder.start()
+    await tick()
+    media.interrupt(true)
+    media.gates.request.resolve()
+    const second = await starting
+    media.hear([2, 0])
+    assert.equal((await second.stop()).audio.byteLength, 46)
+})
+
+test('android: a failed microphone read leaves a live call playing', async () => {
+    const media = setup('android')
+    const ports = await platforms.android.callPorts(media.native)
+    await ports.speaker.open()
+    await ports.microphone.open(() => {})
+    media.interrupt(true)
+    assert.equal(media.state.speaker, true)
+    assert.deepEqual(media.calls.filter((call) => call.startsWith('close')), [])
+    ports.close()
+    assert.ok(media.closed())
+})
+
 both('a call waits for a pending dictation permission or microphone open to settle', async (platform) => {
     for (const stage of ['request', 'open']) {
         const media = setup(platform)
