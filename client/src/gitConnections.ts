@@ -170,8 +170,8 @@ export function gitBotIdOf(args: Record<string, unknown>): string {
 }
 
 export function gitTokenCheckOf(args: Record<string, unknown>): {
-    body: { host: string; token: string }
-    secrets: readonly string[]
+    host: string
+    token: string
 } {
     const host = gitHostOf(args)
     const raw = args.token
@@ -186,8 +186,7 @@ export function gitTokenCheckOf(args: Record<string, unknown>): {
             'A personal access token has no spaces or line breaks. Paste only the token.',
         )
     }
-    const secrets = raw === token ? [token] : [raw, token]
-    return { body: { host, token }, secrets }
+    return { host, token }
 }
 
 export function connectGitAccountBodyOf(args: Record<string, unknown>): {

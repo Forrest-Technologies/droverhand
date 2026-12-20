@@ -753,12 +753,14 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 **Git accounts, sign-in, tokens and bot access.** .NET: implemented. develop: missing. Wave 4: missing. Tested: offline tests, server only.
 
-- Gap: No React screen. Saved connections still work on the server.
+- Gap: The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.
 - Work package: [git](work-packages.md#git)
-- Tests: [backend/tests/test_git_postgres.py](../../backend/tests/test_git_postgres.py)
+- Tests: [backend/tests/test_git_postgres.py](../../backend/tests/test_git_postgres.py), [client/tests/git-connections.test.mjs](../../client/tests/git-connections.test.mjs)
+- Current source: [client/src/gitConnections.ts](../../client/src/gitConnections.ts), [client/src/gitConnectionHandlers.ts](../../client/src/gitConnectionHandlers.ts)
 - Old source: [src/Drover.Native/Pages/Git/GitPage.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Git/GitPage.cs), [src/Drover.Native/Pages/Git/GitView.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Native/Pages/Git/GitView.cs)
 - Old routes: `/git`
 - Server operations: `ListBotGitAccess`, `GetGitOverview`, `ConnectGitAccount`, `DisconnectGitAccount`, `SetGitAccess`, `ListGitRepositories`, `StartGitSignIn`, `CheckGitSignIn`, `CheckGitToken`
+- Client actions: `gitOverview`, `startGitSignIn`, `checkGitSignIn`, `checkGitToken`, `connectGitAccount`, `disconnectGitAccount`, `setGitAccess`, `gitRepositories`, `botGitAccess`
 - Bot settings: `secondary.git_bot_access`
 - Related issues: [#1845](https://github.com/Forrest-Technologies/droverhand/issues/1845), [#1831](https://github.com/Forrest-Technologies/droverhand/issues/1831)
 

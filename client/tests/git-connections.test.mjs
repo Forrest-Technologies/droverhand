@@ -429,6 +429,7 @@ test('refusals keep status, preserve specific privacy/domain reasons, and never 
         ['startGitSignIn', 'POST', signInBase, problem(400, 'This server has no GitHub app yet.'), 400, /no GitHub app/],
         ['startGitSignIn', 'POST', signInBase, problem(503, 'GitHub could not be reached just now.'), 503, /could not be reached/],
         ['checkGitSignIn', 'GET', oneAttempt, new Response(null, { status: 404 }), 404, /sign-in ended/],
+        ['checkGitToken', 'POST', `${gitBase}/token`, problem(400, `Suffix ${token.slice(-6)}`), 400, /^The server refused the request\.$/],
         ['checkGitToken', 'POST', `${gitBase}/token`, problem(400, `Bad token ${token}`), 400, /^The server refused the request\.$/],
         ['checkGitToken', 'POST', `${gitBase}/token`, problem(400, `Echo ${encodeURIComponent(token)}`), 400, /^The server refused the request\.$/],
         ['checkGitToken', 'POST', `${gitBase}/token`, problem(503, 'GitHub could not be reached just now.'), 503, /could not be reached/],

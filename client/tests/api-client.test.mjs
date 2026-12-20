@@ -8,6 +8,7 @@ import { botRoutineActions } from '../src/botRoutinesHandlers.ts'
 import { botRuleActions } from '../src/botRulesHandlers.ts'
 import { spaceRuleActions } from '../src/spaceRulesHandlers.ts'
 import { botVoiceActions } from '../src/botVoiceHandlers.ts'
+import { gitConnectionActions } from '../src/gitConnectionHandlers.ts'
 import { voiceSettingsActions } from '../src/voiceSettingsHandlers.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -484,6 +485,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...screenAccessActions,
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
+        ...gitConnectionActions,
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {

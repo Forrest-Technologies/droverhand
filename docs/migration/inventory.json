@@ -1542,12 +1542,14 @@
       "operations": ["ListBotGitAccess", "GetGitOverview", "ConnectGitAccount", "DisconnectGitAccount", "SetGitAccess", "ListGitRepositories", "StartGitSignIn", "CheckGitSignIn", "CheckGitToken"],
       "legacyRoutes": ["/git"],
       "legacySources": ["src/Drover.Native/Pages/Git/GitPage.cs", "src/Drover.Native/Pages/Git/GitView.cs"],
-      "tests": ["backend/tests/test_git_postgres.py"],
+      "actions": ["gitOverview", "startGitSignIn", "checkGitSignIn", "checkGitToken", "connectGitAccount", "disconnectGitAccount", "setGitAccess", "gitRepositories", "botGitAccess"],
+      "sources": ["client/src/gitConnections.ts", "client/src/gitConnectionHandlers.ts"],
+      "tests": ["backend/tests/test_git_postgres.py", "client/tests/git-connections.test.mjs"],
       "issues": [
         {"number": 1845, "role": "related"},
         {"number": 1831, "role": "related"}
       ],
-      "gap": "No React screen. Saved connections still work on the server.",
+      "gap": "The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.",
       "package": "git"
     },
     {

@@ -119,7 +119,7 @@ Tracking: None. Related: [#241](https://github.com/Forrest-Technologies/droverha
 
 **Git connections.** A person connects a Git account by sign-in or token and picks repositories and bots.
 
-- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. No React screen. Saved connections still work on the server.
+- [Git accounts, sign-in, tokens and bot access](capabilities.md#gitconnections): missing. The shared transport covers Git accounts and bot repository permissions. React still needs the sign-in and access screens.
 
 Check before closing:
 

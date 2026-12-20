@@ -63,8 +63,8 @@ export async function handleGitConnections(
         )
     }
     if (action === 'checkGitToken') {
-        const { body, secrets } = gitTokenCheckOf(args)
-        return readGitTokenChecked(await call(http, action, 'POST', gitPath(http, '/token'), body, secrets))
+        const body = gitTokenCheckOf(args)
+        return readGitTokenChecked(await call(http, action, 'POST', gitPath(http, '/token'), body))
     }
     if (action === 'connectGitAccount') {
         const body = connectGitAccountBodyOf(args)
@@ -97,7 +97,6 @@ async function call(
     method: string,
     path: string,
     body?: unknown,
-    secrets: readonly string[] = [],
 ): Promise<unknown> {
     if (!http.spaceId) throw new Error('Choose a space first.')
     try {
@@ -107,17 +106,20 @@ async function call(
         }
         return result.value
     } catch (error) {
-        throw safely(error, action, secrets)
+        throw safely(error, action)
     }
 }
 
-function safely(error: unknown, action: string, secrets: readonly string[]): unknown {
-    if (!(error instanceof Error)) return error
+function safely(error: unknown, action: string): unknown {
     const status = error instanceof ApiError ? error.status : 0
-    // A server, proxy, or host fetch that repeats the request body must not put a token on a screen.
-    if (reflectsSecret(error, secrets)) {
+    // Provider refusals can echo even a fragment of the submitted token.
+    if (action === 'checkGitToken') {
+        if (status === 503) return new ApiError(status, 'The Git host could not be reached just now.')
+        if (status === 403) return new ApiError(status, 'Only owners and admins can check Git tokens.')
+        if (status === 0) return new ApiError(status, 'Couldn’t verify the token. Check your connection.')
         return new ApiError(status, 'The server refused the request.')
     }
+    if (!(error instanceof Error)) return error
     if (error instanceof TypeError) return new ApiError(0, error.message)
     if (status === 403 && isGenericRefusal(403, error.message)) {
         return new ApiError(
@@ -131,29 +133,6 @@ function safely(error: unknown, action: string, secrets: readonly string[]): unk
         return new ApiError(404, notFoundMessage(action))
     }
     return error
-}
-
-function reflectsSecret(error: Error, secrets: readonly string[]): boolean {
-    if (secrets.length === 0) return false
-    const fragments: string[] = [error.message]
-    if (error instanceof ApiError) {
-        if (error.refusal) fragments.push(error.refusal)
-        if (error.conflict !== undefined) {
-            try {
-                fragments.push(JSON.stringify(error.conflict))
-            } catch {
-                fragments.push(String(error.conflict))
-            }
-        }
-    }
-    const combined = fragments.join('\n')
-    for (const secret of secrets) {
-        if (!secret) continue
-        if (combined.includes(secret)) return true
-        const encoded = encodeURIComponent(secret)
-        if (encoded !== secret && combined.includes(encoded)) return true
-    }
-    return false
 }
 
 function isGenericRefusal(status: number, message: string): boolean {

@@ -20,7 +20,7 @@ The same entries also track the evidence for each layer.
 | --- | ---: |
 | Server OpenAPI operation still present | 74 |
 | Current React screen present (`yes` or `partial`) | 60 |
-| All required TypeScript actions registered | 64 |
+| All required TypeScript actions registered | 65 |
 | Reachable on a live `createApiTransport` host | 55 |
 
 `pilotCoverage.status` in the inventory is the older `2d9283c7` snapshot. It is not reused as the current status.
@@ -109,7 +109,7 @@ Native `BotDraft.ToRequest()` still builds `ModelSettingsBody` without `Fallback
 | `secondary.bot_initiative_and_plan` | missing | no | no | no | No initiative or plan screen. |
 | `secondary.bot_sandbox_console` | missing | no | no | no | No sandbox console. |
 | `secondary.sandbox_secrets` | missing | no | no | no | Server sandbox-secret routes remain. No UI in Native or React. |
-| `secondary.git_bot_access` | missing | no | no | no | No Git access screen. |
+| `secondary.git_bot_access` | missing | no | yes | no | The transport supports accounts and repository permissions. No Git access screen. |
 | `secondary.connector_bot_access` | missing | no | no | no | No computer allowed-bots screen. |
 | `secondary.project_bot_scope` | editable | yes | yes | yes | ProjectView assigns bots through `getProject` / `editProject` / `projects`. Empty `botIds` still means any active bot. |
 
@@ -186,7 +186,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     "missing": 16,
     "serverPresent": 74,
     "screenPresent": 60,
-    "tsComplete": 64,
+    "tsComplete": 65,
     "liveReachable": 55
   },
   "entries": [
@@ -261,7 +261,7 @@ The coverage check reads this block. Status totals must stay equal to section 1.
     {"id":"secondary.bot_initiative_and_plan","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.bot_sandbox_console","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.sandbox_secrets","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
-    {"id":"secondary.git_bot_access","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
+    {"id":"secondary.git_bot_access","status":"missing","screen":"no","ts":"yes","server":"yes","live":"no","actions":["gitOverview","startGitSignIn","checkGitSignIn","checkGitToken","connectGitAccount","disconnectGitAccount","setGitAccess","gitRepositories","botGitAccess"]},
     {"id":"secondary.connector_bot_access","status":"missing","screen":"no","ts":"no","server":"yes","live":"no","actions":[]},
     {"id":"secondary.project_bot_scope","status":"editable","screen":"yes","ts":"yes","server":"yes","live":"yes","actions":["projects","getProject","editProject"]}
   ]
