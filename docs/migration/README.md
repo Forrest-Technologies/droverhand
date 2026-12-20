@@ -87,7 +87,7 @@ Before a new audit, run `python3 -B docs/migration/register.py drift origin/deve
 
 `python3 -B docs/migration/register.py issues` compares cited issues with GitHub. Add `--write` to refresh the saved titles and states. It only reads GitHub.
 
-CI does not run these commands yet.
+The OpenAPI contract job runs the offline register check and its tests on pull requests and pushes to `develop` and `main`. Run the history and GitHub issue checks separately when refreshing the audit.
 
 ## What this register reuses
 

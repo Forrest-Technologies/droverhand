@@ -10,6 +10,7 @@ DroverHand enforces style, typing, contract compatibility, tenancy isolation, an
 | Python runtime license and SBOM check | `uv export --format cyclonedx1.5` + `backend/checks/licenses.py` | `.github/workflows/python-backend.yml` |
 | Client typecheck, tests, and bundles | `npm run check` (`tsc --noEmit`, `node --test`, Metro) | `.github/workflows/ci.yml` |
 | OpenAPI v1 contract and SSE fixtures | `contracts/openapi` (`unittest`) | `.github/workflows/ci.yml` |
+| [Migration register](../migration/README.md) coverage and generated pages | `docs/migration/register.py check` and `docs/migration/test_register.py` | `.github/workflows/ci.yml` |
 | Voice WebSocket contract fixtures | `node --test contracts/voice/protocol.test.mjs` | `.github/workflows/python-backend.yml` |
 | Container vulnerability scan | Grype (`--only-fixed --fail-on high`) | `.github/workflows/python-backend.yml` |
 | Dockerfile lint | `hadolint` | `.github/workflows/python-backend.yml`, `.github/workflows/security.yml` |
