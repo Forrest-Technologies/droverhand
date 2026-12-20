@@ -74,6 +74,10 @@ Shared React and React Native client dependencies under [ADR 0053](../adr/0053-s
 
 For Android native release classpath license decisions, see [android-license-decisions.md](android-license-decisions.md).
 
+## Android companion (`companion/android`)
+
+The Kotlin companion ships kotlinx coroutines and serialization, AndroidX, Material 3, and the Shizuku API (MIT). Its connector uses `java.net.HttpURLConnection`; OkHttp is test-only through MockWebServer and is not in the release runtime classpath. `:app:verifyLicenses` reads debug and release Maven POM licenses, and `:app:verifyReleaseApk` refuses an APK containing `okhttp3/internal/publicsuffix/`, so the MPL-2.0 Public Suffix List described in [android-license-decisions.md](android-license-decisions.md#what-ships) does not ship in the companion.
+
 ## Android host dependencies (`client/android/gradle/libs.versions.toml`)
 
 Resolved Maven artifacts are checked by `./gradlew :app:verifyAndroidDependencyLicenses`. The React Native, Hermes, and OkHttp rows are in [android-license-decisions.md](android-license-decisions.md).

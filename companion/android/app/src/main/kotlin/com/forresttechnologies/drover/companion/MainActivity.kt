@@ -10,8 +10,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.forresttechnologies.drover.companion.core.CompanionAppearance
 import com.forresttechnologies.drover.companion.ui.CompanionHomeScaffold
 import com.forresttechnologies.drover.companion.ui.PairingScreen
 import com.forresttechnologies.drover.companion.ui.theme.CompanionTheme
@@ -24,7 +28,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) CompanionRuntime.noteNotificationDenied()
         CompanionRuntime.refreshSystemStatus()
     }
 
@@ -34,8 +39,19 @@ class MainActivity : ComponentActivity() {
         CompanionRuntime.init(applicationContext)
 
         setContent {
-            CompanionTheme {
-                val uiState by CompanionRuntime.state.collectAsStateWithLifecycle()
+            val uiState by CompanionRuntime.state.collectAsStateWithLifecycle()
+            val darkTheme = when (uiState.settings.appearance) {
+                CompanionAppearance.DARK -> true
+                CompanionAppearance.LIGHT -> false
+                CompanionAppearance.SYSTEM -> isSystemInDarkTheme()
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            CompanionTheme(darkTheme = darkTheme) {
                 if (uiState.credential == null || uiState.pendingConfirmation != null) {
                     PairingScreen(
                         state = uiState,
@@ -57,6 +73,24 @@ class MainActivity : ComponentActivity() {
                         onOpenNotificationAccessSettings = {
                             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         },
+                        onOpenAppInfo = {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", packageName, null),
+                                ),
+                            )
+                        },
+                        onOpenShizukuGuide = {
+                            startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://shizuku.rikka.app/guide/setup/"),
+                                ),
+                            )
+                        },
+                        onSetUpCellular = { CompanionRuntime.setUpCellular(this) },
+                        onPauseCellular = { CompanionRuntime.pauseCellular() },
                         onRequestPostNotifications = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -67,6 +101,13 @@ class MainActivity : ComponentActivity() {
                                     },
                                 )
                             }
+                        },
+                        onOpenNotificationSettings = {
+                            startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                },
+                            )
                         },
                         onOpenUpdateUrl = { url ->
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))

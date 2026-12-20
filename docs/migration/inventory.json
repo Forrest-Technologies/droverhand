@@ -114,6 +114,12 @@
       "source": ".github/workflows/ci.yml",
       "date": "2026-12-19"
     },
+    "companion-artifact": {
+      "level": "offline",
+      "shows": "The workflow builds, tests, lints, signs, and verifies the companion APK and uploads signed-companion-apk. It has not run yet, and the artifact is not attached to a GitHub release.",
+      "source": ".github/workflows/android-companion-release.yml",
+      "date": "2026-12-20"
+    },
     "develop-ci": {
       "level": "offline",
       "shows": "Checks on develop at 3684c34cd passed, except the Play upload.",
@@ -2468,14 +2474,14 @@
       "id": "release.companion-apk",
       "title": "Publish the Companion",
       "scope": "companion",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "states": {"dotnet": "implemented", "develop": "partial", "wave4": "missing"},
       "tested": "none",
       "legacySources": ["src/Drover.Companion/Phone/CompanionUpdates.cs"],
-      "evidence": ["releases"],
+      "evidence": ["releases", "companion-artifact"],
       "issues": [
         {"number": 1862, "role": "tracks"}
       ],
-      "gap": "The release page offers only the old app. No workflow signs or publishes the Kotlin one, and an update over the old app needs the same signing key.",
+      "gap": "The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact; the README links it. It has not run yet, the artifact is not attached to a GitHub release, and nobody has updated over the last .NET Companion on a phone.",
       "package": "companion"
     },
     {

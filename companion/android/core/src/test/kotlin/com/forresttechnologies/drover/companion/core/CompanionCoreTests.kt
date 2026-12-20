@@ -164,11 +164,36 @@ class CompanionCoreTests {
         assertTrue(swipe.startY <= 2160 && swipe.endY >= 240)
 
         assertTrue(CompanionUpdates.compareVersions("0.2.0", "0.1.9") > 0)
+        assertTrue(CompanionUpdates.compareVersions("android-v0.1.3001", "0.1.3000") > 0)
         assertEquals(
             CompanionUpdates.buildDownloadUrl("v1.2.3"),
             "https://github.com/Forrest-Technologies/droverhand/releases/download/v1.2.3/droverhand-companion.apk",
         )
+        assertEquals(
+            CompanionUpdates.buildDownloadUrl("android-v0.1.3001"),
+            "https://github.com/Forrest-Technologies/droverhand/releases/download/android-v0.1.3001/droverhand-companion.apk",
+        )
         assertNull(CompanionUpdates.buildDownloadUrl("../evil"))
+        val newer = CompanionUpdates.Release(
+            tag = "android-v0.1.3001",
+            draft = false,
+            prerelease = false,
+            assetNames = listOf(CompanionUpdates.ASSET_NAME),
+        )
+        val selected = CompanionUpdates.select(
+            listOf(
+                CompanionUpdates.Release("v0.1.9999", draft = true, prerelease = false, assetNames = listOf(CompanionUpdates.ASSET_NAME)),
+                CompanionUpdates.Release("android-v0.1.3002", draft = false, prerelease = false, assetNames = listOf("other.apk")),
+                newer,
+            ),
+            currentVersion = "0.1.3000",
+        )
+        assertEquals(selected?.version, "0.1.3001")
+        assertEquals(
+            selected?.downloadUrl,
+            "https://github.com/Forrest-Technologies/droverhand/releases/download/android-v0.1.3001/droverhand-companion.apk",
+        )
+        assertNull(CompanionUpdates.select(listOf(newer), currentVersion = "0.1.3001"))
     }
 
     @Test
@@ -183,19 +208,18 @@ class CompanionCoreTests {
                 override suspend fun save(credential: ConnectorCredential) { saved = credential }
                 override suspend fun delete() { saved = null }
             }
-            val http = ConnectorHttp.createClient()
-
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(
                     """{"accessToken":"acc1","expiresIn":900,"refreshToken":"ref1","connectorId":"cid-1","connectorName":"Pixel 9","accountName":"Sam","spaceName":"Home"}""",
                 ),
             )
-            val cred = ConnectorApi.pair(origin, http, store, "abcd-efgh-jklm", "Pixel 9", "0.1.0")
+            val cred = ConnectorApi.pair(origin, "abcd-efgh-jklm", "Pixel 9", "0.1.0")
             assertEquals(cred.accountName, "Sam")
             assertEquals(cred.spaceName, "Home")
-            assertNotNull(saved)
+            assertNull(saved)
+            store.save(cred)
 
-            val api = ConnectorApi(origin, http, store)
+            val api = ConnectorApi(origin, store)
             // First call refreshes access token, then sends state.
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(

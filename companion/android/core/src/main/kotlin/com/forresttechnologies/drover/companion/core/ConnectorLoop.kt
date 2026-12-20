@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 class ConnectorLoop(
     private val api: ConnectorApi,
     private val stateProvider: suspend () -> ConnectorStateRequest,
+    private val statePublisher: suspend (ConnectorStateRequest) -> Unit = { api.sendState(it) },
     private val executor: suspend (ConnectorJobAssignment) -> LocalJobOutcome,
     private val onStatusChange: (ConnectionStatus) -> Unit = {},
     private val onRemoved: suspend () -> Unit = {},
@@ -37,7 +38,7 @@ class ConnectorLoop(
             try {
                 val now = System.currentTimeMillis()
                 if (now - lastStateSentAt >= stateIntervalMs) {
-                    api.sendState(stateProvider())
+                    statePublisher(stateProvider())
                     lastStateSentAt = now
                 }
                 onStatusChange(ConnectionStatus.Connected)

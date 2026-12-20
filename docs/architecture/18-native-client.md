@@ -1,5 +1,7 @@
 # 18. The native client
 
+> **Retired.** [ADR 0058](../adr/0058-retire-the-uno-client.md) retired this .NET native client. This page is kept as migration history; its build commands are not part of the current repository. The current clients are the React web, Android and Apple apps and the Kotlin Android companion.
+
 One codebase that draws DroverHand's interface natively on the web, on Android, and on desktop. It replaced the Razor component library and its two hosts. The decision is [ADR 0015](../adr/0015-one-native-client.md). This section is the working manual: a person or an agent changing a screen should need nothing else.
 
 The Blazor web client (`Drover.Ui`, `Drover.Web`) and the MAUI Android shell (`Drover.App`) were retired on 2026-11-20 by the owner's decision, ahead of the verification the retirement gate below asked for. That verification stays open against this client. The server serves this client's browser build at `/`. What the retired projects still had that this client, the server, or the shared folders needed was moved, not deleted: the tests of shared and framework-free code and the recorded event logs to `tests/Drover.Presentation.Tests`, the design tokens' specification to `Theme/tokens.css`, and the shared browser, transport, and Android files stay in `src/Shared`.
@@ -18,10 +20,10 @@ The Blazor web client (`Drover.Ui`, `Drover.Web`) and the MAUI Android shell (`D
 | `src/Drover.Native` | Uno single project, in `Drover.Native.slnx` | The app: tokens, controls, layouts, shell, pages, platform code |
 | `src/Shared/Transport` | Source files, linked | `AntiforgeryHandler` (compiled into the browser build); `AppRequests`, `NativeSession`, `NativeSessionTokens`, `ServerAddress` (compiled into the device builds) |
 | `src/Shared/Web` | Browser files, linked | `boot.js`, `cookies.js`, `push.js`, `push-worker.js`, `voice.js`, `voice-worklet.js`, `service-worker.published.js`, the icons: copied into the browser build, which the server serves at the root |
-| `src/Shared/Android` | Source files, linked | UnifiedPush registration, transport, receivers and delivery service, notifications, shares in (`AndroidShares`), files out (`AndroidFileDelivery`, `DocumentDestination`), and `IncomingIntents`, written for the retired Android shell; compiled into the Android build |
+| `src/Shared/Android` | Source files, linked | UnifiedPush registration, transport, receivers and delivery service, notifications, shares in (`AndroidShares`), files out (`AndroidFileDelivery`, `DocumentDestination`), and `IncomingIntents`, written for the retired Android shell; compiled into the retired Android build |
 | `tests/Drover.Presentation.Tests` | xunit, in `Drover.slnx` | Router, view models, wording, token parity and contrast, the interface rules for native source, and the shared web files (service worker, the retiring `/native/` worker, the HTML preview) in a real Chromium |
 
-`Drover.Native` has its own solution file because it needs workloads the main solution's build does not have (`wasm-tools`, Android). The [Android preview workflow](../android-preview.md) builds and signs the Uno Android head on protected preview tags.
+`Drover.Native` had its own solution file because it needed workloads the main solution's build did not have (`wasm-tools`, Android). The Android head is retired; no .NET Android build runs.
 
 The Android host selects OpenGL ES while the Vulkan rotation bug is outstanding. On model `CPH2749`, it selects
 software rasterization. OpenGL ES left the app surface black after scrolling a long conversation and rotating that
@@ -51,7 +53,7 @@ src/Drover.Native/
 | --- | --- | --- |
 | Web | `net11.0-browserwasm` | Builds, publishes, and runs in Chromium under the server's security headers |
 | Desktop: Linux, macOS, Windows | `net11.0-desktop` | Linux Release builds and renders its first screen under virtual X11 with the bundled font fallback. Linux, Windows and macOS start in CI and pass the [screen checks](#screen-checks) |
-| Android | `net11.0-android` | Release build and signed development APK verified with SDK 37 and Java 21. The API 35 emulator checks text editing and passes the [screen checks](#screen-checks). |
+| Android | `net11.0-android` | Retired by ADR 0058. No .NET Android build runs. |
 | iOS | `net11.0-ios` | Hosted macOS compiles an unsigned device build, builds the simulator app and runs the shared screen checks. Device Release builds use the static registrar with runtime block lookup for the scene shortcut callback until the binding supplies its block proxy. The second launch verifies that the saved sign-in is restored from the system credential store. The [release workflow](../ios-release.md) packages a simulator build and can sign and upload a device build to TestFlight. |
 
 Uno 7 removed Mac Catalyst. macOS uses the desktop head. This is confirmed by the upstream [migration guide](https://github.com/unoplatform/uno/blob/30034eefe42ecf5f3e3fff7d49a05340aaa0152e/doc/articles/migrating-to-uno-7/project-setup.md#mac-catalyst-is-removed).
@@ -62,7 +64,6 @@ Uno 7 removed Mac Catalyst. macOS uses the desktop head. This is confirmed by th
 # Build one target (-warnaserror holds the same rules as the rest of DroverHand)
 dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -warnaserror
 dotnet build src/Drover.Native -f net11.0-browserwasm -p:DroverNativeTargetFrameworks=net11.0-browserwasm -warnaserror     # needs: dotnet workload install wasm-tools
-dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -warnaserror         # needs the Android SDK
 dotnet build src/Drover.Native -f net11.0-ios -p:DroverNativeTargetFrameworks=net11.0-ios -p:DroverEnableApple=true -p:RuntimeIdentifier=iossimulator-arm64 -p:CodesignKey=- -warnaserror
 
 # Run on desktop
@@ -179,11 +180,6 @@ so each shows the same controls.
 # Desktop: build the app with the checks, then run them (Linux needs a display: xvfb-run -a in front)
 dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -p:DroverUiChecks=true -o <folder>
 dotnet run --project tests/Drover.Native.UITests -- desktop <folder>/Drover.Native.dll
-
-# Android: install a build with the checks on the one device adb sees, then run them
-dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -p:DroverUiChecks=true -o <folder>
-adb install -r <folder>/*-Signed.apk
-dotnet run --project tests/Drover.Native.UITests -- android
 ```
 
 ## Android proof

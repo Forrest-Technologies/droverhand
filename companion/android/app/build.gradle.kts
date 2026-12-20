@@ -1,6 +1,7 @@
 import org.gradle.api.GradleException
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import java.io.File
+import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
@@ -9,7 +10,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val companionVersionCode = providers.gradleProperty("drover.versionCode").orElse("1").map { raw ->
+val companionVersionCode = providers.gradleProperty("drover.versionCode").orElse("2536").map { raw ->
     val value = raw.trim().toIntOrNull()
         ?: throw GradleException("drover.versionCode must be an integer.")
     if (value < 1) throw GradleException("drover.versionCode must be positive.")
@@ -77,7 +78,6 @@ dependencies {
     implementation(project(":core"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.okhttp)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -90,7 +90,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.shizuku.api)
@@ -179,8 +178,12 @@ tasks.register("verifyLicenses") {
 
         val inspected = linkedMapOf<String, String>()
         val unapproved = mutableListOf<String>()
-        for (configName in listOf("debugRuntimeClasspath", "debugUnitTestRuntimeClasspath")) {
-            val config = configurations.getByName(configName)
+        for (configName in listOf(
+            "debugRuntimeClasspath",
+            "debugUnitTestRuntimeClasspath",
+            "releaseRuntimeClasspath",
+        )) {
+            val config = configurations.findByName(configName) ?: continue
             val components: Set<ResolvedComponentResult> = config.incoming.resolutionResult.allComponents
             val moduleIds = components.mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
             val pomQuery = dependencies.createArtifactResolutionQuery()
@@ -210,5 +213,30 @@ tasks.register("verifyLicenses") {
         if (unapproved.isNotEmpty()) {
             throw GradleException("Unapproved Maven POM licenses:\n" + unapproved.joinToString("\n") { " - $it" })
         }
+    }
+}
+
+tasks.register("verifyReleaseApk") {
+    group = "verification"
+    description = "Refuse an APK that carries OkHttp or its MPL-2.0 Public Suffix List data."
+    dependsOn("assembleRelease")
+    doLast {
+        val apk = layout.buildDirectory.file("outputs/apk/release/app-release-unsigned.apk").get().asFile
+        if (!apk.isFile) throw GradleException("The unsigned release APK was not built.")
+        ZipFile(apk).use { zip ->
+            val names = zip.entries().asSequence().map { it.name }.toList()
+            val forbidden = names.filter {
+                it.startsWith("okhttp3/") || it.contains("publicsuffix", ignoreCase = true)
+            }
+            if (forbidden.isNotEmpty()) {
+                throw GradleException(
+                    "The release APK carries OkHttp or Public Suffix List data: " + forbidden.joinToString(", "),
+                )
+            }
+            if (!names.contains("AndroidManifest.xml") || names.none { it.startsWith("classes") && it.endsWith(".dex") }) {
+                throw GradleException("The release APK is missing its manifest or dex.")
+            }
+        }
+        logger.lifecycle("Checked the release APK for MPL-covered public suffix data.")
     }
 }

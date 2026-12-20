@@ -17,130 +17,183 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.forresttechnologies.drover.companion.core.CompanionPalette
+import com.forresttechnologies.drover.companion.core.CompanionPalettes
 
+/** The Front Office roles the companion draws with. */
 @Immutable
-data class CompanionExtendedColors(
+data class CompanionColors(
     val base: Color,
     val panel: Color,
     val card: Color,
     val elevated: Color,
     val line: Color,
+    val edge: Color,
     val textPrimary: Color,
     val textSecondary: Color,
+    val textTertiary: Color,
     val ember: Color,
     val onEmber: Color,
     val ion: Color,
+    val violet: Color,
     val ok: Color,
     val warn: Color,
     val danger: Color,
 )
 
-private val DarkExtended = CompanionExtendedColors(
-    base = Color(0xFF0B1022),
-    panel = Color(0xFF10172C),
-    card = Color(0xFF18213A),
-    elevated = Color(0xFF202D4A),
-    line = Color(0xFF2A3551),
-    textPrimary = Color(0xFFF5F7FF),
-    textSecondary = Color(0xFFC1CFE9),
-    ember = Color(0xFF98BAFF),
-    onEmber = Color(0xFF0B1022),
-    ion = Color(0xFF00E5FF),
-    ok = Color(0xFF68DDBD),
-    warn = Color(0xFFFFC37E),
-    danger = Color(0xFFFF969F),
+private fun CompanionPalette.toColors() = CompanionColors(
+    base = Color(base),
+    panel = Color(panel),
+    card = Color(card),
+    elevated = Color(elevated),
+    line = Color(line),
+    edge = Color(edge),
+    textPrimary = Color(textPrimary),
+    textSecondary = Color(textSecondary),
+    textTertiary = Color(textTertiary),
+    ember = Color(ember),
+    onEmber = Color(onEmber),
+    ion = Color(ion),
+    violet = Color(violet),
+    ok = Color(ok),
+    warn = Color(warn),
+    danger = Color(danger),
 )
 
-private val LightExtended = CompanionExtendedColors(
-    base = Color(0xFFFFFFFF),
-    panel = Color(0xFFF4F7FE),
-    card = Color(0xFFEDF2FC),
-    elevated = Color(0xFFE5ECFA),
-    line = Color(0xFFD5DFF0),
-    textPrimary = Color(0xFF0B1022),
-    textSecondary = Color(0xFF40516B),
-    ember = Color(0xFF2858CD),
-    onEmber = Color(0xFFFFFFFF),
-    ion = Color(0xFF006A7A),
-    ok = Color(0xFF00664C),
-    warn = Color(0xFF88460A),
-    danger = Color(0xFFB62B49),
+val LocalCompanionColors = staticCompositionLocalOf { CompanionPalettes.dark.toColors() }
+
+private fun CompanionColors.toDarkScheme() = darkColorScheme(
+    primary = ember,
+    onPrimary = onEmber,
+    secondary = ion,
+    onSecondary = base,
+    tertiary = violet,
+    background = base,
+    onBackground = textPrimary,
+    surface = panel,
+    onSurface = textPrimary,
+    surfaceVariant = card,
+    onSurfaceVariant = textSecondary,
+    surfaceContainer = panel,
+    surfaceContainerHigh = card,
+    surfaceContainerHighest = elevated,
+    outline = line,
+    outlineVariant = line,
+    error = danger,
+    onError = base,
+    scrim = base,
 )
 
-val LocalCompanionColors = staticCompositionLocalOf { DarkExtended }
-
-private val DarkScheme = darkColorScheme(
-    primary = DarkExtended.ember,
-    onPrimary = DarkExtended.onEmber,
-    secondary = DarkExtended.ion,
-    onSecondary = DarkExtended.base,
-    background = DarkExtended.base,
-    onBackground = DarkExtended.textPrimary,
-    surface = DarkExtended.panel,
-    onSurface = DarkExtended.textPrimary,
-    surfaceVariant = DarkExtended.card,
-    onSurfaceVariant = DarkExtended.textSecondary,
-    outline = DarkExtended.line,
-    outlineVariant = DarkExtended.line,
-    error = DarkExtended.danger,
-    onError = DarkExtended.base,
-)
-
-private val LightScheme = lightColorScheme(
-    primary = LightExtended.ember,
-    onPrimary = LightExtended.onEmber,
-    secondary = LightExtended.ion,
+private fun CompanionColors.toLightScheme() = lightColorScheme(
+    primary = ember,
+    onPrimary = onEmber,
+    secondary = ion,
     onSecondary = Color.White,
-    background = LightExtended.base,
-    onBackground = LightExtended.textPrimary,
-    surface = LightExtended.panel,
-    onSurface = LightExtended.textPrimary,
-    surfaceVariant = LightExtended.card,
-    onSurfaceVariant = LightExtended.textSecondary,
-    outline = LightExtended.line,
-    outlineVariant = LightExtended.line,
-    error = LightExtended.danger,
+    tertiary = violet,
+    background = base,
+    onBackground = textPrimary,
+    surface = panel,
+    onSurface = textPrimary,
+    surfaceVariant = card,
+    onSurfaceVariant = textSecondary,
+    surfaceContainer = panel,
+    surfaceContainerHigh = card,
+    surfaceContainerHighest = elevated,
+    outline = line,
+    outlineVariant = line,
+    error = danger,
     onError = Color.White,
+    scrim = base,
 )
+
+private val Interface = FontFamily.SansSerif
+private val Machine = FontFamily.Monospace
 
 private val CompanionTypography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = Interface,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.4).sp,
+    ),
     headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.2).sp,
+        fontFamily = Interface,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.1).sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = Interface,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp,
+        lineHeight = 24.sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
+        fontFamily = Interface,
+        fontWeight = FontWeight.Medium,
+        fontSize = 17.sp,
+        lineHeight = 24.sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = Interface,
+        fontWeight = FontWeight.Medium,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = Interface,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
         lineHeight = 22.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Interface,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
+        fontSize = 13.sp,
+        lineHeight = 20.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = Interface,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 18.sp,
+        lineHeight = 17.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
+        fontFamily = Interface,
+        fontWeight = FontWeight.Medium,
+        fontSize = 15.sp,
         lineHeight = 20.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = Interface,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = Interface,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.sp,
     ),
 )
 
 private val CompanionShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+)
+
+/** Machine text (an address, a folder name, a version) always uses the machine face. */
+val MachineText = TextStyle(
+    fontFamily = Machine,
+    fontWeight = FontWeight.Normal,
+    fontSize = 13.sp,
+    lineHeight = 19.sp,
 )
 
 @Composable
@@ -148,10 +201,10 @@ fun CompanionTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val extended = if (darkTheme) DarkExtended else LightExtended
-    val scheme = if (darkTheme) DarkScheme else LightScheme
+    val colors = (if (darkTheme) CompanionPalettes.dark else CompanionPalettes.light).toColors()
+    val scheme = if (darkTheme) colors.toDarkScheme() else colors.toLightScheme()
 
-    CompositionLocalProvider(LocalCompanionColors provides extended) {
+    CompositionLocalProvider(LocalCompanionColors provides colors) {
         MaterialTheme(
             colorScheme = scheme,
             typography = CompanionTypography,

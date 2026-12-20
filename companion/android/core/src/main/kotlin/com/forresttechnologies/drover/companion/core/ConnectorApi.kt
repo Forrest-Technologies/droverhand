@@ -8,11 +8,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import java.util.Base64
 
 /**
@@ -22,7 +17,6 @@ import java.util.Base64
  */
 class ConnectorApi(
     private val origin: String,
-    private val http: OkHttpClient,
     private val store: ConnectorTokenStore,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) {
@@ -32,7 +26,6 @@ class ConnectorApi(
 
     companion object {
         const val REFRESH_MARGIN_MS: Long = 2 * 60 * 1000L
-        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         val wireJson: Json = Json {
             ignoreUnknownKeys = true
@@ -42,8 +35,6 @@ class ConnectorApi(
 
         suspend fun pair(
             origin: String,
-            http: OkHttpClient,
-            tokens: ConnectorTokenStore,
             code: String,
             name: String,
             version: String?,
@@ -60,38 +51,29 @@ class ConnectorApi(
                     version = version,
                 ),
             )
-            val request = Request.Builder()
-                .url("$safeOrigin/api/connector/pair")
-                .post(payload.toRequestBody(JSON_MEDIA))
-                .build()
-
-            http.newCall(request).execute().use { response ->
-                val bodyText = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val message = when (response.code) {
-                        401 -> "That code is wrong or has run out. Add the computer again in DroverHand for a new one."
-                        429 -> "Too many tries. Wait a minute, then try again."
-                        400 -> problemTitle(bodyText) ?: "The server refused to pair this phone."
-                        else -> "The server answered ${response.code}. Try again in a moment."
-                    }
-                    throw ConnectorRefusedException(message)
+            val response = ConnectorHttp.request("POST", "$safeOrigin/api/connector/pair", payload)
+            if (!response.isSuccessful) {
+                val message = when (response.code) {
+                    401 -> "That code is wrong or has run out. Add the computer again in DroverHand for a new one."
+                    429 -> "Too many tries. Wait a minute, then try again."
+                    400 -> problemTitle(response.body) ?: "The server refused to pair this phone."
+                    else -> "The server answered ${response.code}. Try again in a moment."
                 }
-                val paired = try {
-                    wireJson.decodeFromString<PairedTokens>(bodyText)
-                } catch (_: Exception) {
-                    throw ConnectorRefusedException("The server's answer was not what a pairing returns.")
-                }
-                val credential = ConnectorCredential(
-                    origin = safeOrigin,
-                    refreshToken = paired.refreshToken,
-                    connectorId = paired.connectorId,
-                    connectorName = paired.connectorName,
-                    accountName = paired.accountName,
-                    spaceName = paired.spaceName,
-                )
-                tokens.save(credential)
-                credential
+                throw ConnectorRefusedException(message)
             }
+            val paired = try {
+                wireJson.decodeFromString<PairedTokens>(response.body)
+            } catch (_: Exception) {
+                throw ConnectorRefusedException("The server's answer was not what a pairing returns.")
+            }
+            ConnectorCredential(
+                origin = safeOrigin,
+                refreshToken = paired.refreshToken,
+                connectorId = paired.connectorId,
+                connectorName = paired.connectorName,
+                accountName = paired.accountName,
+                spaceName = paired.spaceName,
+            )
         }
 
         private fun problemTitle(bodyText: String): String? {
@@ -107,62 +89,40 @@ class ConnectorApi(
 
     suspend fun removeSelf() {
         try {
-            send {
-                Request.Builder()
-                    .url("$origin/api/connector")
-                    .delete()
-            }.use { /* best-effort remote removal */ }
+            send("DELETE", "/api/connector")
         } finally {
-            accessToken = null
-            accessExpiresAtMillis = 0L
+            clearToken()
             store.delete()
         }
     }
 
     suspend fun sendState(state: ConnectorStateRequest) {
         val body = wireJson.encodeToString(state)
-        send {
-            Request.Builder()
-                .url("$origin/api/connector/state")
-                .put(body.toRequestBody(JSON_MEDIA))
-        }.use { response ->
-            if (!response.isSuccessful) {
-                val title = problemTitle(response.body?.string().orEmpty())
-                throw ConnectorRefusedException(
-                    title ?: "The server refused this phone's state (${response.code}).",
-                )
-            }
+        val response = send("PUT", "/api/connector/state", body)
+        if (!response.isSuccessful) {
+            val title = problemTitle(response.body)
+            throw ConnectorRefusedException(
+                title ?: "The server refused this phone's state (${response.code}).",
+            )
         }
     }
 
     suspend fun claim(): ConnectorJobAssignment? {
-        send {
-            Request.Builder()
-                .url("$origin/api/connector/jobs/claim")
-                .post("".toRequestBody(null))
-        }.use { response ->
-            if (response.code == 204) return null
-            if (!response.isSuccessful) {
-                throw ConnectorRefusedException("Job claim failed (${response.code}).")
-            }
-            val body = response.body?.string().orEmpty()
-            if (body.isBlank()) return null
-            return wireJson.decodeFromString<ConnectorJobAssignment>(body)
+        val response = send("POST", "/api/connector/jobs/claim", "")
+        if (response.code == 204) return null
+        if (!response.isSuccessful) {
+            throw ConnectorRefusedException("Job claim failed (${response.code}).")
         }
+        if (response.body.isBlank()) return null
+        return wireJson.decodeFromString<ConnectorJobAssignment>(response.body)
     }
 
     suspend fun heartbeat(job: ConnectorJobAssignment): Boolean {
         val body = wireJson.encodeToString(ConnectorJobHeartbeatRequest(job.claimId))
-        send {
-            Request.Builder()
-                .url("$origin/api/connector/jobs/${job.id}/heartbeat")
-                .post(body.toRequestBody(JSON_MEDIA))
-        }.use { response ->
-            if (!response.isSuccessful) return false
-            val text = response.body?.string().orEmpty()
-            if (text.isBlank()) return true
-            return !wireJson.decodeFromString<ConnectorJobHeartbeatResponse>(text).cancel
-        }
+        val response = send("POST", "/api/connector/jobs/${job.id}/heartbeat", body)
+        if (!response.isSuccessful) return false
+        if (response.body.isBlank()) return true
+        return !wireJson.decodeFromString<ConnectorJobHeartbeatResponse>(response.body).cancel
     }
 
     suspend fun submitResult(job: ConnectorJobAssignment, outcome: LocalJobOutcome) {
@@ -175,14 +135,9 @@ class ConnectorApi(
                 picture = pictureBase64,
             ),
         )
-        send {
-            Request.Builder()
-                .url("$origin/api/connector/jobs/${job.id}/result")
-                .post(payload.toRequestBody(JSON_MEDIA))
-        }.use { response ->
-            if (!response.isSuccessful) {
-                throw ConnectorRefusedException("Submitting job result failed (${response.code}).")
-            }
+        val response = send("POST", "/api/connector/jobs/${job.id}/result", payload)
+        if (!response.isSuccessful) {
+            throw ConnectorRefusedException("Submitting job result failed (${response.code}).")
         }
     }
 
@@ -199,54 +154,48 @@ class ConnectorApi(
         }
         val credential = store.load() ?: throw ConnectorRemovedException()
         val payload = wireJson.encodeToString(ConnectorRefreshRequest(credential.refreshToken))
-        val request = Request.Builder()
-            .url("$origin/api/connector/refresh")
-            .post(payload.toRequestBody(JSON_MEDIA))
-            .build()
-
-        withContext(Dispatchers.IO) {
-            http.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                if (response.code == 401 || response.code == 403) {
-                    accessToken = null
-                    accessExpiresAtMillis = 0L
-                    throw ConnectorRemovedException()
-                }
-                if (!response.isSuccessful) {
-                    throw ConnectorRefusedException("Token refresh failed (${response.code}).")
-                }
-                val refreshed = wireJson.decodeFromString<RefreshedTokens>(text)
-                accessToken = refreshed.accessToken
-                accessExpiresAtMillis = nowMillis() + (refreshed.expiresIn * 1000L)
-                if (refreshed.refreshToken != credential.refreshToken) {
-                    store.save(credential.copy(refreshToken = refreshed.refreshToken))
-                }
-            }
+        val response = withContext(Dispatchers.IO) {
+            ConnectorHttp.request("POST", "$origin/api/connector/refresh", payload)
+        }
+        if (response.code == 401 || response.code == 403) {
+            clearToken()
+            throw ConnectorRemovedException()
+        }
+        if (!response.isSuccessful) {
+            throw ConnectorRefusedException("Token refresh failed (${response.code}).")
+        }
+        val refreshed = wireJson.decodeFromString<RefreshedTokens>(response.body)
+        accessToken = refreshed.accessToken
+        accessExpiresAtMillis = nowMillis() + (refreshed.expiresIn * 1000L)
+        if (refreshed.refreshToken != credential.refreshToken) {
+            store.save(credential.copy(refreshToken = refreshed.refreshToken))
         }
     }
 
-    private suspend fun send(buildRequest: () -> Request.Builder): Response {
+    private suspend fun send(
+        method: String,
+        path: String,
+        body: String? = null,
+    ): ConnectorHttp.Response {
         ensureFreshToken()
         for (attempt in 0..1) {
             val token = accessToken ?: throw ConnectorRemovedException()
-            val request = buildRequest()
-                .header("Authorization", "Bearer $token")
-                .build()
             val response = withContext(Dispatchers.IO) {
-                http.newCall(request).execute()
+                ConnectorHttp.request(method, "$origin$path", body, token)
             }
-            if (response.code != 401) {
-                return response
-            }
-            response.close()
+            if (response.code != 401) return response
             if (attempt > 0) {
-                accessToken = null
-                accessExpiresAtMillis = 0L
+                clearToken()
                 throw ConnectorRemovedException()
             }
-            accessToken = null
+            clearToken()
             refresh()
         }
         throw ConnectorRemovedException()
+    }
+
+    private fun clearToken() {
+        accessToken = null
+        accessExpiresAtMillis = 0L
     }
 }

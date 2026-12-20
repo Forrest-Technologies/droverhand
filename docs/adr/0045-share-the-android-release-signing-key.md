@@ -1,6 +1,6 @@
 # 0045. The main app and companion share the Android release signing key
 
-- Status: Proposed in its pull request
+- Status: Accepted
 - Supersedes the signing-key choice in [0044](0044-an-android-companion-offers-the-phones-screen.md)
 - Tracking: #1604
 
@@ -10,7 +10,7 @@ The Android build produces a separate companion APK. The protected release workf
 
 ## Decision
 
-Use the existing Android release signing key for both APKs. Keep the companion's package ID, `com.forresttechnologies.drover.companion`, and publish it only on GitHub. The protected job verifies alignment and the expected certificate for each APK. Publish both APKs and their SHA-256 files on the same Android release.
+Use the existing Android release signing key for both APKs. Keep the companion's package ID, `com.forresttechnologies.drover.companion`, and publish it only on GitHub. The protected job verifies alignment and the expected certificate for each APK. Upload the signed companion APK and its SHA-256 as a protected workflow artifact. No GitHub release is created automatically, and no Android release becomes GitHub's latest release.
 
 ## Consequences
 
