@@ -433,6 +433,7 @@ androidComponents {
             versionCode.set(droverVersionCode)
             packagesFile.set(bundleTask.flatMap { it.packagesFile })
             noticeInputs.from(
+                configurations.named("releaseRuntimeClasspath"),
                 File(rootProject.projectDir, "notices"),
                 File(rootProject.projectDir, "../audit"),
                 File(rootProject.projectDir, "audit"),

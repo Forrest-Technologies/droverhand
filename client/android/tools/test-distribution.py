@@ -133,7 +133,7 @@ class PackageCheckTest(unittest.TestCase):
         self.assertIn("pkg:npm/%40sample/package", components)
         firebase = dict(properties("pkg:generic/firebase-play-services"))
         self.assertEqual(firebase["drover:pendingReview"], "firebase-play-services-sdk-license")
-        self.assertIn("com.google.android.gms:play-services-basement:18.9.0", firebase["drover:mavenArtifacts"])
+        self.assertIn("com.google.android.gms:play-services-basement:18.10.0", firebase["drover:mavenArtifacts"])
         self.assertNotIn("drover:embeddedNative", firebase)
 
     def test_clearing_the_review_file_does_not_open_distribution(self):
