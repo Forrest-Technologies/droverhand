@@ -559,7 +559,7 @@ export function defaultGetUserMedia(): BrowserAudioHost['getUserMedia'] | undefi
 
 type AudioContextCtor = new (options?: { sampleRate?: number }) => BrowserAudioContext
 
-function defaultAudioContext(): BrowserAudioHost['createAudioContext'] | undefined {
+export function defaultAudioContext(): BrowserAudioHost['createAudioContext'] | undefined {
     const host = globalThis as {
         AudioContext?: AudioContextCtor
         webkitAudioContext?: AudioContextCtor
