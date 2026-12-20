@@ -1,4 +1,5 @@
 import { handleBotRoutines } from './botRoutinesHandlers.ts'
+import { handleBotInitiative } from './botInitiativeHandlers.ts'
 import { handleBotRules } from './botRulesHandlers.ts'
 import { handleBotVoice } from './botVoiceHandlers.ts'
 import { createBoundedAttachmentFetch, type AttachmentPlatformFetch } from './attachmentFetch.ts'
@@ -240,6 +241,15 @@ export function createDroverClient(options: DroverClientOptions) {
             const generation = session.generation
             try {
                 return await handleSpaceRules(scopedHttp(), action, args)
+            } catch (error) {
+                if (session.generation !== generation) throw new Error('The session changed. Try again.')
+                throw error
+            }
+        },
+        async botInitiative(action: string, args: Record<string, unknown> = {}) {
+            const generation = session.generation
+            try {
+                return await handleBotInitiative(scopedHttp(), action, args)
             } catch (error) {
                 if (session.generation !== generation) throw new Error('The session changed. Try again.')
                 throw error

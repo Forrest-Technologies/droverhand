@@ -1,0 +1,297 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createApiTransport, implementedActions } from '../src/actions.ts'
+import { botInitiativeActions } from '../src/botInitiativeHandlers.ts'
+import { memoryStore } from '../src/session.ts'
+
+const ids = {
+    space: '99999999-9999-4999-8999-999999999999',
+    otherSpace: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    bot: '33333333-3333-4333-8333-333333333333',
+    entry: '22222222-2222-4222-8222-222222222222',
+    feed: '44444444-4444-4444-8444-444444444444',
+    otherFeed: '55555555-5555-4555-8555-555555555555',
+}
+
+const root = `/api/spaces/${ids.space}/bots/${ids.bot}`
+const read = `GET ${root}/initiative?zone=Europe%2FOslo`
+const write = `PUT ${root}/initiative`
+const pause = `PUT ${root}/initiative/pause`
+const plan = `${root}/plan`
+const scope = { account: 'owner@example.com', space: ids.space, bot: ids.bot, timeZone: 'Europe/Oslo' }
+
+const settings = {
+    level: 'suggest',
+    sources: ['notes'],
+    quietHours: { start: '22:00', end: '06:00', timeZone: 'America/Lima' },
+    briefTime: '07:30',
+    dailyBudget: { cost: null, tokens: 5000 },
+    actAfterUntrusted: 'ask',
+    mutedTopics: ['weather'],
+    kinds: { morningBrief: false, headsUp: true, readyDraft: false },
+    dreamApply: 'review',
+}
+
+const wireEntry = {
+    id: ids.entry,
+    list: 'loops',
+    text: 'Send the draft',
+    due: '2026-12-22T09:00:00Z',
+    source: 'bot',
+    sourceRef: 'thread',
+    updatedAt: '2026-12-20T08:00:00Z',
+}
+
+const wireInitiative = {
+    ...settings,
+    botAllowed: true,
+    deploymentAllowed: true,
+    budgetSpent: false,
+    spend: { cost: 0, currency: 'USD', inputTokens: 0, outputTokens: 0, hasUnpricedCalls: false },
+    plan: [],
+    changeFeeds: [{ toolId: ids.feed, name: '', connection: '', selected: true }],
+    pausedUntil: null,
+}
+
+function problem(status, title) {
+    return Response.json(
+        { status, title },
+        { status, headers: { 'content-type': 'application/problem+json' } },
+    )
+}
+
+async function signedIn(routes, { mode = 'browser' } = {}) {
+    const calls = []
+    const request = createApiTransport({
+        mode,
+        store: mode === 'device' ? memoryStore() : undefined,
+        readAntiforgery: () => 'csrf-token',
+        async fetch(url, init) {
+            const { pathname, search } = new URL(url)
+            if (pathname === '/api/antiforgery') return Response.json({})
+            if (pathname === '/api/sign-in') {
+                return Response.json({
+                    userId: 'owner',
+                    email: 'owner@example.com',
+                    displayName: 'Owner',
+                    spaces: [
+                        { id: ids.space, name: 'Sample', slug: 'sample', kind: 'team', role: 'member' },
+                        { id: ids.otherSpace, name: 'Other', slug: 'other', kind: 'team', role: 'member' },
+                    ],
+                })
+            }
+            if (pathname === '/api/native/session') {
+                return Response.json({ accessToken: 'access', refreshToken: 'refresh', expiresIn: 600 })
+            }
+            if (pathname === '/api/sign-out') return new Response(null, { status: 204 })
+            const route = `${init.method} ${pathname}${search}`
+            calls.push({ route, body: init.body === undefined ? undefined : JSON.parse(init.body) })
+            const respond = routes[route]
+            if (!respond) throw new Error(`unexpected ${route}`)
+            return respond()
+        },
+    })
+    await request('login', { address: 'https://example.com', email: 'owner@example.com', password: 'secret-password' })
+    return { request, calls }
+}
+
+test('all seven actions are registered', () => {
+    assert.equal(botInitiativeActions.length, 7)
+    for (const action of botInitiativeActions) assert.ok(implementedActions.includes(action), action)
+})
+
+test('reading projects the settings and plan and leaves the placeholder spend out', async () => {
+    for (const mode of ['browser', 'device']) {
+        const { request, calls } = await signedIn(
+            {
+                [read]: () => Response.json({ ...wireInitiative, plan: [wireEntry] }),
+                [`GET ${plan}`]: () => Response.json([wireEntry]),
+            },
+            { mode },
+        )
+        const found = await request('botInitiative', scope)
+        assert.equal(found.level, 'suggest')
+        assert.deepEqual(found.plan, [wireEntry])
+        assert.equal(found.lastBriefSent, null)
+        assert.equal('spend' in found || 'budgetSpent' in found, false)
+        assert.deepEqual(await request('botPlan', scope), [wireEntry])
+        assert.equal(calls.length, 2)
+    }
+})
+
+test('a change keeps every setting the person did not touch', async () => {
+    const { request, calls } = await signedIn({
+        [read]: () => Response.json(wireInitiative),
+        [write]: () => Response.json(wireInitiative),
+    })
+    await request('setBotInitiative', {
+        ...scope,
+        changes: { level: 'act', kinds: { morningBrief: true }, quietHours: { end: '08:00' } },
+    })
+    assert.deepEqual(calls.map((call) => call.route), [read, write])
+    assert.deepEqual(calls[1].body, {
+        ...settings,
+        level: 'act',
+        kinds: { ...settings.kinds, morningBrief: true },
+        quietHours: { ...settings.quietHours, end: '08:00' },
+        changeFeeds: [ids.feed],
+    })
+
+    await request('setBotInitiative', { ...scope, changes: { dailyBudget: { cost: 2.5 } } })
+    assert.deepEqual(calls[3].body.dailyBudget, { cost: 2.5, tokens: null })
+})
+
+test('dropping a change feed needs confirmation; keeping it does not', async () => {
+    const { request, calls } = await signedIn({
+        [read]: () => Response.json(wireInitiative),
+        [write]: () => Response.json(wireInitiative),
+    })
+    const drop = { ...scope, changes: { changeFeeds: [ids.otherFeed] } }
+    for (const confirmed of [undefined, false, 'true']) {
+        await assert.rejects(request('setBotInitiative', { ...drop, confirmed }), /Confirm removing the change feed/)
+    }
+    assert.deepEqual(calls.map((call) => call.route), [read, read, read])
+
+    await request('setBotInitiative', { ...scope, changes: { changeFeeds: [ids.feed, ids.otherFeed] } })
+    await request('setBotInitiative', { ...drop, confirmed: true })
+    assert.deepEqual(calls.at(-1).body.changeFeeds, [ids.otherFeed])
+})
+
+test('bad arguments send nothing', async () => {
+    const { request, calls } = await signedIn({})
+    const entry = { ...scope, entryId: ids.entry }
+    for (const [action, args, message] of [
+        ['botInitiative', { ...scope, bot: '../x' }, /Choose a bot/],
+        ['botInitiative', { ...scope, timeZone: undefined }, /time zone/],
+        ['setBotInitiative', { ...scope }, /valid initiative/],
+        ['setBotInitiative', { ...scope, changes: {} }, /something to change/],
+        ['setBotInitiative', { ...scope, changes: { levle: 'off' } }, /valid initiative/],
+        ['setBotInitiative', { ...scope, changes: { level: 'always' } }, /valid initiative/],
+        ['setBotInitiative', { ...scope, changes: { kinds: { headsUp: 'yes' } } }, /valid initiative/],
+        ['setBotInitiative', { ...scope, changes: { briefTime: '8am' } }, /hours and minutes/],
+        ['pauseBotInitiative', { ...scope }, /paused/],
+        ['addBotPlanEntry', { ...scope, list: 'later', text: 'x' }, /goals, upcoming/],
+        ['addBotPlanEntry', { ...scope, list: 'goals', text: ' ' }, /Write the plan entry/],
+        ['addBotPlanEntry', { ...scope, list: 'goals', text: 'x', due: '2026-12-22T09:00:00' }, /due date/],
+        ['changeBotPlanEntry', entry, /something to change/],
+        ['changeBotPlanEntry', { ...scope, text: 'x' }, /Choose a plan entry/],
+        ['removeBotPlanEntry', entry, /Confirm removing this plan entry/],
+    ]) {
+        await assert.rejects(request(action, args), message, action)
+    }
+    assert.equal(calls.length, 0)
+})
+
+test('pause, add and remove each send one request', async () => {
+    const { request, calls } = await signedIn({
+        [pause]: () => Response.json({ ...wireInitiative, pausedUntil: '2026-12-21T00:00:00Z' }),
+        [`POST ${plan}`]: () => Response.json(wireEntry, { status: 201 }),
+        [`DELETE ${plan}/${ids.entry}`]: () => new Response(null, { status: 204 }),
+    })
+    const paused = await request('pauseBotInitiative', { ...scope, paused: true })
+    assert.equal(paused.pausedUntil, '2026-12-21T00:00:00Z')
+    await request('addBotPlanEntry', { ...scope, list: 'loops', text: 'Send the draft', due: null })
+    assert.equal(
+        await request('removeBotPlanEntry', { ...scope, entryId: ids.entry, confirmed: true }),
+        undefined,
+    )
+    assert.deepEqual(calls.map((call) => call.body), [
+        { paused: true, timeZone: 'Europe/Oslo' },
+        { list: 'loops', text: 'Send the draft' },
+        undefined,
+    ])
+})
+
+test('changing a plan entry starts from the current one and only sends a due date when asked', async () => {
+    const { request, calls } = await signedIn({
+        [`GET ${plan}`]: () => Response.json([wireEntry]),
+        [`PUT ${plan}/${ids.entry}`]: () => Response.json(wireEntry),
+    })
+    const entry = { ...scope, entryId: ids.entry }
+    await request('changeBotPlanEntry', { ...entry, list: 'goals' })
+    await request('changeBotPlanEntry', { ...entry, text: 'Send it today', due: null })
+    await request('changeBotPlanEntry', { ...entry, due: '2026-12-23T10:00:00+01:00' })
+    assert.deepEqual(
+        calls.filter((call) => call.body).map((call) => call.body),
+        [
+            { list: 'goals', text: 'Send the draft' },
+            { list: 'loops', text: 'Send it today', clearDue: true },
+            { list: 'loops', text: 'Send the draft', due: '2026-12-23T10:00:00+01:00' },
+        ],
+    )
+
+    await assert.rejects(request('changeBotPlanEntry', { ...scope, entryId: ids.feed, text: 'x' }), {
+        status: 404,
+        message: 'That plan entry is no longer there. Reload the plan.',
+    })
+    assert.equal(calls.length, 7)
+})
+
+test('refusals follow the server and nothing is retried', async () => {
+    const limit = 'The game plan holds 10 of the 12 characters it may hold, and this entry needs 5.'
+    let respond
+    const { request, calls } = await signedIn({ [`POST ${plan}`]: () => respond(), [`GET ${plan}`]: () => respond() })
+    const args = { ...scope, list: 'goals', text: 'x' }
+    const unconfirmed = 'Couldn’t confirm the change. Reload before trying again.'
+    for (const [answer, status, message] of [
+        [() => problem(400, limit), 400, limit],
+        [() => problem(403, 'Forbidden'), 403, 'You cannot use this bot’s initiative or plan.'],
+        [() => problem(404, 'Not Found'), 404, 'That bot, plan entry, or space is no longer available.'],
+        [() => problem(429, 'Slow down'), 429, 'The server refused the request.'],
+        [() => problem(500, 'trace'), 500, unconfirmed],
+        [() => Promise.reject(new TypeError('offline')), 0, unconfirmed],
+    ]) {
+        respond = answer
+        const before = calls.length
+        await assert.rejects(request('addBotPlanEntry', args), { status, message })
+        assert.equal(calls.length, before + 1, message)
+    }
+    respond = () => problem(503, 'trace')
+    await assert.rejects(request('botPlan', scope), { message: 'Couldn’t load from the server. Try again.' })
+    respond = () => Response.json([{ ...wireEntry, id: 'nope' }])
+    await assert.rejects(request('botPlan', scope), /plan entry could not be read/)
+})
+
+test('a view left open for another space or account sends nothing', async () => {
+    const { request, calls } = await signedIn({ [`GET ${plan}`]: () => Response.json([]) })
+    await request('botPlan', scope)
+    for (const action of botInitiativeActions) {
+        await assert.rejects(request(action, { ...scope, space: ids.otherSpace }), /another space/, action)
+        await assert.rejects(request(action, { ...scope, account: 'x@example.com' }), /another account/, action)
+    }
+    assert.equal(calls.length, 1)
+})
+
+test('a space switch or sign-out between the read and the write stops the write', async () => {
+    const changes = [
+        (request) => request('bots', { account: scope.account, space: ids.otherSpace }),
+        (request) => request('logout'),
+    ]
+    const flows = [
+        ['setBotInitiative', read, wireInitiative, { changes: { level: 'off' } }],
+        ['changeBotPlanEntry', `GET ${plan}`, [wireEntry], { entryId: ids.entry, text: 'x' }],
+    ]
+    for (const change of changes) {
+        for (const [action, route, value, extra] of flows) {
+            let answer
+            let arrived
+            const sent = new Promise((resolve) => (arrived = resolve))
+            const { request, calls } = await signedIn({
+                [`GET /api/spaces/${ids.otherSpace}/bots`]: () => Response.json([]),
+                [route]: () =>
+                    new Promise((resolve) => {
+                        answer = resolve
+                        arrived()
+                    }),
+            })
+            const pending = assert.rejects(request(action, { ...scope, ...extra }), {
+                message: 'The session changed. Try again.',
+            })
+            await sent
+            await change(request)
+            answer(Response.json(value))
+            await pending
+            assert.equal(calls.some((call) => call.route.startsWith('PUT')), false, action)
+        }
+    }
+})

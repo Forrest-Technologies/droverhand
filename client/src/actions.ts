@@ -1,4 +1,5 @@
 import { botRoutineActions } from './botRoutinesHandlers.ts'
+import { botInitiativeActions } from './botInitiativeHandlers.ts'
 import { botRuleActions } from './botRulesHandlers.ts'
 import { spaceRuleActions, spaceRuleWrites } from './spaceRulesHandlers.ts'
 import { botVoiceActions } from './botVoiceHandlers.ts'
@@ -62,6 +63,7 @@ export const implementedActions = [
     ...botRuleActions,
     ...spaceRuleActions,
     ...botRoutineActions,
+    ...botInitiativeActions,
     ...memoryActions,
     ...projectActions,
     ...projectRemovalActions,
@@ -205,6 +207,7 @@ async function dispatch(
         ...phoneConnectionActions,
         ...connectorActions,
         ...botNotifyActions,
+        ...botInitiativeActions,
         ...extensionActions,
         ...catalogSettingsActions,
         ...projectRemovalActions,
@@ -232,6 +235,7 @@ async function dispatch(
     if (botRuleActions.some((name) => name === action)) return client.botRules(action, args)
     if (spaceRuleActions.some((name) => name === action)) return client.spaceRules(action, args)
     if (botRoutineActions.some((name) => name === action)) return client.botRoutines(action, args)
+    if (botInitiativeActions.some((name) => name === action)) return client.botInitiative(action, args)
     if (memoryActions.some((name) => name === action)) return client.botMemory(action, args)
     if (projectActions.some((name) => name === action)) return client.projects(action, args)
     if (projectRemovalActions.some((name) => name === action)) return client.projectRemoval(action, args)
