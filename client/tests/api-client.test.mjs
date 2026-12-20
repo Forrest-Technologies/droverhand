@@ -10,6 +10,7 @@ import { spaceRuleActions } from '../src/spaceRulesHandlers.ts'
 import { botVoiceActions } from '../src/botVoiceHandlers.ts'
 import { gitConnectionActions } from '../src/gitConnectionHandlers.ts'
 import { voiceSettingsActions } from '../src/voiceSettingsHandlers.ts'
+import { phoneConnectionActions } from '../src/phoneConnectionHandlers.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -486,6 +487,7 @@ test('all pilot actions are registered and an unknown action never reaches the n
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
         ...gitConnectionActions,
+        ...phoneConnectionActions,
     ])
     assert.equal(new Set(implementedActions).size, implementedActions.length)
     for (const action of extraActions) {
