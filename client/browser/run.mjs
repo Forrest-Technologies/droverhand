@@ -11,6 +11,7 @@ import { buildStaticWeb, html } from './build.mjs'
 import { chromiumPath, contentSecurityPolicy, loadPlaywright } from './playwright.mjs'
 import { checkFirstRun } from './firstRun.mjs'
 import { checkDecisionModel } from './decisionModel.mjs'
+import { checkSpaceRules } from './spaceRules.mjs'
 import { checkWaitingRuns } from './waiting.mjs'
 
 const sampleEmail = 'sample.1844@example.test'
@@ -117,6 +118,7 @@ async function main() {
     await checkNotificationPreference(page)
     await checkWaitingRuns(page)
     await checkDecisionModel(context, origin, checkLayouts)
+    await checkSpaceRules(context, origin, checkLayouts)
     assert.equal(failures.length, 0, failures.join('\n'))
     await context.close()
 

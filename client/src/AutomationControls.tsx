@@ -46,7 +46,28 @@ export function useDraftExit({ guard, busy, cancel }: EditorProps, dirty: boolea
     }
 }
 
-export function Confirmation({
+type ConfirmationProps = Omit<Review, 'save'> & {
+    confirm: () => void
+    cancel: () => void
+    busy: boolean
+    error?: string
+}
+
+export function Confirmation(props: ConfirmationProps) {
+    return (
+        <Modal
+            accessibilityLabel={props.title}
+            visible
+            onRequestClose={() => {
+                if (!props.busy) props.cancel()
+            }}
+        >
+            <ConfirmationBody {...props} />
+        </Modal>
+    )
+}
+
+export function ConfirmationBody({
     title,
     summary,
     action,
@@ -55,48 +76,35 @@ export function Confirmation({
     cancel,
     busy,
     error,
-}: Omit<Review, 'save'> & {
-    confirm: () => void
-    cancel: () => void
-    busy: boolean
-    error?: string
-}) {
+}: ConfirmationProps) {
     const c = useTheme()
     return (
-        <Modal
-            accessibilityLabel={title}
-            visible
-            onRequestClose={() => {
-                if (!busy) cancel()
-            }}
+        <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            style={{ backgroundColor: c.base }}
+            contentContainerStyle={[s.page, { flexGrow: 1, justifyContent: 'center' }]}
         >
-            <ScrollView
-                contentInsetAdjustmentBehavior="automatic"
-                style={{ backgroundColor: c.base }}
-                contentContainerStyle={[s.page, { flexGrow: 1, justifyContent: 'center' }]}
-            >
-                <View accessibilityViewIsModal style={s.group}>
-                    <T kind="title">{title}</T>
-                    <T>{summary}</T>
-                    {!!error && <Problem text={error} />}
-                    <View style={actions}>
-                        <Button
-                            title={action === 'Discard draft' ? 'Keep editing' : 'Cancel'}
-                            disabled={busy}
-                            press={cancel}
-                        />
-                        <Button title={action} primary={!danger} disabled={busy} press={confirm}>
-                            {danger ? (
-                                <T color={c.error} kind="name">
-                                    {action}
-                                </T>
-                            ) : undefined}
-                        </Button>
-                    </View>
-                    {busy && <T kind="sub">Waiting for the server…</T>}
+            <View accessibilityViewIsModal style={s.group}>
+                <T kind="title">{title}</T>
+                <T>{summary}</T>
+                {!!error && <Problem text={error} />}
+                <View style={actions}>
+                    <Button
+                        title={action === 'Discard draft' ? 'Keep editing' : 'Cancel'}
+                        disabled={busy}
+                        press={cancel}
+                    />
+                    <Button title={action} primary={!danger} disabled={busy} press={confirm}>
+                        {danger ? (
+                            <T color={c.error} kind="name">
+                                {action}
+                            </T>
+                        ) : undefined}
+                    </Button>
                 </View>
-            </ScrollView>
-        </Modal>
+                {busy && <T kind="sub">Waiting for the server…</T>}
+            </View>
+        </ScrollView>
     )
 }
 
