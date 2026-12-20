@@ -222,6 +222,12 @@
       "source": "https://github.com/Forrest-Technologies/droverhand/pull/1279",
       "date": "2026-12-19"
     },
+    "react-first-run": {
+      "level": "sample",
+      "shows": "Offline Chromium fixtures exercised first-account creation, setup closure, model selection, bot creation, chat retry and a first reply at 360 and 1280 px.",
+      "source": "client/browser/firstRun.mjs",
+      "date": "2026-12-19"
+    },
     "readme-setup": {
       "level": "none",
       "shows": "README.md tells a new owner to open /setup.",
@@ -528,16 +534,17 @@
       "tested": "server",
       "operations": ["GetSetupStatus", "CreateFirstAccount"],
       "actions": ["setupStatus", "createFirstAccount"],
+      "sources": ["client/src/FirstAccount.tsx"],
       "legacyRoutes": ["/setup"],
       "legacySources": ["src/Drover.Native/Pages/Setup/CreateAccountPage.xaml.cs"],
       "tests": ["backend/tests/test_accounts.py", "client/tests/first-account.test.mjs"],
-      "evidence": ["compose-e2e", "readme-setup"],
+      "evidence": ["compose-e2e", "readme-setup", "react-first-run", "python-client-smoke"],
       "issues": [
         {"number": 578, "role": "related"},
         {"number": 980, "role": "related"},
         {"number": 1825, "role": "related"}
       ],
-      "gap": "The server accepts the first account, but no React screen creates it. README.md sends people to /setup, which has no setup screen. A new install needs a direct API call.",
+      "gap": "Wave 5 adds the account screen. Verify the rendered flow against an empty Python deployment and on devices.",
       "package": "first-run"
     },
     {
@@ -1364,8 +1371,10 @@
       "id": "bots.onboarding",
       "title": "Meet the first bot",
       "scope": "shared",
-      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "from_audit"},
-      "tested": "none",
+      "states": {"dotnet": "implemented", "develop": "missing", "wave4": "missing"},
+      "tested": "sample",
+      "sources": ["client/src/FirstBot.tsx"],
+      "evidence": ["react-first-run"],
       "botInventory": ["secondary.meet_bot_onboarding"],
       "legacyRoutes": ["/setup/bot"],
       "legacySources": ["src/Drover.Native/Pages/Setup/MeetBotPage.xaml.cs"],
@@ -1373,7 +1382,7 @@
         {"number": 1845, "role": "related"},
         {"number": 514, "role": "related"}
       ],
-      "gap": "After sign-in, a new owner sees no guided first bot. Crew can create one once a model connection exists.",
+      "gap": "Wave 5 guides owners into the first chat. Verify the rendered flow with a live model and on devices.",
       "package": "first-run"
     },
     {
@@ -1674,13 +1683,13 @@
       "tested": "offline",
       "operations": ["DisconnectDecisionModel", "GetDecisionModel", "SetDecisionModel", "SetFastComputerUse", "ReplaceDecisionModelKey", "TestDecisionModel"],
       "actions": ["decisionModel", "setDecisionModel", "testDecisionModel", "rekeyDecisionModel", "removeDecisionModel", "setFastComputerUse"],
-      "sources": ["client/src/decisionModel.ts", "client/src/decisionModelHandlers.ts"],
+      "sources": ["client/src/decisionModel.ts", "client/src/decisionModelHandlers.ts", "client/src/DecisionModelEditor.tsx", "client/src/DecisionModelSettings.tsx"],
       "legacySources": ["src/Drover.Native/Pages/Models/RuleChecksSection.cs"],
-      "tests": ["client/tests/decision-model.test.mjs", "backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
+      "tests": ["client/tests/decision-model.test.mjs", "client/tests/decision-model-form.test.mjs", "client/browser/decisionModel.mjs", "backend/tests/test_decisions.py", "backend/tests/test_decisions_client.py"],
       "issues": [
         {"number": 1018, "role": "related"}
       ],
-      "gap": "Sentence rules depend on this model, and React cannot connect one.",
+      "gap": "Wave 6 adds settings under Connections. Verify with a live provider and paired computer.",
       "package": "models-admin"
     },
     {
