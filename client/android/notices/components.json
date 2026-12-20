@@ -313,14 +313,14 @@
       ],
       "artifacts": [
         "com.google.android.gms:play-services-base:18.9.0",
-        "com.google.android.gms:play-services-basement:18.9.0",
+        "com.google.android.gms:play-services-basement:18.10.0",
         "com.google.android.gms:play-services-cloud-messaging:17.4.0",
         "com.google.android.gms:play-services-stats:17.0.2",
         "com.google.android.gms:play-services-tasks:18.4.1",
         "com.google.firebase:firebase-iid-interop:17.1.0",
         "com.google.firebase:firebase-measurement-connector:19.0.0"
       ],
-      "note": "Read from the published POMs. The release audit inventory predates these artifacts."
+      "note": "Read from the published POMs and recorded in the release audit inventory."
     }
   ]
 }

@@ -119,7 +119,11 @@ The same Gradle run also writes `app/build/outputs/apk/release/app-release.apk`,
 
 ## Private Google Play internal testing
 
-This packaging path produces a release app bundle for `ai.droverhand.client`. It does not create a Play Console app, upload a bundle, or grant a license exception. The current Play listing for the shipped client remains `com.forresttechnologies.drover.client`. Maintainer review under [#1836](https://github.com/Forrest-Technologies/droverhand/issues/1836) still has to finish before any distribution.
+The React client uses `ai.droverhand.client` in Google Play Console. The existing public listing uses `com.forresttechnologies.drover.client`. [The Android distribution decisions](audit/REMAINING-DECISIONS.md) track the reviews required before the React client can be distributed.
+
+Set the Play Store icon under **Grow users → Store presence → Main store listing** using the [512 × 512 DroverHand app icon](../../assets/brandkit/02-app-icons/square/app-512.png). Android bundles already include the launcher icon from the brand kit.
+
+After the internal release is available, copy the Google Play opt-in link from **Testing → Internal testing → Testers**. Open it with the Google account on the tester list, join the test, and follow the Play Store link to install. Internal-only releases are available through that link. [Google Play testing setup](https://support.google.com/googleplay/android-developer/answer/9845334)
 
 Every debug and release build packages `THIRD-PARTY-NOTICES.txt` from the audit inventory, the resolved artifact LICENSE and NOTICE files, and the tagged upstream texts in `notices/`. A release build also writes a CycloneDX SBOM under `app/build/outputs/sbom/`. Distribution preflight fails closed while `notices/pending-reviews.json` still lists a review. Unsigned local `assembleRelease` and `bundleRelease` stay available.
 
@@ -194,9 +198,9 @@ The shared client maps sign-in, account appearance, inbox, live signals, opening
 4. **Session-only storage.** When secure storage reports `sessionOnly`, the device store's `set` fails so the shared session marks the refresh token volatile. The value is not written.
 5. **Cleartext.** The network security config refuses cleartext, including loopback. The shared origin parser allows `http://localhost` for a local server; this host cannot use that until a debug-only localhost exception is added. Do not turn on cleartext for every host.
 6. **Device and emulator verification**: Install a debug or internal-testing build on narrow phone and unfolded foldable targets (light and dark, TalkBack / keyboard navigation) to visually verify shared screens, IME resize, back navigation, SAF picker, secure storage across restart, and an authenticated HTTPS smoke test of the live entry.
-7. **Android Expo push / Firebase.** The native `DroverPush` module, the messaging service, and the opt-in release configuration are in place. Push on a device is not verified: it needs a signed build with real Firebase and Expo values, which are not in this tree. The Google Play services licenses behind `firebase-messaging` need maintainer review, and the release audit inventory needs regenerating. See [Push/README.md](Push/README.md). Do not add `google-services.json` or a live project UUID to this tree.
+7. **Android Expo push / Firebase.** The release inventory includes Firebase and its transitive dependencies. The Google Play services licenses behind `firebase-messaging` need maintainer review. On-device push verification needs a signed build with publisher Firebase and Expo values. See [Push/README.md](Push/README.md).
 8. **Maintainer license review (#1836)**: Settle every entry in [notices/pending-reviews.json](notices/pending-reviews.json) before any distribution or release work. Notices now ship in the APK and bundle, and each release writes an SBOM. `okhttp` 4.9.2 is Apache-2.0 and is already on the React Native classpath; this host now calls it directly. No release exception is granted. Remaining decisions are in [audit/REMAINING-DECISIONS.md](audit/REMAINING-DECISIONS.md).
-9. **Play Console**: Create the `ai.droverhand.client` app, enroll Play App Signing, and upload the first signed bundle to Internal testing. This packaging change does not perform that upload.
+9. **Play Console**: Confirm Play App Signing for `ai.droverhand.client` and verify the first signed release appears under Internal testing.
 
 
 ## Native component notices

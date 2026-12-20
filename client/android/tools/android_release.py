@@ -318,7 +318,7 @@ def render_notices(
         ("OkHttp 4.9.2", "texts/okhttp-LICENSE.txt"),
         ("OkHttp Public Suffix NOTICE", "texts/okhttp-publicsuffix-NOTICE.txt"),
         ("Mozilla Public License 2.0", "texts/mpl-2.0.txt"),
-        ("Okio 2.9.0", "texts/okio-LICENSE.txt"),
+        ("Okio 3.4.0", "texts/okio-LICENSE.txt"),
         ("fbjni 0.7.0", "texts/fbjni-LICENSE.txt"),
         ("SoLoader 0.12.1", "texts/soloader-LICENSE.txt"),
         ("Yoga in React Native 0.88.2", "texts/mit-yoga.txt"),
