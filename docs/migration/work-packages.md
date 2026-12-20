@@ -99,7 +99,7 @@ Tracking: None. Related: [#513](https://github.com/Forrest-Technologies/droverha
 
 **Tool, phone and extension connections.** An admin adds, signs in to, reviews and removes tool connections, phone providers and extensions.
 
-- [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. React lists saved connections and their tools. It cannot add or change one, or finish a tool sign-in.
+- [Add, sign in to, refresh and remove tool connections](capabilities.md#toolsconnections): partial. Wave 29 adds the shared editor. Verify discovery and sign-in with a live server and on devices. The v1 API requires a new connection to change the name, address or authentication method.
 - [Phone provider and cellular voice settings](capabilities.md#toolsphone): missing. The shared client supports phone connections and cellular voice settings. React still needs a settings screen.
 - [Import, connect and remove extensions](capabilities.md#toolsextensions): missing. The shared client supports extension review, import, connection and removal. React still needs a management screen.
 

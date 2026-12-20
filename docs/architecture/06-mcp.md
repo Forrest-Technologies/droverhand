@@ -2,6 +2,14 @@
 
 Remote HTTP servers first. The adapter is `Drover.Adapters.Mcp`, built on the official C# SDK 2.4 (Apache-2.0), which targets spec revision 2026-07-28 and falls back to older servers on its own (verified).
 
+## Shared React editor and Python v1
+
+Connections → Tools lists the servers for the active space. Owners and admins can add a server, change trust or protocol, replace a shared header, discover tools, accept a changed definition for all bots, or remove a server. A different name, address, authentication method or sign-in scope needs a new connection. Crew manages bot grants separately.
+
+Creating a connection discovers tools unless sign-in is needed. The list reload reads stored connections. Discover tools and Refresh tools post to the selected server’s refresh endpoint. An unsuccessful discovery can still return saved tools. Review compares the last accepted and current definitions and sends the displayed definition hash. A conflict requires another review.
+
+Any member can sign in and remove their own sign-in on a personal connection. A shared account requires an owner or admin. The browser opens the authorization page separately. After the Python callback, the returning tab tells the editor to check the session again. The person can also check manually. Android listens for an app link during sign-in. Apple uses a system authentication session. Both submit the one-use ticket to the finish endpoint, check the returned space and connection, and reload the saved status and tools. Leaving the editor ends its listener. A lost native return requires starting again.
+
 ## What is built
 
 Built and tested: the `IToolSource` interface and its conformance suite; the adapter with automatic protocol choice, the per-connection override, and both client lifetimes; no-auth, header, and OAuth connections (discovery, client identity in the spec's order, the callback bridge, tokens in the vault, renewal on demand and ahead of time in the background, `needs_reconnect`, per-user and space credentials); the catalog with definition pinning, the kept reviewed definition, and the confirmation of a review; per-principal credential lookup; the trust record; the result size limit; the bound on what a server may send; the connections API at `/api/spaces/{spaceId}/tool-connections`; the tool connections screen at `/tools` (add, check, sign in, review a changed tool, replace a header, remove).

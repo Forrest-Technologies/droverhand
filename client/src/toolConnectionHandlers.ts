@@ -1,40 +1,99 @@
 import { ApiError } from './http.ts'
 import type { ScopedHttp } from './botDefinitionHandlers.ts'
+import { definitionHashOf, toolIdOf } from './botToolGrants.ts'
 import {
-    connectionIdOf,
-    readListedConnectionTools,
-    readToolConnections,
+    connectionIdOf, createServerBody, headerBody, readCatalogTools, readDiscovery,
+    readListedConnectionTools, readSignInFinish, readSignInStart, readToolConnections,
+    readToolServer, settingsBody, ToolConnectionProblem, toolScheme,
 } from './toolConnections.ts'
 
-export const toolConnectionActions = ['toolConnections', 'connectionTools'] as const
+export const toolConnectionActions = [
+    'toolConnections', 'connectionTools', 'createToolConnection', 'updateToolConnection',
+    'replaceToolHeader', 'refreshToolConnection', 'removeToolConnection', 'beginToolSignIn',
+    'finishToolSignIn', 'removeToolSignIn', 'reviewConnectionTool',
+] as const
+
+export const toolConnectionWrites = toolConnectionActions.filter(
+    (action) => action !== 'toolConnections' && action !== 'connectionTools',
+)
 
 export async function handleToolConnections(http: ScopedHttp, action: string, args: Record<string, unknown> = {}) {
+    if (!http.spaceId) throw new Error('Choose a space first.')
+    const root = `/api/spaces/${encodeURIComponent(http.spaceId)}/tool-connections`
     if (action === 'toolConnections') {
-        return readToolConnections(await call(http, 'GET', spacePath(http, '/tool-connections')))
+        const value = await call(http, 'GET', root)
+        return args.view === 'editor' && Array.isArray(value)
+            ? value.map((item) => readToolServer(item))
+            : readToolConnections(value)
     }
-    if (action === 'connectionTools') {
-        const connection = connectionIdOf(args)
-        return readListedConnectionTools(
-            await call(http, 'GET', spacePath(http, `/tool-connections/${encodeURIComponent(connection)}/tools`)),
-        )
+    if (action === 'createToolConnection') {
+        return readDiscovery(await call(http, 'POST', root, createServerBody(args)))
     }
-    throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+    if (!toolConnectionActions.some((name) => name === action)) {
+        throw new Error(`The shared client has no HTTP mapping for '${action}' yet.`)
+    }
+    const connection = connectionIdOf(args)
+    const path = root + '/' + connection
+    switch (action) {
+        case 'connectionTools': {
+            const value = await call(http, 'GET', path + '/tools')
+            return args.view === 'editor' ? readCatalogTools(value, connection) : readListedConnectionTools(value)
+        }
+        case 'refreshToolConnection':
+            return readDiscovery(await call(http, 'POST', path + '/refresh'), connection)
+        case 'updateToolConnection': {
+            const body = settingsBody(args)
+            if (!Object.keys(body).length) throw new ToolConnectionProblem('Change a setting before saving.')
+            return readToolServer(await call(http, 'PUT', path, body), connection)
+        }
+        case 'replaceToolHeader':
+            return readToolServer(await call(http, 'PUT', path + '/header', headerBody(args)), connection)
+        case 'removeToolConnection':
+            await call(http, 'DELETE', path)
+            return
+        case 'removeToolSignIn':
+            await call(http, 'DELETE', path + '/sign-in')
+            return
+        case 'beginToolSignIn': {
+            const returnTo = args.native === true ? toolScheme : '/'
+            return readSignInStart(await call(http, 'POST', path + '/sign-in', { returnTo }))
+        }
+        case 'finishToolSignIn': {
+            const ticket = args.ticket
+            if (typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{1,4096}$/.test(ticket)) {
+                throw new ToolConnectionProblem('Invalid sign-in return. Start again.')
+            }
+            const result = await call(http, 'POST', '/api/tool-sign-ins/finish', { ticket })
+            return readSignInFinish(result, http.spaceId, connection)
+        }
+        case 'reviewConnectionTool': {
+            const id = toolIdOf(args)
+            const definitionHash = definitionHashOf(args)
+            const saved = await call(http, 'POST', path + '/tools/' + id + '/review', { definitionHash })
+            const [tool] = readCatalogTools([saved], connection)
+            if (tool.id !== id || tool.needsReview) throw new ToolConnectionProblem('Reload to check this change.')
+            return tool
+        }
+    }
 }
 
 async function call(http: ScopedHttp, method: string, path: string, body?: unknown): Promise<unknown> {
-    if (!http.spaceId) throw new Error('Choose a space first.')
     try {
         const result = await http.request(method, path, body)
-        if (result.status === 0 || result.status >= 400) {
-            throw new ApiError(result.status, `The server refused the request (${result.status}).`)
-        }
+        if (result.status < 200 || result.status >= 300) throw new ApiError(result.status, '')
         return result.value
     } catch (error) {
-        if (error instanceof TypeError) throw new ApiError(0, error.message)
-        throw error
+        // A rejected credential or provider URL can occur in a problem body. Only use the status.
+        if (!(error instanceof ApiError) && !(error instanceof TypeError) && method === 'GET') throw error
+        const status = error instanceof ApiError ? error.status : 0
+        if (status === 403) throw new ApiError(status, 'You don’t have permission to do that. Ask a space admin.')
+        if (status === 404) throw new ApiError(status, 'This connection or tool is gone. Return to the list and reload.')
+        if (status === 409) throw new ApiError(status, method === 'DELETE'
+            ? 'An extension owns this connection. Remove the extension first.'
+            : 'The definition changed again. Review the latest version before accepting.')
+        if (status === 400) throw new ApiError(status, 'Check the address, authentication details and server policy.')
+        throw new ApiError(status, method === 'GET'
+            ? 'Couldn’t load the saved list. Check your connection and try again.'
+            : 'Couldn’t confirm the change. Reload the connection before trying again.')
     }
-}
-
-function spacePath(http: ScopedHttp, rest: string): string {
-    return `/api/spaces/${encodeURIComponent(http.spaceId)}${rest}`
 }

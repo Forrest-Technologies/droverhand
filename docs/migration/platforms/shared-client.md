@@ -79,7 +79,7 @@ One implementation serves every host. A cell shows the state on that host in Wav
 | [Add, test, re-key and remove model connections](../capabilities.md#modelsconnections) | Partial | Partial | Partial | Partial | Running server |
 | [Favorite models and per-model settings](../capabilities.md#modelscatalog-settings) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Decision model and fast computer use](../capabilities.md#modelsdecision-model) | Missing | Missing | Missing | Missing | Offline tests, server only |
-| [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Partial | Partial | Partial | Offline tests |
+| [Add, sign in to, refresh and remove tool connections](../capabilities.md#toolsconnections) | Partial | Partial | Partial | Partial | Sample in an app |
 | [Phone provider and cellular voice settings](../capabilities.md#toolsphone) | Missing | Missing | Missing | Missing | Offline tests, server only |
 | [Import, connect and remove extensions](../capabilities.md#toolsextensions) | Missing | Missing | Missing | Missing | Running server, server only |
 | [Theme, light or dark, and saved appearance](../capabilities.md#accountappearance) | Implemented | Implemented | Implemented | Implemented | Sample in an app |

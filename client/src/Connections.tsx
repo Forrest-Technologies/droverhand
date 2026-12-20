@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, ScrollView, View } from 'react-native'
 import { failure, type Request, type Connection } from './client'
-import { filterCatalog, supported, type ConnectedTool, type ModelInfo, type ToolSource } from './catalog'
+import ToolServers from './ToolServers'
+import { filterCatalog, supported, type ModelInfo } from './catalog'
 import { Button, Icon, Input, Problem, Row, T, s } from './ui'
 import { useTheme } from './theme'
 import { useOptions } from './EditorChoices'
@@ -10,75 +11,53 @@ import ModelSignIn from './ModelSignIn'
 import ModelConnectionEditor from './ModelConnectionEditor'
 import { removalProblem, testConnection, type TestResult } from './modelConnectionForm'
 
-type Source = Connection | ToolSource
-type Entry = ModelInfo | ConnectedTool
 function modelLabel(m: ModelInfo) {
     return m.displayName || m.model
 }
 function friendly(value: string) {
     return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ')
 }
-function Facts({ entry }: { entry: Entry }) {
+function Facts({ entry }: { entry: ModelInfo }) {
     const c = useTheme()
-    if ('model' in entry) {
-        const cap = entry.capabilities,
-            features = supported(entry)
-        return (
-            <ScrollView contentContainerStyle={s.inset}>
-                <T kind="title" one>
-                    {modelLabel(entry)}
-                </T>
-                {entry.displayName !== entry.model && (
-                    <T kind="mono" one select>
-                        {entry.model}
-                    </T>
-                )}
-                <T color={c.live}>{friendly(entry.state)}</T>
-                {!!entry.privacyMode && <T>Privacy: {friendly(entry.privacyMode)}</T>}
-                {cap.contextSize != null && (
-                    <T>Context length: {cap.contextSize.toLocaleString()} tokens</T>
-                )}
-                {cap.maxOutputSize != null && (
-                    <T>Maximum output: {cap.maxOutputSize.toLocaleString()} tokens</T>
-                )}
-                {!!features.length && (
-                    <>
-                        <T kind="name">Supported features</T>
-                        <T>{features.join(', ')}</T>
-                    </>
-                )}
-                {!!cap.reasoningEfforts?.length && (
-                    <>
-                        <T kind="name">Reasoning effort</T>
-                        <T>{cap.reasoningEfforts.join(', ')}</T>
-                    </>
-                )}
-                {!!entry.operatorSet?.length && (
-                    <>
-                        <T kind="name">Set by an administrator</T>
-                        <T>{entry.operatorSet.map(friendly).join(', ')}</T>
-                    </>
-                )}
-                <T kind="sub">Last seen {new Date(entry.lastSeenAt).toLocaleString()}</T>
-            </ScrollView>
-        )
-    }
+    const cap = entry.capabilities,
+        features = supported(entry)
     return (
         <ScrollView contentContainerStyle={s.inset}>
             <T kind="title" one>
-                {entry.title || entry.name}
+                {modelLabel(entry)}
             </T>
-            {!!entry.title && (
+            {entry.displayName !== entry.model && (
                 <T kind="mono" one select>
-                    {entry.name}
+                    {entry.model}
                 </T>
             )}
-            <T color={entry.needsReview ? c.error : c.live}>
-                {entry.needsReview ? 'Needs review' : friendly(entry.state)}
-            </T>
-            <T>Sensitivity: {friendly(entry.sensitivity)}</T>
-            <T kind="name">Description from the connection</T>
-            <T select>{entry.description || 'No description provided.'}</T>
+            <T color={c.live}>{friendly(entry.state)}</T>
+            {!!entry.privacyMode && <T>Privacy: {friendly(entry.privacyMode)}</T>}
+            {cap.contextSize != null && (
+                <T>Context length: {cap.contextSize.toLocaleString()} tokens</T>
+            )}
+            {cap.maxOutputSize != null && (
+                <T>Maximum output: {cap.maxOutputSize.toLocaleString()} tokens</T>
+            )}
+            {!!features.length && (
+                <>
+                    <T kind="name">Supported features</T>
+                    <T>{features.join(', ')}</T>
+                </>
+            )}
+            {!!cap.reasoningEfforts?.length && (
+                <>
+                    <T kind="name">Reasoning effort</T>
+                    <T>{cap.reasoningEfforts.join(', ')}</T>
+                </>
+            )}
+            {!!entry.operatorSet?.length && (
+                <>
+                    <T kind="name">Set by an administrator</T>
+                    <T>{entry.operatorSet.map(friendly).join(', ')}</T>
+                </>
+            )}
+            <T kind="sub">Last seen {new Date(entry.lastSeenAt).toLocaleString()}</T>
         </ScrollView>
     )
 }
@@ -95,8 +74,8 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     const c = useTheme()
     const [tools, chooseTools] = useState(false)
     const [decision, showDecision] = useState(false)
-    const [source, select] = useState<Source>()
-    const [entry, show] = useState<Entry>()
+    const [source, select] = useState<Connection>()
+    const [entry, show] = useState<ModelInfo>()
     const [editing, edit] = useState(false)
     const [query, search] = useState('')
     const [confirm, ask] = useState<'fetch' | 'remove' | 'signOut'>()
@@ -106,24 +85,18 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     const [test, setTest] = useState<TestResult>()
     const [fetched, setFetched] = useState<ModelInfo[]>()
     const models = useOptions<Connection[]>(request, 'connections', tools ? null : {})
-    const toolSources = useOptions<ToolSource[]>(request, 'toolConnections', tools ? {} : null)
-    const sources = tools ? toolSources : models
-    const rows = sources.data
+    const rows = models.data
     const current = models.data?.find((item) => item.id === source?.id)
-    const model = source && 'kind' in source ? current ?? source : undefined
+    const model = current ?? source
     const missing = model && models.data && !current
-    const catalog = useOptions<Entry[]>(
+    const catalog = useOptions<ModelInfo[]>(
         request,
-        tools ? 'connectionTools' : 'catalog',
+        'catalog',
         source ? { connection: source.id } : null,
     )
     const entries = fetched ?? catalog.data ?? []
     const term = query.trim().toLowerCase()
-    const results = tools
-        ? (entries as ConnectedTool[]).filter((v) =>
-              [v.name, v.title, v.description].some((txt) => txt?.toLowerCase().includes(term)),
-          )
-        : filterCatalog(entries as ModelInfo[], term)
+    const results = filterCatalog(entries, term)
     const canEdit = manage && !tools
     const busy = !!working
 
@@ -136,7 +109,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
     }
     function reload() {
         reset()
-        sources.refresh()
+        models.refresh()
         if (source) catalog.refresh()
     }
     async function run(connection: Connection, action: 'test' | 'remove' | 'fetch' | 'signOut') {
@@ -220,6 +193,24 @@ export default function Connections({ request, space, manage, onReady }: Props) 
         )
     }
 
+    const tabs = (
+        <View style={[s.row, { padding: s.bar.paddingHorizontal }]}>
+            {[false, true].map((value) => (
+                <Button
+                    key={String(value)}
+                    active={tools === value}
+                    title={value ? 'Tools' : 'Models'}
+                    style={s.fill}
+                    press={() => chooseTools(value)}
+                />
+            ))}
+            <Button title="Decision model" press={() => showDecision(true)} />
+        </View>
+    )
+    if (tools && !onReady) {
+        return <ToolServers request={request} space={space} manage={manage} tabs={tabs} />
+    }
+
     const personal = model?.kind.endsWith('_signin')
     const active = model?.signInStatus === 'active'
     const ready = current?.status === 'ready' && (!personal || active) && test?.succeeded !== false
@@ -270,7 +261,7 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                 reset()
                                 select(undefined)
                                 catalog.refresh()
-                                sources.refresh()
+                                models.refresh()
                             }
                         }}
                     />
@@ -285,26 +276,13 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                     <Button
                         title="Reload saved connections"
                         icon="↻"
-                        disabled={busy || sources.loading || catalog.loading}
+                        disabled={busy || models.loading || catalog.loading}
                         press={reload}
                     />
                 )}
             </View>
             <View style={[s.fill, { width: '100%', maxWidth: s.page.maxWidth, alignSelf: 'center' }]}>
-                {!source && !onReady && !busy && (
-                    <View style={[s.row, { padding: s.bar.paddingHorizontal }]}>
-                        {[false, true].map((value) => (
-                            <Button
-                                key={String(value)}
-                                active={tools === value}
-                                title={value ? 'Tools' : 'Models'}
-                                style={s.fill}
-                                press={() => chooseTools(value)}
-                            />
-                        ))}
-                        <Button title="Decision model" press={() => showDecision(true)} />
-                    </View>
-                )}
+                {!source && !onReady && !busy && tabs}
                 {busy ? (
                     <View style={[s.inset, s.center]} accessibilityLiveRegion="polite">
                         <ActivityIndicator color={c.live} />
@@ -316,52 +294,49 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                     </View>
                 ) : entry ? (
                     <Facts entry={entry} />
-                ) : !source && sources.loading ? (
+                ) : !source && models.loading ? (
                     <View style={s.inset}>
                         <T>Loading connections…</T>
                     </View>
                 ) : !source ? (
-                    sources.notice ?? (
-                        <FlatList<Source>
+                    models.notice ?? (
+                        <FlatList<Connection>
                             data={rows}
                             contentContainerStyle={s.inset}
                             keyExtractor={(v) => v.id}
                             ListHeaderComponent={
-                                !tools ? (
-                                    <View style={s.group}>
-                                        {!rows?.length && (
-                                            <T>
-                                                {manage
-                                                    ? 'Connect a model provider so bots in this space can reply.'
-                                                    : 'Ask a space owner or admin to connect a model provider.'}
-                                            </T>
-                                        )}
-                                        {manage ? (
-                                            <Button title="Connect a model" primary press={() => edit(true)} />
-                                        ) : (
-                                            <Button title="Sign in to a provider" press={() => edit(true)} />
-                                        )}
-                                    </View>
-                                ) : undefined
+                                <View style={s.group}>
+                                    {!rows?.length && (
+                                        <T>
+                                            {manage
+                                                ? 'Connect a model provider so bots in this space can reply.'
+                                                : 'Ask a space owner or admin to connect a model provider.'}
+                                        </T>
+                                    )}
+                                    {manage ? (
+                                        <Button title="Connect a model" primary press={() => edit(true)} />
+                                    ) : (
+                                        <Button title="Sign in to a provider" press={() => edit(true)} />
+                                    )}
+                                </View>
                             }
                             renderItem={({ item }) => (
                                 <Row
                                     title={item.name}
                                     face={<Icon name="Connections" color={c.live} />}
-                                    detail={friendly('kind' in item ? item.kind : item.trust)}
-                                    tag={friendly('kind' in item && item.signInStatus ? item.signInStatus : item.status)}
+                                    detail={friendly(item.kind)}
+                                    tag={item.signInStatus ? (item.signInStatus === 'active' ? 'Signed in' : 'Sign-in required') : friendly(item.status)}
                                     press={() => select(item)}
                                 />
                             )}
-                            ListEmptyComponent={tools ? <T>No tool connections in this space.</T> : undefined}
                         />
                     )
                 ) : (
                     <FlatList
-                        data={results as Entry[]}
+                        data={results}
                         contentContainerStyle={s.inset}
                         keyboardShouldPersistTaps="handled"
-                        keyExtractor={(v) => ('model' in v ? v.model : v.id)}
+                        keyExtractor={(v) => v.model}
                         ListHeaderComponent={
                             <View style={s.group}>
                                 {model ? (
@@ -409,19 +384,10 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                         )}
                                         <T kind="name">Saved models</T>
                                     </>
-                                ) : 'trust' in source && (
-                                    <>
-                                        <T kind="name">Connected tools</T>
-                                        <T>Trust: {friendly(source.trust)}</T>
-                                        <T>Sign-in scope: {friendly(source.signInScope)}</T>
-                                        {!!source.lastListedAt && (
-                                            <T kind="sub">Last listed {new Date(source.lastListedAt).toLocaleString()}</T>
-                                        )}
-                                    </>
-                                )}
+                                ) : null}
                                 {entries.length > 1 && (
                                     <Input
-                                        label={tools ? 'Search tools' : 'Search models or features'}
+                                        label="Search models or features"
                                         value={query}
                                         onChangeText={search}
                                         clearButtonMode="while-editing"
@@ -429,27 +395,18 @@ export default function Connections({ request, space, manage, onReady }: Props) 
                                 )}
                             </View>
                         }
-                        renderItem={({ item }) =>
-                            'model' in item ? (
-                                <Row
-                                    title={modelLabel(item)}
-                                    detail={supported(item).join(', ') || friendly(item.state)}
-                                    press={() => show(item)}
-                                />
-                            ) : (
-                                <Row
-                                    title={item.title || item.name}
-                                    detail={item.description}
-                                    tag={item.needsReview ? 'Needs review' : friendly(item.state)}
-                                    press={() => show(item)}
-                                />
-                            )
-                        }
+                        renderItem={({ item }) => (
+                            <Row
+                                title={modelLabel(item)}
+                                detail={supported(item).join(', ') || friendly(item.state)}
+                                press={() => show(item)}
+                            />
+                        )}
                         ListEmptyComponent={catalog.loading && !fetched ? (
-                            <T>{tools ? 'Loading tools…' : 'Loading saved models…'}</T>
+                            <T>Loading saved models…</T>
                         ) : catalog.notice ?? (
                             <T>
-                                {term ? 'No matches.' : tools ? 'No tools are listed.' : 'No models are saved in this catalog.'}
+                                {term ? 'No matches.' : 'No models are saved in this catalog.'}
                             </T>
                         )}
                     />

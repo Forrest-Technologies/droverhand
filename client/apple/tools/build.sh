@@ -107,7 +107,7 @@ xcrun --sdk "$sdkname" clang++ \
   -std=c++20 -fobjc-arc -O2 -Wall -Wextra -Werror \
   "${objects[@]}" \
   "${includes[@]}" \
-  -framework AVFoundation -framework AVFAudio -framework AudioToolbox -framework ImageIO -framework UniformTypeIdentifiers -framework UIKit -framework Foundation -framework Security -framework CoreGraphics -framework UserNotifications \
+  -framework AuthenticationServices -framework AVFoundation -framework AVFAudio -framework AudioToolbox -framework ImageIO -framework UniformTypeIdentifiers -framework UIKit -framework Foundation -framework Security -framework CoreGraphics -framework UserNotifications \
   -framework React -framework ReactNativeDependencies -framework hermesvm \
   -ObjC \
   -Wl,-rpath,"$rpath" \

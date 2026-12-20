@@ -1,0 +1,203 @@
+import React, { useRef, useState } from 'react'
+import { ScrollView, View } from 'react-native'
+import type { Request } from './client'
+import { useBackAction } from './bridge'
+import { Choices } from './EditorChoices'
+import { ApiError } from './http'
+import { ToolConnectionProblem, type Discovery, type ToolServer } from './toolConnections'
+import { useTheme } from './theme'
+import { Button, Input, Problem, SettingSwitch, T, s } from './ui'
+
+export const protocols = [
+    { label: 'Automatic', value: 'automatic' },
+    { label: 'Session only', value: 'session_only' },
+    { label: 'Stateless only', value: 'stateless_only' },
+]
+
+type Props = {
+    request: Request
+    server?: ToolServer
+    replace?: boolean
+    cancel: () => void
+    saved: (server: ToolServer, discovery?: Discovery) => void
+}
+
+export default function ToolConnectionEditor({ request, server, replace, cancel, saved }: Props) {
+    const c = useTheme()
+    const [name, rename] = useState('')
+    const [url, setUrl] = useState('')
+    const [authKind, choose] = useState('none')
+    const [headerName, setHeader] = useState('')
+    const [headerValue, setValue] = useState('')
+    const [signInScope, setScope] = useState('per_user')
+    const [registered, register] = useState(false)
+    const [clientId, setClient] = useState('')
+    const [issuer, setIssuer] = useState('')
+    const [clientSecret, setSecret] = useState('')
+    const [advanced, expand] = useState(!!server)
+    const [protocolMode, setProtocol] = useState(server?.protocolMode ?? 'automatic')
+    const [trusted, trustServer] = useState(server?.trust === 'trusted')
+    const trust = trusted ? 'trusted' : 'untrusted'
+    const [error, fail] = useState('')
+    const [saving, setSaving] = useState(false)
+    const pending = useRef(false)
+    const unchanged = !!server && !replace && protocolMode === server.protocolMode && trust === server.trust
+    useBackAction(true, () => { if (!pending.current) cancel() })
+
+    function clearSecrets() {
+        setValue('')
+        setSecret('')
+    }
+
+    async function save() {
+        if (pending.current || unchanged) return
+        pending.current = true
+        setSaving(true)
+        fail('')
+        clearSecrets()
+        try {
+            if (server) {
+                const changes = {
+                    ...(server.trust !== trust && { trust }),
+                    ...(server.protocolMode !== protocolMode && { protocolMode }),
+                }
+                saved(replace
+                    ? await request<ToolServer>('replaceToolHeader', { connection: server.id, headerName, headerValue })
+                    : await request<ToolServer>('updateToolConnection', { connection: server.id, ...changes }))
+            } else {
+                const result = await request<Discovery>('createToolConnection', {
+                    name, url, authKind, trust, protocolMode,
+                    ...(authKind === 'header' && { headerName, headerValue }),
+                    ...(authKind === 'oauth' && { signInScope, registered }),
+                    ...(authKind === 'oauth' && registered && { clientId, issuer, clientSecret }),
+                })
+                saved(result.connection, result)
+            }
+        } catch (e) {
+            const message = e instanceof ToolConnectionProblem || e instanceof ApiError
+                ? e.message
+                : 'Couldn’t confirm the save. Return to the list and reload before trying again.'
+            fail(message + (headerValue || clientSecret ? ' Re-enter the secret to try again.' : ''))
+        } finally {
+            pending.current = false
+            setSaving(false)
+        }
+    }
+
+    function field(label: string, value: string, change: (value: string) => void, kind?: 'secret' | 'url') {
+        return (
+            <View style={s.group}>
+                <T>{label}</T>
+                <Input
+                    label={label}
+                    placeholder={kind === 'url' ? 'https://' : ''}
+                    value={value}
+                    onChangeText={change}
+                    editable={!saving}
+                    keyboardType={kind === 'url' ? 'url' : 'default'}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry={kind === 'secret'}
+                    autoComplete="off"
+                    importantForAutofill="no"
+                    onSubmitEditing={kind === 'secret' ? save : undefined}
+                />
+            </View>
+        )
+    }
+
+    const submit = replace ? 'Replace header' : server ? 'Save changes'
+        : authKind === 'oauth' ? 'Save connection' : 'Save and discover tools'
+    return (
+        <View style={s.fill}>
+            <View style={[s.bar, { borderColor: c.line }]}>
+                <View style={s.fill}>
+                    <T kind="name">{replace ? 'Replace header' : server ? 'Edit connection' : 'Add tool server'}</T>
+                    {server && <T kind="sub" one>{server.name}</T>}
+                </View>
+                <Button title="Cancel" disabled={saving} press={cancel} />
+            </View>
+            <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+                {server ? (
+                    <>
+                        <T kind="mono" select>{server.url}</T>
+                        <T kind="sub">{replace
+                            ? 'This replaces the saved header for everyone in the space. Enter both parts again.'
+                            : 'To change the name, address or authentication method, add a new connection.'}</T>
+                    </>
+                ) : (
+                    <>
+                        {field('Connection name', name, rename)}
+                        {field('MCP server address', url, setUrl, 'url')}
+                        <T kind="sub">Everyone in this space can see the address. Keep keys out of it.</T>
+                        <View style={s.group}>
+                            <T kind="name">Authentication</T>
+                            <View style={[s.row, { flexWrap: 'wrap', backgroundColor: c.panel, borderRadius: s.button.borderRadius }]}>
+                                {[['none', 'None'], ['header', 'Header'], ['oauth', 'Sign in']].map(([value, label]) => (
+                                    <Button key={value} title={label} active={value === authKind} disabled={saving}
+                                        style={{ flexGrow: 1 }} press={() => {
+                                            if (authKind === value) return
+                                            clearSecrets()
+                                            fail('')
+                                            choose(value)
+                                        }} />
+                                ))}
+                            </View>
+                        </View>
+                    </>
+                )}
+                {(replace || authKind === 'header') && (
+                    <>
+                        {!replace && <T kind="sub">The space shares this credential. Include any required prefix in the value.</T>}
+                        {field('Header name', headerName, setHeader)}
+                        {field('Header value', headerValue, setValue, 'secret')}
+                    </>
+                )}
+                {authKind === 'oauth' && (
+                    <>
+                        <Choices title="Who signs in?" value={signInScope} choose={setScope} disabled={saving}
+                            items={[{ value: 'per_user', label: 'Each person' }, { value: 'space', label: 'One shared account' }]} />
+                        <T kind="sub">{signInScope === 'space'
+                            ? 'An admin signs in once. All bots use that account for everyone.'
+                            : 'Each person signs in with their own account after you save.'}</T>
+                        <View style={s.row}>
+                            <View style={s.fill}><T>Use a registered client</T></View>
+                            <SettingSwitch accessibilityLabel="Use a registered client" value={registered} disabled={saving}
+                                onValueChange={(value) => { register(value); setSecret('') }} />
+                        </View>
+                        {registered && (
+                            <>
+                                {field('Client ID', clientId, setClient)}
+                                {field('Issuer address', issuer, setIssuer, 'url')}
+                                {field('Client secret (optional)', clientSecret, setSecret, 'secret')}
+                            </>
+                        )}
+                    </>
+                )}
+                {!server && (
+                    <Button title="Protocol and trust" active={advanced} disabled={saving}
+                        style={s.row} press={() => expand(!advanced)}>
+                        <View style={s.fill}>
+                            <T kind="name">Protocol and trust</T>
+                            {!advanced && <T kind="sub">{protocols.find((p) => p.value === protocolMode)?.label} protocol, {trust}</T>}
+                        </View>
+                        <T color={c.live}>{advanced ? 'Hide' : 'Change'}</T>
+                    </Button>
+                )}
+                {advanced && !replace && (
+                    <>
+                        <Choices title="Protocol" value={protocolMode} items={protocols} choose={setProtocol} disabled={saving} />
+                        <View style={s.row}>
+                            <View style={s.fill}><T kind="name">Trust read-only hints</T></View>
+                            <SettingSwitch accessibilityLabel="Trust read-only hints" value={trusted}
+                                disabled={saving} onValueChange={trustServer} />
+                        </View>
+                        <T kind="sub">Only enable this if you trust the server to identify tools that cannot change data.</T>
+                    </>
+                )}
+                {!!error && <Problem text={error} />}
+                <Button title={saving ? 'Saving…' : submit} primary disabled={saving || unchanged} press={save} />
+            </ScrollView>
+        </View>
+    )
+}
