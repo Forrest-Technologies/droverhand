@@ -251,6 +251,8 @@ export function createLiveCall(options: LiveCallOptions): LiveCall {
                 return
             }
             if (stopped) {
+                // Closed while the loudspeaker was opening, which the earlier close may have missed.
+                options.speaker.close()
                 connected.close()
                 return
             }
@@ -295,6 +297,8 @@ export function createLiveCall(options: LiveCallOptions): LiveCall {
         },
         close() {
             run(() => stop(state))
+            // A closed call ignores late probe and socket results, so it never touches audio again.
+            teardown()
         },
     }
 }

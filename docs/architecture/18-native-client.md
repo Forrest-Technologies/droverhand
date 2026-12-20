@@ -1001,6 +1001,19 @@ then loads one reply or voice sample into memory. It treats raw PCM as 24 kHz mo
 and uses the browser decoder for encoded clips. A new clip in the tab, session reset or page exit stops
 playback. Call controls must stop reply playback before starting a live call.
 
+The React Apple and Android playback adapter (`client/src/nativeSpeechPlayback.ts`) plays one reply or voice
+sample through the live call's speaker ports. It accepts 24 kHz mono signed 16-bit PCM only and refuses MP3,
+WAV and Opus, so a caller asks for `pcm`. The server can still answer a `pcm` request with another format:
+Groq connections always return WAV, and long text on a host other than OpenAI returns MP3
+([15-model-providers.md](15-model-providers.md#voice)). Those replies cannot be played by this adapter. It
+writes 100 ms pieces at most three seconds ahead of the played clock, because the Android queue drops its
+oldest piece when full and the Apple clock trails by the output latency. A clip ends only after it has been
+heard, and a speaker that stops advancing for five seconds or reports an interruption fails the playback. A
+session reset or a new clip stops it. A call stops it before building its ports and keeps the engine until
+they close. Playback never opens the microphone and refuses an engine that is already open. Android plays it
+on the call's audio route and volume. No screen uses this adapter yet. The screen that does must stop it when
+the app leaves the foreground.
+
 **Two platform services**, in `src/Drover.Presentation/Platform`, one implementation per head:
 
 - `IAudioCapture` is the microphone. `Record` starts a message and hands back an `IAudioRecording`, whose `Finish`
