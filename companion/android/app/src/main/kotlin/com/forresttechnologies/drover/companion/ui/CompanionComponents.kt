@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,7 +23,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -46,8 +49,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.forresttechnologies.drover.companion.R
@@ -78,6 +84,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
         color = LocalCompanionColors.current.textPrimary,
         modifier = modifier
             .padding(horizontal = 4.dp)
@@ -99,7 +106,7 @@ fun CompanionDivider() {
 fun StatusBadge(text: String, color: Color) {
     Surface(
         shape = MaterialTheme.shapes.small,
-        color = LocalCompanionColors.current.card,
+        color = LocalCompanionColors.current.elevated,
     ) {
         Text(
             text = text,
@@ -166,6 +173,7 @@ fun CompanionTopBar(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .statusBarsPadding()
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -179,14 +187,10 @@ fun CompanionTopBar(modifier: Modifier = Modifier) {
             Text(
                 text = "DroverHand Companion",
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "This phone",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
             )
         }
     }
@@ -196,16 +200,35 @@ fun CompanionTopBar(modifier: Modifier = Modifier) {
 fun MachineValue(
     value: String,
     modifier: Modifier = Modifier,
-    max: Int = 48,
 ) {
-    Text(
-        text = CompanionText.middleEllipsis(value, max),
-        style = MachineText,
-        color = LocalCompanionColors.current.textSecondary,
-        maxLines = 1,
-        overflow = TextOverflow.Clip,
-        modifier = modifier.semantics { contentDescription = value },
-    )
+    val style = MachineText
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val width = constraints.maxWidth
+        val fitted = remember(value, width, style, measurer) {
+            if (width <= 0 || width == Constraints.Infinity) {
+                value
+            } else {
+                var limit = value.length.coerceAtLeast(5)
+                var candidate = CompanionText.middleEllipsis(value, limit)
+                while (limit > 5 && measurer.measure(candidate, style, maxLines = 1).size.width > width) {
+                    limit = (limit * 0.85f).toInt().coerceAtLeast(5)
+                    candidate = CompanionText.middleEllipsis(value, limit)
+                }
+                candidate
+            }
+        }
+        Text(
+            text = fitted,
+            style = style,
+            color = LocalCompanionColors.current.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = value },
+        )
+    }
 }
 
 @Composable
@@ -284,7 +307,7 @@ fun SwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .heightIn(min = 64.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -307,14 +330,14 @@ fun SwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = colors.onEmber,
                 checkedTrackColor = colors.ember,
                 checkedBorderColor = colors.ember,
                 uncheckedThumbColor = colors.textSecondary,
                 uncheckedTrackColor = colors.card,
-                uncheckedBorderColor = colors.line,
+                uncheckedBorderColor = colors.edge,
             ),
         )
     }

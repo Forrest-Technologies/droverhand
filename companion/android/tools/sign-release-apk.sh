@@ -43,7 +43,7 @@ native_path() {
 
 keystore_password=${ANDROID_KEYSTORE_PASSWORD:-}
 key_alias=${ANDROID_SIGNING_KEY_ALIAS:-}
-cert_sha256=${ANDROID_SIGNING_CERT_SHA256:-}
+cert_sha256=$(printf '%s' "${ANDROID_SIGNING_CERT_SHA256:-}" | tr -d '\r\n')
 [[ -n "$keystore_password" ]] || fail "set ANDROID_KEYSTORE_PASSWORD."
 [[ -n "$key_alias" ]] || fail "set ANDROID_SIGNING_KEY_ALIAS."
 [[ "$cert_sha256" =~ ^[[:xdigit:]]{64}$ ]] || fail "set ANDROID_SIGNING_CERT_SHA256 to the release certificate SHA-256."

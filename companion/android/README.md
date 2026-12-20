@@ -12,7 +12,7 @@ It offers one phone screen, one folder chosen in Android's picker, notification 
 
 ## Look
 
-The interface uses the Front Office palette, type scale, 8/14/20 dp frame, and "light means live" rule from [DESIGN.md](../../DESIGN.md). Dark follows the system; light is fully supported. The status hero is the only primary action on the screen. Setup rows say what is missing and offer one verb. No tab bar, no invented data, no decorative animation; the only glow marks a bot using the screen and stops when it stops. `:core` has a JVM contrast gate that checks every text and status role at 4.5:1 on every surface.
+The interface uses the Front Office palette, type scale, 8/14/20 dp frame, and "light means live" rule from [DESIGN.md](../../DESIGN.md). It starts dark and offers Dark, Light, or Device in Appearance. The status hero is the only primary action on the screen. Setup rows say what is missing and offer one verb. No tab bar, no invented data, no decorative animation; the only glow marks a bot using the screen and stops when it stops. `:core` has a JVM contrast gate that checks every text and status role at 4.5:1 on every surface.
 
 The custom icon set in `ui/CompanionIcons.kt` uses straight segments and mitered joins instead of the rounded Material icon font, so the app carries only the icons it draws.
 
@@ -23,23 +23,26 @@ The custom icon set in `ui/CompanionIcons.kt` uses straight segments and mitered
 ../../client/android/gradlew -p . :core:test --no-daemon
 
 # Full Android build, license verification, release APK, and lint
-../../client/android/gradlew -p . :core:test :app:verifyLicenses :app:assembleRelease :app:lintDebug --no-daemon
+../../client/android/gradlew -p . :core:test :app:verifyLicenses :app:verifyReleaseApk :app:lintDebug --no-daemon
 ```
 
-The Gradle wrapper is the pinned one in `client/android`; there is no second wrapper to keep in step.
+The Gradle wrapper is the pinned one in `client/android`; there is no second wrapper to keep in step. `verifyReleaseApk` refuses an APK that still carries OkHttp's MPL-2.0 Public Suffix List data. The connector uses `HttpURLConnection` so that data never ships.
 
 ## Signed APK
 
-Every merge to `develop` runs [Android Companion](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion.yml), which:
+Every merge to `develop` runs [Android Companion](https://github.com/Forrest-Technologies/droverhand/actions/workflows/android-companion.yml?query=branch%3Adevelop), which:
 
-1. runs `:core:test`, `:app:verifyLicenses`, `:app:assembleRelease`, and `:app:lintDebug`;
-2. uploads the unsigned release APK;
-3. in the protected `android-preview` environment, aligns and signs it with the DroverHand Android release key (ADR 0045), verifies the certificate, and writes `droverhand-companion.apk.sha256`;
-4. uploads `signed-companion-apk` with `droverhand-companion.apk` and its checksum.
+1. runs `:core:test`, `:app:verifyLicenses`, `:app:verifyReleaseApk`, and `:app:lintDebug`;
+2. checks the APK's package, version, and accessibility/notification/Shizuku components;
+3. tests the signing script with a throwaway key, including a wrong certificate digest;
+4. uploads the unsigned release APK;
+5. in the protected `android-preview` environment, aligns and signs it with the DroverHand Android release key (ADR 0045), verifies the certificate, and writes `droverhand-companion.apk.sha256`;
+6. uploads `signed-companion-apk` with `droverhand-companion.apk` and its checksum;
+7. publishes both files on the `android-v0.1.<run>` preview release.
 
-Download the signed APK from the newest green run of that workflow, artifact `signed-companion-apk`. The README links here. The companion is never submitted to an app store.
+Download the signed APK from the newest green run on `develop`, artifact `signed-companion-apk`, or from that release. Workflow artifacts expire after 30 days; the release stays. The README links here. The companion is never submitted to an app store.
 
-The version code is `3000 + GITHUB_RUN_NUMBER`, above the last .NET companion (`2535`), so the signed APK can install over it. The version name is `0.1.0-companion.<run>`.
+The version code is `3000 + GITHUB_RUN_NUMBER`, above the last .NET companion (`2535`), so the signed APK can install over it. The version name is `0.1.<run>`; the release tag is `android-v0.1.<run>`, which the in-app update check understands.
 
 ### Local signing
 
@@ -52,11 +55,14 @@ export ANDROID_KEYSTORE_PASSWORD=...
 export ANDROID_SIGNING_KEY_ALIAS=...
 export ANDROID_SIGNING_CERT_SHA256=...   # 64 hex digits
 
-../../client/android/gradlew -p . :app:assembleRelease
+../../client/android/gradlew -p . :app:assembleRelease \
+  -Pdrover.versionCode=2536 -Pdrover.versionName=0.1.0-local
 bash tools/sign-release-apk.sh \
   app/build/outputs/apk/release/app-release-unsigned.apk \
   app/build/outputs/apk/release/droverhand-companion.apk
 ```
+
+The default version code is 2536, above the last .NET companion. Pass a higher `-Pdrover.versionCode` for each local update.
 
 The script also accepts `ANDROID_KEYSTORE_BASE64` instead of `ANDROID_KEYSTORE_FILE`, which is how the protected workflow passes the key.
 
@@ -64,5 +70,5 @@ The script also accepts `ANDROID_KEYSTORE_BASE64` instead of `ANDROID_KEYSTORE_F
 
 - `:core:test` — `CompanionCoreTests` covers the connector API against MockWebServer, pairing input, SAF paths and jobs, screen limits, notification redaction, phone geometry, settings, and update URL construction.
 - `:core:test` — `CompanionDesignTests` covers the 4.5:1 contrast gate and middle ellipsis.
-- CI — `:app:lintDebug` and `:app:verifyLicenses`; the signing workflow verifies the APK's certificate digest.
+- CI - `:app:lintDebug`, `:app:verifyLicenses`, and `:app:verifyReleaseApk`; the signing workflow verifies the APK's certificate digest and the signing script is exercised with a throwaway key on every pull request.
 - Still open: a recorded run on a physical phone against the Python server, tracked by [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862).

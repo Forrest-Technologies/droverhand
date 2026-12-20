@@ -18,6 +18,7 @@ import com.forresttechnologies.drover.companion.core.ConnectorHttp
 import com.forresttechnologies.drover.companion.core.ConnectorLoop
 import com.forresttechnologies.drover.companion.core.ConnectorScreen
 import com.forresttechnologies.drover.companion.core.ConnectorStateRequest
+import com.forresttechnologies.drover.companion.core.ConnectorTokenStore
 import com.forresttechnologies.drover.companion.core.FolderTreeJobs
 import com.forresttechnologies.drover.companion.core.FolderTreePath
 import com.forresttechnologies.drover.companion.core.OfferedFolder
@@ -27,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,7 +39,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.Request
 
 data class PendingPairConfirmation(
     val credential: ConnectorCredential,
@@ -52,10 +54,13 @@ data class CompanionUiState(
     val settings: PhoneSettings = PhoneSettings(),
     val accessibilityEnabled: Boolean = false,
     val notificationsPermissionGranted: Boolean = false,
+    val notificationsReady: Boolean = false,
+    val notificationPermissionDenied: Boolean = false,
     val notificationAccessEnabled: Boolean = false,
     val shizukuStatus: CellularBridge.ShizukuStatus = CellularBridge.ShizukuStatus.NOT_INSTALLED,
     val cellularConfigured: Boolean = false,
     val cellularEnabled: Boolean = false,
+    val cellularSetupInProgress: Boolean = false,
     val updateAvailable: CompanionUpdates.UpdateAvailable? = null,
     val busy: Boolean = false,
     val errorMessage: String? = null,
@@ -79,9 +84,9 @@ object CompanionRuntime {
     private lateinit var tokenStore: KeystoreTokenStore
     private lateinit var preferences: CompanionPreferences
     private lateinit var safTree: SafFolderTree
-    private val httpClient = ConnectorHttp.createClient()
 
     private var loopJob: Job? = null
+    private var activeJob: Job? = null
     private var activeApi: ConnectorApi? = null
 
     private val _state = MutableStateFlow(CompanionUiState())
@@ -112,35 +117,46 @@ object CompanionRuntime {
 
     fun refreshSystemStatus() {
         if (!::appContext.isInitialized) return
-        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-        } else {
-            true
+        scope.launch(Dispatchers.IO) {
+            val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+            val screenOn = ScreenService.current() != null
+            val listenerOn = NotificationReader.isEnabled(appContext)
+            val shizuku = CellularBridge.status(appContext)
+            val notificationsReady = ScreenNotices.notificationsReady(appContext)
+            _state.update {
+                it.copy(
+                    accessibilityEnabled = screenOn,
+                    notificationsPermissionGranted = notifGranted,
+                    notificationsReady = notificationsReady,
+                    notificationPermissionDenied = if (notificationsReady) false else it.notificationPermissionDenied,
+                    notificationAccessEnabled = listenerOn,
+                    shizukuStatus = shizuku,
+                    cellularConfigured = CellularCalls.isConfigured(appContext),
+                    cellularEnabled = CellularCalls.isEnabled(appContext),
+                    cellularSetupInProgress = false,
+                )
+            }
         }
-        val screenOn = ScreenService.current() != null
-        val listenerOn = NotificationReader.isEnabled(appContext)
-        val shizuku = CellularBridge.status(appContext)
-        _state.update {
-            it.copy(
-                accessibilityEnabled = screenOn,
-                notificationsPermissionGranted = notifGranted,
-                notificationAccessEnabled = listenerOn,
-                shizukuStatus = shizuku,
-                cellularConfigured = CellularCalls.isConfigured(appContext),
-                cellularEnabled = CellularCalls.isEnabled(appContext),
-            )
-        }
+    }
+
+    fun noteNotificationDenied() {
+        _state.update { it.copy(notificationPermissionDenied = true) }
     }
 
     /** Starts the one-time SIM setup. Android asks for the remaining approvals in its own dialogs. */
     fun setUpCellular(activity: Activity) {
-        if (Build.VERSION.SDK_INT < 36) {
-            _state.update { it.copy(errorMessage = "SIM calling needs Android 16 or newer.") }
-            return
-        }
+        if (Build.VERSION.SDK_INT < 36) return
+        _state.update { it.copy(cellularSetupInProgress = true) }
         CellularCalls.enable(activity)
-        refreshSystemStatus()
+        scope.launch {
+            delay(60_000)
+            _state.update { if (it.cellularSetupInProgress) it.copy(cellularSetupInProgress = false) else it }
+        }
     }
 
     fun pauseCellular() {
@@ -157,7 +173,13 @@ object CompanionRuntime {
     }
 
     fun onScreenServiceDisconnected() {
+        val api = activeApi
         stopConnector()
+        if (api != null) {
+            scope.launch {
+                runCatching { api.sendState(stateRequest(null)) }
+            }
+        }
         ScreenNotices.resetDecisions()
         if (::appContext.isInitialized) {
             ScreenNotices.clearStatus(appContext)
@@ -174,6 +196,10 @@ object CompanionRuntime {
     }
 
     fun setPaused(paused: Boolean) {
+        if (paused) {
+            activeJob?.cancel()
+            activeJob = null
+        }
         _state.update { it.copy(paused = paused, activeBotLabel = if (paused) null else it.activeBotLabel) }
         if (::appContext.isInitialized && ScreenService.current() != null) {
             ScreenNotices.showStatus(appContext, paused, _state.value.activeBotLabel)
@@ -201,8 +227,6 @@ object CompanionRuntime {
                 val phoneName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android phone"
                 val cred = ConnectorApi.pair(
                     origin = origin,
-                    http = httpClient,
-                    tokens = tokenStore,
                     code = code,
                     name = phoneName,
                     version = BuildConfig.VERSION_NAME,
@@ -226,16 +250,29 @@ object CompanionRuntime {
 
     fun confirmPairing() {
         val pending = _state.value.pendingConfirmation ?: return
-        _state.update {
-            it.copy(
-                credential = pending.credential,
-                pendingConfirmation = null,
-                errorMessage = null,
-            )
-        }
-        if (ScreenService.current() != null) {
-            ScreenNotices.showStatus(appContext, _state.value.paused, null)
-            restartConnector()
+        scope.launch {
+            try {
+                tokenStore.save(pending.credential)
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        errorMessage = error.message ?: "The phone could not keep the pairing token.",
+                    )
+                }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    credential = pending.credential,
+                    pendingConfirmation = null,
+                    errorMessage = null,
+                )
+            }
+            if (ScreenService.current() != null) {
+                ScreenNotices.showStatus(appContext, _state.value.paused, null)
+                restartConnector()
+            }
         }
     }
 
@@ -244,10 +281,15 @@ object CompanionRuntime {
         scope.launch {
             _state.update { it.copy(busy = true, pendingConfirmation = null) }
             try {
-                val api = ConnectorApi(pending.credential.origin, httpClient, tokenStore)
+                val pendingStore = object : ConnectorTokenStore {
+                    override suspend fun load(): ConnectorCredential = pending.credential
+                    override suspend fun save(credential: ConnectorCredential) = Unit
+                    override suspend fun delete() = Unit
+                }
+                val api = ConnectorApi(pending.credential.origin, pendingStore)
                 api.removeSelf()
             } catch (_: Exception) {
-                tokenStore.delete()
+                // Best effort: the server connector is left for the person to remove.
             } finally {
                 _state.update { it.copy(busy = false, credential = null) }
             }
@@ -262,7 +304,7 @@ object CompanionRuntime {
             ScreenNotices.resetDecisions()
             ScreenNotices.clearStatus(appContext)
             try {
-                val api = activeApi ?: ConnectorApi(cred.origin, httpClient, tokenStore)
+                val api = activeApi ?: ConnectorApi(cred.origin, tokenStore)
                 api.removeSelf()
             } catch (_: Exception) {
                 tokenStore.delete()
@@ -324,31 +366,34 @@ object CompanionRuntime {
         }
     }
 
+    private fun stateRequest(screen: ConnectorScreen?): ConnectorStateRequest {
+        val folders = listOfNotNull(safTree.offered)
+        return ConnectorStateRequest(
+            folders = folders,
+            agents = emptyList(),
+            version = BuildConfig.VERSION_NAME,
+            allowRoutines = false,
+            allowShared = false,
+            screen = screen,
+            browserEnabled = false,
+        )
+    }
+
+    private fun currentScreen(): ConnectorScreen? {
+        val phone = ScreenService.current()?.phoneScreen ?: return null
+        return ConnectorScreen(width = phone.displayWidth, height = phone.displayHeight, platform = "android")
+    }
+
     private fun restartConnector() {
         stopConnector()
         val cred = _state.value.credential ?: return
-        val api = ConnectorApi(cred.origin, httpClient, tokenStore)
+        val api = ConnectorApi(cred.origin, tokenStore)
         activeApi = api
 
         val folderJobs = FolderTreeJobs(safTree)
         val loop = ConnectorLoop(
             api = api,
-            stateProvider = {
-                val svc = ScreenService.current()
-                val screen = svc?.phoneScreen?.let {
-                    ConnectorScreen(width = it.displayWidth, height = it.displayHeight, platform = "android")
-                }
-                val folders = listOfNotNull(safTree.offered)
-                ConnectorStateRequest(
-                    folders = folders,
-                    agents = emptyList(),
-                    version = BuildConfig.VERSION_NAME,
-                    allowRoutines = false,
-                    allowShared = false,
-                    screen = screen,
-                    browserEnabled = false,
-                )
-            },
+            stateProvider = { stateRequest(currentScreen()) },
             executor = { job ->
                 val svc = ScreenService.current()
                 val router = CompanionJobRouter(
@@ -356,17 +401,30 @@ object CompanionRuntime {
                     folderJobs = folderJobs,
                     choicesProvider = { _state.value.settings.toScreenChoices() },
                 )
-                _state.update { it.copy(activeBotLabel = "A bot is using this screen.") }
-                if (svc != null) {
-                    ScreenNotices.showStatus(appContext, _state.value.paused, "A bot is using this screen.")
-                }
-                try {
-                    router.execute(job)
-                } finally {
-                    _state.update { it.copy(activeBotLabel = null) }
-                    if (svc != null) {
-                        ScreenNotices.showStatus(appContext, _state.value.paused, null)
+                val touchesScreen = job.kind.startsWith("screen_") && job.kind != "screen_clipboard_read"
+                val running = scope.async {
+                    if (touchesScreen) {
+                        _state.update { it.copy(activeBotLabel = "A bot is using this screen.") }
+                        if (svc != null) {
+                            ScreenNotices.showStatus(appContext, _state.value.paused, "A bot is using this screen.")
+                        }
                     }
+                    try {
+                        router.execute(job)
+                    } finally {
+                        if (touchesScreen) {
+                            _state.update { it.copy(activeBotLabel = null) }
+                            if (svc != null) {
+                                ScreenNotices.showStatus(appContext, _state.value.paused, null)
+                            }
+                        }
+                    }
+                }
+                activeJob = running
+                try {
+                    running.await()
+                } finally {
+                    if (activeJob === running) activeJob = null
                 }
             },
             onStatusChange = { status ->
@@ -389,37 +447,36 @@ object CompanionRuntime {
     }
 
     private fun stopConnector() {
+        activeJob?.cancel()
+        activeJob = null
         loopJob?.cancel()
         loopJob = null
     }
 
     private suspend fun checkForUpdates() = withContext(Dispatchers.IO) {
         try {
-            val request = Request.Builder()
-                .url("https://api.github.com/repos/${CompanionUpdates.REPOSITORY}/releases?per_page=10")
-                .header("Accept", "application/vnd.github+json")
-                .build()
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext
-                val body = response.body?.string().orEmpty()
-                val releases = ConnectorApi.wireJson.parseToJsonElement(body).jsonArray
-                for (entry in releases) {
-                    val obj = entry.jsonObject
-                    val draft = obj["draft"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
-                    val prerelease = obj["prerelease"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
-                    if (draft || prerelease) continue
-                    val tag = obj["tag_name"]?.jsonPrimitive?.content ?: continue
-                    val assets = obj["assets"]?.jsonArray ?: continue
-                    val hasApk = assets.any {
-                        it.jsonObject["name"]?.jsonPrimitive?.content == CompanionUpdates.ASSET_NAME
-                    }
-                    if (!hasApk) continue
-                    if (CompanionUpdates.compareVersions(tag, BuildConfig.VERSION_NAME) > 0) {
-                        val url = CompanionUpdates.buildDownloadUrl(tag) ?: continue
-                        _state.update { it.copy(updateAvailable = CompanionUpdates.UpdateAvailable(tag, url)) }
-                    }
-                    break
+            val response = ConnectorHttp.request(
+                "GET",
+                "https://api.github.com/repos/${CompanionUpdates.REPOSITORY}/releases?per_page=10",
+            )
+            if (!response.isSuccessful) return@withContext
+            val releases = ConnectorApi.wireJson.parseToJsonElement(response.body).jsonArray
+            for (entry in releases) {
+                val obj = entry.jsonObject
+                val draft = obj["draft"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                val prerelease = obj["prerelease"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                if (draft || prerelease) continue
+                val tag = obj["tag_name"]?.jsonPrimitive?.content ?: continue
+                val assets = obj["assets"]?.jsonArray ?: continue
+                val hasApk = assets.any {
+                    it.jsonObject["name"]?.jsonPrimitive?.content == CompanionUpdates.ASSET_NAME
                 }
+                if (!hasApk) continue
+                if (CompanionUpdates.compareVersions(tag, BuildConfig.VERSION_NAME) > 0) {
+                    val url = CompanionUpdates.buildDownloadUrl(tag) ?: continue
+                    _state.update { it.copy(updateAvailable = CompanionUpdates.UpdateAvailable(tag, url)) }
+                }
+                break
             }
         } catch (_: Exception) {
             // Update checks are best-effort and never interrupt the app.

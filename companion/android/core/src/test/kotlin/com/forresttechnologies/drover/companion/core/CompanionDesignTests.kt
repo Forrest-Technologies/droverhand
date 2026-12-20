@@ -42,13 +42,27 @@ class CompanionDesignTests {
     }
 
     @Test
+    fun the_control_edge_clears_3_to_1_on_the_surfaces_a_control_sits_on() {
+        for ((name, palette) in listOf("dark" to CompanionPalettes.dark, "light" to CompanionPalettes.light)) {
+            for (surface in listOf("base", "panel")) {
+                val ratio = companionContrast(palette.edge, palette.color(surface))
+                assertTrue(ratio >= 3.0, "$name control edge on $surface is $ratio:1")
+            }
+        }
+    }
+
+    @Test
     fun middle_ellipsis_keeps_both_ends_and_the_limit() {
         assertEquals(CompanionText.middleEllipsis("https://drover.example"), "https://drover.example")
         val cut = CompanionText.middleEllipsis("https://drover.example/a/very/long/path/to/a/file.txt", 24)
-        assertEquals(cut.length, 24)
-        assertTrue(cut.startsWith("https://dr"))
-        assertTrue(cut.endsWith("file.txt"))
-        assertEquals(CompanionText.middleEllipsis("abcdefghij", 4), "ab\u2026ij")
+        assertEquals(cut, "https://dro\u2026o/a/file.txt")
+        assertEquals(CompanionText.middleEllipsis("abcdefghij", 5), "ab\u2026ij")
+        assertEquals(CompanionText.middleEllipsis("a\uD83D\uDE00bcdef", 5), "a\uD83D\uDE00\u2026ef")
+    }
+
+    @Test(expectedExceptions = [IllegalArgumentException::class])
+    fun middle_ellipsis_refuses_a_limit_below_five() {
+        CompanionText.middleEllipsis("abcdefghij", 4)
     }
 
     private fun CompanionPalette.color(role: String): Long = when (role) {

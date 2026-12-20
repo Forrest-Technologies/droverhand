@@ -403,7 +403,7 @@ Tracking: [#1861](https://github.com/Forrest-Technologies/droverhand/issues/1861
 
 - [Phone calls through the person's own SIM](capabilities.md#callscellular): partial. The bridge is ported but switched off by default. It has not run on a phone with the new app.
 - [Companion checks on a physical phone](capabilities.md#companiondevice-proof): missing. The Kotlin app has JVM tests, a build and lint. Nobody has recorded running it on a phone.
-- [Publish the Companion](capabilities.md#releasecompanion-apk): missing. The release page offers only the old app. No workflow signs or publishes the Kotlin one, and an update over the old app needs the same signing key.
+- [Publish the Companion](capabilities.md#releasecompanion-apk): missing. The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact and publishes it on an android-v preview release; the README links it. The workflow has not run yet, and nobody has updated over the last .NET Companion on a phone.
 
 Check before closing:
 

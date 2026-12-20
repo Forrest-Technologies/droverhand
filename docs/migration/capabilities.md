@@ -1422,11 +1422,12 @@ The heading of each entry is its stable ID. Old paths open at the `dotnet-final`
 
 ### release.companion-apk
 
-**Publish the Companion.** .NET: implemented. develop: missing. Wave 4: missing. Tested: none.
+**Publish the Companion.** .NET: implemented. develop: partial. Wave 4: missing. Tested: none.
 
-- Gap: The release page offers only the old app. No workflow signs or publishes the Kotlin one, and an update over the old app needs the same signing key.
+- Gap: The workflow builds, signs, verifies, and uploads the Kotlin APK as the signed-companion-apk artifact and publishes it on an android-v preview release; the README links it. The workflow has not run yet, and nobody has updated over the last .NET Companion on a phone.
 - Work package: [companion](work-packages.md#companion)
 - Evidence, 2026-12-19: The newest files on the releases page are old .NET and Uno builds. None holds the React client, the Python server or the Kotlin Companion. [https://github.com/Forrest-Technologies/droverhand/releases](https://github.com/Forrest-Technologies/droverhand/releases)
+- Evidence, 2026-12-20: The workflow builds, tests, lints, signs, verifies, and publishes the companion APK as signed-companion-apk and on an android-v preview release. It has not run yet. [.github/workflows/android-companion.yml](../../.github/workflows/android-companion.yml)
 - Old source: [src/Drover.Companion/Phone/CompanionUpdates.cs](https://github.com/Forrest-Technologies/droverhand/blob/dotnet-final/src/Drover.Companion/Phone/CompanionUpdates.cs)
 - Tracking issues: [#1862](https://github.com/Forrest-Technologies/droverhand/issues/1862)
 

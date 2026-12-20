@@ -399,7 +399,7 @@ public final class CellularCalls extends InCallService {
     public static boolean isConfigured(Context context) {
         SharedPreferences settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE);
         if (!migrateLegacyAccount(settings)) return false;
-        return enabled(context) && settings.getString(SESSION, null) != null
+        return settings.getString(SESSION, null) != null
             && settings.getString(ACCOUNT_COMPONENT, null) != null
             && settings.getString(ACCOUNT_TOKEN, null) != null;
     }

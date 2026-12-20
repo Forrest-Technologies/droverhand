@@ -29,12 +29,20 @@ data class OfferedFolder(
 )
 
 @Serializable
+enum class CompanionAppearance {
+    DARK,
+    LIGHT,
+    SYSTEM,
+}
+
+@Serializable
 data class PhoneSettings(
     val fullAuto: Boolean = false,
     val allowSensitiveApps: Boolean = false,
     val pauseOnTouch: Boolean = true,
     val allowedApps: List<String> = emptyList(),
     val offeredFolder: OfferedFolder? = null,
+    val appearance: CompanionAppearance = CompanionAppearance.DARK,
 ) {
     fun toScreenChoices(): ScreenChoices = ScreenChoices(
         askForEachApp = !fullAuto,
@@ -193,7 +201,7 @@ object CompanionUpdates {
 
     data class UpdateAvailable(val version: String, val downloadUrl: String)
 
-    private val semverPattern = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-[A-Za-z0-9.]+)?$")
+    private val semverPattern = Regex("^(?:android-)?v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-[A-Za-z0-9.]+)?$")
 
     fun compareVersions(a: String, b: String): Int {
         val pa = parseTuple(a) ?: return 0

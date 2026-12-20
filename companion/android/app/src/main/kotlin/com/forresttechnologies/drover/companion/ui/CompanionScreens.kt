@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -21,6 +22,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -38,6 +44,7 @@ import com.forresttechnologies.drover.companion.BuildConfig
 import com.forresttechnologies.drover.companion.CellularBridge
 import com.forresttechnologies.drover.companion.CompanionUiState
 import com.forresttechnologies.drover.companion.core.ConnectorLoop
+import com.forresttechnologies.drover.companion.core.CompanionAppearance
 import com.forresttechnologies.drover.companion.core.PhoneGuide
 import com.forresttechnologies.drover.companion.core.PhoneSettings
 import com.forresttechnologies.drover.companion.ui.theme.CompanionTheme
@@ -59,6 +66,7 @@ fun CompanionHomeScaffold(
     onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onRequestPostNotifications: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenShizukuGuide: () -> Unit,
     onSetUpCellular: () -> Unit,
@@ -92,7 +100,6 @@ fun CompanionHomeScaffold(
                 StatusHero(
                     state = state,
                     onTogglePause = onTogglePause,
-                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                 )
 
                 state.updateAvailable?.let { update ->
@@ -117,6 +124,7 @@ fun CompanionHomeScaffold(
                                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                                 onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
                                 onRequestPostNotifications = onRequestPostNotifications,
+                                onOpenNotificationSettings = onOpenNotificationSettings,
                                 onOpenAppInfo = onOpenAppInfo,
                             )
                             FolderSection(
@@ -130,6 +138,14 @@ fun CompanionHomeScaffold(
                             verticalArrangement = Arrangement.spacedBy(24.dp),
                         ) {
                             SafeguardsSection(
+                                settings = state.settings,
+                                onUpdateSettings = onUpdateSettings,
+                            )
+                            AllowedAppsSection(
+                                settings = state.settings,
+                                onUpdateSettings = onUpdateSettings,
+                            )
+                            AppearanceSection(
                                 settings = state.settings,
                                 onUpdateSettings = onUpdateSettings,
                             )
@@ -151,6 +167,7 @@ fun CompanionHomeScaffold(
                         onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                         onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
                         onRequestPostNotifications = onRequestPostNotifications,
+                        onOpenNotificationSettings = onOpenNotificationSettings,
                         onOpenAppInfo = onOpenAppInfo,
                     )
                     FolderSection(
@@ -159,6 +176,14 @@ fun CompanionHomeScaffold(
                         onClearFolder = onClearFolder,
                     )
                     SafeguardsSection(
+                        settings = state.settings,
+                        onUpdateSettings = onUpdateSettings,
+                    )
+                    AllowedAppsSection(
+                        settings = state.settings,
+                        onUpdateSettings = onUpdateSettings,
+                    )
+                    AppearanceSection(
                         settings = state.settings,
                         onUpdateSettings = onUpdateSettings,
                     )
@@ -177,18 +202,19 @@ fun CompanionHomeScaffold(
         }
     }
 
-    if (showUnpairDialog) {
+    if (showUnpairDialog && state.credential != null) {
         val colors = LocalCompanionColors.current
         AlertDialog(
             onDismissRequest = { showUnpairDialog = false },
             containerColor = colors.panel,
+            shape = MaterialTheme.shapes.large,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             title = { Text("Unpair this phone?") },
             text = {
                 Text(
-                    "This removes the phone from ${state.credential?.spaceName ?: "your server"} " +
-                        "and deletes its stored token.",
+                    "This removes the phone from this app and asks the server to remove it. " +
+                        "If the server cannot be reached, remove it from the Computers page.",
                 )
             },
             confirmButton = {
@@ -197,6 +223,7 @@ fun CompanionHomeScaffold(
                         showUnpairDialog = false
                         onUnpair()
                     },
+                    shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.danger,
                         contentColor = colors.base,
@@ -228,26 +255,26 @@ private data class Hero(
 private fun StatusHero(
     state: CompanionUiState,
     onTogglePause: (Boolean) -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
 ) {
     val colors = LocalCompanionColors.current
     val credential = state.credential
     val live = state.activeBotLabel != null && !state.paused
+    val setupSteps = listOf(!state.accessibilityEnabled, !state.notificationsReady).count { it }
     val status = when {
-        !state.accessibilityEnabled -> Hero(
-            badge = "Off",
+        setupSteps > 0 -> Hero(
+            badge = "Setup needed",
             color = colors.warn,
-            title = "Screen access is off",
-            detail = "Turn on DroverHand Companion in Android Accessibility settings so bots you allow can see this screen.",
+            title = "Finish setting up this phone",
+            detail = "$setupSteps step${if (setupSteps == 1) "" else "s"} left. The setup list below says what to do.",
             live = false,
-            action = onOpenAccessibilitySettings,
-            actionLabel = "Open Accessibility settings",
+            action = null,
+            actionLabel = "",
         )
         state.paused -> Hero(
             badge = "Paused",
             color = colors.warn,
-            title = "Paused",
-            detail = "No bot can use this screen until you resume.",
+            title = "No bot can use this screen",
+            detail = "Resume when you are ready.",
             live = false,
             action = { onTogglePause(false) },
             actionLabel = "Resume",
@@ -264,9 +291,8 @@ private fun StatusHero(
         state.connectionStatus is ConnectorLoop.ConnectionStatus.Connected -> Hero(
             badge = "Ready",
             color = colors.ok,
-            title = "Ready for bots",
-            detail = "Connected to ${credential?.spaceName ?: "your space"} as " +
-                "${credential?.connectorName ?: "this phone"}.",
+            title = "This phone is ready",
+            detail = "Bots you allow can use it in ${credential?.spaceName ?: "your space"}.",
             live = false,
             action = { onTogglePause(true) },
             actionLabel = "Pause screen",
@@ -274,8 +300,8 @@ private fun StatusHero(
         state.connectionStatus is ConnectorLoop.ConnectionStatus.Backoff -> Hero(
             badge = "Reconnecting",
             color = colors.warn,
-            title = "Reconnecting",
-            detail = (state.connectionStatus as ConnectorLoop.ConnectionStatus.Backoff).reason,
+            title = "Trying to reach your server",
+            detail = "Check this phone's connection and the server address. This screen retries on its own.",
             live = false,
             action = { onTogglePause(true) },
             actionLabel = "Pause screen",
@@ -283,8 +309,8 @@ private fun StatusHero(
         else -> Hero(
             badge = "Connecting",
             color = colors.textSecondary,
-            title = "Connecting",
-            detail = "Establishing the outbound link to ${credential?.origin ?: "your server"}.",
+            title = "Opening the link to your server",
+            detail = "This usually takes a few seconds.",
             live = false,
             action = { onTogglePause(true) },
             actionLabel = "Pause screen",
@@ -307,20 +333,22 @@ private fun StatusHero(
                 text = status.title,
                 style = MaterialTheme.typography.headlineSmall,
                 color = colors.textPrimary,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = status.detail,
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.textSecondary,
             )
-            credential?.origin?.let { origin ->
-                MachineValue(origin, max = 52)
-            }
             if (status.action != null) {
                 PrimaryAction(
                     text = status.actionLabel,
                     onClick = status.action,
-                    icon = if (status.live || state.paused) CompanionIcons.Pause else null,
+                    icon = when {
+                        status.live -> CompanionIcons.Pause
+                        state.paused -> CompanionIcons.Play
+                        else -> null
+                    },
                 )
             }
         }
@@ -341,11 +369,48 @@ private fun SetupSection(
     onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onRequestPostNotifications: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
     onOpenAppInfo: () -> Unit,
 ) {
     val colors = LocalCompanionColors.current
+    val notificationsBlocked = state.notificationsPermissionGranted && !state.notificationsReady
     Section("Set up this phone") {
         CompanionCard {
+            SettingRow(
+                title = "Notifications",
+                detail = when {
+                    state.notificationsReady -> "On. Stop and approval questions live here."
+                    notificationsBlocked -> "Android is blocking this app's notifications. Open notification settings to turn them back on."
+                    else -> "Needed for Stop and the question before a bot uses this phone."
+                },
+                icon = CompanionIcons.Bell,
+                status = when {
+                    state.notificationsReady -> "On"
+                    notificationsBlocked -> "Blocked"
+                    else -> "Off"
+                },
+                statusColor = when {
+                    state.notificationsReady -> colors.ok
+                    else -> colors.warn
+                },
+                action = when {
+                    state.notificationsReady -> null
+                    notificationsBlocked || state.notificationPermissionDenied -> {
+                        { RowAction("Open notification settings", onOpenNotificationSettings) }
+                    }
+                    else -> { { RowAction("Allow", onRequestPostNotifications) } }
+                },
+            )
+            if (!state.accessibilityEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                CompanionDivider()
+                SettingRow(
+                    title = "Android blocked the switch?",
+                    detail = "Open App info, tap the three dots, then choose Allow restricted settings. Android shows that choice only after the switch is refused once.",
+                    icon = CompanionIcons.AppInfo,
+                    action = { RowAction("Open App info", onOpenAppInfo) },
+                )
+            }
+            CompanionDivider()
             SettingRow(
                 title = "Accessibility service",
                 detail = if (state.accessibilityEnabled) {
@@ -359,24 +424,7 @@ private fun SetupSection(
                 action = if (state.accessibilityEnabled) {
                     null
                 } else {
-                    { RowAction("Open settings", onOpenAccessibilitySettings) }
-                },
-            )
-            CompanionDivider()
-            SettingRow(
-                title = "Notifications",
-                detail = if (state.notificationsPermissionGranted) {
-                    "On. Stop and approval questions live here."
-                } else {
-                    "Needed for Stop and the question before a bot uses this phone."
-                },
-                icon = CompanionIcons.Bell,
-                status = if (state.notificationsPermissionGranted) "On" else "Off",
-                statusColor = if (state.notificationsPermissionGranted) colors.ok else colors.warn,
-                action = if (state.notificationsPermissionGranted) {
-                    null
-                } else {
-                    { RowAction("Allow", onRequestPostNotifications) }
+                    { RowAction("Open accessibility", onOpenAccessibilitySettings) }
                 },
             )
             CompanionDivider()
@@ -385,7 +433,7 @@ private fun SetupSection(
                 detail = if (state.notificationAccessEnabled) {
                     "On. Bots can read the notifications showing when they ask."
                 } else {
-                    "Optional. Lets a bot read notifications with local.notifications."
+                    "Optional. Lets a bot read the notifications showing when it asks."
                 },
                 icon = CompanionIcons.Phone,
                 status = if (state.notificationAccessEnabled) "On" else "Optional",
@@ -393,18 +441,9 @@ private fun SetupSection(
                 action = if (state.notificationAccessEnabled) {
                     null
                 } else {
-                    { RowAction("Open settings", onOpenNotificationAccessSettings) }
+                    { RowAction("Open notification access", onOpenNotificationAccessSettings) }
                 },
             )
-            if (!state.accessibilityEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                CompanionDivider()
-                SettingRow(
-                    title = "Android blocked the switch?",
-                    detail = "Open App info, tap the three dots, then choose Allow restricted settings. Android shows that choice only after the switch is refused once.",
-                    icon = CompanionIcons.AppInfo,
-                    action = { RowAction("Open App info", onOpenAppInfo) },
-                )
-            }
         }
     }
 }
@@ -442,7 +481,7 @@ private fun FolderSection(
                             color = colors.textPrimary,
                         )
                         if (offered != null) {
-                            MachineValue(offered.name, max = 40)
+                            MachineValue(offered.name)
                         }
                     }
                 }
@@ -455,19 +494,18 @@ private fun FolderSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryAction(
                         text = if (offered == null) PhoneGuide.CHOOSE_FOLDER_WORDS else "Change folder",
                         onClick = onChooseFolder,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     if (offered != null) {
                         SecondaryAction(
                             text = "Stop offering",
                             onClick = onClearFolder,
                             danger = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -492,7 +530,7 @@ private fun SafeguardsSection(
             CompanionDivider()
             SwitchRow(
                 title = "Allow password and money apps",
-                detail = "Password managers, banks, wallets, and trading apps stay refused unless you allow them.",
+                detail = "Password managers, banks, wallets, and trading apps stay refused unless you allow them. A bot's model sees what they show.",
                 checked = settings.allowSensitiveApps,
                 onCheckedChange = { allow -> onUpdateSettings { it.copy(allowSensitiveApps = allow) } },
             )
@@ -530,11 +568,23 @@ private fun SimCallingSection(
             detail = "SIM calling needs Android 16 or newer to verify every voice output. Screen, folder, and notification tools work normally."
             action = null
         }
+        state.cellularSetupInProgress -> {
+            badge = "Setting up"
+            badgeColor = colors.warn
+            detail = "Finish the Android and Shizuku prompts. This screen updates when you return."
+            action = null
+        }
         state.cellularEnabled -> {
             badge = "On"
             badgeColor = colors.ok
             detail = "Bots with the phone-call grant can place calls through this SIM. The ordinary dialer stays in place."
             action = { SecondaryAction("Pause SIM calling", onPauseCellular) }
+        }
+        state.cellularConfigured && shizuku != CellularBridge.ShizukuStatus.READY -> {
+            badge = "Needs Shizuku"
+            badgeColor = colors.warn
+            detail = "The SIM choice is saved, but Shizuku is not ready. Start it, then open setup again."
+            action = { RowAction("Open the Shizuku guide", onOpenShizukuGuide) }
         }
         state.cellularConfigured -> {
             badge = "Paused"
@@ -623,12 +673,17 @@ private fun ThisPhoneSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
-                    MachineValue(credential.origin, max = 48)
+                    MachineValue(credential.origin)
                 }
                 Text(
-                    text = "Companion ${BuildConfig.VERSION_NAME} · Apache-2.0",
+                    text = "Companion ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = MachineText.fontFamily),
                     color = colors.textTertiary,
+                )
+                Text(
+                    text = "Apache-2.0",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
                 )
                 Text(
                     text = "Includes the Shizuku API under MIT. Settings, System UI, shells, and password fields always stay protected.",
@@ -659,7 +714,7 @@ private fun UpdateCard(version: String, onDownload: () -> Unit) {
             Icon(
                 imageVector = CompanionIcons.Update,
                 contentDescription = null,
-                tint = colors.ember,
+                tint = colors.textSecondary,
                 modifier = Modifier.size(22.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -692,6 +747,7 @@ private fun CompanionHomeDarkPreview() {
             onOpenAccessibilitySettings = {},
             onOpenNotificationAccessSettings = {},
             onRequestPostNotifications = {},
+            onOpenNotificationSettings = {},
             onOpenAppInfo = {},
             onOpenShizukuGuide = {},
             onSetUpCellular = {},
@@ -715,6 +771,7 @@ private fun CompanionHomeLightPreview() {
             onOpenAccessibilitySettings = {},
             onOpenNotificationAccessSettings = {},
             onRequestPostNotifications = {},
+            onOpenNotificationSettings = {},
             onOpenAppInfo = {},
             onOpenShizukuGuide = {},
             onSetUpCellular = {},
@@ -740,3 +797,89 @@ private fun previewState() = CompanionUiState(
     notificationAccessEnabled = false,
     settings = PhoneSettings(),
 )
+
+@Composable
+private fun AppearanceSection(
+    settings: PhoneSettings,
+    onUpdateSettings: ((PhoneSettings) -> PhoneSettings) -> Unit,
+) {
+    val colors = LocalCompanionColors.current
+    val options = listOf(
+        CompanionAppearance.DARK to "Dark",
+        CompanionAppearance.LIGHT to "Light",
+        CompanionAppearance.SYSTEM to "Device",
+    )
+    Section("Appearance") {
+        CompanionCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    options.forEachIndexed { index, (value, label) ->
+                        SegmentedButton(
+                            selected = settings.appearance == value,
+                            onClick = {
+                                onUpdateSettings { it.copy(appearance = value) }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeBorderColor = colors.edge,
+                                inactiveBorderColor = colors.edge,
+                            ),
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+                Text(
+                    text = "Dark is the default. Device follows Android's night setting.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllowedAppsSection(
+    settings: PhoneSettings,
+    onUpdateSettings: ((PhoneSettings) -> PhoneSettings) -> Unit,
+) {
+    if (settings.allowedApps.isEmpty()) return
+    val colors = LocalCompanionColors.current
+    Section("Apps bots may always use") {
+        CompanionCard {
+            settings.allowedApps.forEachIndexed { index, packageName ->
+                if (index > 0) CompanionDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = packageName,
+                        style = MachineText,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    RowAction(
+                        text = "Remove",
+                        onClick = {
+                            onUpdateSettings { it.copy(allowedApps = it.allowedApps - packageName) }
+                        },
+                        danger = true,
+                    )
+                }
+            }
+        }
+    }
+}

@@ -42,6 +42,8 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -99,6 +101,7 @@ fun PairingScreen(
                             text = "Pair this phone",
                             style = MaterialTheme.typography.displaySmall,
                             color = colors.textPrimary,
+                            modifier = Modifier.semantics { heading() },
                         )
                         Text(
                             text = "DroverHand Companion",
@@ -212,19 +215,32 @@ fun PairingScreen(
         val credential = pending.credential
         val colors = LocalCompanionColors.current
         AlertDialog(
-            onDismissRequest = onDeclinePair,
+            onDismissRequest = {},
+            properties = androidx.compose.ui.window.DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
             containerColor = colors.panel,
+            shape = MaterialTheme.shapes.large,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
             title = { Text("Pair this phone?") },
             text = {
-                Text(
-                    "Pair this phone with ${credential.accountName}'s account in ${credential.spaceName} on ${credential.origin}?",
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Pair this phone with ${credential.accountName}'s account in ${credential.spaceName} on ${credential.origin}?",
+                    )
+                    Text(
+                        "Don't pair removes this connector from the server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textTertiary,
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = onConfirmPair,
+                    shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.ember,
                         contentColor = colors.onEmber,
@@ -235,7 +251,7 @@ fun PairingScreen(
             },
             dismissButton = {
                 TextButton(onClick = onDeclinePair) {
-                    Text("Not now")
+                    Text("Don't pair")
                 }
             },
         )
@@ -274,7 +290,7 @@ private fun PairingField(
         ),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = colors.textSecondary,
-            unfocusedBorderColor = colors.line,
+            unfocusedBorderColor = colors.edge,
             focusedLabelColor = colors.textSecondary,
             unfocusedLabelColor = colors.textTertiary,
             cursorColor = colors.textPrimary,
