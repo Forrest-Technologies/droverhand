@@ -34,6 +34,7 @@ import { voiceOptionActions } from './voiceOptionsHandlers.ts'
 import { voiceSettingsActions } from './voiceSettingsHandlers.ts'
 import { speechActions } from './speechHandlers.ts'
 import { phoneConnectionActions } from './phoneConnectionHandlers.ts'
+import { connectorActions } from './connectorHandlers.ts'
 import { extensionActions } from './extensionHandlers.ts'
 import { chatCardActions } from './chatCardHandlers.ts'
 import { systemStatusActions, systemStatusSpaceBound } from './systemStatusHandlers.ts'
@@ -84,6 +85,7 @@ export const implementedActions = [
     ...voiceSettingsActions,
     ...speechActions,
     ...phoneConnectionActions,
+    ...connectorActions,
     ...extensionActions,
     ...chatCardActions,
     ...systemStatusActions,
@@ -199,6 +201,7 @@ async function dispatch(
         ...voiceSettingsActions,
         ...speechActions,
         ...phoneConnectionActions,
+        ...connectorActions,
         ...extensionActions,
         ...catalogSettingsActions,
         ...projectRemovalActions,
@@ -244,6 +247,7 @@ async function dispatch(
     if (voiceSettingsActions.some((name) => name === action)) return client.voiceSettings(action, args)
     if (speechActions.some((name) => name === action)) return client.speech(action, args)
     if (phoneConnectionActions.some((name) => name === action)) return client.phoneConnections(action, args)
+    if (connectorActions.some((name) => name === action)) return client.connectors(action, args)
     if (extensionActions.some((name) => name === action)) return client.extensions(action, args)
     if (chatCardActions.some((name) => name === action)) return client.chatCards(action, args)
     if (runDetailActions.some((name) => name === action)) return client.runDetail(action, args)
