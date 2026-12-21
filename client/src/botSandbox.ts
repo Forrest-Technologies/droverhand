@@ -398,8 +398,13 @@ function readSandboxEdit(args: Record<string, unknown>): SandboxEdit {
         if ('memoryMb' in nested) edit.memoryMb = nested.memoryMb == null ? null : Number(nested.memoryMb)
     }
     if ('size' in args) edit.size = args.size == null ? null : String(args.size)
-    if ('cpu' in args) edit.cpu = args.cpu == null ? null : Number(args.cpu)
-    if ('memoryMb' in args) edit.memoryMb = args.memoryMb == null ? null : Number(args.memoryMb)
+    for (const key of ['cpu', 'memoryMb'] as const) {
+        if (!(key in args)) continue
+        const value = args[key]
+        if (value == null || value === '') edit[key] = null
+        else if (/^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value))) edit[key] = Number(value)
+        else throw new SandboxProblem('Use whole numbers for cores and memory.')
+    }
     return edit
 }
 
@@ -480,7 +485,7 @@ function sizeEditProblem(saved: BotDefinition, edits: DefinitionEdits, options: 
         return 'This server does not offer that sandbox size. Choose one from the list.'
     }
     if (merged.cpu != null || merged.memoryMb != null) return 'Cores and memory are only for a custom size. Choose Custom, or clear them.'
-    if (options.sizes && options.sizes.length > 0 && !options.sizes.some((item) => item.name === merged.size)) {
+    if (options.sizes && !options.sizes.some((item) => item.name === merged.size)) {
         return 'This server does not offer that sandbox size. Choose one from the list.'
     }
     return null

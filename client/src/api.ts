@@ -1,4 +1,5 @@
 import { answerBody, validId } from './agentCards.ts'
+import { handleSandboxManagement } from './sandboxManagementHandlers.ts'
 import { handleBotRoutines } from './botRoutinesHandlers.ts'
 import { handleBotInitiative } from './botInitiativeHandlers.ts'
 import { handleBotRules } from './botRulesHandlers.ts'
@@ -224,6 +225,12 @@ export function createDroverClient(options: DroverClientOptions) {
         },
         async botEditor(action: string, args: Record<string, unknown>) {
             return handleBotEditor(scopedHttp(), action, args)
+        },
+        async sandboxManagement(action: string, args: Record<string, unknown>) {
+            const http = scopedHttp()
+            const role = session.person?.spaces.find(space => space.id === http.spaceId)?.role ?? ''
+            if (action === 'sandboxPower' || action === 'sandboxCommand') screen.revoke()
+            return handleSandboxManagement(http, role, action, args)
         },
         async botSandbox(action: string, args: Record<string, unknown>) {
             if (action === 'saveSandbox') return saveWithPortrait(action, args)

@@ -254,7 +254,7 @@ export default function ScreenRequest({
     )
 }
 
-function ScreenControls({
+export function ScreenControls({
     frame,
     input,
     failed,

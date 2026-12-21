@@ -23,13 +23,14 @@ type Props = {
     request: Request
     space: string
     manage: boolean
+    openGit?: boolean
     /** Setup shows only models and lets the person continue with a ready connection. */
     onReady?: (connection: Connection) => void
 }
 
-export default function Connections({ request, space, manage, onReady }: Props) {
+export default function Connections({ request, space, manage, openGit, onReady }: Props) {
     const c = useTheme()
-    const [section, choose] = useState('Models')
+    const [section, choose] = useState(openGit ? 'Git' : 'Models')
     const modelsOpen = section === 'Models'
     const [decision, showDecision] = useState(false)
     const [source, select] = useState<Connection>()

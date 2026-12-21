@@ -1,3 +1,4 @@
+import { sandboxManagementActions } from './sandboxManagementHandlers.ts'
 import { projectAppearance } from './view.ts'
 import { botRoutineActions } from './botRoutinesHandlers.ts'
 import { botInitiativeActions } from './botInitiativeHandlers.ts'
@@ -56,6 +57,7 @@ export const implementedActions = [
     ...botDefinitionActions,
     ...botEditorActions,
     ...botSandboxActions,
+    ...sandboxManagementActions,
     ...botModelFallbackActions,
     ...botToolGrantActions,
     ...botLifecycleActions,
@@ -204,6 +206,7 @@ async function dispatch(
         ...spaceRuleWrites,
         ...waitingResponseWrites,
         ...screenAccessActions,
+        ...sandboxManagementActions,
         ...botPictureOptionsActions,
         ...voiceSettingsActions,
         ...speechActions,
@@ -237,6 +240,7 @@ async function dispatch(
     if (chatAttachmentActions.some((name) => name === action)) return client.chatAttachment(action, args, onEvent)
     if (botDefinitionActions.some(name => name === action)) return client.botDefinition(action, args)
     if (botEditorActions.some(name => name === action)) return client.botEditor(action, args)
+    if (sandboxManagementActions.some(name => name === action)) return client.sandboxManagement(action, args)
     if (botSandboxActions.some(name => name === action)) return client.botSandbox(action, args)
     if (botModelFallbackActions.some((name) => name === action)) return client.botModelFallbacks(action, args)
     if (botToolGrantActions.some(name => name === action)) return client.botToolGrant(action, args)

@@ -1,3 +1,4 @@
+import SandboxConsole from './SandboxConsole'
 import Initiative from './Initiative'
 import { BuildLimits, Compaction, NoteLimits, RunLimits } from './MemoryLimits'
 import { memoryLimitsDraft, runKeys, type Fields } from './memoryLimitsDraft'
@@ -61,11 +62,13 @@ type Props = {
     open: (bot: Bot) => void
     reload: () => void
     loading: boolean
+    git: () => void
     connections: () => void
 }
 type Panel =
     | { view: 'create' }
-    | { view: 'edit' | 'move' | 'tools'; bot: Bot; behavior?: boolean; routine?: string; copied?: boolean; imported?: boolean }
+    | { view: 'console'; bot: Bot }
+    | { view: 'edit' | 'move' | 'tools'; bot: Bot; sandbox?: boolean; behavior?: boolean; routine?: string; copied?: boolean; imported?: boolean }
 const wrap = [s.row, { gap: 6, flexWrap: 'wrap' as const }]
 export default function Crew({
     beforeLeave,
@@ -79,6 +82,7 @@ export default function Crew({
     open,
     reload,
     loading,
+    git,
     connections,
 }: Props) {
     const [panel, setPanel] = useState<Panel | undefined>(
@@ -94,6 +98,10 @@ export default function Crew({
     const data = useMemo(() => crewRows(bots, wide), [bots, wide])
     const back = () => setPanel(undefined)
     useBackAction(manage && panel?.view === 'tools', back)
+    if (panel?.view === 'console') return (
+        <SandboxConsole key={panel.bot.id + role} bot={panel.bot} {...{ bots, manage, request, back, git }}
+            edit={() => setPanel({ view: 'edit', bot: panel.bot, sandbox: true })} />
+    )
     if (manage && panel?.view === 'tools') return <Tools bot={panel.bot} {...{ request, back }} />
     if (manage && panel && panel.view !== 'tools')
         return (
@@ -258,6 +266,9 @@ export default function Crew({
                                                     </T>
                                                 </Button>
                                                 <Initiative bot={b} request={request} />
+                                                <Button title={'Sandbox for ' + b.name} press={() => setPanel({ view: 'console', bot: b })}>
+                                                    <T color={c.sub}>Sandbox</T>
+                                                </Button>
                                                 <Button title={'Notifications for ' + b.name} press={() => notify(b.id)}>
                                                     <T color={c.sub}>Notifications</T>
                                                 </Button>
@@ -396,6 +407,7 @@ function Profile({
     const [fields, setFields] = useState<Fields>({})
     const [behavior, modify] = useState<Partial<Behavior>>({})
     const [section, select] = useState<Section | undefined>(
+        panel.view === 'edit' && panel.sandbox ? 'sandbox' :
         panel.view === 'edit' && panel.routine
             ? 'routines'
             : panel.view === 'edit' && panel.behavior

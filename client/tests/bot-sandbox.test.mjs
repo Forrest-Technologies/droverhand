@@ -616,3 +616,33 @@ test('one profile save combines a screen reader change or reset with sandbox edi
         assert.equal(http.calls.filter((call) => call.method === 'PUT').length, 1)
     }
 })
+
+test('the size form honors provider options, whole numbers and deployment ceilings', () => {
+    const bot = saved()
+    const draft = (fields, limits = {}) => sandboxDraft(bot, fields, options(limits))
+    for (const cpu of ['1.5', '-1', 'NaN', '1e2']) assert.match(draft({ cpu }).problem, /whole numbers/)
+    for (const cpu of ['', '0']) assert.match(draft({ cpu }).problem, /at least 1 core/)
+    assert.match(draft({ memoryMb: '255' }).problem, /at least 256 MB/)
+    assert.match(draft({ cpu: '5' }).problem, /at most 4 cores/)
+    assert.match(draft({ memoryMb: '4097' }).problem, /4096 MB/)
+    assert.match(draft({ cpu: '2' }, { customSize: false }).problem, /cannot set/)
+    assert.match(draft({ size: 'large' }).problem, /does not offer/)
+    assert.match(draft({ size: 'small' }, { sizes: [] }).problem, /does not offer/)
+    const cpuOnly = { sizes: [{ name: 'small', label: 'Small (1 core)', cpu: 1, memoryMb: null }] }
+    const change = draft({ cpu: '2' }, cpuOnly)
+    assert.equal(change.problem, null)
+    assert.equal(sandboxEditsFromAction(change.action, bot).sandboxSettings.memoryMb, null)
+    assert.equal(draft({}, cpuOnly).action, undefined)
+    assert.equal(draft({ cpu: '3', memoryMb: '3072' }).action, undefined)
+    for (const [fields, size, cpu, memoryMb] of [
+        [{ cpu: '1', memoryMb: '256' }, 'custom', 1, 256],
+        [{ cpu: '2', memoryMb: '' }, 'custom', 2, null],
+        [{ size: 'small', cpu: 'wrong' }, 'small', null, null],
+        [{ size: '' }, null, null, null],
+    ]) {
+        const next = draft(fields)
+        assert.equal(next.problem, null)
+        const changed = sandboxEditsFromAction(next.action, bot).sandboxSettings
+        assert.deepEqual([changed.size, changed.cpu, changed.memoryMb], [size, cpu, memoryMb])
+    }
+})
