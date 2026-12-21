@@ -13,11 +13,11 @@ npm ci --prefix client --ignore-scripts --no-audit --no-fund
 npm run browser --prefix client
 ```
 
-That writes `client/dist/browser/index.html`, `app.js`, and `manifest.json`. Pass `--out` after `node client/browser/build.mjs` to choose another directory.
+That writes `client/dist/browser/index.html`, `app.js`, `boot.js`, `service-worker.js`, `manifest.webmanifest`, the branded icons, and `manifest.json`. Pass `--out` after `node client/browser/build.mjs` to choose another directory.
 
 The build installs the pinned scratch packages in [scratch/package-lock.json](scratch/package-lock.json): `react@19.3.0`, `react-dom@19.3.0`, and `react-native-web@0.21.2`. It checks those package licenses against `licenses/allowed.json` before bundling. The bundle uses the client's existing `react@19.3.0`. Metro runs with one worker. The scratch packages stay out of `client/package.json`.
 
-Serve the output from the same origin as the API. The page expects `/app.js` and a `#root` element. A production host still has to send the server content security policy.
+Serve the output from the same origin as the API. The page expects `/boot.js`, `/app.js`, and a `#root` element. `/boot.js` registers `/service-worker.js` with scope `/` and never reloads the page. A waiting worker takes over only after `postMessage({ type: 'SKIP_WAITING' })`. The worker stores the static shell and never stores `/api`, `/health`, or `/preview` answers. If `client/browser/pushWorker.js` is present, the build appends it to the worker. A production host still has to send the server content security policy.
 
 ## Rendering proof
 
@@ -114,7 +114,6 @@ The adapter harness simulates the session reset notification. The shared speech 
 
 ## Gaps this work does not cover
 
-- A production browser host, service worker, or web install flow
 - Real physical microphone hardware, interactive browser permission prompt UI, playback acoustics, interruption, and WebSocket proxy buffering with a live speech provider
 - End-to-end browser audio with a live transcription or speech service and audible output
 - Non-Chromium browsers (Safari/WebKit, Firefox)

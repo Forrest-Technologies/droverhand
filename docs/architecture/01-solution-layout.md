@@ -38,7 +38,7 @@ backend/
     threads/            conversations, messages, versions, exports, activity
     upgrade/            one-time upgrade from older installs (backup + secret re-sealing)
     voice/              speech, live voice calls, live avatars (OpenH264), cellular
-    web.py              serves the static React browser bundle at /
+    web.py              serves the static React browser bundle, manifest, and worker at /
     worker/             background worker host, run executor, loops
   checks/               runtime license checker (licenses.py)
   tests/                unit, PostgreSQL RLS isolation, conformance, API, and contract suites
