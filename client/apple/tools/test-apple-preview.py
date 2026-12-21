@@ -20,9 +20,10 @@ from signing_fixtures import FINGERPRINT, REPO, SigningCase
 
 WORKFLOWS = REPO / ".github" / "workflows"
 PROTECTED = {
-    "protection_rules": [{"type": "branch_policy"}, {"type": "required_reviewers", "reviewers": [{"type": "User"}]}]
+    "protection_rules": [{"type": "branch_policy"}],
+    "deployment_branch_policy": {"custom_branch_policies": True, "protected_branches": False},
 }
-DEVELOP = {"branch_policies": [{"name": "develop", "type": "branch"}]}
+DEVELOP = {"total_count": 1, "branch_policies": [{"name": "develop", "type": "branch"}]}
 GH = """#!/bin/sh
 case "$2" in
   */deployment-branch-policies) file=policies ;;
@@ -85,10 +86,11 @@ class PlanTest(PreviewCase):
         self.assertEqual((outputs["builds"], outputs["release_ios"], outputs["release_mac"]), ('["ios"]', "true", "false"))
         self.assertIn("mac distribution is closed. 4 license gates remain", result.stdout)
 
-    def test_matching_previews_build_both_on_develop(self):
+    def test_matching_previews_release_automatically_on_develop(self):
         result, outputs = self.plan()
         self.assert_passes(result)
-        self.assertEqual((outputs["builds"], outputs["release_mac"]), ('["ios", "mac"]', "true"))
+        self.assertEqual((outputs["builds"], outputs["release_ios"], outputs["release_mac"]), ('["ios", "mac"]', "true", "true"))
+        self.assertIn("Automatic signing", result.stdout)
 
     def test_the_version_passes_every_released_mac_preview(self):
         _, outputs = self.plan(run="7")
@@ -113,8 +115,10 @@ class PlanTest(PreviewCase):
     def test_an_unprotected_environment_fails_an_open_release(self):
         tag = {"name": "v*-ios-preview.*", "type": "tag"}
         cases = (
-            ({"protection_rules": [{"type": "branch_policy"}]}, DEVELOP, "no required reviewer"),
-            ({"protection_rules": [{"type": "required_reviewers", "reviewers": []}]}, DEVELOP, "no required reviewer"),
+            ({}, DEVELOP, "must enforce selected deployment branches"),
+            ({"deployment_branch_policy": {"protected_branches": True, "custom_branch_policies": False}},
+             DEVELOP, "must enforce selected deployment branches"),
+            (PROTECTED, {**DEVELOP, "total_count": 2}, "must allow only the branch develop"),
             (PROTECTED, {"branch_policies": []}, "found nothing"),
             (PROTECTED, {"branch_policies": [*DEVELOP["branch_policies"], tag]}, "found branch develop, tag v*"),
         )
@@ -322,7 +326,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertNotIn("secrets[", text, name)
                 self.assertFalse([job for job in workflow["jobs"].values() if "environment" in job], name)
 
-    def test_secrets_stay_in_the_approved_signing_jobs(self):
+    def test_secrets_stay_in_the_signing_jobs(self):
         self.assertNotIn("secrets", json.dumps({**self.preview, "jobs": {}}))
         for name, job in self.jobs.items():
             signing = name in {"ios", "mac"}
@@ -332,12 +336,13 @@ class WorkflowTest(unittest.TestCase):
             self.assertNotIn("secrets", json.dumps({**job, "steps": []}), name)
             if signing:
                 self.assertEqual(job["permissions"], {"contents": "read"})
+                self.assertEqual(job["needs"], ["plan", "unsigned"])
                 steps = [json.dumps(step) for step in job["steps"]]
                 built = next(index for index, step in enumerate(steps) if "ci-build.sh" in step)
                 first = next(index for index, step in enumerate(steps) if "secrets." in step)
                 self.assertLess(built, first, name)
 
-    def test_every_release_job_needs_develop_an_open_gate_and_approval(self):
+    def test_every_release_job_needs_develop_and_an_open_gate(self):
         for name, output in (("ios", "release_ios"), ("mac", "release_mac"), ("publish-mac", "release_mac")):
             self.assertEqual(
                 self.jobs[name]["if"],

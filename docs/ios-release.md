@@ -2,7 +2,7 @@
 
 The [apple-preview workflow](../.github/workflows/apple-preview.yml) releases the shared client from `develop`. A maintainer can also release it [from their own Mac](#release-from-your-own-mac). Both use the scripts in `client/apple/tools`.
 
-Signing requires matching [Apple preview inputs](architecture/05-dependencies.md#apple-previews) and protected environment approval. Keep TestFlight limited to internal testers.
+Signing requires matching [Apple preview inputs](architecture/05-dependencies.md#apple-previews) and a deployment policy restricted to `develop`. Keep TestFlight limited to internal testers.
 
 | App | Identity | Where it goes | Details |
 | --- | --- | --- | --- |
@@ -13,15 +13,12 @@ Signing requires matching [Apple preview inputs](architecture/05-dependencies.md
 
 It runs on each `develop` merge that changes the client, the brand kit or the license list.
 
-1. **Check the gates.** `apple_preview.py plan` lists every open license gate, checks the approval settings and the push configuration, and chooses the version. It reads no secret. A platform with an open gate is skipped, and the run stays green. Read its summary: a green run does not mean that anything was released.
-2. **Build unsigned.** Each open platform is built and checked without secrets. This shows that the commit builds before anyone is asked to approve it. The app is then discarded, because anyone can download a workflow artifact from a public repository.
-3. **Wait for approval.** The iOS and Mac jobs each wait for a reviewer of the `apple-preview` environment.
-4. **Sign.** The approved job builds the app again and only then receives the signing secrets, in a temporary keychain. iOS is uploaded to TestFlight. Mac is notarized, stapled and checked by Gatekeeper.
-5. **Publish the Mac app.** A job without signing secrets attests the notarized DMG and creates the prerelease.
+1. **Check the gates.** `apple_preview.py plan` lists every open license gate, checks the deployment restrictions and the push configuration, and chooses the version. It reads no secret. A platform with an open gate is skipped, and the run stays green. Read its summary: a green run does not mean that anything was released.
+2. **Build unsigned.** Each open platform is built and checked without secrets. Both signing jobs depend on the unsigned builds passing. The app is then discarded, because anyone can download a workflow artifact from a public repository.
+3. **Sign automatically.** Each eligible platform job builds the app again and only then receives the signing secrets, in a temporary keychain. iOS is uploaded to TestFlight. Mac is notarized, stapled and checked by Gatekeeper.
+4. **Publish the Mac app.** A job without signing secrets attests the notarized DMG and creates the prerelease.
 
 Pull requests never reach this workflow. Their `apple-signing` check uses stand-ins and no secret.
-
-Approve the newest waiting run and reject the older ones. Approving an older commit later publishes an older app.
 
 ### Versions
 
@@ -51,7 +48,7 @@ python3 client/apple/tools/provision_sdk.py fetch /path/to/new/apple-sdk
 
 ### GitHub environment
 
-The `apple-preview` environment accepts only the `develop` branch. Either `VelocityLabs` or `steven-forresttechnologies` must approve deployment. Administrator bypass is disabled. The workflow checks the reviewer requirement and branch restriction before signing.
+The `apple-preview` environment accepts only the `develop` branch. Keep required reviewers off and administrator bypass disabled. The workflow verifies that the only selected deployment rule is the exact `develop` branch before signing.
 
 ### Secrets in `apple-preview`
 

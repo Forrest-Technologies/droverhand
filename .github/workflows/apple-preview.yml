@@ -1,5 +1,5 @@
-# Builds the shared client for iOS and Mac on each develop merge that can change it. A reviewer approves the
-# apple-preview environment before a platform is signed. iOS goes to TestFlight and Mac becomes a notarized prerelease.
+# Builds the shared client for iOS and Mac on each develop merge that can change it.
+# Signing runs automatically after unsigned builds pass. iOS goes to TestFlight and Mac becomes a notarized prerelease.
 # A platform with an open license gate is skipped. Manual runs build unsigned apps, then discard them.
 # It never runs on a pull request or a tag. Setup and limits: docs/ios-release.md.
 name: apple-preview
@@ -18,7 +18,7 @@ on:
 
 permissions: {}
 
-# One group for each run: a run that waits for approval must not hold back or cancel another one.
+# Keep each release independent so a new push cannot cancel an upload.
 concurrency:
   group: apple-preview-${{ github.run_id }}
   cancel-in-progress: false
@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read # read the approval settings of the apple-preview environment
+      actions: read # read the deployment restrictions of the apple-preview environment
     outputs:
       version: ${{ steps.plan.outputs.version }}
       build: ${{ steps.plan.outputs.build }}
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Report license gates, approval settings and push configuration
+      - name: Report license gates, deployment restrictions and push configuration
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -115,7 +115,7 @@ jobs:
           node-version: '26'
           package-manager-cache: false
       # Package code runs here, before any later step receives a secret.
-      - name: Build the app again in the approved job
+      - name: Build the app again in the signing job
         run: client/apple/tools/ci-build.sh ios "$VERSION" "$BUILD"
       - name: Sign and check the IPA
         env:
@@ -151,7 +151,7 @@ jobs:
           node-version: '26'
           package-manager-cache: false
       # Package code runs here, before any later step receives a secret.
-      - name: Build the app again in the approved job
+      - name: Build the app again in the signing job
         run: client/apple/tools/ci-build.sh mac "$VERSION"
       - name: Sign, notarize and check the disk image
         env:

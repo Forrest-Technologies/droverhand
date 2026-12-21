@@ -1,6 +1,6 @@
 #!/bin/bash
 # Check a signed IPA and upload it to App Store Connect for TestFlight.
-# Opt-in: only the approved job of the apple-preview workflow calls this.
+# Opt-in: only the signing job of the apple-preview workflow calls this.
 set -euo pipefail
 apple_root=$(cd "$(dirname "$0")/.." && pwd)
 
